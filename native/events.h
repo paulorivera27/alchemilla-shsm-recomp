@@ -33,6 +33,9 @@ void events_set_runner(GuestCallFn runner);
 /** Queues a guest callback to run at the next point where external interrupts are enabled. */
 void events_post(u32 fn, const u32* args, u32 argc);
 
+/** As events_post, for a callback a timer raised; events_timer_delivered counts these separately. */
+void events_post_timer(u32 fn, const u32* args, u32 argc);
+
 /**
  * Runs guest function fn with args until it returns, keeping the current stack pointer and restoring
  * every register afterwards. Usable from callbacks and from hook handlers.
@@ -54,6 +57,9 @@ bool events_pending(void);
 
 /** Returns the number of callbacks run so far. */
 u64 events_delivered(void);
+
+/** Returns the number of callbacks run so far that a timer raised. */
+u64 events_timer_delivered(void);
 
 #ifdef __cplusplus
 }

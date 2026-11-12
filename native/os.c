@@ -10,4 +10,5 @@ static void return_zero(CPUState* cpu) {
 
 void os_hooks_init(const SymMap* map) {
     hooks_register(map, "__OSInitAudioSystem", return_zero);
+    hooks_register(map, "__AI_SRC_INIT", return_zero);
 }

@@ -64,3 +64,16 @@ target_include_directories(thawmere-dvd-test PRIVATE
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-dvd-test PRIVATE ${THAWMERE_LIBM})
 endif()
+
+add_executable(thawmere-timers-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/timers/tick_test.c"
+  timers.c
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-timers-test PRIVATE c_std_11)
+target_include_directories(thawmere-timers-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-timers-test PRIVATE ${THAWMERE_LIBM})
+endif()

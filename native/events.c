@@ -28,6 +28,7 @@ typedef struct Event {
     u32 fn;
     u32 args[EVENT_ARG_MAX];
     u32 argc;
+    bool timer;
 } Event;
 
 typedef struct SavedState {
@@ -42,6 +43,7 @@ static Event g_queue[EVENT_QUEUE_MAX];
 static u32 g_head;
 static u32 g_count;
 static u64 g_delivered;
+static u64 g_timer_delivered;
 static GuestCallFn g_runner;
 static bool g_delivering;
 static u32 g_interrupt_context;
@@ -91,7 +93,8 @@ void events_set_runner(GuestCallFn runner) {
     g_runner = runner;
 }
 
-void events_post(u32 fn, const u32* args, u32 argc) {
+/** Queues a callback, marking whether a timer raised it. */
+static void post(u32 fn, const u32* args, u32 argc, bool timer) {
     if (!fn)
         return;
     if (g_count >= EVENT_QUEUE_MAX) {
@@ -104,7 +107,16 @@ void events_post(u32 fn, const u32* args, u32 argc) {
     memset(e->args, 0, sizeof(e->args));
     if (args)
         memcpy(e->args, args, e->argc * sizeof(u32));
+    e->timer = timer;
     g_count++;
+}
+
+void events_post(u32 fn, const u32* args, u32 argc) {
+    post(fn, args, argc, false);
+}
+
+void events_post_timer(u32 fn, const u32* args, u32 argc) {
+    post(fn, args, argc, true);
 }
 
 bool events_pending(void) {
@@ -113,6 +125,10 @@ bool events_pending(void) {
 
 u64 events_delivered(void) {
     return g_delivered;
+}
+
+u64 events_timer_delivered(void) {
+    return g_timer_delivered;
 }
 
 static void save(const CPUState* cpu, SavedState* s) {
@@ -177,6 +193,8 @@ void events_deliver(CPUState* cpu) {
             break;
         }
         g_delivered++;
+        if (e.timer)
+            g_timer_delivered++;
     }
     if (g_interrupt_context) {
         mem_write32(cpu, LOMEM_CONTEXT, context);

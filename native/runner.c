@@ -255,9 +255,9 @@ static bool guest_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
     return false;
 }
 
-/** Returns a number that changes whenever the game does something other than run its timer handlers. */
+/** Returns a number that changes on a hardware access, a replaced call or a non-timer callback. */
 static u64 activity(void) {
-    return g_rt.mmio_total + events_delivered() + hooks_handled();
+    return g_rt.mmio_total + events_delivered() - events_timer_delivered() + hooks_handled();
 }
 
 static RunStop run(CPUState* cpu) {
@@ -272,8 +272,8 @@ static RunStop run(CPUState* cpu) {
         if (g_rt.dispatches >= heartbeat_at) {
             heartbeat_at = g_rt.dispatches + HEARTBEAT_DISPATCHES;
             const char* name = sym_map_lookup(&g_rt.map, cpu->pc, NULL);
-            fprintf(stderr, "[hb] pc=%08x %-28s dispatches=%" PRIu64 " mmio=%" PRIu64 "\n", cpu->pc, name ? name : "",
-                    g_rt.dispatches, g_rt.mmio_total);
+            fprintf(stderr, "[hb] pc=%08x %-28s dispatches=%" PRIu64 " mmio=%" PRIu64 " retraces=%" PRIu64 "\n",
+                    cpu->pc, name ? name : "", g_rt.dispatches, g_rt.mmio_total, timers_retraces());
         }
         if (cpu->timebase >= g_timers_due)
             timers_poll(cpu);
@@ -337,9 +337,10 @@ static void print_address(const char* label, u32 address) {
 }
 
 static void report(CPUState* cpu, RunStop stop) {
-    static const char* reasons[] = {"spinning with interrupts enabled and nothing pending", "dispatch limit",
-                                    "interrupted", "stalled (same state, interrupts disabled)",
-                                    "idle: only timer handlers ran for a long stretch"};
+    static const char* reasons[] = {
+        "spinning with interrupts enabled and nothing pending", "dispatch limit", "interrupted",
+        "stalled (same state, interrupts disabled)",
+        "quiet: no hardware access, replaced call or non-timer callback for a long stretch"};
     printf("\n=== thawmere-native report ===\n");
     printf("stop reason   : %s\n", reasons[stop]);
     printf("emulated time : %.3f s (timebase %" PRIu64 ", %" PRIu64 " idle skips)\n",
@@ -524,6 +525,7 @@ int main(int argc, char** argv) {
     system_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     bluetooth_hooks_init(&g_rt.map);
+    timers_hooks_init(&g_rt.map);
     events_set_runner(guest_call);
     events_set_scheduler(sym_map_address_of(&g_rt.map, "__OSReschedule"),
                          sym_map_address_of(&g_rt.map, "OSLoadContext"));

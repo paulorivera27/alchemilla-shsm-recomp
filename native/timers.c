@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "timers.h"
 
+#include "events.h"
+#include "hooks.h"
+
 #include <inttypes.h>
 #include <stdio.h>
 
@@ -8,12 +11,123 @@
 #define DEC_EXCEPTION_FLAG 0x00000040u
 #define DEC_VECTOR 0x00900u
 
+#define RETRACE_NUMERATOR 1001ull
+#define RETRACE_DENOMINATOR 60000ull
+#define RETRACE_TICKS_PER_TWO (TIMERS_TIMEBASE_HZ * 2ull * RETRACE_NUMERATOR / RETRACE_DENOMINATOR)
+
+#define LOMEM_PREV_INTERRUPT_MASK 0x800000C4u
+#define LOMEM_CURRENT_INTERRUPT_MASK 0x800000C8u
+#define VI_INTERRUPT 24u
+
+_Static_assert(TIMERS_TIMEBASE_HZ * 2ull * RETRACE_NUMERATOR % RETRACE_DENOMINATOR == 0,
+               "two retrace periods are a whole number of timebase ticks");
+
+typedef enum RetraceState {
+    RETRACE_UNMAPPED,
+    RETRACE_UNHOOKED,
+    RETRACE_WAITING,
+    RETRACE_UNWATCHED,
+    RETRACE_RUNNING,
+} RetraceState;
+
 static u32 g_dec_value;
 static u64 g_dec_loaded_at;
 static bool g_dec_armed;
 static u64 g_dec_exceptions;
 
+static u32 g_wakeup_thread;
+static u32 g_retrace_count;
+static u32 g_retrace_queue;
+static u32 g_pre_callback;
+static u32 g_post_callback;
+static RetraceState g_retrace_state;
+static u64 g_retrace_start;
+static u64 g_next_slot;
+static u64 g_next_retrace;
+static u64 g_retraces;
+static u64 g_retraces_held;
+static bool g_retrace_held;
+static bool g_retrace_released;
+
 u64 g_timers_due = TIMERS_NO_DEADLINE;
+
+/** Sets g_timers_due to the earlier of the next retrace and the decrementer expiry, or to 0 after a release. */
+static void refresh_due(void) {
+    if (g_retrace_released) {
+        g_timers_due = 0;
+        return;
+    }
+    u64 next = g_retrace_state == RETRACE_RUNNING ? g_next_retrace : TIMERS_NO_DEADLINE;
+    if (g_dec_armed) {
+        const u64 dec = g_dec_loaded_at + (u64)g_dec_value + 1u;
+        if (dec < next)
+            next = dec;
+    }
+    g_timers_due = next;
+}
+
+/** Returns the timebase of retrace slot n, counted in whole retrace periods from the start of the tick. */
+static u64 retrace_time(u64 n) {
+    return g_retrace_start + n * RETRACE_TICKS_PER_TWO / 2u;
+}
+
+/** Starts the retrace tick once VIInit has returned. */
+static void vi_init_done(CPUState* cpu, void* context) {
+    (void)context;
+    if (g_retrace_state == RETRACE_RUNNING)
+        return;
+    g_retrace_state = RETRACE_RUNNING;
+    g_retrace_start = cpu->timebase;
+    g_next_slot = 1;
+    g_next_retrace = retrace_time(1);
+    refresh_due();
+}
+
+/** Lets VIInit run and arranges for the tick to start when it returns. */
+static bool vi_init(CPUState* cpu) {
+    if (g_retrace_state == RETRACE_RUNNING || hooks_return_pending(&g_retrace_state))
+        return false;
+    if (!hooks_after(cpu, vi_init_done, &g_retrace_state)) {
+        g_retrace_state = RETRACE_UNWATCHED;
+        fprintf(stderr, "[timers] cannot watch the VIInit return; the retrace tick stays off\n");
+    }
+    return false;
+}
+
+/** Makes a retrace held while the video interrupt was masked due at once when __OSUnmaskInterrupts returns. */
+static void unmask_done(CPUState* cpu, void* context) {
+    (void)cpu;
+    (void)context;
+    if (!g_retrace_held)
+        return;
+    g_retrace_released = true;
+    refresh_due();
+}
+
+/** Lets __OSUnmaskInterrupts run and watches its return while a retrace is held. */
+static bool unmask_interrupts(CPUState* cpu) {
+    if (g_retrace_held && !hooks_return_pending(&g_retrace_held))
+        hooks_after(cpu, unmask_done, &g_retrace_held);
+    return false;
+}
+
+void timers_hooks_init(const SymMap* map) {
+    g_wakeup_thread = sym_map_address_of(map, "OSWakeupThread");
+    g_retrace_count = sym_map_address_of(map, "vi_retrace_count");
+    g_retrace_queue = sym_map_address_of(map, "vi_retrace_queue");
+    g_pre_callback = sym_map_address_of(map, "vi_pre_retrace_callback");
+    g_post_callback = sym_map_address_of(map, "vi_post_retrace_callback");
+    g_retrace_state = RETRACE_UNMAPPED;
+    if (!g_wakeup_thread || !g_retrace_count || !g_retrace_queue || !g_pre_callback || !g_post_callback) {
+        fprintf(stderr, "[timers] retrace state not in the map; no retrace tick\n");
+        return;
+    }
+    if (!sym_map_address_of(map, "VIInit"))
+        return;
+    g_retrace_state = hooks_filter(map, "VIInit", vi_init) ? RETRACE_WAITING : RETRACE_UNHOOKED;
+    if (!hooks_filter(map, "__OSUnmaskInterrupts", unmask_interrupts))
+        fprintf(stderr, "[timers] __OSUnmaskInterrupts not hooked; a held retrace waits for the next timer poll\n");
+}
 
 u32 timers_dec_read(CPUState* cpu) {
     return g_dec_value - (u32)(cpu->timebase - g_dec_loaded_at);
@@ -23,25 +137,88 @@ void timers_dec_write(CPUState* cpu, u32 value) {
     g_dec_value = value;
     g_dec_loaded_at = cpu->timebase;
     g_dec_armed = !(value & DEC_SIGN);
-    g_timers_due = g_dec_armed ? g_dec_loaded_at + (u64)g_dec_value + 1u : TIMERS_NO_DEADLINE;
+    refresh_due();
+}
+
+/** Returns true when either OS interrupt mask in low memory masks the video interrupt. */
+static bool vi_interrupt_masked(CPUState* cpu) {
+    const u32 masked = mem_read32(cpu, LOMEM_PREV_INTERRUPT_MASK) | mem_read32(cpu, LOMEM_CURRENT_INTERRUPT_MASK);
+    return (masked & (0x80000000u >> VI_INTERRUPT)) != 0;
+}
+
+/**
+ * Does what the video library's retrace interrupt does for the threads and callbacks of the game: counts the
+ * retrace, runs the pre- and post-retrace callbacks with the new count and wakes the threads waiting for a retrace.
+ */
+static void signal_retrace(CPUState* cpu) {
+    const u32 count = mem_read32(cpu, g_retrace_count) + 1u;
+    mem_write32(cpu, g_retrace_count, count);
+    events_post_timer(mem_read32(cpu, g_pre_callback), &count, 1);
+    events_post_timer(mem_read32(cpu, g_post_callback), &count, 1);
+    events_post_timer(g_wakeup_thread, &g_retrace_queue, 1);
+    g_retraces++;
+}
+
+/** Moves the next retrace to the first slot after the current timebase; the slots stay on a fixed grid. */
+static void schedule_next_retrace(CPUState* cpu) {
+    while (g_next_retrace <= cpu->timebase)
+        g_next_retrace = retrace_time(++g_next_slot);
 }
 
 void timers_poll(CPUState* cpu) {
     if (cpu->timebase < g_timers_due || !(cpu->msr & PPC_MSR_EE))
         return;
-    if (g_dec_armed) {
+    g_retrace_released = false;
+    if (g_retrace_state == RETRACE_RUNNING) {
+        const bool due = cpu->timebase >= g_next_retrace;
+        if (due || g_retrace_held) {
+            if (vi_interrupt_masked(cpu)) {
+                if (due && !g_retrace_held)
+                    g_retraces_held++;
+                g_retrace_held = true;
+            } else {
+                g_retrace_held = false;
+                signal_retrace(cpu);
+            }
+        }
+        if (due)
+            schedule_next_retrace(cpu);
+    }
+    if (g_dec_armed && cpu->timebase - g_dec_loaded_at > (u64)g_dec_value) {
         g_dec_armed = false;
-        g_timers_due = TIMERS_NO_DEADLINE;
         g_dec_exceptions++;
         ppc_take_exception(cpu, DEC_EXCEPTION_FLAG, DEC_VECTOR, cpu->pc, 0);
     }
+    refresh_due();
 }
 
 u64 timers_dec_exceptions(void) {
     return g_dec_exceptions;
 }
 
+u64 timers_retraces(void) {
+    return g_retraces;
+}
+
 void timers_report(CPUState* cpu) {
     printf("decrementer   : %s, loaded %08x at tb %" PRIu64 ", now tb %" PRIu64 ", %" PRIu64 " exceptions\n",
            g_dec_armed ? "armed" : "idle", g_dec_value, g_dec_loaded_at, cpu->timebase, g_dec_exceptions);
+    switch (g_retrace_state) {
+    case RETRACE_UNMAPPED:
+        printf("retraces      : off (retrace state or VIInit not in the map)\n");
+        break;
+    case RETRACE_UNHOOKED:
+        printf("retraces      : off (VIInit could not be hooked)\n");
+        break;
+    case RETRACE_WAITING:
+        printf("retraces      : off (VIInit has not returned)\n");
+        break;
+    case RETRACE_UNWATCHED:
+        printf("retraces      : off (the VIInit return could not be watched)\n");
+        break;
+    case RETRACE_RUNNING:
+        printf("retraces      : %" PRIu64 " signalled, %" PRIu64 " held while masked%s (guest count %u)\n", g_retraces,
+               g_retraces_held, g_retrace_held ? ", one pending" : "", mem_read32(cpu, g_retrace_count));
+        break;
+    }
 }
