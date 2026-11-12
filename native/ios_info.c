@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright 2017 Dolphin Emulator Project
+// The table is derived from Dolphin's Source/Core/Core/IOS/VersionInfo.cpp (ios_memory_values): the IOS number, the
+// version and build date words and the end of MEM2 each IOS version reports.
+#include "ios_info.h"
+
+#include <stddef.h>
+
+static const IosInfo g_ios[] = {
+    {4u, 0x00040003u, 0x00081006u, 0x93400000u},   {9u, 0x0009040Au, 0x00030110u, 0x93400000u},
+    {11u, 0x000B000Au, 0x00102506u, 0x93400000u},  {12u, 0x000C020Eu, 0x00030110u, 0x93400000u},
+    {13u, 0x000D0408u, 0x00030110u, 0x93400000u},  {14u, 0x000E0408u, 0x00030110u, 0x93400000u},
+    {15u, 0x000F0408u, 0x00030110u, 0x93400000u},  {17u, 0x00110408u, 0x00030110u, 0x93400000u},
+    {20u, 0x0014000Cu, 0x00102506u, 0x93400000u},  {21u, 0x0015040Fu, 0x00030110u, 0x93400000u},
+    {22u, 0x0016050Eu, 0x00030110u, 0x93400000u},  {28u, 0x001C070Fu, 0x00030110u, 0x93800000u},
+    {30u, 0x001E0A10u, 0x00040308u, 0x93600000u},  {31u, 0x001F0E18u, 0x00030110u, 0x93600000u},
+    {33u, 0x00210E18u, 0x00030110u, 0x93600000u},  {34u, 0x00220E18u, 0x00030110u, 0x93600000u},
+    {35u, 0x00230E18u, 0x00030110u, 0x93600000u},  {36u, 0x00240E18u, 0x00030110u, 0x93600000u},
+    {37u, 0x0025161Fu, 0x00030110u, 0x93600000u},  {38u, 0x0026101Cu, 0x00030110u, 0x93600000u},
+    {40u, 0x00280911u, 0x00022308u, 0x93600000u},  {41u, 0x00290E17u, 0x00030110u, 0x93600000u},
+    {43u, 0x002B0E17u, 0x00030110u, 0x93600000u},  {45u, 0x002D0E17u, 0x00030110u, 0x93600000u},
+    {46u, 0x002E0E17u, 0x00030110u, 0x93600000u},  {48u, 0x0030101Cu, 0x00030110u, 0x93600000u},
+    {50u, 0x00321319u, 0x00101008u, 0x93600000u},  {51u, 0x00331219u, 0x00071108u, 0x93600000u},
+    {52u, 0x0034161Du, 0x00101008u, 0x93600000u},  {53u, 0x0035161Fu, 0x00030110u, 0x93600000u},
+    {55u, 0x0037161Fu, 0x00030110u, 0x93600000u},  {56u, 0x0038161Eu, 0x00030110u, 0x93600000u},
+    {57u, 0x0039171Fu, 0x00030110u, 0x93600000u},  {58u, 0x003A1820u, 0x00030110u, 0x93600000u},
+    {59u, 0x003B2421u, 0x00101811u, 0x93600000u},  {60u, 0x003C181Eu, 0x00112408u, 0x93600000u},
+    {61u, 0x003D161Eu, 0x00030110u, 0x93600000u},  {62u, 0x003E191Eu, 0x00022712u, 0x93600000u},
+    {70u, 0x00461A1Fu, 0x00060309u, 0x93600000u},  {80u, 0x00501B20u, 0x00030310u, 0x93600000u},
+    {257u, 0x00000707u, 0x00082209u, 0x93600000u},
+};
+
+const IosInfo* ios_info_find(u32 number) {
+    for (size_t i = 0; i < sizeof(g_ios) / sizeof(g_ios[0]); i++)
+        if (g_ios[i].number == number)
+            return &g_ios[i];
+    return NULL;
+}

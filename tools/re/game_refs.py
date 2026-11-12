@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 
-ADDR = re.compile(r"0x[89][0-9A-Fa-f]{7}\b|\br(?:13|2)\s*[-+]\s*0x[0-9A-Fa-f]+", re.I)
+ADDR = re.compile(r"0x[89][0-9A-Fa-f]{7}(?![0-9A-Fa-f])|\br(?:13|2)\s*[-+]\s*0x[0-9A-Fa-f]+", re.I)
 
 
 def main():

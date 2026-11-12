@@ -6,3 +6,4 @@ set(MODERNGEKKO_ENABLE_DOLPHIN_RUNTIME OFF CACHE BOOL "" FORCE)
 set(MODERNGEKKO_ENABLE_DISC_TOOL OFF CACHE BOOL "" FORCE)
 
 add_subdirectory(lib/ModernGekko)
+add_subdirectory(native)

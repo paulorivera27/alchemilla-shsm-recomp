@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/cpu.h"
+#include "gxruntime/loader.h"
+
+#include "StaticRecompABI.h"
+
+#include "boot.h"
+#include "hooks.h"
+#include "interp.h"
+#include "os.h"
+#include "sym_map.h"
+#include "system.h"
+#include "timers.h"
+
+#include <dlfcn.h>
+#include <glob.h>
+#include <inttypes.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define MEM1_PHYSICAL_SIZE 0x01800000u
+#define MEM2_PHYSICAL_BASE 0x10000000u
+#define MMIO_SITES_MAX 4096u
+#define IDLE_SPINS_MAX 1000u
+#define STALL_MAX 100000u
+#define HEARTBEAT_DISPATCHES 20000000ull
+#define BACKTRACE_MAX 16u
+#define VECTOR_AREA_END 0x00003000u
+
+typedef struct MmioSite {
+    u32 ea;
+    u32 first_pc;
+    u32 first_lr;
+    u8 size;
+    u8 is_write;
+    u64 count;
+    u64 last_value;
+} MmioSite;
+
+typedef enum RunStop {
+    STOP_IDLE,
+    STOP_LIMIT,
+    STOP_SIGNAL,
+    STOP_STALL,
+} RunStop;
+
+typedef struct Runtime {
+    SymMap map;
+    const StaticRecompModuleDesc* module;
+    MmioSite mmio[MMIO_SITES_MAX];
+    u32 mmio_count;
+    u64 mmio_total;
+    u64 mmio_unknown;
+    u64 physical_accesses;
+    u64 uncovered_total;
+    u64 uncovered_outside_vectors;
+    u64 trace_budget;
+    u64 cycle_remainder;
+    u64 idle_skips;
+} Runtime;
+
+static Runtime g_rt;
+static volatile sig_atomic_t g_interrupted;
+
+static void on_signal(int sig) {
+    (void)sig;
+    g_interrupted = 1;
+}
+
+/** Names the hardware block that owns a memory-mapped register address, or returns NULL. */
+static const char* mmio_device(u32 ea) {
+    static const struct {
+        u32 first;
+        u32 end;
+        const char* name;
+    } blocks[] = {
+        {0xCC000000u, 0xCC001000u, "CP"},        {0xCC001000u, 0xCC002000u, "PE"}, {0xCC002000u, 0xCC003000u, "VI"},
+        {0xCC003000u, 0xCC004000u, "PI"},        {0xCC004000u, 0xCC005000u, "MI"}, {0xCC005000u, 0xCC006000u, "DSP"},
+        {0xCC008000u, 0xCC008100u, "GX FIFO"},   {0xCD006000u, 0xCD006400u, "DI"}, {0xCD006400u, 0xCD006800u, "SI"},
+        {0xCD006800u, 0xCD006C00u, "EXI"},       {0xCD006C00u, 0xCD007000u, "AI"}, {0xCD000000u, 0xCD000400u, "IPC"},
+        {0xCD800000u, 0xCD800400u, "Hollywood"},
+    };
+    for (size_t i = 0; i < sizeof(blocks) / sizeof(blocks[0]); i++)
+        if (ea >= blocks[i].first && ea < blocks[i].end)
+            return blocks[i].name;
+    return NULL;
+}
+
+/** Returns the host pointer for a physical (untranslated) RAM address, or NULL. */
+static u8* physical_ram(CPUState* cpu, u32 ea, u8 size) {
+    if (ea < MEM1_PHYSICAL_SIZE && ea + size <= cpu->ram_size)
+        return cpu->ram + ea;
+    if (ea >= MEM2_PHYSICAL_BASE && ea - MEM2_PHYSICAL_BASE + size <= cpu->exram_size)
+        return cpu->exram + (ea - MEM2_PHYSICAL_BASE);
+    return NULL;
+}
+
+static void mmio_record(CPUState* cpu, u32 ea, u8 size, bool is_write, u64 value) {
+    const char* device = mmio_device(ea);
+    g_rt.mmio_total++;
+    if (!device)
+        g_rt.mmio_unknown++;
+    if (g_rt.trace_budget) {
+        g_rt.trace_budget--;
+        const char* name = sym_map_lookup(&g_rt.map, cpu->lr, NULL);
+        fprintf(stderr, "[mmio] %-10s %s %08x (%u) = %0*" PRIx64 " pc=%08x lr=%08x %s\n", device ? device : "UNKNOWN",
+                is_write ? "wr" : "rd", ea, size, size * 2, value, cpu->pc, cpu->lr, name ? name : "");
+    }
+    for (u32 i = 0; i < g_rt.mmio_count; i++) {
+        MmioSite* site = &g_rt.mmio[i];
+        if (site->ea == ea && site->is_write == (u8)is_write) {
+            site->count++;
+            site->last_value = value;
+            return;
+        }
+    }
+    if (g_rt.mmio_count < MMIO_SITES_MAX) {
+        MmioSite* site = &g_rt.mmio[g_rt.mmio_count++];
+        site->ea = ea;
+        site->first_pc = cpu->pc;
+        site->first_lr = cpu->lr;
+        site->size = size;
+        site->is_write = (u8)is_write;
+        site->count = 1;
+        site->last_value = value;
+    }
+}
+
+static u64 external_read(CPUState* cpu, u32 ea, u8 size) {
+    const u8* ram = physical_ram(cpu, ea, size);
+    if (ram) {
+        g_rt.physical_accesses++;
+        switch (size) {
+        case 1:
+            return ram[0];
+        case 2:
+            return read_be16(ram);
+        case 4:
+            return read_be32(ram);
+        default:
+            return read_be64(ram);
+        }
+    }
+    mmio_record(cpu, ea, size, false, 0);
+    return 0;
+}
+
+static void external_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
+    u8* ram = physical_ram(cpu, ea, size);
+    if (ram) {
+        g_rt.physical_accesses++;
+        switch (size) {
+        case 1:
+            ram[0] = (u8)value;
+            break;
+        case 2:
+            write_be16(ram, (u16)value);
+            break;
+        case 4:
+            write_be32(ram, (u32)value);
+            break;
+        default:
+            write_be64(ram, value);
+            break;
+        }
+        return;
+    }
+    mmio_record(cpu, ea, size, true, value);
+}
+
+static const StaticRecompModuleDesc* load_module(void** out_handle, const char* path) {
+    void* handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!handle) {
+        fprintf(stderr, "error: dlopen(%s): %s\n", path, dlerror());
+        return NULL;
+    }
+    StaticRecompGetModuleFn get = (StaticRecompGetModuleFn)dlsym(handle, STATICRECOMP_GET_MODULE_SYMBOL);
+    const StaticRecompModuleDesc* desc = get ? get() : NULL;
+    if (!desc) {
+        fprintf(stderr, "error: %s has no usable %s\n", path, STATICRECOMP_GET_MODULE_SYMBOL);
+        dlclose(handle);
+        return NULL;
+    }
+    if (desc->abi_version != STATICRECOMP_ABI_VERSION || desc->cpu_abi_version != GXRUNTIME_CPU_ABI_VERSION ||
+        desc->cpu_state_size != sizeof(CPUState)) {
+        fprintf(stderr,
+                "error: module ABI mismatch (module abi=%u cpu_abi=%u state=%u; host abi=%u cpu_abi=%u state=%zu)\n",
+                desc->abi_version, desc->cpu_abi_version, desc->cpu_state_size, STATICRECOMP_ABI_VERSION,
+                GXRUNTIME_CPU_ABI_VERSION, sizeof(CPUState));
+        dlclose(handle);
+        return NULL;
+    }
+    *out_handle = handle;
+    return desc;
+}
+
+/** Runs the code at cpu->pc: one recompiled segment, or one interpreted instruction outside the module. */
+static void step(CPUState* cpu) {
+    if (cpu->pc == HOOKS_RETURN_TRAP && hooks_return(cpu))
+        return;
+    const u32 pc = cpu->pc;
+    hooks_mark_boundary();
+    if (g_rt.module->dispatch(cpu, pc)) {
+        s64 charge = -cpu->downcount;
+        cpu->downcount = 0;
+        cpu->cycle_budget = 0;
+        if (charge < 1)
+            charge = 1;
+        g_rt.cycle_remainder += (u64)charge;
+    } else {
+        const u32 cia = pc < cpu->ram_size ? pc | GC_RAM_BASE : pc;
+        const u32 raw = mem_read32(cpu, cia);
+        g_rt.uncovered_total++;
+        if (pc >= VECTOR_AREA_END && cia - GC_RAM_BASE >= VECTOR_AREA_END)
+            g_rt.uncovered_outside_vectors++;
+        if (g_rt.trace_budget) {
+            g_rt.trace_budget--;
+            const char* name = sym_map_lookup(&g_rt.map, cia, NULL);
+            fprintf(stderr, "[uncovered] %08x raw=%08x %s\n", cia, raw, name ? name : "");
+        }
+        interp_instruction(cpu, raw, cia);
+        g_rt.cycle_remainder += 1u;
+    }
+    cpu->timebase += g_rt.cycle_remainder / TIMERS_CYCLES_PER_TICK;
+    g_rt.cycle_remainder %= TIMERS_CYCLES_PER_TICK;
+    cpu->exception = 0;
+}
+
+static RunStop run(CPUState* cpu, u64 dispatch_limit) {
+    u64 dispatches = 0;
+    u64 heartbeat = 0;
+    u32 idle_spins = 0;
+    u32 stall = 0;
+    u32 gpr_before[32];
+
+    while (!g_interrupted && dispatches < dispatch_limit) {
+        if (++heartbeat >= HEARTBEAT_DISPATCHES) {
+            heartbeat = 0;
+            const char* name = sym_map_lookup(&g_rt.map, cpu->pc, NULL);
+            fprintf(stderr, "[hb] pc=%08x %-28s dispatches=%" PRIu64 " mmio=%" PRIu64 "\n", cpu->pc, name ? name : "",
+                    dispatches, g_rt.mmio_total);
+        }
+        if (cpu->timebase >= g_timers_due)
+            timers_poll(cpu);
+
+        const u32 pc = cpu->pc;
+        const u32 msr = cpu->msr;
+        const u64 mmio = g_rt.mmio_total;
+        const u32 flow[4] = {cpu->ctr, cpu->cr, cpu->lr, cpu->xer};
+        memcpy(gpr_before, cpu->gpr, sizeof(gpr_before));
+        step(cpu);
+        dispatches++;
+
+        const bool spinning = cpu->pc == pc && cpu->msr == msr && g_rt.mmio_total == mmio && cpu->ctr == flow[0] &&
+                              cpu->cr == flow[1] && cpu->lr == flow[2] && cpu->xer == flow[3] &&
+                              memcmp(gpr_before, cpu->gpr, sizeof(gpr_before)) == 0;
+        if (!spinning) {
+            idle_spins = 0;
+            stall = 0;
+        } else if (!(msr & PPC_MSR_EE)) {
+            if (++stall >= STALL_MAX)
+                return STOP_STALL;
+        } else if (g_timers_due != TIMERS_NO_DEADLINE) {
+            if (g_timers_due > cpu->timebase) {
+                cpu->timebase = g_timers_due;
+                g_rt.idle_skips++;
+            }
+            idle_spins = 0;
+        } else if (++idle_spins >= IDLE_SPINS_MAX) {
+            return STOP_IDLE;
+        }
+    }
+    return g_interrupted ? STOP_SIGNAL : STOP_LIMIT;
+}
+
+static int site_compare(const void* lhs, const void* rhs) {
+    const MmioSite* a = (const MmioSite*)lhs;
+    const MmioSite* b = (const MmioSite*)rhs;
+    if (a->ea != b->ea)
+        return a->ea < b->ea ? -1 : 1;
+    return (int)a->is_write - (int)b->is_write;
+}
+
+/** Prints an address with the name and offset of the function that holds it. */
+static void print_address(const char* label, u32 address) {
+    u32 offset = 0;
+    const char* name = sym_map_lookup(&g_rt.map, address, &offset);
+    if (name)
+        printf("  %s %08x %s+0x%x\n", label, address, name, offset);
+    else
+        printf("  %s %08x\n", label, address);
+}
+
+static void report(CPUState* cpu, RunStop stop) {
+    static const char* reasons[] = {"spinning with interrupts enabled and nothing pending", "dispatch limit",
+                                    "interrupted", "stalled (same state, interrupts disabled)"};
+    printf("\n=== thawmere-native report ===\n");
+    printf("stop reason   : %s\n", reasons[stop]);
+    printf("emulated time : %.3f s (timebase %" PRIu64 ", %" PRIu64 " idle skips)\n",
+           (double)cpu->timebase / (double)TIMERS_TIMEBASE_HZ, cpu->timebase, g_rt.idle_skips);
+    printf("msr           : %08x (r2 %08x, r13 %08x)\n", cpu->msr, cpu->gpr[2], cpu->gpr[13]);
+    timers_report(cpu);
+    printf("uncovered ins : %" PRIu64 " (%" PRIu64 " outside the exception vector area)\n", g_rt.uncovered_total,
+           g_rt.uncovered_outside_vectors);
+    printf("interp miss   : %" PRIu64 "\n", interp_unhandled());
+    printf("physical RAM  : %" PRIu64 " untranslated accesses\n", g_rt.physical_accesses);
+    printf("\ncall stack:\n");
+    print_address("pc", cpu->pc);
+    print_address("lr", cpu->lr);
+    u32 frame = cpu->gpr[1];
+    for (u32 i = 0; i < BACKTRACE_MAX && get_ram_ptr(cpu, frame, 8, NULL); i++) {
+        frame = mem_read32(cpu, frame);
+        if (!get_ram_ptr(cpu, frame, 8, NULL))
+            break;
+        print_address("<-", mem_read32(cpu, frame + 4u));
+    }
+
+    qsort(g_rt.mmio, g_rt.mmio_count, sizeof(g_rt.mmio[0]), site_compare);
+    printf("\nMMIO accesses : %" PRIu64 " total, %u distinct sites\n", g_rt.mmio_total, g_rt.mmio_count);
+    printf("  device     dir  address   size  count       last      first pc  first lr\n");
+    for (u32 i = 0; i < g_rt.mmio_count; i++) {
+        const MmioSite* site = &g_rt.mmio[i];
+        const char* device = mmio_device(site->ea);
+        const char* name = sym_map_lookup(&g_rt.map, site->first_pc, NULL);
+        printf("  %-10s %s  %08x  %u     %-10" PRIu64 "  %08" PRIx64 "  %08x  %08x  %s\n", device ? device : "UNKNOWN",
+               site->is_write ? "wr" : "rd", site->ea, site->size, site->count, site->last_value, site->first_pc,
+               site->first_lr, name ? name : "");
+    }
+    printf("MMIO outside known devices: %" PRIu64 "\n", g_rt.mmio_unknown);
+}
+
+/** Prints the guest word at each address in a comma-separated hex list. */
+static void peek(CPUState* cpu, const char* list) {
+    while (list && *list) {
+        char* end = NULL;
+        const u32 address = (u32)strtoul(list, &end, 16);
+        if (end == list)
+            break;
+        printf("peek %08x = %08x\n", address, mem_read32(cpu, address));
+        list = *end == ',' ? end + 1 : end;
+    }
+}
+
+/** Finds the single extracted game under the source tree's private/extracted. Returns false when there is none. */
+static bool default_game(char* out, size_t size) {
+    glob_t found;
+    bool ok = false;
+    if (glob(THAWMERE_SOURCE_DIR "/private/extracted/*/sys/main.dol", 0, NULL, &found) == 0 && found.gl_pathc == 1) {
+        const size_t length = strlen(found.gl_pathv[0]) - strlen("/sys/main.dol");
+        if (length < size) {
+            memcpy(out, found.gl_pathv[0], length);
+            out[length] = 0;
+            ok = true;
+        }
+    }
+    globfree(&found);
+    return ok;
+}
+
+/** Reads the module path the build recorded for disc_id. Returns false when there is none. */
+static bool default_module(const char* disc_id, char* out, size_t size) {
+    char path[4096];
+    char line[4096];
+    snprintf(path, sizeof(path), THAWMERE_BUILD_DIR "/modules/%s/active-module.txt", disc_id);
+    FILE* file = fopen(path, "r");
+    if (!file)
+        return false;
+    const bool ok = fgets(line, sizeof(line), file) != NULL;
+    fclose(file);
+    if (!ok)
+        return false;
+    line[strcspn(line, "\r\n")] = 0;
+    snprintf(out, size, "%s%s%s", line[0] == '/' ? "" : THAWMERE_SOURCE_DIR, line[0] == '/' ? "" : "/", line);
+    return true;
+}
+
+int main(int argc, char** argv) {
+    const char* game_arg = NULL;
+    const char* module_arg = NULL;
+    const char* map_arg = NULL;
+    const char* verified_arg = NULL;
+    u64 dispatch_limit = 200000000ull;
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--game") == 0 && i + 1 < argc)
+            game_arg = argv[++i];
+        else if (strcmp(argv[i], "--module") == 0 && i + 1 < argc)
+            module_arg = argv[++i];
+        else if (strcmp(argv[i], "--map") == 0 && i + 1 < argc)
+            map_arg = argv[++i];
+        else if (strcmp(argv[i], "--verified-map") == 0 && i + 1 < argc)
+            verified_arg = argv[++i];
+        else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc)
+            dispatch_limit = strtoull(argv[++i], NULL, 0);
+        else {
+            fprintf(stderr,
+                    "usage: %s [--game <extracted dir>] [--module <g*_recomp.so>] [--map FILE] "
+                    "[--verified-map FILE] [--limit N]\n",
+                    argv[0]);
+            return 2;
+        }
+    }
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
+    char game_dir[4096];
+    if (game_arg) {
+        snprintf(game_dir, sizeof(game_dir), "%s", game_arg);
+    } else if (!default_game(game_dir, sizeof(game_dir))) {
+        fprintf(stderr, "error: pass --game <extracted dir> (the folder with sys/ and files/)\n");
+        return 2;
+    }
+
+    CPUState cpu;
+    if (!cpu_init(&cpu))
+        return 1;
+    cpu.exram = (u8*)calloc(1, BOOT_MEM2_SIZE);
+    if (!cpu.exram) {
+        fprintf(stderr, "error: cannot allocate MEM2\n");
+        return 1;
+    }
+    cpu.exram_size = BOOT_MEM2_SIZE;
+
+    char dol_path[4200];
+    snprintf(dol_path, sizeof(dol_path), "%s/sys/main.dol", game_dir);
+    DolLayout layout;
+    BootInfo boot;
+    if (!dol_load_into_ram(&cpu, dol_path, &layout) || !boot_setup(&cpu, game_dir, &boot))
+        return 1;
+    printf("game %s: IOS%u, entry %08x, FST %08x (%u bytes)\n", boot.disc_id, boot.ios, layout.entry_point,
+           boot.fst_address, boot.fst_size);
+
+    char path[4400];
+    if (!map_arg) {
+        snprintf(path, sizeof(path), THAWMERE_SOURCE_DIR "/private/maps/%s.map", boot.disc_id);
+        map_arg = path;
+    }
+    if (sym_map_load(&g_rt.map, map_arg))
+        printf("loaded %u symbols from %s\n", g_rt.map.count, map_arg);
+    else
+        memset(&g_rt.map, 0, sizeof(g_rt.map));
+    char verified_path[4400];
+    if (!verified_arg) {
+        snprintf(verified_path, sizeof(verified_path), THAWMERE_SOURCE_DIR "/private/maps/%s.verified.map",
+                 boot.disc_id);
+        verified_arg = verified_path;
+    }
+    if (sym_map_append(&g_rt.map, verified_arg))
+        printf("applied the verified symbols from %s (%u symbols in all)\n", verified_arg, g_rt.map.count);
+
+    char module_path[4400];
+    if (module_arg) {
+        snprintf(module_path, sizeof(module_path), "%s", module_arg);
+    } else if (!default_module(boot.disc_id, module_path, sizeof(module_path))) {
+        fprintf(stderr, "error: no built module for %s; run scripts/build-linux.sh or pass --module\n", boot.disc_id);
+        return 2;
+    }
+    void* handle = NULL;
+    g_rt.module = load_module(&handle, module_path);
+    if (!g_rt.module)
+        return 1;
+    if (strncmp(g_rt.module->game_id, boot.disc_id, 6) != 0) {
+        fprintf(stderr, "error: module %s was built for %.6s, the game is %s\n", module_path, g_rt.module->game_id,
+                boot.disc_id);
+        return 1;
+    }
+    printf("loaded module %s (%u code ranges)\n", module_path, g_rt.module->num_code_ranges);
+
+    const char* trace = getenv("THAWMERE_TRACE");
+    g_rt.trace_budget = trace ? strtoull(trace, NULL, 0) : 0;
+    hooks_init(&g_rt.map);
+    os_hooks_init(&g_rt.map);
+    system_hooks_init(&g_rt.map);
+    hooks_add_skips(getenv("THAWMERE_SKIP"));
+    hooks_add_watches(getenv("THAWMERE_WATCH"));
+    hooks_enable_log(getenv("THAWMERE_CALLS") != NULL);
+    const char* tail = getenv("THAWMERE_TAIL");
+    hooks_enable_tail(tail ? (u32)strtoul(tail, NULL, 0) : 0u);
+
+    cpu.external_read = external_read;
+    cpu.external_write = external_write;
+    cpu.external_user_data = &cpu;
+    cpu.host_call = hooks_dispatch;
+    cpu.instruction_fallback = interp_instruction;
+    cpu.spr_read = interp_spr_read;
+    cpu.spr_write = interp_spr_write;
+    cpu.cache_control = interp_cache_control;
+    cpu.pc = layout.entry_point;
+    if (g_rt.module->on_state_loaded)
+        g_rt.module->on_state_loaded(&cpu);
+
+    signal(SIGINT, on_signal);
+    signal(SIGTERM, on_signal);
+    printf("running from %08x (limit %" PRIu64 " dispatches)\n", cpu.pc, dispatch_limit);
+    const RunStop stop = run(&cpu, dispatch_limit);
+    report(&cpu, stop);
+    system_report();
+    hooks_report(&g_rt.map);
+    hooks_report_tail(&g_rt.map);
+    peek(&cpu, getenv("THAWMERE_PEEK"));
+
+    sym_map_free(&g_rt.map);
+    dlclose(handle);
+    free(cpu.exram);
+    cpu_free(&cpu);
+    return stop == STOP_IDLE ? 0 : 1;
+}

@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef THAWMERE_BOOT_H
+#define THAWMERE_BOOT_H
+
+#include "core/cpu.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define BOOT_MEM2_SIZE 0x04000000u
+
+typedef struct BootInfo {
+    char disc_id[7];
+    u32 ios;
+    u32 fst_address;
+    u32 fst_size;
+    u32 bi2_address;
+} BootInfo;
+
+/**
+ * Leaves guest memory as the console's loader does before it enters the game: the disc header, the BI2 block and
+ * the file system table from game_dir/sys, the IOS number from game_dir/tmd.bin and the low-memory system
+ * globals. Returns false when a file is missing or does not fit.
+ */
+bool boot_setup(CPUState* cpu, const char* game_dir, BootInfo* info);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

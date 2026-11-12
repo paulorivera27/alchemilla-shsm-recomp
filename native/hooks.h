@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef THAWMERE_HOOKS_H
+#define THAWMERE_HOOKS_H
+
+#include "core/cpu.h"
+#include "sym_map.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define HOOKS_RETURN_TRAP 0xFFFFFFD0u
+
+typedef void (*HookFn)(CPUState* cpu);
+typedef bool (*HookFilterFn)(CPUState* cpu);
+
+/** Registers the native handlers for this run, resolving names through the map. */
+void hooks_init(const SymMap* map);
+
+/** Replaces the named function with fn. Returns false when the name is not in the map. */
+bool hooks_register(const SymMap* map, const char* name, HookFn fn);
+
+/** Runs fn on entry to the named function, then runs the function itself. */
+bool hooks_observe(const SymMap* map, const char* name, HookFn fn);
+
+/** Runs fn on entry to the named function; the function itself runs only when fn returns false. */
+bool hooks_filter(const SymMap* map, const char* name, HookFilterFn fn);
+
+/** hooks_filter for a function known by address rather than by a map name. */
+bool hooks_filter_at(u32 address, const char* name, HookFilterFn fn);
+
+/**
+ * Observes every address in a comma-separated hex list, printing arguments and the call stack on
+ * entry. Call after every replacement is registered; an address that already has one is skipped.
+ */
+void hooks_add_watches(const char* list);
+
+/**
+ * Makes every address in a comma-separated hex list return 0 at once instead of running. Call after every
+ * replacement is registered; an address that already has one is skipped.
+ */
+void hooks_add_skips(const char* list);
+
+/** Native work run when a hooked function returns. */
+typedef void (*HookReturnFn)(CPUState* cpu, void* context);
+
+/**
+ * From a filter handler that lets the original run: runs fn when that call returns, by pointing the
+ * return address at a trap. Returns false when too many returns are pending.
+ */
+bool hooks_after(CPUState* cpu, HookReturnFn fn, void* context);
+
+/** Handles a return into the trap: runs the pending function and resumes at the real return address. */
+bool hooks_return(CPUState* cpu);
+
+/** Returns true while a return registered with context is pending. */
+bool hooks_return_pending(const void* context);
+
+/** Returns the number of pending returns, to pass to hooks_drop_returns later. */
+u32 hooks_returns_mark(void);
+
+/** Forgets the returns registered after mark, for a guest call abandoned before it returned. */
+void hooks_drop_returns(u32 mark);
+
+/** Marks the next dispatched address as a dispatch boundary rather than a call site. */
+void hooks_mark_boundary(void);
+
+/** Runs the handler for address if one is registered, returning true when handled. */
+bool hooks_dispatch(CPUState* cpu, u32 address);
+
+/** Enables recording of every dispatched call target for the end-of-run summary. */
+void hooks_enable_log(bool enable);
+
+/** Keeps the last size dispatched call targets and their return addresses; 0 disables. */
+void hooks_enable_tail(u32 size);
+
+/** Prints the kept call targets, oldest first. */
+void hooks_report_tail(const SymMap* map);
+
+/** Prints the recorded call targets, marking which were handled. */
+void hooks_report(const SymMap* map);
+
+/** Reads integer argument n (0-based) from the ABI argument registers. */
+u32 hook_arg(CPUState* cpu, u32 n);
+
+/** Sets the integer return value and returns to the caller. */
+void hook_return(CPUState* cpu, u32 value);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
