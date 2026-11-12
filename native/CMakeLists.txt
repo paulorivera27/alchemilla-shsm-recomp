@@ -119,3 +119,16 @@ target_include_directories(thawmere-locked-cache-test PRIVATE
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-locked-cache-test PRIVATE ${THAWMERE_LIBM})
 endif()
+
+add_executable(thawmere-report-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/system/report_test.c"
+  system.c
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-report-test PRIVATE c_std_11)
+target_include_directories(thawmere-report-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-report-test PRIVATE ${THAWMERE_LIBM})
+endif()

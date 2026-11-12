@@ -99,14 +99,24 @@ static size_t printed(int result) {
     return result > 0 ? (size_t)result : 0u;
 }
 
-/** OSReport(const char* format, ...): prints the formatted text to the runner's output. */
-static void os_report(CPUState* cpu) {
-    char text[REPORT_TEXT_MAX];
+/**
+ * Reads the next 64-bit integer argument. The calling convention puts it in an aligned register pair, or an
+ * 8-byte aligned stack slot, so an odd register index is skipped first.
+ */
+static u64 next_int64(CPUState* cpu, u32* index) {
+    if (*index % 2u)
+        (*index)++;
+    const u64 high = next_int(cpu, index);
+    return (high << 32) | next_int(cpu, index);
+}
+
+size_t system_format_report(CPUState* cpu, u32 format, char* text, size_t size) {
+    if (!size)
+        return 0;
     size_t length = 0;
-    u32 format = hook_arg(cpu, 0);
     u32 int_index = 1;
     u32 float_index = 1;
-    for (u32 guard = 0; guard < REPORT_TEXT_MAX && length + 64u < sizeof(text); guard++) {
+    for (u32 guard = 0; guard < REPORT_TEXT_MAX && length + 1u < size; guard++) {
         const char c = (char)mem_read8(cpu, format++);
         if (!c)
             break;
@@ -114,21 +124,30 @@ static void os_report(CPUState* cpu) {
             text[length++] = c;
             continue;
         }
-        char spec[24];
+        char spec[32];
+        char raw[40];
         size_t n = 0;
+        size_t raw_n = 0;
         spec[n++] = '%';
+        raw[raw_n++] = '%';
         char conversion = 0;
         bool ended = false;
         u32 digits = 0;
-        while (n + 2u < sizeof(spec)) {
+        u32 longs = 0;
+        u32 shorts = 0;
+        while (n + 4u < sizeof(spec) && raw_n + 2u < sizeof(raw)) {
             const char f = (char)mem_read8(cpu, format);
             if (!f) {
                 ended = true;
                 break;
             }
             format++;
-            if (f == 'l' || f == 'h')
+            raw[raw_n++] = f;
+            if (f == 'l' || f == 'h') {
+                longs += f == 'l';
+                shorts += f == 'h';
                 continue;
+            }
             spec[n++] = f;
             if (strchr("diuxXcspfgeE%", f)) {
                 conversion = f;
@@ -140,13 +159,14 @@ static void os_report(CPUState* cpu) {
                 break;
         }
         spec[n] = 0;
+        raw[raw_n] = 0;
         if (ended)
             break;
         if (!conversion) {
-            length += printed(snprintf(text + length, sizeof(text) - length, "%s", spec));
+            length += printed(snprintf(text + length, size - length, "%s", raw));
             continue;
         }
-        const size_t room = sizeof(text) - length;
+        const size_t room = size - length;
         if (conversion == 's') {
             char value[256];
             u32 address = next_int(cpu, &int_index);
@@ -166,13 +186,33 @@ static void os_report(CPUState* cpu) {
             text[length++] = '%';
         } else if (conversion == 'p') {
             length += printed(snprintf(text + length, room, "%08x", next_int(cpu, &int_index)));
+        } else if (longs >= 2u && strchr("diuxX", conversion)) {
+            spec[n - 1u] = 'l';
+            spec[n++] = 'l';
+            spec[n++] = conversion;
+            spec[n] = 0;
+            length += printed(snprintf(text + length, room, spec, (unsigned long long)next_int64(cpu, &int_index)));
+        } else if (shorts && strchr("di", conversion)) {
+            const u32 word = next_int(cpu, &int_index);
+            const int value = shorts >= 2u ? (int)(signed char)word : (int)(short)word;
+            length += printed(snprintf(text + length, room, spec, value));
+        } else if (shorts && strchr("uxX", conversion)) {
+            const u32 word = next_int(cpu, &int_index);
+            length += printed(snprintf(text + length, room, spec, shorts >= 2u ? word & 0xFFu : word & 0xFFFFu));
         } else if (conversion) {
             length += printed(snprintf(text + length, room, spec, next_int(cpu, &int_index)));
         }
-        if (length >= sizeof(text))
-            length = sizeof(text) - 1u;
+        if (length >= size)
+            length = size - 1u;
     }
     text[length] = 0;
+    return strlen(text);
+}
+
+/** OSReport(const char* format, ...): prints the formatted text to the runner's output. */
+static void os_report(CPUState* cpu) {
+    char text[REPORT_TEXT_MAX];
+    const size_t length = system_format_report(cpu, hook_arg(cpu, 0), text, sizeof(text));
     g_reports++;
     printf("[game] %s%s", text, length && text[length - 1u] == '\n' ? "" : "\n");
     hook_return(cpu, 0);
