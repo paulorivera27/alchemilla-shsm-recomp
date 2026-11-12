@@ -4,6 +4,7 @@
 
 #include "StaticRecompABI.h"
 
+#include "audio.h"
 #include "bluetooth.h"
 #include "boot.h"
 #include "dvd.h"
@@ -522,6 +523,7 @@ int main(int argc, char** argv) {
     g_rt.trace_budget = trace ? strtoull(trace, NULL, 0) : 0;
     hooks_init(&g_rt.map);
     os_hooks_init(&g_rt.map);
+    audio_hooks_init(&g_rt.map);
     system_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     bluetooth_hooks_init(&g_rt.map);

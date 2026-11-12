@@ -2,6 +2,7 @@ set(GXR "${CMAKE_SOURCE_DIR}/lib/ModernGekko/vendor/dolphin/GXRuntime")
 set(STATICRECOMP_ABI_DIR "${CMAKE_SOURCE_DIR}/lib/ModernGekko/vendor/dolphin/Source/Core/Core/PowerPC/StaticRecomp")
 
 add_executable(thawmere-native
+  audio.c
   bluetooth.c
   boot.c
   dvd.c
@@ -39,6 +40,7 @@ if(THAWMERE_LIBM)
 endif()
 
 set(THAWMERE_RUNNER_CORE
+  audio.c
   bluetooth.c
   boot.c
   dvd.c
@@ -76,4 +78,16 @@ target_include_directories(thawmere-timers-test PRIVATE
   "${STATICRECOMP_ABI_DIR}")
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-timers-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-audio-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/audio/stand_in_test.c"
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-audio-test PRIVATE c_std_11)
+target_include_directories(thawmere-audio-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-audio-test PRIVATE ${THAWMERE_LIBM})
 endif()
