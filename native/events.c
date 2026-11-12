@@ -170,10 +170,13 @@ void events_deliver(CPUState* cpu) {
         cpu->gpr[1] = (saved.gpr[1] - CALLBACK_STACK_GAP) & ~0xFu;
         mem_write32(cpu, cpu->gpr[1], 0);
         cpu->msr = (saved.msr & ~PPC_MSR_EE) | PPC_MSR_FP;
-        if (!g_runner(cpu, e.fn, e.args, e.argc))
-            fprintf(stderr, "[events] callback %08x did not return\n", e.fn);
-        g_delivered++;
+        const bool returned = g_runner(cpu, e.fn, e.args, e.argc);
         restore(cpu, &saved);
+        if (!returned) {
+            fprintf(stderr, "[events] callback %08x did not return\n", e.fn);
+            break;
+        }
+        g_delivered++;
     }
     if (g_interrupt_context) {
         mem_write32(cpu, LOMEM_CONTEXT, context);

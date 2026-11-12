@@ -47,6 +47,7 @@ static TailRecord* g_tail;
 static u32 g_tail_size;
 static u32 g_tail_next;
 static u64 g_tail_total;
+static u64 g_handled_total;
 
 u32 hook_arg(CPUState* cpu, u32 n) {
     return cpu->gpr[3u + n];
@@ -338,7 +339,13 @@ bool hooks_dispatch(CPUState* cpu, u32 address) {
         return false;
     if (hook->fn)
         hook->fn(cpu);
+    if (handled)
+        g_handled_total++;
     return handled;
+}
+
+u64 hooks_handled(void) {
+    return g_handled_total;
 }
 
 /** Makes hooks_dispatch see every call while the call log or the tail needs it. */

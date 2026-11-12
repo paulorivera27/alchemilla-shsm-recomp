@@ -37,3 +37,30 @@ find_library(THAWMERE_LIBM m)
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-native PRIVATE ${THAWMERE_LIBM})
 endif()
+
+set(THAWMERE_RUNNER_CORE
+  bluetooth.c
+  boot.c
+  dvd.c
+  events.c
+  hooks.c
+  ios_info.c
+  sym_map.c
+  "${GXR}/src/core/cpu.c"
+  "${GXR}/src/core/cpu_exception.c"
+  "${GXR}/src/core/cpu_interpreter.c"
+  "${GXR}/src/core/cpu_interpreter_table.c"
+  "${GXR}/src/core/cpu_interpreter_float.c"
+  "${GXR}/src/core/cpu_interpreter_integer.c")
+
+add_executable(thawmere-dvd-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/dvd/read_test.c"
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-dvd-test PRIVATE c_std_11)
+target_include_directories(thawmere-dvd-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-dvd-test PRIVATE ${THAWMERE_LIBM})
+endif()

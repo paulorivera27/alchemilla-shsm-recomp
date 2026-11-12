@@ -68,6 +68,9 @@ void hooks_mark_boundary(void);
 /** Runs the handler for address if one is registered, returning true when handled. */
 bool hooks_dispatch(CPUState* cpu, u32 address);
 
+/** Returns the number of calls a replacement has handled so far. */
+u64 hooks_handled(void);
+
 /** Enables recording of every dispatched call target for the end-of-run summary. */
 void hooks_enable_log(bool enable);
 

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64
+
 #include "dvd.h"
 
 #include "events.h"
@@ -37,6 +40,7 @@
 
 #define QUEUE_RECORD_MAX 32u
 #define NO_REGION 0xFFFFFFFFu
+#define READ_FILE_MAX 0x04000000u
 
 typedef struct DiscRegion {
     u64 offset;
@@ -71,22 +75,24 @@ static char* copy_string(const char* s) {
     return out;
 }
 
-/** Reads a whole file into a malloc'd buffer, or returns NULL. */
+/** Reads a whole non-empty file into a malloc'd buffer, or returns NULL. */
 static u8* read_file(const char* path, u32* out_size) {
     FILE* f = fopen(path, "rb");
     if (!f)
         return NULL;
-    fseek(f, 0, SEEK_END);
-    const long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    u8* data = (u8*)malloc(size > 0 ? (size_t)size : 1u);
-    if (data && size > 0 && fread(data, 1, (size_t)size, f) != (size_t)size) {
-        free(data);
-        data = NULL;
+    u8* data = NULL;
+    if (fseeko(f, 0, SEEK_END) == 0) {
+        const off_t size = ftello(f);
+        if (size > 0 && size <= (off_t)READ_FILE_MAX && fseeko(f, 0, SEEK_SET) == 0)
+            data = (u8*)malloc((size_t)size);
+        if (data && fread(data, 1, (size_t)size, f) != (size_t)size) {
+            free(data);
+            data = NULL;
+        }
+        if (data)
+            *out_size = (u32)size;
     }
     fclose(f);
-    if (data)
-        *out_size = (u32)size;
     return data;
 }
 
@@ -94,8 +100,7 @@ static u64 file_size(const char* path) {
     FILE* f = fopen(path, "rb");
     if (!f)
         return 0;
-    fseek(f, 0, SEEK_END);
-    const long size = ftell(f);
+    const off_t size = fseeko(f, 0, SEEK_END) == 0 ? ftello(f) : 0;
     fclose(f);
     return size > 0 ? (u64)size : 0;
 }
@@ -125,6 +130,30 @@ static void add_region(u64 offset, u64 size, char* path) {
     g_regions[g_region_count].size = size;
     g_regions[g_region_count].path = path;
     g_region_count++;
+}
+
+/**
+ * Makes the sorted regions disjoint. Files that share disc bytes hold the same data there, so a region inside an
+ * earlier one is dropped and a region that runs into the next one is cut short where the next begins.
+ */
+static void resolve_overlaps(void) {
+    u32 kept = 0;
+    for (u32 i = 0; i < g_region_count; i++) {
+        DiscRegion* previous = kept ? &g_regions[kept - 1u] : NULL;
+        const DiscRegion* r = &g_regions[i];
+        if (previous && r->offset + r->size <= previous->offset + previous->size) {
+            free(r->path);
+            continue;
+        }
+        if (previous && previous->offset + previous->size > r->offset)
+            previous->size = r->offset - previous->offset;
+        if (previous && !previous->size) {
+            free(previous->path);
+            kept--;
+        }
+        g_regions[kept++] = *r;
+    }
+    g_region_count = kept;
 }
 
 static int region_compare(const void* lhs, const void* rhs) {
@@ -200,6 +229,7 @@ bool dvd_init(const char* game_dir) {
         add_region((u64)read_be32(boot + BOOT_FST_OFFSET) << 2, fst_size, copy_string(fst_path));
         index_fst(fst, fst_size, files_dir);
         qsort(g_regions, g_region_count, sizeof(*g_regions), region_compare);
+        resolve_overlaps();
         printf("disc: %u regions indexed from %s\n", g_region_count, game_dir);
     }
     free(boot);
@@ -244,13 +274,9 @@ static bool read_region(u32 index, u64 within, u8* dst, u32 length) {
     return true;
 }
 
-/**
- * Copies length bytes at a disc offset into dst, crossing from one file to the next where the range does; bytes
- * between files are zero. Returns false when a file cannot be read or the range holds no file data at all.
- */
-static bool read_disc(u64 offset, u8* dst, u32 length) {
+bool dvd_read(u64 offset, u8* dst, u32 length) {
     bool ok = true;
-    bool any = false;
+    bool any = !length;
     memset(dst, 0, length);
     while (length) {
         const u32 after = first_region_after(offset);
@@ -302,7 +328,7 @@ static void dvd_read_abs_async_prio(CPUState* cpu) {
     bool ok = false;
     u8* dst = get_ram_ptr(cpu, addr, length, NULL);
     if (dst)
-        ok = read_disc((u64)offset << 2, dst, length);
+        ok = dvd_read((u64)offset << 2, dst, length);
     else
         fprintf(stderr, "[dvd] read target %08x+%x is outside guest memory\n", addr, length);
     if (g_log_reads)

@@ -43,7 +43,8 @@ bool events_call(CPUState* cpu, u32 fn, const u32* args, u32 argc);
 bool events_call_value(CPUState* cpu, u32 fn, const u32* args, u32 argc, u32* value);
 
 /**
- * Runs every queued callback with the interrupted state saved and restored around each one. The OS
+ * Runs every queued callback with the interrupted state saved and restored around each one, stopping at the
+ * first that does not return; the rest stay queued. The OS
  * current context points at a separate interrupt context meanwhile, so a thread woken by a callback
  * is only made ready, as in the OS interrupt dispatcher.
  */

@@ -34,6 +34,7 @@
 #define BACKTRACE_MAX 16u
 #define VECTOR_AREA_END 0x00003000u
 #define GUEST_CALL_STEPS_MAX 50000000ull
+#define QUIET_SKIPS_MAX 100000u
 
 typedef struct MmioSite {
     u32 ea;
@@ -50,6 +51,7 @@ typedef enum RunStop {
     STOP_LIMIT,
     STOP_SIGNAL,
     STOP_STALL,
+    STOP_QUIET,
 } RunStop;
 
 typedef struct Runtime {
@@ -65,6 +67,8 @@ typedef struct Runtime {
     u64 trace_budget;
     u64 cycle_remainder;
     u64 idle_skips;
+    u64 dispatches;
+    u64 dispatch_limit;
 } Runtime;
 
 static Runtime g_rt;
@@ -229,6 +233,7 @@ static void step(CPUState* cpu) {
         interp_instruction(cpu, raw, cia);
         g_rt.cycle_remainder += 1u;
     }
+    g_rt.dispatches++;
     cpu->timebase += g_rt.cycle_remainder / TIMERS_CYCLES_PER_TICK;
     g_rt.cycle_remainder %= TIMERS_CYCLES_PER_TICK;
     cpu->exception = 0;
@@ -241,7 +246,7 @@ static bool guest_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
     cpu->lr = EVENTS_GUEST_RETURN;
     cpu->pc = fn;
     const u32 mark = hooks_returns_mark();
-    for (u64 n = 0; n < GUEST_CALL_STEPS_MAX && !g_interrupted; n++) {
+    for (u64 n = 0; n < GUEST_CALL_STEPS_MAX && !g_interrupted && g_rt.dispatches < g_rt.dispatch_limit; n++) {
         if (cpu->pc == EVENTS_GUEST_RETURN)
             return true;
         step(cpu);
@@ -250,24 +255,33 @@ static bool guest_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
     return false;
 }
 
-static RunStop run(CPUState* cpu, u64 dispatch_limit) {
-    u64 dispatches = 0;
-    u64 heartbeat = 0;
+/** Returns a number that changes whenever the game does something other than run its timer handlers. */
+static u64 activity(void) {
+    return g_rt.mmio_total + events_delivered() + hooks_handled();
+}
+
+static RunStop run(CPUState* cpu) {
+    u64 heartbeat_at = HEARTBEAT_DISPATCHES;
+    u64 quiet_activity = activity();
+    u32 quiet_skips = 0;
     u32 idle_spins = 0;
     u32 stall = 0;
     u32 gpr_before[32];
 
-    while (!g_interrupted && dispatches < dispatch_limit) {
-        if (++heartbeat >= HEARTBEAT_DISPATCHES) {
-            heartbeat = 0;
+    while (!g_interrupted && g_rt.dispatches < g_rt.dispatch_limit) {
+        if (g_rt.dispatches >= heartbeat_at) {
+            heartbeat_at = g_rt.dispatches + HEARTBEAT_DISPATCHES;
             const char* name = sym_map_lookup(&g_rt.map, cpu->pc, NULL);
             fprintf(stderr, "[hb] pc=%08x %-28s dispatches=%" PRIu64 " mmio=%" PRIu64 "\n", cpu->pc, name ? name : "",
-                    dispatches, g_rt.mmio_total);
+                    g_rt.dispatches, g_rt.mmio_total);
         }
         if (cpu->timebase >= g_timers_due)
             timers_poll(cpu);
-        if (events_pending())
+        if (events_pending()) {
             events_deliver(cpu);
+            if (g_rt.dispatches >= g_rt.dispatch_limit)
+                break;
+        }
 
         const u32 pc = cpu->pc;
         const u32 msr = cpu->msr;
@@ -275,7 +289,6 @@ static RunStop run(CPUState* cpu, u64 dispatch_limit) {
         const u32 flow[4] = {cpu->ctr, cpu->cr, cpu->lr, cpu->xer};
         memcpy(gpr_before, cpu->gpr, sizeof(gpr_before));
         step(cpu);
-        dispatches++;
 
         const bool spinning = cpu->pc == pc && cpu->msr == msr && g_rt.mmio_total == mmio && cpu->ctr == flow[0] &&
                               cpu->cr == flow[1] && cpu->lr == flow[2] && cpu->xer == flow[3] &&
@@ -290,6 +303,12 @@ static RunStop run(CPUState* cpu, u64 dispatch_limit) {
             if (g_timers_due > cpu->timebase) {
                 cpu->timebase = g_timers_due;
                 g_rt.idle_skips++;
+                if (activity() != quiet_activity) {
+                    quiet_activity = activity();
+                    quiet_skips = 0;
+                } else if (++quiet_skips >= QUIET_SKIPS_MAX) {
+                    return STOP_QUIET;
+                }
             }
             idle_spins = 0;
         } else if (++idle_spins >= IDLE_SPINS_MAX) {
@@ -319,7 +338,8 @@ static void print_address(const char* label, u32 address) {
 
 static void report(CPUState* cpu, RunStop stop) {
     static const char* reasons[] = {"spinning with interrupts enabled and nothing pending", "dispatch limit",
-                                    "interrupted", "stalled (same state, interrupts disabled)"};
+                                    "interrupted", "stalled (same state, interrupts disabled)",
+                                    "idle: only timer handlers ran for a long stretch"};
     printf("\n=== thawmere-native report ===\n");
     printf("stop reason   : %s\n", reasons[stop]);
     printf("emulated time : %.3f s (timebase %" PRIu64 ", %" PRIu64 " idle skips)\n",
@@ -451,7 +471,8 @@ int main(int argc, char** argv) {
     snprintf(dol_path, sizeof(dol_path), "%s/sys/main.dol", game_dir);
     DolLayout layout;
     BootInfo boot;
-    if (!dol_load_into_ram(&cpu, dol_path, &layout) || !boot_setup(&cpu, game_dir, &boot) || !dvd_init(game_dir))
+    if (!dol_load_into_ram(&cpu, dol_path, &layout) || !boot_setup(&cpu, game_dir, &layout, &boot) ||
+        !dvd_init(game_dir))
         return 1;
     if (!events_init(&cpu)) {
         fprintf(stderr, "error: no room in the MEM1 arena for the interrupt context\n");
@@ -527,7 +548,8 @@ int main(int argc, char** argv) {
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     printf("running from %08x (limit %" PRIu64 " dispatches)\n", cpu.pc, dispatch_limit);
-    const RunStop stop = run(&cpu, dispatch_limit);
+    g_rt.dispatch_limit = dispatch_limit;
+    const RunStop stop = run(&cpu);
     report(&cpu, stop);
     system_report();
     dvd_report(&g_rt.map);

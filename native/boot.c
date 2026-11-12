@@ -56,6 +56,20 @@
 #define HOLLYWOOD_VERSION 0x00000011u
 #define APP_TYPE_DISC 0x80000000u
 
+static u32 g_image_end;
+
+/** Returns the address just past the highest section or bss byte of the loaded executable. */
+static u32 image_end(const DolLayout* layout) {
+    u32 end = layout->bss_address + layout->bss_size;
+    for (u32 i = 0; i < DOL_NUM_TEXT; i++)
+        if (layout->text_size[i] && layout->text_address[i] + layout->text_size[i] > end)
+            end = layout->text_address[i] + layout->text_size[i];
+    for (u32 i = 0; i < DOL_NUM_DATA; i++)
+        if (layout->data_size[i] && layout->data_address[i] + layout->data_size[i] > end)
+            end = layout->data_address[i] + layout->data_size[i];
+    return end;
+}
+
 static void put32(CPUState* cpu, u32 address, u32 value) {
     write_be32(cpu->ram + (address - MEM1_BASE), value);
 }
@@ -89,13 +103,16 @@ u32 boot_reserve(CPUState* cpu, u32 size) {
     if (size >= MEM1_SIZE || arena_hi <= MEM1_BASE + size || arena_hi > MEM1_BASE + MEM1_SIZE)
         return 0;
     const u32 address = (arena_hi - size) & ~0x1Fu;
+    if (!g_image_end || address < g_image_end)
+        return 0;
     put32(cpu, LOMEM_ARENA_HI, address);
     put32(cpu, LOMEM_MEM1_ARENA_HI, address);
     return address;
 }
 
-bool boot_setup(CPUState* cpu, const char* game_dir, BootInfo* info) {
+bool boot_setup(CPUState* cpu, const char* game_dir, const DolLayout* layout, BootInfo* info) {
     memset(info, 0, sizeof(*info));
+    const u32 executable_end = image_end(layout);
     size_t header_size = 0, bi2_size = 0, fst_size = 0, tmd_size = 0;
     u8* header = read_file(game_dir, "sys/boot.bin", &header_size);
     u8* bi2 = read_file(game_dir, "sys/bi2.bin", &bi2_size);
@@ -105,8 +122,11 @@ bool boot_setup(CPUState* cpu, const char* game_dir, BootInfo* info) {
     if (tmd && tmd_size > TMD_IOS_OFFSET && !ios)
         fprintf(stderr, "error: the game asks for IOS%u, which is not in the table\n", tmd[TMD_IOS_OFFSET]);
     const bool ok = ios && header && bi2 && fst && tmd && header_size >= DISC_HEADER_COPY && bi2_size <= BI2_SIZE &&
-                    fst_size < MEM1_SIZE / 2u && tmd_size > TMD_IOS_OFFSET && cpu->ram_size >= MEM1_SIZE;
+                    fst_size < MEM1_SIZE / 2u && tmd_size > TMD_IOS_OFFSET && cpu->ram_size >= MEM1_SIZE &&
+                    executable_end > MEM1_BASE &&
+                    executable_end <= ((MEM1_BASE + MEM1_SIZE - (u32)fst_size) & ~0x1Fu) - BI2_SIZE;
     if (ok) {
+        g_image_end = executable_end;
         memcpy(cpu->ram, header, DISC_HEADER_COPY);
         memcpy(info->disc_id, header, 6);
         info->ios = ios->number;
