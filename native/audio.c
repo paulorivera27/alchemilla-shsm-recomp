@@ -9,16 +9,12 @@ static u32 g_frame_callback;
 static u32 g_post_frame_slot;
 static u32 g_dma_callback;
 
-/** __AXOutInitDSP: returns at once instead of booting the DSP task and waiting for its init callback. */
+/** __AXOutInitDSP: returns 0 without booting the DSP task. */
 static void ax_out_init_dsp(CPUState* cpu) {
     hook_return(cpu, 0);
 }
 
-/**
- * __AXOutQuit: clears the frame callback, the second callback slot and the registered AI DMA callback, as the
- * function does, and returns. The original also cancels the DSP task, stops the AI DMA and waits for the task's
- * done callback, which never comes here.
- */
+/** __AXOutQuit: clears the frame callback, the second callback slot and the AI DMA callback, then returns 0. */
 static void ax_out_quit(CPUState* cpu) {
     mem_write32(cpu, g_frame_callback, 0);
     mem_write32(cpu, g_post_frame_slot, 0);

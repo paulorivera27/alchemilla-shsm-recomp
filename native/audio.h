@@ -8,10 +8,7 @@
 extern "C" {
 #endif
 
-/**
- * Registers the temporary silent stand-ins for the AX output and its DSP task. They keep the library's
- * initialisation and shutdown from waiting on a DSP that does not exist; no audio frame is ever produced.
- */
+/** Registers the silent replacements for the AX output DSP boot and the AX output quit. */
 void audio_hooks_init(const SymMap* map);
 
 #ifdef __cplusplus
