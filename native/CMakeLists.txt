@@ -7,9 +7,11 @@ add_executable(thawmere-native
   boot.c
   dvd.c
   events.c
+  gx.c
   hooks.c
   interp.c
   ios_info.c
+  locked_cache.c
   os.c
   runner.c
   sym_map.c
@@ -45,6 +47,7 @@ set(THAWMERE_RUNNER_CORE
   boot.c
   dvd.c
   events.c
+  gx.c
   hooks.c
   ios_info.c
   sym_map.c
@@ -90,4 +93,29 @@ target_include_directories(thawmere-audio-test PRIVATE
   "${STATICRECOMP_ABI_DIR}")
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-audio-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-gx-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/gx/gx_test.c"
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-gx-test PRIVATE c_std_11)
+target_include_directories(thawmere-gx-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-gx-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-locked-cache-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/locked_cache/locked_cache_test.c"
+  locked_cache.c
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-locked-cache-test PRIVATE c_std_11)
+target_include_directories(thawmere-locked-cache-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-locked-cache-test PRIVATE ${THAWMERE_LIBM})
 endif()

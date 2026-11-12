@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "interp.h"
 
+#include "locked_cache.h"
 #include "timers.h"
 
 #include <stdio.h>
@@ -26,6 +27,9 @@ static u32 g_reported;
 
 u32 interp_spr_read(CPUState* cpu, u16 spr, u32 cia) {
     (void)cia;
+    u32 dma = 0;
+    if (locked_cache_spr_read(spr, &dma))
+        return dma;
     if (spr == SPR_PVR)
         return PVR_BROADWAY;
     if (spr == SPR_DEC)
@@ -35,6 +39,8 @@ u32 interp_spr_read(CPUState* cpu, u16 spr, u32 cia) {
 
 void interp_spr_write(CPUState* cpu, u16 spr, u32 value, u32 cia) {
     (void)cia;
+    if (locked_cache_spr_write(cpu, spr, value))
+        return;
     if (spr == SPR_DEC)
         timers_dec_write(cpu, value);
     if (spr < SPR_COUNT)

@@ -9,8 +9,10 @@
 #include "boot.h"
 #include "dvd.h"
 #include "events.h"
+#include "gx.h"
 #include "hooks.h"
 #include "interp.h"
+#include "locked_cache.h"
 #include "os.h"
 #include "sym_map.h"
 #include "system.h"
@@ -154,6 +156,9 @@ static u64 external_read(CPUState* cpu, u32 ea, u8 size) {
             return read_be64(ram);
         }
     }
+    u64 cached = 0;
+    if (locked_cache_read(ea, size, &cached))
+        return cached;
     mmio_record(cpu, ea, size, false, 0);
     return 0;
 }
@@ -178,6 +183,8 @@ static void external_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
         }
         return;
     }
+    if (locked_cache_write(ea, value, size))
+        return;
     mmio_record(cpu, ea, size, true, value);
 }
 
@@ -524,6 +531,7 @@ int main(int argc, char** argv) {
     hooks_init(&g_rt.map);
     os_hooks_init(&g_rt.map);
     audio_hooks_init(&g_rt.map);
+    gx_hooks_init(&g_rt.map);
     system_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     bluetooth_hooks_init(&g_rt.map);

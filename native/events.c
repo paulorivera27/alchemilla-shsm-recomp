@@ -119,6 +119,18 @@ void events_post_timer(u32 fn, const u32* args, u32 argc) {
     post(fn, args, argc, true);
 }
 
+u32 events_cancel(u32 fn) {
+    u32 kept = 0;
+    for (u32 i = 0; i < g_count; i++) {
+        const Event e = g_queue[(g_head + i) % EVENT_QUEUE_MAX];
+        if (e.fn != fn)
+            g_queue[(g_head + kept++) % EVENT_QUEUE_MAX] = e;
+    }
+    const u32 removed = g_count - kept;
+    g_count = kept;
+    return removed;
+}
+
 bool events_pending(void) {
     return g_count != 0;
 }

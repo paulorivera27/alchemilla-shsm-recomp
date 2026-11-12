@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef THAWMERE_LOCKED_CACHE_H
+#define THAWMERE_LOCKED_CACHE_H
+
+#include "core/cpu.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Reads the locked cache at ea into out. Returns false for an address outside the locked cache. */
+bool locked_cache_read(u32 ea, u8 size, u64* out);
+
+/** Writes value to the locked cache at ea. Returns false for an address outside the locked cache. */
+bool locked_cache_write(u32 ea, u64 value, u8 size);
+
+/** Handles a write to the locked cache DMA registers, running the transfer when the trigger bit is set. */
+bool locked_cache_spr_write(CPUState* cpu, u16 spr, u32 value);
+
+/** Stores the value of a locked cache DMA register into out. Returns false for other registers. */
+bool locked_cache_spr_read(u16 spr, u32* out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

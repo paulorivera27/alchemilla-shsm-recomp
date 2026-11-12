@@ -8,7 +8,10 @@
 extern "C" {
 #endif
 
-/** Registers the silent replacements for the AX output DSP boot and the AX output quit. */
+/**
+ * Registers the silent replacement for the AX output DSP boot and, when its callback slots are in the map, the one
+ * for the AX output quit.
+ */
 void audio_hooks_init(const SymMap* map);
 
 #ifdef __cplusplus

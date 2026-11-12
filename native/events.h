@@ -33,6 +33,9 @@ void events_set_runner(GuestCallFn runner);
 /** Queues a guest callback to run at the next point where external interrupts are enabled. */
 void events_post(u32 fn, const u32* args, u32 argc);
 
+/** Removes every queued callback with function fn, in order of the rest, and returns how many were removed. */
+u32 events_cancel(u32 fn);
+
 /** As events_post, for a callback a timer raised; events_timer_delivered counts these separately. */
 void events_post_timer(u32 fn, const u32* args, u32 argc);
 
