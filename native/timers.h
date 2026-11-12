@@ -45,7 +45,8 @@ void timers_audio_set(CPUState* cpu, u64 period_ticks, u32 first, u32 slot);
 
 /**
  * Stops the periodic tick and drops the tick callbacks that are queued but have not run. Every queued callback with
- * the same function is dropped, whoever queued it; the clock's functions are not shared with other timers today.
+ * the same function is dropped, whoever queued it; the clock's functions are not shared with other timers today. The
+ * slot function is tracked for its last four distinct values; callbacks queued under an older value are not dropped.
  */
 void timers_audio_stop(CPUState* cpu);
 

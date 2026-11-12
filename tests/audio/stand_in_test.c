@@ -256,7 +256,20 @@ int main(void) {
     check(!events_pending() && tick_at(&cpu, late + 6u * PERIOD_384) == 0,
           "stopping the clock drops the tick callbacks that are still queued");
 
-    call_ai(&cpu, FAKE_START_DMA, late + 7u * PERIOD_384, 0, 0, "AIStartDMA before quit");
+    call_ai(&cpu, FAKE_START_DMA, late + 6u * PERIOD_384, 0, 0, "AIStartDMA for the slot change");
+    cpu.msr |= PPC_MSR_EE;
+    cpu.timebase = late + 7u * PERIOD_384;
+    timers_poll(&cpu);
+    mem_write32(&cpu, FAKE_DMA_SLOT, FAKE_RESUME + 4u);
+    cpu.timebase = late + 8u * PERIOD_384;
+    timers_poll(&cpu);
+    mem_write32(&cpu, FAKE_DMA_SLOT, FAKE_RESUME + 8u);
+    check(events_pending(), "ticks under two earlier slot values are queued");
+    call_ai(&cpu, FAKE_STOP_DMA, late + 8u * PERIOD_384, 0, 0, "AIStopDMA after the slot changed twice");
+    check(!events_pending(), "a stop drops callbacks queued under earlier slot values");
+    mem_write32(&cpu, FAKE_DMA_SLOT, FAKE_DMA_CALLBACK);
+
+    call_ai(&cpu, FAKE_START_DMA, late + 9u * PERIOD_384, 0, 0, "AIStartDMA before quit");
     cpu.timebase = late + 20u * PERIOD_384;
     timers_poll(&cpu);
     check(events_pending(), "an overdue poll queues callbacks before the quit");

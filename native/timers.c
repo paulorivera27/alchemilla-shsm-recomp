@@ -6,6 +6,7 @@
 
 #include <inttypes.h>
 #include <stdio.h>
+#include <string.h>
 
 #define DEC_SIGN 0x80000000u
 #define DEC_EXCEPTION_FLAG 0x00000040u
@@ -20,6 +21,7 @@
 #define VI_INTERRUPT 24u
 
 #define AUDIO_BURST_MAX 8u
+#define AUDIO_POSTED_MAX 4u
 
 _Static_assert(TIMERS_TIMEBASE_HZ * 2ull * RETRACE_NUMERATOR % RETRACE_DENOMINATOR == 0,
                "two retrace periods are a whole number of timebase ticks");
@@ -56,7 +58,8 @@ static u64 g_audio_period;
 static u64 g_audio_next;
 static u32 g_audio_first;
 static u32 g_audio_slot;
-static u32 g_audio_last;
+static u32 g_audio_posted[AUDIO_POSTED_MAX];
+static u32 g_audio_posted_count;
 static u64 g_audio_queued;
 static u64 g_audio_dropped;
 
@@ -129,7 +132,7 @@ void timers_hooks_init(const SymMap* map) {
     g_audio_running = false;
     g_audio_first = 0;
     g_audio_slot = 0;
-    g_audio_last = 0;
+    g_audio_posted_count = 0;
     g_audio_queued = 0;
     g_audio_dropped = 0;
     g_wakeup_thread = sym_map_address_of(map, "OSWakeupThread");
@@ -167,11 +170,12 @@ void timers_audio_set(CPUState* cpu, u64 period_ticks, u32 first, u32 slot) {
 void timers_audio_stop(CPUState* cpu) {
     if (g_audio_running) {
         events_cancel(g_audio_first);
-        events_cancel(g_audio_last);
+        for (u32 i = 0; i < g_audio_posted_count; i++)
+            events_cancel(g_audio_posted[i]);
         if (g_audio_slot)
             events_cancel(mem_read32(cpu, g_audio_slot));
     }
-    g_audio_last = 0;
+    g_audio_posted_count = 0;
     g_audio_running = false;
     refresh_due();
 }
@@ -211,6 +215,20 @@ static void signal_retrace(CPUState* cpu) {
     g_retraces++;
 }
 
+/** Remembers a slot callback queued by the clock, so a stop can drop it even if the slot changes later. */
+static void remember_posted(u32 callback) {
+    if (!callback)
+        return;
+    for (u32 i = 0; i < g_audio_posted_count; i++)
+        if (g_audio_posted[i] == callback)
+            return;
+    if (g_audio_posted_count == AUDIO_POSTED_MAX) {
+        memmove(g_audio_posted, g_audio_posted + 1, (AUDIO_POSTED_MAX - 1u) * sizeof(u32));
+        g_audio_posted_count--;
+    }
+    g_audio_posted[g_audio_posted_count++] = callback;
+}
+
 /** Queues the callbacks of every audio tick that is due, up to the burst limit, and moves the next tick past now. */
 static void signal_audio(CPUState* cpu) {
     const u64 due = (cpu->timebase - g_audio_next) / g_audio_period + 1u;
@@ -218,8 +236,9 @@ static void signal_audio(CPUState* cpu) {
     for (u64 i = 0; i < queued; i++) {
         events_post_timer(g_audio_first, NULL, 0);
         if (g_audio_slot) {
-            g_audio_last = mem_read32(cpu, g_audio_slot);
-            events_post_timer(g_audio_last, NULL, 0);
+            const u32 callback = mem_read32(cpu, g_audio_slot);
+            remember_posted(callback);
+            events_post_timer(callback, NULL, 0);
         }
     }
     g_audio_queued += queued;
