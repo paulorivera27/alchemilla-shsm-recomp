@@ -51,6 +51,7 @@ set(THAWMERE_RUNNER_CORE
   hooks.c
   ios_info.c
   sym_map.c
+  timers.c
   "${GXR}/src/core/cpu.c"
   "${GXR}/src/core/cpu_exception.c"
   "${GXR}/src/core/cpu_interpreter.c"
@@ -72,7 +73,6 @@ endif()
 
 add_executable(thawmere-timers-test EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tests/timers/tick_test.c"
-  timers.c
   ${THAWMERE_RUNNER_CORE})
 target_compile_features(thawmere-timers-test PRIVATE c_std_11)
 target_include_directories(thawmere-timers-test PRIVATE

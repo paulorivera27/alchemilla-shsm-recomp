@@ -19,6 +19,8 @@
 #define LOMEM_CURRENT_INTERRUPT_MASK 0x800000C8u
 #define VI_INTERRUPT 24u
 
+#define AUDIO_BURST_MAX 8u
+
 _Static_assert(TIMERS_TIMEBASE_HZ * 2ull * RETRACE_NUMERATOR % RETRACE_DENOMINATOR == 0,
                "two retrace periods are a whole number of timebase ticks");
 
@@ -49,9 +51,19 @@ static u64 g_retraces_held;
 static bool g_retrace_held;
 static bool g_retrace_released;
 
+static bool g_audio_running;
+static u64 g_audio_period;
+static u64 g_audio_next;
+static u32 g_audio_first;
+static u32 g_audio_slot;
+static u32 g_audio_last;
+static u64 g_audio_queued;
+static u64 g_audio_dropped;
+
 u64 g_timers_due = TIMERS_NO_DEADLINE;
 
-/** Sets g_timers_due to the earlier of the next retrace and the decrementer expiry, or to 0 after a release. */
+/** Sets g_timers_due to the earliest of the next retrace, the decrementer expiry and the audio tick, or to 0 after a
+ * release. */
 static void refresh_due(void) {
     if (g_retrace_released) {
         g_timers_due = 0;
@@ -63,6 +75,8 @@ static void refresh_due(void) {
         if (dec < next)
             next = dec;
     }
+    if (g_audio_running && g_audio_next < next)
+        next = g_audio_next;
     g_timers_due = next;
 }
 
@@ -112,12 +126,19 @@ static bool unmask_interrupts(CPUState* cpu) {
 }
 
 void timers_hooks_init(const SymMap* map) {
+    g_audio_running = false;
+    g_audio_first = 0;
+    g_audio_slot = 0;
+    g_audio_last = 0;
+    g_audio_queued = 0;
+    g_audio_dropped = 0;
     g_wakeup_thread = sym_map_address_of(map, "OSWakeupThread");
     g_retrace_count = sym_map_address_of(map, "vi_retrace_count");
     g_retrace_queue = sym_map_address_of(map, "vi_retrace_queue");
     g_pre_callback = sym_map_address_of(map, "vi_pre_retrace_callback");
     g_post_callback = sym_map_address_of(map, "vi_post_retrace_callback");
     g_retrace_state = RETRACE_UNMAPPED;
+    refresh_due();
     if (!g_wakeup_thread || !g_retrace_count || !g_retrace_queue || !g_pre_callback || !g_post_callback) {
         fprintf(stderr, "[timers] retrace state not in the map; no retrace tick\n");
         return;
@@ -127,6 +148,37 @@ void timers_hooks_init(const SymMap* map) {
     g_retrace_state = hooks_filter(map, "VIInit", vi_init) ? RETRACE_WAITING : RETRACE_UNHOOKED;
     if (!hooks_filter(map, "__OSUnmaskInterrupts", unmask_interrupts))
         fprintf(stderr, "[timers] __OSUnmaskInterrupts not hooked; a held retrace waits for the next timer poll\n");
+}
+
+void timers_audio_set(CPUState* cpu, u64 period_ticks, u32 first, u32 slot) {
+    if (!period_ticks) {
+        timers_audio_stop(cpu);
+        return;
+    }
+    if (!g_audio_running)
+        g_audio_next = cpu->timebase + period_ticks;
+    g_audio_running = true;
+    g_audio_period = period_ticks;
+    g_audio_first = first;
+    g_audio_slot = slot;
+    refresh_due();
+}
+
+void timers_audio_stop(CPUState* cpu) {
+    if (g_audio_running) {
+        events_cancel(g_audio_first);
+        events_cancel(g_audio_last);
+        if (g_audio_slot)
+            events_cancel(mem_read32(cpu, g_audio_slot));
+    }
+    g_audio_last = 0;
+    g_audio_running = false;
+    refresh_due();
+}
+
+void timers_audio_counts(u64* queued, u64* dropped) {
+    *queued = g_audio_queued;
+    *dropped = g_audio_dropped;
 }
 
 u32 timers_dec_read(CPUState* cpu) {
@@ -159,6 +211,22 @@ static void signal_retrace(CPUState* cpu) {
     g_retraces++;
 }
 
+/** Queues the callbacks of every audio tick that is due, up to the burst limit, and moves the next tick past now. */
+static void signal_audio(CPUState* cpu) {
+    const u64 due = (cpu->timebase - g_audio_next) / g_audio_period + 1u;
+    const u64 queued = due < AUDIO_BURST_MAX ? due : AUDIO_BURST_MAX;
+    for (u64 i = 0; i < queued; i++) {
+        events_post_timer(g_audio_first, NULL, 0);
+        if (g_audio_slot) {
+            g_audio_last = mem_read32(cpu, g_audio_slot);
+            events_post_timer(g_audio_last, NULL, 0);
+        }
+    }
+    g_audio_queued += queued;
+    g_audio_dropped += due - queued;
+    g_audio_next += due * g_audio_period;
+}
+
 /** Moves the next retrace to the first slot after the current timebase; the slots stay on a fixed grid. */
 static void schedule_next_retrace(CPUState* cpu) {
     while (g_next_retrace <= cpu->timebase)
@@ -184,6 +252,8 @@ void timers_poll(CPUState* cpu) {
         if (due)
             schedule_next_retrace(cpu);
     }
+    if (g_audio_running && cpu->timebase >= g_audio_next)
+        signal_audio(cpu);
     if (g_dec_armed && cpu->timebase - g_dec_loaded_at > (u64)g_dec_value) {
         g_dec_armed = false;
         g_dec_exceptions++;
@@ -203,6 +273,8 @@ u64 timers_retraces(void) {
 void timers_report(CPUState* cpu) {
     printf("decrementer   : %s, loaded %08x at tb %" PRIu64 ", now tb %" PRIu64 ", %" PRIu64 " exceptions\n",
            g_dec_armed ? "armed" : "idle", g_dec_value, g_dec_loaded_at, cpu->timebase, g_dec_exceptions);
+    printf("audio clock   : %s, %" PRIu64 " ticks queued, %" PRIu64 " dropped\n", g_audio_running ? "running" : "off",
+           g_audio_queued, g_audio_dropped);
     switch (g_retrace_state) {
     case RETRACE_UNMAPPED:
         printf("retraces      : off (retrace state or VIInit not in the map)\n");

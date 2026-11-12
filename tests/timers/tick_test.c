@@ -195,6 +195,34 @@ int main(void) {
     run_hooked(&cpu, FAKE_VI_INIT, retrace_at(14) + 1u, false, "a second VIInit runs unwatched");
     check(g_timers_due == retrace_at(15), "a second VIInit does not restart the tick");
 
+    {
+        const u64 quarter = (retrace_at(1) - retrace_at(0)) / 4u;
+        const u64 exceptions = timers_dec_exceptions();
+        const u64 retraces = timers_retraces();
+        cpu.timebase = retrace_at(14) + 1u;
+        timers_dec_write(&cpu, (u32)(retrace_at(30) - cpu.timebase));
+        timers_audio_set(&cpu, quarter, FAKE_OTHER, 0);
+        const u64 first = retrace_at(14) + 1u + quarter;
+        check(g_timers_due == first, "an audio tick between retrace slots is the next deadline");
+        poll_at(&cpu, first, true);
+        check(timers_retraces() == retraces && timers_dec_exceptions() == exceptions,
+              "an audio tick fires neither a retrace nor the decrementer");
+        check(deliver(&cpu) == 1 && call_is(0, FAKE_OTHER, 0), "only the audio callback runs on an audio tick");
+        check(g_timers_due == first + quarter, "the next audio tick follows one period later");
+        check(timers_dec_read(&cpu) > 0 && timers_dec_read(&cpu) < (u32)(retrace_at(30) - retrace_at(14)),
+              "the decrementer is armed and has not expired during the audio ticks");
+        const u64 behind = first + quarter;
+        const u64 ticks_due = (retrace_at(15) - behind) / quarter + 1u;
+        const u64 audio_next = behind + ticks_due * quarter;
+        poll_at(&cpu, retrace_at(15), true);
+        check(timers_retraces() == retraces + 1u, "a retrace slot still signals its retrace with the clock running");
+        check(deliver(&cpu) == 2u + ticks_due, "the retrace callbacks and the due audio ticks both run");
+        check(g_timers_due == (audio_next < retrace_at(16) ? audio_next : retrace_at(16)),
+              "the next deadline is the earlier of the next audio tick and the next retrace");
+        timers_audio_stop(&cpu);
+        check(g_timers_due == retrace_at(16), "stopping the clock leaves only the retrace deadline");
+    }
+
     free(map.entries);
     cpu_free(&cpu);
     if (g_failures) {

@@ -34,6 +34,24 @@ void timers_hooks_init(const SymMap* map);
  */
 void timers_poll(CPUState* cpu);
 
+/**
+ * Sets a periodic tick of period_ticks timebase ticks that queues, as timer callbacks, the guest function first and
+ * then the function held in the guest word at slot (either may be 0 and is then skipped). A tick that is not running
+ * starts one period from the current timebase; a running tick keeps its next deadline and uses the new period from
+ * the tick after it. A period of 0 stops the tick. If the emulation falls behind, at most 8 ticks are queued at once
+ * and the rest are counted as dropped.
+ */
+void timers_audio_set(CPUState* cpu, u64 period_ticks, u32 first, u32 slot);
+
+/**
+ * Stops the periodic tick and drops the tick callbacks that are queued but have not run. Every queued callback with
+ * the same function is dropped, whoever queued it; the clock's functions are not shared with other timers today.
+ */
+void timers_audio_stop(CPUState* cpu);
+
+/** Returns the number of ticks queued and the number dropped when the emulation fell behind. */
+void timers_audio_counts(u64* queued, u64* dropped);
+
 /** Returns the decrementer value at the current timebase. */
 u32 timers_dec_read(CPUState* cpu);
 
