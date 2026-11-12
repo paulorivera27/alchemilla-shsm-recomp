@@ -191,7 +191,11 @@ size_t system_format_report(CPUState* cpu, u32 format, char* text, size_t size) 
             spec[n++] = 'l';
             spec[n++] = conversion;
             spec[n] = 0;
-            length += printed(snprintf(text + length, room, spec, (unsigned long long)next_int64(cpu, &int_index)));
+            const u64 wide = next_int64(cpu, &int_index);
+            if (conversion == 'd' || conversion == 'i')
+                length += printed(snprintf(text + length, room, spec, (long long)wide));
+            else
+                length += printed(snprintf(text + length, room, spec, (unsigned long long)wide));
         } else if (shorts && strchr("di", conversion)) {
             const u32 word = next_int(cpu, &int_index);
             const int value = shorts >= 2u ? (int)(signed char)word : (int)(short)word;
