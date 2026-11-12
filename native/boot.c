@@ -84,6 +84,16 @@ static u8* read_file(const char* dir, const char* name, size_t* size) {
     return data;
 }
 
+u32 boot_reserve(CPUState* cpu, u32 size) {
+    const u32 arena_hi = read_be32(cpu->ram + (LOMEM_MEM1_ARENA_HI - MEM1_BASE));
+    if (size >= MEM1_SIZE || arena_hi <= MEM1_BASE + size || arena_hi > MEM1_BASE + MEM1_SIZE)
+        return 0;
+    const u32 address = (arena_hi - size) & ~0x1Fu;
+    put32(cpu, LOMEM_ARENA_HI, address);
+    put32(cpu, LOMEM_MEM1_ARENA_HI, address);
+    return address;
+}
+
 bool boot_setup(CPUState* cpu, const char* game_dir, BootInfo* info) {
     memset(info, 0, sizeof(*info));
     size_t header_size = 0, bi2_size = 0, fst_size = 0, tmd_size = 0;

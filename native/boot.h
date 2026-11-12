@@ -25,6 +25,12 @@ typedef struct BootInfo {
  */
 bool boot_setup(CPUState* cpu, const char* game_dir, BootInfo* info);
 
+/**
+ * Takes size bytes off the top of the MEM1 arena for the runner's own use and returns their address, or 0 when
+ * the arena is not set up. Call after boot_setup and before the game runs.
+ */
+u32 boot_reserve(CPUState* cpu, u32 size);
+
 #ifdef __cplusplus
 }
 #endif

@@ -4,12 +4,16 @@
 
 #include "StaticRecompABI.h"
 
+#include "bluetooth.h"
 #include "boot.h"
+#include "dvd.h"
+#include "events.h"
 #include "hooks.h"
 #include "interp.h"
 #include "os.h"
 #include "sym_map.h"
 #include "system.h"
+#include "threads.h"
 #include "timers.h"
 
 #include <dlfcn.h>
@@ -29,6 +33,7 @@
 #define HEARTBEAT_DISPATCHES 20000000ull
 #define BACKTRACE_MAX 16u
 #define VECTOR_AREA_END 0x00003000u
+#define GUEST_CALL_STEPS_MAX 50000000ull
 
 typedef struct MmioSite {
     u32 ea;
@@ -199,7 +204,7 @@ static const StaticRecompModuleDesc* load_module(void** out_handle, const char* 
 
 /** Runs the code at cpu->pc: one recompiled segment, or one interpreted instruction outside the module. */
 static void step(CPUState* cpu) {
-    if (cpu->pc == HOOKS_RETURN_TRAP && hooks_return(cpu))
+    if ((cpu->pc == HOOKS_RETURN_TRAP && hooks_return(cpu)) || events_resume(cpu))
         return;
     const u32 pc = cpu->pc;
     hooks_mark_boundary();
@@ -229,6 +234,22 @@ static void step(CPUState* cpu) {
     cpu->exception = 0;
 }
 
+/** Runs guest function fn with args on the current stack until it returns to the caller. */
+static bool guest_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
+    for (u32 i = 0; args && i < argc && i < 8u; i++)
+        cpu->gpr[3u + i] = args[i];
+    cpu->lr = EVENTS_GUEST_RETURN;
+    cpu->pc = fn;
+    const u32 mark = hooks_returns_mark();
+    for (u64 n = 0; n < GUEST_CALL_STEPS_MAX && !g_interrupted; n++) {
+        if (cpu->pc == EVENTS_GUEST_RETURN)
+            return true;
+        step(cpu);
+    }
+    hooks_drop_returns(mark);
+    return false;
+}
+
 static RunStop run(CPUState* cpu, u64 dispatch_limit) {
     u64 dispatches = 0;
     u64 heartbeat = 0;
@@ -245,6 +266,8 @@ static RunStop run(CPUState* cpu, u64 dispatch_limit) {
         }
         if (cpu->timebase >= g_timers_due)
             timers_poll(cpu);
+        if (events_pending())
+            events_deliver(cpu);
 
         const u32 pc = cpu->pc;
         const u32 msr = cpu->msr;
@@ -307,6 +330,7 @@ static void report(CPUState* cpu, RunStop stop) {
            g_rt.uncovered_outside_vectors);
     printf("interp miss   : %" PRIu64 "\n", interp_unhandled());
     printf("physical RAM  : %" PRIu64 " untranslated accesses\n", g_rt.physical_accesses);
+    printf("callbacks run : %" PRIu64 "%s\n", events_delivered(), events_pending() ? " (more are queued)" : "");
     printf("\ncall stack:\n");
     print_address("pc", cpu->pc);
     print_address("lr", cpu->lr);
@@ -427,8 +451,12 @@ int main(int argc, char** argv) {
     snprintf(dol_path, sizeof(dol_path), "%s/sys/main.dol", game_dir);
     DolLayout layout;
     BootInfo boot;
-    if (!dol_load_into_ram(&cpu, dol_path, &layout) || !boot_setup(&cpu, game_dir, &boot))
+    if (!dol_load_into_ram(&cpu, dol_path, &layout) || !boot_setup(&cpu, game_dir, &boot) || !dvd_init(game_dir))
         return 1;
+    if (!events_init(&cpu)) {
+        fprintf(stderr, "error: no room in the MEM1 arena for the interrupt context\n");
+        return 1;
+    }
     printf("game %s: IOS%u, entry %08x, FST %08x (%u bytes)\n", boot.disc_id, boot.ios, layout.entry_point,
            boot.fst_address, boot.fst_size);
 
@@ -473,6 +501,11 @@ int main(int argc, char** argv) {
     hooks_init(&g_rt.map);
     os_hooks_init(&g_rt.map);
     system_hooks_init(&g_rt.map);
+    dvd_hooks_init(&g_rt.map);
+    bluetooth_hooks_init(&g_rt.map);
+    events_set_runner(guest_call);
+    events_set_scheduler(sym_map_address_of(&g_rt.map, "__OSReschedule"),
+                         sym_map_address_of(&g_rt.map, "OSLoadContext"));
     hooks_add_skips(getenv("THAWMERE_SKIP"));
     hooks_add_watches(getenv("THAWMERE_WATCH"));
     hooks_enable_log(getenv("THAWMERE_CALLS") != NULL);
@@ -497,10 +530,13 @@ int main(int argc, char** argv) {
     const RunStop stop = run(&cpu, dispatch_limit);
     report(&cpu, stop);
     system_report();
+    dvd_report(&g_rt.map);
+    threads_report(&cpu, &g_rt.map);
     hooks_report(&g_rt.map);
     hooks_report_tail(&g_rt.map);
     peek(&cpu, getenv("THAWMERE_PEEK"));
 
+    dvd_shutdown();
     sym_map_free(&g_rt.map);
     dlclose(handle);
     free(cpu.exram);

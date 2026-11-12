@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef THAWMERE_EVENTS_H
+#define THAWMERE_EVENTS_H
+
+#include "core/cpu.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define EVENT_ARG_MAX 4u
+#define EVENTS_RESCHEDULE_RETURN 0xFFFFFFE0u
+#define EVENTS_GUEST_RETURN 0xFFFFFFF0u
+
+/** Runs guest function fn with args until it returns; returns false if it did not return in time. */
+typedef bool (*GuestCallFn)(CPUState* cpu, u32 fn, const u32* args, u32 argc);
+
+/** Reserves the OS context that queued callbacks run under. Call once guest memory is set up. */
+bool events_init(CPUState* cpu);
+
+/**
+ * Sets the OS functions used to reschedule after callbacks, as the OS interrupt dispatcher does:
+ * __OSReschedule and OSLoadContext. Without them, woken threads run at the next reschedule point.
+ */
+void events_set_scheduler(u32 reschedule, u32 load_context);
+
+/** Resumes the interrupted thread once the reschedule after callbacks returns. Returns false otherwise. */
+bool events_resume(CPUState* cpu);
+
+/** Sets the function used to run queued guest callbacks. */
+void events_set_runner(GuestCallFn runner);
+
+/** Queues a guest callback to run at the next point where external interrupts are enabled. */
+void events_post(u32 fn, const u32* args, u32 argc);
+
+/**
+ * Runs guest function fn with args until it returns, keeping the current stack pointer and restoring
+ * every register afterwards. Usable from callbacks and from hook handlers.
+ */
+bool events_call(CPUState* cpu, u32 fn, const u32* args, u32 argc);
+
+/** As events_call, also storing the function's integer return value in value. */
+bool events_call_value(CPUState* cpu, u32 fn, const u32* args, u32 argc, u32* value);
+
+/**
+ * Runs every queued callback with the interrupted state saved and restored around each one. The OS
+ * current context points at a separate interrupt context meanwhile, so a thread woken by a callback
+ * is only made ready, as in the OS interrupt dispatcher.
+ */
+void events_deliver(CPUState* cpu);
+
+/** Returns true when callbacks are queued. */
+bool events_pending(void);
+
+/** Returns the number of callbacks run so far. */
+u64 events_delivered(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -2,7 +2,10 @@ set(GXR "${CMAKE_SOURCE_DIR}/lib/ModernGekko/vendor/dolphin/GXRuntime")
 set(STATICRECOMP_ABI_DIR "${CMAKE_SOURCE_DIR}/lib/ModernGekko/vendor/dolphin/Source/Core/Core/PowerPC/StaticRecomp")
 
 add_executable(thawmere-native
+  bluetooth.c
   boot.c
+  dvd.c
+  events.c
   hooks.c
   interp.c
   ios_info.c
@@ -10,6 +13,7 @@ add_executable(thawmere-native
   runner.c
   sym_map.c
   system.c
+  threads.c
   timers.c
   "${GXR}/src/core/cpu.c"
   "${GXR}/src/core/cpu_exception.c"
