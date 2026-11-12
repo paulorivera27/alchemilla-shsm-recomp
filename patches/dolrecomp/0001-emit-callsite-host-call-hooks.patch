@@ -1,0 +1,46 @@
+diff --git a/src/backend/emitter.c b/src/backend/emitter.c
+index 45c3286..07f3aeb 100644
+--- a/src/backend/emitter.c
++++ b/src/backend/emitter.c
+@@ -4,6 +4,8 @@
+ #include "emitter.h"
+ #include "backend/c_cfg.h"
+ 
++#include <stdlib.h>
++
+ static u32 cr_field_shift(u8 crf) {
+     return 4u * (7u - (u32)crf);
+ }
+@@ -323,6 +325,14 @@ void emit_set_chunk_table(const u32* starts, u32 count) {
+     g_chunk_count = count ? count : 0;
+ }
+ 
++static int g_callsite_hooks = -1;
++
++static bool callsite_hooks_enabled(void) {
++    if (g_callsite_hooks < 0)
++        g_callsite_hooks = getenv("DOLRECOMP_CALLSITE_HOOKS") ? 1 : 0;
++    return g_callsite_hooks != 0;
++}
++
+ // The chunk whose func_<start>() covers `addr`, or 0 if none does. Chunks tile
+ // the text sections but the first one does not start on the common stride, so
+ // this binary-searches rather than dividing.
+@@ -382,6 +392,17 @@ static void emit_direct_branch(FILE* out, const PPCInst* inst,
+ 
+     if (inst->lk) {
+         fprintf(out, "            ctx->lr = 0x%08Xu;\n", inst->address + 4);
++        if (callsite_hooks_enabled()) {
++            u32 ret = inst->address + 4u;
++            bool ret_local = branch_target_is_local(func_start, func_end, ret);
++            fprintf(out, "            ctx->pc = 0x%08Xu;\n", inst->branch_target);
++            fprintf(out, "            if (ctx->host_call && ppc_host_call(ctx, 0x%08Xu)) {\n",
++                    inst->branch_target);
++            if (ret_local)
++                fprintf(out, "                if (ctx->pc == 0x%08Xu) goto label_%08X;\n", ret, ret);
++            fprintf(out, "                return;\n");
++            fprintf(out, "            }\n");
++        }
+         if (local_target) {
+             if (local_backward) {
+                 fprintf(out, "            if (ctx->downcount <= -(s64)DOLRECOMP_C_LOOP_CYCLE_BUDGET) {\n");

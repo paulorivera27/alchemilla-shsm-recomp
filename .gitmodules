@@ -1,0 +1,4 @@
+[submodule "lib/ModernGekko"]
+	path = lib/ModernGekko
+	url = https://github.com/ExpansionPak/ModernGekko.git
+	ignore = dirty

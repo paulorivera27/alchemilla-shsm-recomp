@@ -1,0 +1,24 @@
+---
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: c++17
+ColumnLimit: 120
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+PointerAlignment: Left
+NamespaceIndentation: None
+IndentCaseLabels: false
+BreakBeforeBraces: Attach
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: false
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Empty
+FixNamespaceComments: true
+SortIncludes: false
+SpaceAfterCStyleCast: false
+AlignAfterOpenBracket: Align
+BinPackArguments: true
+BinPackParameters: true
+...
