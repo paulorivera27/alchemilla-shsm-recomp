@@ -3,6 +3,7 @@
 
 #include <inttypes.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define POISON_PATTERN 0xDEAD0000u
@@ -18,6 +19,7 @@ void rvlax_attach(Rvlax* rx, const RvlaxGuest* guest, const RvlaxLayout* layout,
     rx->guest = *guest;
     rx->layout = *layout;
     rx->wiring = *wiring;
+    rvlax_dsp_build_taps(rx->taps);
 }
 
 void rvlax_set_poison(Rvlax* rx, uint32_t poison) {
@@ -74,6 +76,37 @@ static void write_split32(Rvlax* rx, uint32_t address, uint32_t value) {
     write_u16(rx, address + 2u, (uint16_t)value);
 }
 
+/** Copies the guest parameter area of a voice into out as host-order 16-bit words. */
+static void read_area(Rvlax* rx, uint32_t index, uint16_t out[RVLAX_DEVICE_WORDS]) {
+    const uint32_t base = voice_word(rx, index, rx->layout.param_area);
+    if (rx->guest.read16_block && rx->guest.read16_block(rx->guest.ctx, base, out, RVLAX_DEVICE_WORDS))
+        return;
+    for (uint32_t i = 0; i < RVLAX_DEVICE_WORDS; i++)
+        out[i] = rx->guest.load16(rx->guest.ctx, base + 2u * i);
+}
+
+/** Adds a running voice's last outputs to the depop values and clears them from the record. */
+static void depop_voice(Rvlax* rx, RvlaxDevice* device) {
+    for (uint32_t slot = 0; slot < RVLAX_ACCUMULATORS; slot++) {
+        const uint32_t offset = RVLAX_PARAM_LAST_OUTPUT + 2u * slot;
+        rx->depop[slot] += (int16_t)rvlax_device_get16(device, offset);
+        rvlax_device_set16(device, offset, 0);
+    }
+}
+
+/** Takes a voice out of play: its last outputs fade out when it was running, and its device record is cleared. */
+static void retire_voice(Rvlax* rx, uint32_t index) {
+    RvlaxDevice* device = &rx->voices[index].device;
+    if (rvlax_device_get16(device, RVLAX_PARAM_RUNNING) == 1u)
+        depop_voice(rx, device);
+    memset(device, 0, sizeof(*device));
+}
+
+/** Forgets what the client had written to a voice: the next frame takes every non-zero word it finds. */
+static void forget_seen(Rvlax* rx, uint32_t index) {
+    memset(rx->voices[index].seen, 0, sizeof(rx->voices[index].seen));
+}
+
 /** Puts the optional stages of a voice back to off and its change flags back to the layout's default. */
 static void reset_stages(Rvlax* rx, uint32_t index) {
     const uint32_t area = rx->layout.param_area;
@@ -96,12 +129,42 @@ static uint32_t buffer_address(const Rvlax* rx, uint32_t slot) {
     return rx->wiring.output_base + slot * RVLAX_FRAME_BYTES;
 }
 
-/** Writes a silent stereo frame into the next output buffer in the rotation and arms it for the DMA. */
-static void arm_next_buffer(Rvlax* rx) {
+static int32_t clamp_sample(int64_t value) {
+    return value > 32767 ? 32767 : (value < -32768 ? -32768 : (int32_t)value);
+}
+
+/**
+ * Writes the next output buffer in the rotation and arms it for the DMA: the main left and right accumulators scaled
+ * by the master volume, which moves linearly from its previous value to its current one across the frame, or silence
+ * when sound is false. Each pair holds the right sample first.
+ */
+static void arm_next_buffer(Rvlax* rx, bool sound) {
     const uint32_t address = buffer_address(rx, rx->buffer_next);
     rx->buffer_next = (rx->buffer_next + 1u) % RVLAX_BUFFERS;
-    for (uint32_t i = 0; i < RVLAX_FRAME_BYTES; i += 4u)
-        write_u32(rx, address + i, 0);
+    const int32_t previous = rx->master_previous;
+    const int32_t current = rx->master_volume;
+    uint32_t peak = 0;
+    for (uint32_t j = 0; j < RVLAX_FRAME_PAIRS; j++) {
+        uint32_t pair = 0;
+        if (sound) {
+            const int64_t volume =
+                previous + (int64_t)(current - previous) * (int64_t)(j + 1u) / (int64_t)RVLAX_FRAME_PAIRS;
+            const int32_t left = clamp_sample(((int64_t)rx->acc[rvlax_acc_index(0, 0)][j] * volume) >> 15);
+            const int32_t right = clamp_sample(((int64_t)rx->acc[rvlax_acc_index(0, 1)][j] * volume) >> 15);
+            pair = ((uint32_t)(uint16_t)right << 16) | (uint16_t)left;
+            const uint32_t magnitude = (uint32_t)(abs(left) > abs(right) ? abs(left) : abs(right));
+            if (magnitude > peak)
+                peak = magnitude;
+        }
+        write_u32(rx, address + 4u * j, pair);
+    }
+    if (sound)
+        rx->master_previous = rx->master_volume;
+    if (peak) {
+        rx->counters.sounding_frames++;
+        if (peak > rx->counters.output_peak)
+            rx->counters.output_peak = peak;
+    }
     const uint32_t args[2] = {address, RVLAX_FRAME_BYTES};
     guest_call(rx, rx->wiring.ai_init_dma, args, 2);
 }
@@ -127,6 +190,9 @@ void rvlax_init(Rvlax* rx) {
     memset(rx->aux_context, 0, sizeof(rx->aux_context));
     rx->mode = 0;
     rx->master_volume = RVLAX_VOLUME_UNITY;
+    rx->master_previous = RVLAX_VOLUME_UNITY;
+    memset(rx->depop, 0, sizeof(rx->depop));
+    memset(rx->acc, 0, sizeof(rx->acc));
     for (uint32_t bus = 0; bus < RVLAX_AUX_BUSES; bus++)
         rx->aux_volume[bus] = RVLAX_VOLUME_UNITY;
     rx->cycle_limit = 0;
@@ -154,7 +220,7 @@ void rvlax_init(Rvlax* rx) {
     guest_call(rx, rx->wiring.ai_register_callback, callback, 1);
     if (rx->epoch != epoch || !rx->initialised)
         return;
-    arm_next_buffer(rx);
+    arm_next_buffer(rx, false);
     if (rx->epoch != epoch || !rx->initialised)
         return;
     guest_call(rx, rx->wiring.ai_start_dma, NULL, 0);
@@ -216,6 +282,7 @@ uint32_t rvlax_acquire(Rvlax* rx, uint32_t priority, uint32_t callback, uint32_t
         const uint32_t victim = rvlax_voice_address(rx, index);
         rx->voices[index].state = RVLAX_VOICE_RESERVED;
         rx->counters.voices_dropped++;
+        retire_voice(rx, index);
         const uint32_t drop = rx->guest.load32(rx->guest.ctx, voice_word(rx, index, rx->layout.callback_word));
         if (drop) {
             const uint32_t args[1] = {victim};
@@ -227,10 +294,15 @@ uint32_t rvlax_acquire(Rvlax* rx, uint32_t priority, uint32_t callback, uint32_t
     RvlaxVoice* v = &rx->voices[index];
     v->state = RVLAX_VOICE_OWNED;
     v->priority = priority;
+    rx->counters.voices_acquired++;
+    const uint32_t owned = rvlax_owned_count(rx);
+    if (owned > rx->counters.owned_peak)
+        rx->counters.owned_peak = owned;
     write_u32(rx, voice_word(rx, index, rx->layout.priority_word), priority);
     write_u32(rx, voice_word(rx, index, rx->layout.callback_word), callback);
     write_u32(rx, voice_word(rx, index, rx->layout.context_word), context);
     reset_stages(rx, index);
+    forget_seen(rx, index);
     return rvlax_voice_address(rx, index);
 }
 
@@ -249,8 +321,10 @@ void rvlax_free(Rvlax* rx, uint32_t voice) {
         rx->counters.free_ignored++;
         return;
     }
+    retire_voice(rx, index);
     reset_stages(rx, index);
     rx->voices[index].state = RVLAX_VOICE_FREE;
+    rx->counters.voices_freed++;
 }
 
 void rvlax_set_priority(Rvlax* rx, uint32_t voice, uint32_t priority) {
@@ -385,6 +459,100 @@ uint32_t rvlax_remote_advance(Rvlax* rx, uint32_t count) {
     return n;
 }
 
+/** Marks the words of the parameter area that the set bits of the flag word say the client wrote. */
+static void mark_flagged(const RvlaxLayout* layout, uint32_t flag, bool flagged[RVLAX_DEVICE_WORDS]) {
+    for (uint32_t i = 0; i < layout->change_count; i++) {
+        if (!(flag & layout->change_mask[i]))
+            continue;
+        const uint32_t first = layout->change_offset[i] / 2u;
+        const uint32_t last = (layout->change_offset[i] + layout->change_size[i] - 1u) / 2u;
+        for (uint32_t w = first; w <= last; w++)
+            flagged[w] = true;
+    }
+}
+
+/** Takes the words of the guest parameter area of an owned voice that the client changed, as the frame function does.
+ */
+static void apply_voice(Rvlax* rx, uint32_t index) {
+    RvlaxVoice* v = &rx->voices[index];
+    uint16_t guest[RVLAX_DEVICE_WORDS];
+    read_area(rx, index, guest);
+    const uint32_t flag = rx->guest.load32(rx->guest.ctx, voice_word(rx, index, rx->layout.flag_word));
+    uint32_t mapped = 0;
+    for (uint32_t i = 0; i < rx->layout.change_count; i++)
+        mapped |= rx->layout.change_mask[i];
+    const bool unmapped = (flag & ~mapped) != 0;
+    if (unmapped)
+        rx->counters.unmapped_bit_events++;
+    const bool was_running = rvlax_device_get16(&v->device, RVLAX_PARAM_RUNNING) == 1u;
+    const bool take_all = unmapped && !was_running && guest[RVLAX_PARAM_RUNNING / 2u] == 1u;
+    if (take_all)
+        rx->counters.take_all_events++;
+    uint16_t last_outputs[RVLAX_ACCUMULATORS];
+    for (uint32_t slot = 0; slot < RVLAX_ACCUMULATORS; slot++)
+        last_outputs[slot] = rvlax_device_get16(&v->device, RVLAX_PARAM_LAST_OUTPUT + 2u * slot);
+    bool flagged[RVLAX_DEVICE_WORDS] = {false};
+    mark_flagged(&rx->layout, flag, flagged);
+    for (uint32_t w = RVLAX_FIRST_COMPARED_WORD; w < RVLAX_DEVICE_WORDS; w++)
+        if (take_all || flagged[w] || guest[w] != v->seen[w])
+            v->device.w[w] = guest[w];
+    if (was_running && rvlax_device_get16(&v->device, RVLAX_PARAM_RUNNING) != 1u) {
+        for (uint32_t slot = 0; slot < RVLAX_ACCUMULATORS; slot++)
+            rx->depop[slot] += (int16_t)last_outputs[slot];
+        for (uint32_t slot = 0; slot < RVLAX_ACCUMULATORS; slot++)
+            rvlax_device_set16(&v->device, RVLAX_PARAM_LAST_OUTPUT + 2u * slot, 0);
+        rx->counters.client_stops++;
+    }
+    memcpy(v->seen, guest, sizeof(v->seen));
+}
+
+/** Starts every accumulator from its depop value and lets that value fall towards zero across the frame. */
+static void start_accumulators(Rvlax* rx) {
+    for (uint32_t slot = 0; slot < RVLAX_ACCUMULATORS; slot++) {
+        int32_t value = rx->depop[slot];
+        for (uint32_t j = 0; j < RVLAX_DSP_SAMPLES; j++) {
+            rx->acc[slot][j] = value;
+            if (value > RVLAX_DEPOP_SLOPE)
+                value -= RVLAX_DEPOP_SLOPE;
+            else if (value < -RVLAX_DEPOP_SLOPE)
+                value += RVLAX_DEPOP_SLOPE;
+            else
+                value = 0;
+        }
+        rx->depop[slot] = value;
+    }
+}
+
+/** Gives the client the values the device owns: the running word, envelope level and current address. */
+static void write_back(Rvlax* rx, uint32_t index) {
+    RvlaxVoice* v = &rx->voices[index];
+    const uint32_t area = rx->layout.param_area;
+    const uint16_t running = rvlax_device_get16(&v->device, RVLAX_PARAM_RUNNING);
+    if (running != v->seen[RVLAX_PARAM_RUNNING / 2u]) {
+        write_u16(rx, voice_word(rx, index, area + RVLAX_PARAM_RUNNING), running);
+        v->seen[RVLAX_PARAM_RUNNING / 2u] = running;
+    }
+    const uint16_t level = rvlax_device_get16(&v->device, RVLAX_PARAM_ENVELOPE_LEVEL);
+    if (level != v->seen[RVLAX_PARAM_ENVELOPE_LEVEL / 2u]) {
+        write_u16(rx, voice_word(rx, index, area + RVLAX_PARAM_ENVELOPE_LEVEL), level);
+        v->seen[RVLAX_PARAM_ENVELOPE_LEVEL / 2u] = level;
+    }
+    for (uint32_t half = 0; half < 2u; half++) {
+        const uint32_t offset = RVLAX_PARAM_CURRENT_ADDRESS + 2u * half;
+        const uint16_t value = rvlax_device_get16(&v->device, offset);
+        if (value != v->seen[offset / 2u]) {
+            write_u16(rx, voice_word(rx, index, area + offset), value);
+            v->seen[offset / 2u] = value;
+        }
+    }
+    write_u32(rx, voice_word(rx, index, rx->layout.flag_word), 0);
+}
+
+static uint16_t dsp_load16(void* ctx, uint32_t where) {
+    const Rvlax* rx = (const Rvlax*)ctx;
+    return rx->guest.load16(rx->guest.ctx, where);
+}
+
 void rvlax_frame(Rvlax* rx) {
     if (!rx->initialised) {
         rx->counters.calls_while_idle++;
@@ -400,10 +568,43 @@ void rvlax_frame(Rvlax* rx) {
     }
     if (!rx->initialised || rx->epoch != epoch)
         return;
+    for (uint32_t i = 0; i < rx->layout.count; i++)
+        if (rx->voices[i].state == RVLAX_VOICE_OWNED)
+            apply_voice(rx, i);
+    start_accumulators(rx);
+    const RvlaxDspEnv env = {rx, dsp_load16, rx->taps, &rx->counters.dsp};
+    for (uint32_t i = 0; i < rx->layout.count; i++)
+        if (rx->voices[i].state == RVLAX_VOICE_OWNED)
+            rvlax_dsp_process(&rx->voices[i].device, &env, rx->acc);
+    for (uint32_t i = 0; i < rx->layout.count; i++)
+        if (rx->voices[i].state == RVLAX_VOICE_OWNED)
+            write_back(rx, i);
     const int16_t silence[RVLAX_REMOTE_CHANNELS] = {0, 0, 0, 0};
     for (uint32_t i = 0; i < RVLAX_REMOTE_PER_FRAME; i++)
         rvlax_remote_append(rx, silence);
-    arm_next_buffer(rx);
+    arm_next_buffer(rx, true);
+}
+
+uint32_t rvlax_owned_count(const Rvlax* rx) {
+    uint32_t owned = 0;
+    for (uint32_t i = 0; i < rx->layout.count; i++)
+        if (rx->voices[i].state == RVLAX_VOICE_OWNED)
+            owned++;
+    return owned;
+}
+
+const RvlaxDevice* rvlax_device(const Rvlax* rx, uint32_t index) {
+    return index < rx->layout.count ? &rx->voices[index].device : NULL;
+}
+
+int32_t rvlax_accumulator(const Rvlax* rx, uint32_t bus, uint32_t channel, uint32_t sample) {
+    if (bus >= RVLAX_BUSES || channel >= RVLAX_CHANNELS || sample >= RVLAX_DSP_SAMPLES)
+        return 0;
+    return rx->acc[rvlax_acc_index(bus, channel)][sample];
+}
+
+int32_t rvlax_depop_value(const Rvlax* rx, uint32_t slot) {
+    return slot < RVLAX_ACCUMULATORS ? rx->depop[slot] : 0;
 }
 
 void rvlax_report(const Rvlax* rx) {
@@ -411,6 +612,17 @@ void rvlax_report(const Rvlax* rx) {
     printf("rvlax         : %" PRIu64 " frames, %" PRIu64 " voices dropped, %" PRIu64 " acquires refused, %" PRIu64
            " frees ignored, %" PRIu64 " priority sets ignored\n",
            c->frames, c->voices_dropped, c->acquire_refused, c->free_ignored, c->priority_ignored);
+    printf("rvlax voices  : %u owned now (peak %u), %" PRIu64 " acquired, %" PRIu64 " freed\n", rvlax_owned_count(rx),
+           c->owned_peak, c->voices_acquired, c->voices_freed);
+    printf("rvlax output  : %" PRIu64 " frames with sound, peak %u\n", c->sounding_frames, c->output_peak);
+    printf("rvlax frames  : %" PRIu64 " voice-frames processed, %" PRIu64 " client stops, %" PRIu64
+           " unmapped-bit events, %" PRIu64 " take-all events, %" PRIu64 " PCM gain zero\n",
+           c->dsp.voices, c->client_stops, c->unmapped_bit_events, c->take_all_events, c->dsp.pcm_gain_zero);
+    printf("rvlax gaps    : %" PRIu64 " bad sample addresses, %" PRIu64 " unsupported formats, %" PRIu64
+           " unknown converters, %" PRIu64 " unknown coefficient sets, %" PRIu64 " initial-delay, %" PRIu64
+           " low-pass, %" PRIu64 " biquad, %" PRIu64 " Remote voices not processed\n",
+           c->dsp.bad_sample_address, c->dsp.unsupported_format, c->dsp.unknown_converter, c->dsp.unknown_coef_set,
+           c->dsp.delay_on, c->dsp.lowpass_on, c->dsp.biquad_on, c->dsp.remote_on);
     printf("rvlax faults  : %" PRIu64 " bad voice pointers, %" PRIu64 " bad arguments, %" PRIu64
            " guest calls not returned, %" PRIu64 " refused by the depth bound, %" PRIu64 " calls while idle\n",
            c->bad_voice_pointers, c->bad_arguments, c->calls_not_returned, c->depth_refused, c->calls_while_idle);

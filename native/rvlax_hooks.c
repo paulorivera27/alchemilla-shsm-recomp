@@ -58,6 +58,15 @@ static void guest_store16(void* ctx, uint32_t where, uint16_t what) {
     mem_write16((CPUState*)ctx, where, what);
 }
 
+static bool guest_read16_block(void* ctx, uint32_t where, uint16_t* out, uint32_t count) {
+    const u8* ptr = get_ram_ptr((CPUState*)ctx, where, count * 2u, NULL);
+    if (!ptr)
+        return false;
+    for (uint32_t i = 0; i < count; i++)
+        out[i] = read_be16(ptr + 2u * i);
+    return true;
+}
+
 static bool guest_invoke(void* ctx, uint32_t function, const uint32_t* args, uint32_t argc, uint32_t* result) {
     return events_call_value((CPUState*)ctx, function, args, argc, result);
 }
@@ -522,7 +531,8 @@ static bool init_with(CPUState* cpu, const SymMap* map, const char* layout_path,
         fprintf(stderr, "[rvlax] no room in the MEM1 arena for the output buffers, native audio library off\n");
         return false;
     }
-    const RvlaxGuest guest = {cpu, guest_invoke, guest_store16, guest_store32, guest_load16, guest_load32};
+    const RvlaxGuest guest = {cpu,          guest_invoke, guest_store16,     guest_store32,
+                              guest_load16, guest_load32, guest_read16_block};
     const RvlaxWiring wiring = {ai_register, ai_init, ai_start, ai_stop, sym_map_address_of(map, "__AXOutAiCallback"),
                                 reserved};
     rvlax_attach(&g_rx, &guest, &layout, &wiring);

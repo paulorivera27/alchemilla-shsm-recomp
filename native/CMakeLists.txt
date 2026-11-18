@@ -17,6 +17,7 @@ add_executable(thawmere-native
   os.c
   runner.c
   rvlax.c
+  rvlax_dsp.c
   rvlax_hooks.c
   rvlax_layout.c
   sym_map.c
@@ -155,13 +156,29 @@ endif()
 add_executable(thawmere-rvlax-test EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tests/rvlax/core_test.c"
   rvlax.c
+  rvlax_dsp.c
   rvlax_layout.c)
 target_compile_features(thawmere-rvlax-test PRIVATE c_std_11)
 target_include_directories(thawmere-rvlax-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-rvlax-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-rvlax-voice-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/rvlax/voice_test.c"
+  rvlax.c
+  rvlax_dsp.c
+  rvlax_layout.c)
+target_compile_features(thawmere-rvlax-voice-test PRIVATE c_std_11)
+target_include_directories(thawmere-rvlax-voice-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-rvlax-voice-test PRIVATE ${THAWMERE_LIBM})
+endif()
 
 add_executable(thawmere-rvlax-glue-test EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tests/rvlax/glue_test.c"
   rvlax.c
+  rvlax_dsp.c
   rvlax_hooks.c
   rvlax_layout.c
   ${THAWMERE_RUNNER_CORE})

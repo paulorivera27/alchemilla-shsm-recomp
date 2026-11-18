@@ -2,6 +2,7 @@
 #ifndef THAWMERE_RVLAX_H
 #define THAWMERE_RVLAX_H
 
+#include "rvlax_dsp.h"
 #include "rvlax_layout.h"
 
 #include <stdbool.h>
@@ -21,12 +22,8 @@ extern "C" {
 #define RVLAX_CALL_DEPTH_MAX 4u
 #define RVLAX_VOLUME_UNITY 0x8000u
 
-#define RVLAX_PARAM_RUNNING 0x10u
-#define RVLAX_PARAM_DELAY_ON 0x44u
-#define RVLAX_PARAM_LOWPASS_ON 0xBAu
-#define RVLAX_PARAM_BIQUAD_ON 0xC2u
-#define RVLAX_PARAM_REMOTE_ON 0xD6u
-#define RVLAX_PARAM_REMOTE_FILTER_MODE 0x114u
+#define RVLAX_DEPOP_SLOPE 32
+#define RVLAX_FIRST_COMPARED_WORD 4u
 
 #define RVLAX_POISON_NONE 0u
 #define RVLAX_POISON_LINKS 1u
@@ -39,6 +36,7 @@ typedef struct RvlaxGuest {
     void (*store32)(void* ctx, uint32_t where, uint32_t what);
     uint16_t (*load16)(void* ctx, uint32_t where);
     uint32_t (*load32)(void* ctx, uint32_t where);
+    bool (*read16_block)(void* ctx, uint32_t where, uint16_t* out, uint32_t count);
 } RvlaxGuest;
 
 typedef struct RvlaxWiring {
@@ -61,6 +59,15 @@ typedef struct RvlaxCounters {
     uint64_t calls_not_returned;
     uint64_t depth_refused;
     uint64_t calls_while_idle;
+    uint64_t unmapped_bit_events;
+    uint64_t take_all_events;
+    uint64_t client_stops;
+    uint64_t voices_acquired;
+    uint64_t voices_freed;
+    uint32_t owned_peak;
+    uint32_t output_peak;
+    uint64_t sounding_frames;
+    RvlaxDspCounters dsp;
 } RvlaxCounters;
 
 typedef enum RvlaxVoiceState {
@@ -72,6 +79,8 @@ typedef enum RvlaxVoiceState {
 typedef struct RvlaxVoice {
     RvlaxVoiceState state;
     uint32_t priority;
+    RvlaxDevice device;
+    uint16_t seen[RVLAX_DEVICE_WORDS];
 } RvlaxVoice;
 
 typedef struct Rvlax {
@@ -87,9 +96,13 @@ typedef struct Rvlax {
     uint32_t aux_context[RVLAX_AUX_BUSES];
     uint32_t mode;
     uint16_t master_volume;
+    uint16_t master_previous;
     uint16_t aux_volume[RVLAX_AUX_BUSES];
     uint32_t cycle_limit;
     uint32_t buffer_next;
+    int32_t depop[RVLAX_ACCUMULATORS];
+    int32_t acc[RVLAX_ACCUMULATORS][RVLAX_DSP_SAMPLES];
+    int32_t taps[RVLAX_TAP_SETS][RVLAX_TAP_PHASES][RVLAX_TAPS];
     uint32_t depth;
     uint16_t remote[RVLAX_REMOTE_CHANNELS][RVLAX_REMOTE_CAPACITY];
     uint32_t remote_head;
@@ -171,10 +184,27 @@ uint32_t rvlax_remote_get(Rvlax* rx, uint32_t channel, uint32_t buffer, uint32_t
 uint32_t rvlax_remote_advance(Rvlax* rx, uint32_t count);
 
 /**
- * One audio frame: calls the frame callback, then writes a silent stereo frame into the next output buffer, appends
- * silent Remote samples and arms that buffer. Does nothing when not initialised.
+ * One audio frame: calls the frame callback; then, for every owned voice, takes the parameter-area words the client
+ * changed (a word that differs from the last copy seen, or one a set flag-word bit of the layout's change map covers;
+ * a voice that starts while a flag bit outside the map is set takes every word), processes the running voices
+ * into the accumulators (which start from the depop values), writes the running word, envelope level and current
+ * address back to the guest and clears the flag word. The main left and right accumulators, scaled by the ramped
+ * master volume, become the stereo frame in the next output buffer, which is armed; silent Remote samples are
+ * appended. Aux and surround accumulators are not sent anywhere yet. Does nothing when not initialised.
  */
 void rvlax_frame(Rvlax* rx);
+
+/** Returns how many voices are owned right now. */
+uint32_t rvlax_owned_count(const Rvlax* rx);
+
+/** Returns the device-side record of a voice, or NULL for an index outside the array. For tests and reports. */
+const RvlaxDevice* rvlax_device(const Rvlax* rx, uint32_t index);
+
+/** Returns one sample of an accumulator as left by the last frame (bus 0 main, 1-3 aux A-C; channel 0 L, 1 R, 2 S). */
+int32_t rvlax_accumulator(const Rvlax* rx, uint32_t bus, uint32_t channel, uint32_t sample);
+
+/** Returns the depop value still to fade out in an accumulator slot (rvlax_acc_index order). */
+int32_t rvlax_depop_value(const Rvlax* rx, uint32_t slot);
 
 /** Returns the guest address of voice index, or 0 for an index outside the array. */
 uint32_t rvlax_voice_address(const Rvlax* rx, uint32_t index);

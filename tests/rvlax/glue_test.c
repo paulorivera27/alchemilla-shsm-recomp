@@ -362,6 +362,28 @@ int main(void) {
     call(&cpu, FN_HELPER + 4u, 0, 0, 0);
     check(rvlax_hooks_tripwire_count() == trips + 3u, "G35 a resumption in the middle of a function is not a call");
 
+    for (u32 j = 0; j < 96u; j++)
+        mem_write16(&cpu, 0x80300000u + 2u * j, (u16)(100u * j));
+    const u32 area = ARRAY_BASE + 0x40u;
+    mem_write16(&cpu, area + 0x08u, 2);
+    mem_write32(&cpu, area + 0x0Cu, 1);
+    mem_write16(&cpu, area + 0x10u, 1);
+    mem_write16(&cpu, area + 0x14u, 0x4000);
+    mem_write16(&cpu, area + 0x6Au, 0x8000);
+    mem_write16(&cpu, area + 0x70u, 0x000A);
+    mem_write16(&cpu, area + 0x9Eu, 0x0800);
+    mem_write32(&cpu, area + 0x76u, 0x180000u + 199u);
+    mem_write32(&cpu, area + 0x7Au, 0x180000u);
+    mem_write32(&cpu, ARRAY_BASE + 0x30u, 1);
+    g_called_count = 0;
+    call(&cpu, FN_FRAME, 0, 0, 0);
+    const u32 sounded = g_called_count ? g_called_arg0[g_called_count - 1u] : 0;
+    bool voiced = g_called_count == 1 && g_called[0] == FN_AI_INIT;
+    for (u32 j = 0; j < 96u; j++)
+        voiced =
+            voiced && mem_read16(&cpu, sounded + 4u * j + 2u) == 50u * j && mem_read16(&cpu, sounded + 4u * j) == 0;
+    check(voiced && mem_read32(&cpu, area + 0x7Au) == 0x180000u + 96u && mem_read32(&cpu, ARRAY_BASE + 0x30u) == 0,
+          "G35b a frame through the hooks plays an owned voice from guest memory and writes its address back");
     call(&cpu, FN_FRAME, 0, 0, 0);
     check(call(&cpu, FN_AXQUIT, 0, 0, 0), "G36 AXQuit is replaced");
     check(g_timers_due == TIMERS_NO_DEADLINE, "G37 quit stops the DMA through the AI function and the clock stops");

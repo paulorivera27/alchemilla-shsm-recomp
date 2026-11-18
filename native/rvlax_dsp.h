@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef THAWMERE_RVLAX_DSP_H
+#define THAWMERE_RVLAX_DSP_H
+
+#include "rvlax_layout.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define RVLAX_DSP_SAMPLES 96u
+#define RVLAX_DEVICE_WORDS (RVLAX_PARAM_AREA_SIZE / 2u)
+#define RVLAX_BUSES 4u
+#define RVLAX_CHANNELS 3u
+#define RVLAX_ACCUMULATORS (RVLAX_BUSES * RVLAX_CHANNELS)
+#define RVLAX_TAP_SETS 3u
+#define RVLAX_TAP_PHASES 128u
+#define RVLAX_TAPS 4u
+#define RVLAX_MIX_SLOTS 12u
+
+#define RVLAX_PARAM_CONVERTER_TYPE 0x08u
+#define RVLAX_PARAM_COEF_SET 0x0Au
+#define RVLAX_PARAM_MIXER_CONTROL 0x0Cu
+#define RVLAX_PARAM_RUNNING 0x10u
+#define RVLAX_PARAM_STREAM 0x12u
+#define RVLAX_PARAM_MIX_SLOTS 0x14u
+#define RVLAX_PARAM_DELAY_ON 0x44u
+#define RVLAX_PARAM_LAST_OUTPUT 0x52u
+#define RVLAX_PARAM_ENVELOPE_LEVEL 0x6Au
+#define RVLAX_PARAM_ENVELOPE_STEP 0x6Cu
+#define RVLAX_PARAM_LOOP_FLAG 0x6Eu
+#define RVLAX_PARAM_FORMAT 0x70u
+#define RVLAX_PARAM_LOOP_ADDRESS 0x72u
+#define RVLAX_PARAM_END_ADDRESS 0x76u
+#define RVLAX_PARAM_CURRENT_ADDRESS 0x7Au
+#define RVLAX_PARAM_ADPCM_COEFS 0x7Eu
+#define RVLAX_PARAM_GAIN 0x9Eu
+#define RVLAX_PARAM_PRED_SCALE 0xA0u
+#define RVLAX_PARAM_HISTORY1 0xA2u
+#define RVLAX_PARAM_HISTORY2 0xA4u
+#define RVLAX_PARAM_RATIO 0xA6u
+#define RVLAX_PARAM_FRACTION 0xAAu
+#define RVLAX_PARAM_LAST_INPUT 0xACu
+#define RVLAX_PARAM_LOOP_PRED_SCALE 0xB4u
+#define RVLAX_PARAM_LOOP_HISTORY1 0xB6u
+#define RVLAX_PARAM_LOOP_HISTORY2 0xB8u
+#define RVLAX_PARAM_LOWPASS_ON 0xBAu
+#define RVLAX_PARAM_BIQUAD_ON 0xC2u
+#define RVLAX_PARAM_REMOTE_ON 0xD6u
+#define RVLAX_PARAM_REMOTE_FILTER_MODE 0x114u
+
+/** The device-side copy of one voice's parameter area: the 16-bit words of the guest layout, in host byte order. */
+typedef struct RvlaxDevice {
+    uint16_t w[RVLAX_DEVICE_WORDS];
+} RvlaxDevice;
+
+typedef struct RvlaxDspCounters {
+    uint64_t voices;
+    uint64_t pcm_gain_zero;
+    uint64_t bad_sample_address;
+    uint64_t unsupported_format;
+    uint64_t unknown_converter;
+    uint64_t unknown_coef_set;
+    uint64_t delay_on;
+    uint64_t lowpass_on;
+    uint64_t biquad_on;
+    uint64_t remote_on;
+} RvlaxDspCounters;
+
+typedef struct RvlaxDspEnv {
+    void* ctx;
+    uint16_t (*load16)(void* ctx, uint32_t where);
+    const int32_t (*taps)[RVLAX_TAP_PHASES][RVLAX_TAPS];
+    RvlaxDspCounters* counters;
+} RvlaxDspEnv;
+
+/** Reads a 16-bit field of a device record. */
+uint16_t rvlax_device_get16(const RvlaxDevice* device, uint32_t offset);
+
+/** Reads a 32-bit field (high word first) at a 2-byte aligned offset of a device record. */
+uint32_t rvlax_device_get32(const RvlaxDevice* device, uint32_t offset);
+
+/** Writes a 16-bit field of a device record. */
+void rvlax_device_set16(RvlaxDevice* device, uint32_t offset, uint16_t value);
+
+/** Writes a 32-bit field (high word first) at a 2-byte aligned offset of a device record. */
+void rvlax_device_set32(RvlaxDevice* device, uint32_t offset, uint32_t value);
+
+/** Returns the accumulator index of a bus (0 main, 1 aux A, 2 aux B, 3 aux C) and channel (0 L, 1 R, 2 S). */
+uint32_t rvlax_acc_index(uint32_t bus, uint32_t channel);
+
+/**
+ * Fills the four-tap conversion tables. Set n is a Blackman-windowed sinc low-pass whose cut-off is 8, 12 or 16 kHz for
+ * n = 0, 1, 2 at a 32 kHz input rate; row p of a set places the output instant p / 128 of a sample after the second
+ * input sample. The taps are the differences of the rounded running sums of the weights, so every row sums to 32768.
+ */
+void rvlax_dsp_build_taps(int32_t taps[RVLAX_TAP_SETS][RVLAX_TAP_PHASES][RVLAX_TAPS]);
+
+/**
+ * Processes one running voice for one frame: source decoding, sample-rate conversion, envelope and mixing into
+ * acc (twelve accumulators of RVLAX_DSP_SAMPLES values, added to what they hold). The device record's running,
+ * address, history, conversion, envelope, mix-level and last-output fields are updated; a voice that reaches the end
+ * of a non-looping sample leaves with its running word 0. Does nothing unless the running word is 1.
+ */
+void rvlax_dsp_process(RvlaxDevice* device, const RvlaxDspEnv* env, int32_t acc[RVLAX_ACCUMULATORS][RVLAX_DSP_SAMPLES]);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

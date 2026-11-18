@@ -89,6 +89,27 @@ static bool parse_name_list(char* value, char (*out)[RVLAX_NAME_MAX], uint32_t* 
     return true;
 }
 
+/** Parses a list of mask@offset+size tokens into the layout's change map; false on a malformed or over-long list. */
+static bool parse_change_map(char* value, RvlaxLayout* layout) {
+    char* tokens[RVLAX_CHANGE_RANGES_MAX];
+    const int found = split_tokens(value, tokens, (int)RVLAX_CHANGE_RANGES_MAX);
+    if (found < 0)
+        return false;
+    for (int i = 0; i < found; i++) {
+        char* at = strchr(tokens[i], '@');
+        char* plus = at ? strchr(at, '+') : NULL;
+        if (!at || !plus)
+            return false;
+        *at = '\0';
+        *plus = '\0';
+        if (!parse_number(tokens[i], &layout->change_mask[i]) || !parse_number(at + 1, &layout->change_offset[i]) ||
+            !parse_number(plus + 1, &layout->change_size[i]))
+            return false;
+    }
+    layout->change_count = (uint32_t)found;
+    return true;
+}
+
 typedef struct NumberKey {
     const char* name;
     size_t offset;
@@ -159,6 +180,8 @@ static bool apply(RvlaxLayout* layout, const char* key, char* value, bool* seen,
         ok = parse_name_list(value, layout->verified_names, &layout->verified_count);
     } else if (strcmp(key, "pure_names") == 0) {
         ok = parse_name_list(value, layout->pure_names, &layout->pure_name_count);
+    } else if (strcmp(key, "change_map") == 0) {
+        ok = parse_change_map(value, layout);
     } else if (strcmp(key, "pure_addresses") == 0) {
         ok = parse_number_list(value, layout->pure_addresses, &layout->pure_address_count, RVLAX_PURE_ADDRESSES_MAX);
     }
@@ -285,6 +308,13 @@ bool rvlax_layout_check(const RvlaxLayout* layout, char* error, size_t error_siz
         if (layout->reset_zero_words[i] % 2u || !fits(layout, layout->reset_zero_words[i], 2u) ||
             hits_named(words, layout->reset_zero_words[i], 2u)) {
             fail(error, error_size, "%s", "a reset word is misaligned, outside the stride or on a named word");
+            return false;
+        }
+    }
+    for (uint32_t i = 0; i < layout->change_count; i++) {
+        if (!layout->change_mask[i] || !layout->change_size[i] || layout->change_offset[i] > RVLAX_PARAM_AREA_SIZE ||
+            layout->change_size[i] > RVLAX_PARAM_AREA_SIZE - layout->change_offset[i]) {
+            fail(error, error_size, "%s", "a change map entry has no bit, no size or lies outside the parameter area");
             return false;
         }
     }

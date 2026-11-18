@@ -156,7 +156,7 @@ static void fresh(const char* extra) {
     g_call_hook = NULL;
     g_out_of_range = 0;
     const RvlaxLayout layout = parse_td(extra);
-    const RvlaxGuest guest = {NULL, host_call, host_write16, host_write32, host_read16, host_read32};
+    const RvlaxGuest guest = {NULL, host_call, host_write16, host_write32, host_read16, host_read32, NULL};
     const RvlaxWiring wiring = {FN_REGISTER, FN_INIT_DMA, FN_START, FN_STOP, FN_FRAME, OUT_BASE};
     rvlax_attach(&g_rx, &guest, &layout, &wiring);
 }
@@ -248,6 +248,19 @@ static void test_layout(void) {
         "n56 n57 n58 n59 n60 n61 n62 n63 n64 n65 n66 n67 n68 n69 n70 n71 n72 n73 n74 n75 n76 n77 n78 n79 n80 n81 "
         "n82 n83 n84 n85 n86 n87 n88 n89 n90 n91 n92 n93 n94 n95 n96 n97");
     check(parse_fails(text), "L15 a name list that is too long fails");
+    l = parse_td("change_map = 0x1@0x10+2, 0x2@0x14+48 0x2@0x6E+16\n");
+    check(l.change_count == 3 && l.change_mask[1] == 2u && l.change_offset[1] == 0x14u && l.change_size[1] == 48u &&
+              l.change_mask[2] == 2u && l.change_offset[2] == 0x6Eu,
+          "L16 the change map parses, a bit may cover several ranges");
+    check(parse_td("").change_count == 0, "L16b no change map by default");
+    snprintf(text, sizeof(text), "%schange_map = 0x1@0x10\n", TD_TEXT);
+    check(parse_fails(text), "L17 a change map token without a size fails");
+    snprintf(text, sizeof(text), "%schange_map = 0@0x10+2\n", TD_TEXT);
+    check(parse_fails(text), "L18 a change map entry without a bit fails");
+    snprintf(text, sizeof(text), "%schange_map = 0x1@0x120+16\n", TD_TEXT);
+    check(parse_fails(text), "L19 a change map range past the parameter area fails");
+    snprintf(text, sizeof(text), "%schange_map = 0x1@0x10+0\n", TD_TEXT);
+    check(parse_fails(text), "L20 an empty change map range fails");
 }
 
 static void test_hv1(void) {

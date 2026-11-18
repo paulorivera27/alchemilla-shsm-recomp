@@ -15,6 +15,7 @@ extern "C" {
 #define RVLAX_NAME_MAX 64u
 #define RVLAX_NAMES_MAX 96u
 #define RVLAX_PURE_ADDRESSES_MAX 32u
+#define RVLAX_CHANGE_RANGES_MAX 32u
 
 #define RVLAX_PARAM_AREA_SIZE 0x128u
 
@@ -43,6 +44,10 @@ typedef struct RvlaxLayout {
     uint32_t pure_name_count;
     uint32_t pure_addresses[RVLAX_PURE_ADDRESSES_MAX];
     uint32_t pure_address_count;
+    uint32_t change_mask[RVLAX_CHANGE_RANGES_MAX];
+    uint32_t change_offset[RVLAX_CHANGE_RANGES_MAX];
+    uint32_t change_size[RVLAX_CHANGE_RANGES_MAX];
+    uint32_t change_count;
 } RvlaxLayout;
 
 /**
@@ -52,9 +57,12 @@ typedef struct RvlaxLayout {
  * Required keys: voice_array_base, voice_stride, voice_count, index_word, priority_word, callback_word, context_word,
  * flag_word, param_area and param_variant (only L3 is accepted). Optional: reset_flag_word, link_a, link_b (a word
  * offset each), internal_words and reset_zero_words (lists of offsets), range_first and range_last (names bounding the
- * library's code), verified_names and pure_names (lists of names), pure_addresses (list of addresses). Numbers are
- * decimal (no leading zero) or 0x hexadecimal. Returns false and writes a one-line reason to error when a required key
- * is missing, a known key has a malformed value or the geometry does not hold together (see rvlax_layout_check).
+ * library's code), verified_names and pure_names (lists of names), pure_addresses (list of addresses) and change_map
+ * (a list of mask@offset+size tokens: a flag-word bit in mask marks the bytes offset to offset + size of the parameter
+ * area as written by the client; the offset is relative to the parameter area; a bit may appear in several tokens).
+ * Numbers are decimal (no leading zero) or 0x hexadecimal. Returns false and writes a one-line reason to error when a
+ * required key is missing, a known key has a malformed value or the geometry does not hold together (see
+ * rvlax_layout_check).
  */
 bool rvlax_layout_parse(const char* text, RvlaxLayout* layout, char* error, size_t error_size);
 
