@@ -30,6 +30,7 @@ static u32 g_guard_depth;
 static u64 g_guard_calls;
 static u64 g_guard_skipped;
 static u64 g_guard_violations;
+static u32 g_guard_last_function;
 static u32 g_guard_reported[TRIPWIRE_TARGETS_MAX];
 static u32 g_guard_reported_count;
 static u32 g_trip_seen[TRIPWIRE_TARGETS_MAX];
@@ -338,6 +339,7 @@ static void guard_exit(CPUState* cpu, void* context) {
         if ((i >= own && i < own_end) || now[i] == slot->before[i])
             continue;
         g_guard_violations++;
+        g_guard_last_function = slot->function;
         bool seen = false;
         for (u32 k = 0; k < g_guard_reported_count; k++)
             seen = seen || g_guard_reported[k] == slot->function;
@@ -358,6 +360,8 @@ static void guard_exit(CPUState* cpu, void* context) {
  * return. */
 static bool guard_enter(CPUState* cpu) {
     g_guard_calls++;
+    while (g_guard_depth && !hooks_return_pending(&g_guard_slots[g_guard_depth - 1u]))
+        g_guard_depth--;
     if (g_guard_depth >= GUARD_DEPTH_MAX) {
         g_guard_skipped++;
         return false;
@@ -425,7 +429,7 @@ static bool array_in_ram(CPUState* cpu, const RvlaxLayout* layout) {
 /** Maps the THAWMERE_RVLAX_POISON setting to core flags. */
 static u32 poison_from_env(void) {
     const char* value = getenv("THAWMERE_RVLAX_POISON");
-    if (!value)
+    if (!value || !*value)
         return RVLAX_POISON_NONE;
     if (strcmp(value, "links") == 0)
         return RVLAX_POISON_LINKS;
@@ -524,6 +528,7 @@ static bool init_with(CPUState* cpu, const SymMap* map, const char* layout_path,
     g_trip_full_noted = false;
     g_trip_total = 0;
     g_guard_calls = g_guard_skipped = g_guard_violations = 0;
+    g_guard_last_function = 0;
     g_guard_reported_count = 0;
     if (!register_bindings(map) || !install_guards(cpu, map, &layout)) {
         fprintf(stderr, "[rvlax] hooks could not be set up after the checks passed, refusing to run\n");
@@ -549,6 +554,10 @@ bool rvlax_hooks_init(CPUState* cpu, const SymMap* map, const char* layout_path)
 
 bool rvlax_hooks_init_at(CPUState* cpu, const SymMap* map, const char* layout_path, u32 output_base) {
     return init_with(cpu, map, layout_path, output_base);
+}
+
+u32 rvlax_hooks_guard_last_function(void) {
+    return g_guard_last_function;
 }
 
 void rvlax_hooks_guard_counts(u64* calls, u64* violations) {

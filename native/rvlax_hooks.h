@@ -19,7 +19,9 @@ extern "C" {
  * stays off unless every function of the table that is in the map is listed as verified, and the AI DMA callback slot
  * is in the map. THAWMERE_RVLAX_POISON (links, internal or all) makes init write invalid values into the
  * library-internal words instead of zero. Call after boot_setup and before the game runs. Returns false, with one
- * message on stderr, when it stays off for any reason: the old stand-in path then applies.
+ * message on stderr, when it stays off for any reason found by the checks: the old stand-in path then applies. If
+ * the hooks cannot be set up after the checks passed it prints an error and exits, since a half-hooked library is
+ * worse than none.
  */
 bool rvlax_hooks_init(CPUState* cpu, const SymMap* map, const char* layout_path);
 
@@ -33,6 +35,9 @@ u64 rvlax_hooks_tripwire_count(void);
 
 /** Returns how many calls of pure functions were dispatched and how many violated the purity guard; for tests. */
 void rvlax_hooks_guard_counts(u64* calls, u64* violations);
+
+/** Returns the entry address of the pure function that last violated the guard, 0 if none; for tests. */
+u32 rvlax_hooks_guard_last_function(void);
 
 /** Returns true when rvlax_hooks_init turned the native library on. */
 bool rvlax_active(void);

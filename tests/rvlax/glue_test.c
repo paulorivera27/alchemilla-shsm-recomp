@@ -133,6 +133,7 @@ static bool run_guest(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
 /** Calls a hooked function as guest code would and returns whether a replacement handled it. */
 static bool call(CPUState* cpu, u32 address, u32 a0, u32 a1, u32 a2) {
     cpu->lr = CALLER;
+    cpu->pc = address;
     cpu->gpr[1] = STACK;
     cpu->gpr[3] = a0;
     cpu->gpr[4] = a1;
@@ -275,7 +276,8 @@ int main(void) {
     cpu.pc = HOOKS_RETURN_TRAP;
     hooks_return(&cpu);
     rvlax_hooks_guard_counts(&calls_now, &violations_now);
-    check(violations_now == guard_violations + 1u, "G28c a write into another voice is a violation");
+    check(violations_now == guard_violations + 1u && rvlax_hooks_guard_last_function() == FN_PURE,
+          "G28c a write into another voice is a violation, reported against the pure function");
     call(&cpu, FN_PURE, 0x1234, 0, 0);
     mem_write32(&cpu, ARRAY_BASE + 3u * STRIDE + 0x60, 0x99AABBCCu);
     cpu.pc = HOOKS_RETURN_TRAP;
@@ -288,6 +290,18 @@ int main(void) {
     hooks_return(&cpu);
     rvlax_hooks_guard_counts(&calls_now, &violations_now);
     check(violations_now == guard_violations + 2u, "G28e a pure call that writes nothing is clean");
+    for (int leak = 0; leak < 5; leak++)
+        call(&cpu, FN_PURE, ARRAY_BASE, 0, 0);
+    hooks_drop_returns(0);
+    rvlax_hooks_guard_counts(&calls_now, &violations_now);
+    const u64 before_leak = violations_now;
+    call(&cpu, FN_PURE, 0x1234, 0, 0);
+    mem_write32(&cpu, ARRAY_BASE + 5u * STRIDE + 0x60, 0x0BADF00Du);
+    cpu.pc = HOOKS_RETURN_TRAP;
+    hooks_return(&cpu);
+    rvlax_hooks_guard_counts(&calls_now, &violations_now);
+    check(violations_now == before_leak + 1u,
+          "G28f returns that were dropped do not leave the guard permanently skipping calls");
     call(&cpu, FN_AXINIT, 0, 0, 0);
     check(rvlax_hooks_tripwire_count() == trips, "G29 a replaced function is not a tripwire report");
     call(&cpu, FN_OUTSIDE, 0, 0, 0);

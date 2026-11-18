@@ -185,15 +185,15 @@ static void test_layout(void) {
     check(l.reset_flag_word == 0 && l.link_count == 0 && l.internal_count == 0 && l.verified_count == 0, "L1 defaults");
 
     l = parse_td("reset_flag_word = 0x00A50011  # trailing comment\n"
-                 "link_a = 0x10\nlink_b = 0x14\n"
-                 "internal_words = 0x1C 0x34, 0x4A\n"
+                 "link_a = 0x1B0\nlink_b = 0x1B4\n"
+                 "internal_words = 0x1B8 0x1BC, 0x4A\n"
                  "reset_zero_words = 0x1A0 0x1A2\n"
                  "range_first = FirstName\nrange_last = LastName\n"
                  "verified_names = NameA NameB,NameC\n"
                  "pure_names = P1 P2\npure_addresses = 0x1000 0x2000\n"
                  "init_word_24 = base + i * stride\nsome_future_key = anything at all\n");
     check(l.reset_flag_word == 0xA50011u, "L2 reset flag word");
-    check(l.link_count == 2 && l.link_words[0] == 0x10u && l.link_words[1] == 0x14u, "L2 link words");
+    check(l.link_count == 2 && l.link_words[0] == 0x1B0u && l.link_words[1] == 0x1B4u, "L2 link words");
     check(l.internal_count == 3 && l.internal_words[2] == 0x4Au, "L2 internal list");
     check(l.reset_zero_count == 2 && l.reset_zero_words[1] == 0x1A2u, "L2 reset list");
     check(!strcmp(l.range_first, "FirstName") && !strcmp(l.range_last, "LastName"), "L2 range names");
@@ -632,20 +632,20 @@ static void test_init_state(void) {
 }
 
 static void test_poison(void) {
-    started("link_a = 0x10\nlink_b = 0x14\ninternal_words = 0x1C 0x3A\n");
+    started("link_a = 0x1B0\nlink_b = 0x1B4\ninternal_words = 0x1B8 0x3A\n");
     uint32_t a = voice(3);
-    check(r32(a + 0x10) == 0 && r32(a + 0x14) == 0 && r32(a + 0x1C) == 0 && r32(a + 0x3A) == 0 && r32(a + 0x3C) == 0,
+    check(r32(a + 0x1B0) == 0 && r32(a + 0x1B4) == 0 && r32(a + 0x1B8) == 0 && r32(a + 0x3A) == 0 && r32(a + 0x3C) == 0,
           "P1 by default the link and internal words are zero");
     check(r32(a + 4) == 3 && r32(a + 0x30) == 0, "P2 the index word is still written");
-    fresh("link_a = 0x10\nlink_b = 0x14\ninternal_words = 0x1C 0x3A\n");
+    fresh("link_a = 0x1B0\nlink_b = 0x1B4\ninternal_words = 0x1B8 0x3A\n");
     rvlax_set_poison(&g_rx, RVLAX_POISON_LINKS);
     rvlax_init(&g_rx);
-    check(r32(a + 0x10) == 0xDEAD0310u && r32(a + 0x14) == 0xDEAD0314u && r32(a + 0x1C) == 0 && r32(a + 4) == 3,
+    check(r32(a + 0x1B0) == 0xDEAD03B0u && r32(a + 0x1B4) == 0xDEAD03B4u && r32(a + 0x1B8) == 0 && r32(a + 4) == 3,
           "P3 poison of the links writes distinct invalid values and nothing else");
-    fresh("link_a = 0x10\nlink_b = 0x14\ninternal_words = 0x1C 0x3A\n");
+    fresh("link_a = 0x1B0\nlink_b = 0x1B4\ninternal_words = 0x1B8 0x3A\n");
     rvlax_set_poison(&g_rx, RVLAX_POISON_INTERNAL);
     rvlax_init(&g_rx);
-    check(r32(a + 0x10) == 0 && r32(a + 0x1C) == 0xDEAD031Cu && r16(a + 0x3A) == 0xDEAD && r16(a + 0x3C) == 0x033Au &&
+    check(r32(a + 0x1B0) == 0 && r32(a + 0x1B8) == 0xDEAD03B8u && r16(a + 0x3A) == 0xDEAD && r16(a + 0x3C) == 0x033Au &&
               r32(a + 4) == 3,
           "P4 poison of the internal words writes a 32-bit value at a halfword offset");
 }
