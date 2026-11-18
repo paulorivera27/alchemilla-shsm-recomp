@@ -32,7 +32,9 @@
 #define FN_PURE 0x80101060u
 #define FN_HELPER 0x80101080u
 #define FN_RANGE_LAST 0x80101100u
+#define FN_RESUME 0x80101120u
 #define FN_OUTSIDE 0x80102000u
+#define FN_GET_ADDR 0x80102100u
 #define FN_AI_REGISTER 0x80100200u
 #define FN_AI_INIT 0x80100210u
 #define FN_AI_START 0x80100220u
@@ -88,7 +90,9 @@ static SymMap make_map(int skip) {
                    {FN_AI_INIT, "AIInitDMA"},
                    {FN_AI_START, "AIStartDMA"},
                    {FN_AI_STOP, "AIStopDMA"},
-                   {SLOT, "ax_dma_callback"}};
+                   {SLOT, "ax_dma_callback"},
+                   {FN_RESUME, "__AXDSPResumeCallback"},
+                   {FN_GET_ADDR, "AIGetDMAStartAddr"}};
     for (int i = 0; i < (int)(sizeof(entries) / sizeof(entries[0])); i++)
         if (i != skip)
             add(&map, entries[i].address, 0x10, entries[i].name);
@@ -113,7 +117,8 @@ static const char* write_layout(const char* verified, const char* range_first, c
     return g_layout_path;
 }
 
-static const char* const FULL = "AXInit AXQuit AXAcquireVoice AXFreeVoice AXIsInit __AXOutAiCallback";
+static const char* const FULL =
+    "AXInit AXQuit AXAcquireVoice AXFreeVoice AXIsInit __AXOutAiCallback __AXDSPResumeCallback";
 
 /** Runs a guest function as the runner would, dispatching it so that observers fire, and records it. */
 static bool run_guest(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
@@ -139,6 +144,17 @@ static bool call(CPUState* cpu, u32 address, u32 a0, u32 a1, u32 a2) {
     cpu->gpr[4] = a1;
     cpu->gpr[5] = a2;
     return hooks_dispatch(cpu, address);
+}
+
+/** Returns the size of a file in bytes, or -1. */
+static long wav_bytes(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f)
+        return -1;
+    fseek(f, 0, SEEK_END);
+    const long n = ftell(f);
+    fclose(f);
+    return n;
 }
 
 static u32 count_calls(u32 fn) {
@@ -177,21 +193,29 @@ int main(void) {
     check(!start(&cpu, &map, "no-such-layout-file"), "G4 a missing descriptor leaves it off");
     check(!start(&cpu, &map, write_layout(FULL, "AXInit", "voice_count = nope\n")),
           "G5 a bad descriptor leaves it off");
-    check(!start(&cpu, &map, write_layout("AXInit AXQuit AXAcquireVoice AXFreeVoice __AXOutAiCallback", "AXInit", "")),
-          "G6 off when a table name that is in the map is not listed as verified");
-    check(!start(&cpu, &map, write_layout("AXInit AXQuit AXAcquireVoice AXIsInit __AXOutAiCallback", "AXInit", "")),
-          "G6b off when the minimum set is not listed");
     check(!start(&cpu, &map,
-                 write_layout("AXInit AXQuit AXAcquireVoice AXFreeVoice AXIsInit __AXOutAiCallback AXNotInMap",
+                 write_layout("AXInit AXQuit AXAcquireVoice AXFreeVoice __AXOutAiCallback __AXDSPResumeCallback",
                               "AXInit", "")),
-          "G7 off when a verified name is not in the map");
+          "G6 off when a table name that is in the map is not listed as verified");
+    check(!start(&cpu, &map,
+                 write_layout("AXInit AXQuit AXAcquireVoice AXIsInit __AXOutAiCallback __AXDSPResumeCallback", "AXInit",
+                              "")),
+          "G6b off when the minimum set is not listed");
+    check(
+        !start(
+            &cpu, &map,
+            write_layout(
+                "AXInit AXQuit AXAcquireVoice AXFreeVoice AXIsInit __AXOutAiCallback __AXDSPResumeCallback AXNotInMap",
+                "AXInit", "")),
+        "G7 off when a verified name is not in the map");
     check(!start(&cpu, &map, write_layout(FULL, "NoSuchName", "")), "G8 off when a range name is not in the map");
     check(!start(&cpu, &map, write_layout(FULL, "AXLastFunction", "range_last = AXInit\n")),
           "G9 off when the range names are in the wrong order");
     {
         SymMap no_free = make_map(3);
         check(!start(&cpu, &no_free,
-                     write_layout("AXInit AXQuit AXAcquireVoice AXIsInit __AXOutAiCallback", "AXInit", "")),
+                     write_layout("AXInit AXQuit AXAcquireVoice AXIsInit __AXOutAiCallback __AXDSPResumeCallback",
+                                  "AXInit", "")),
               "G6c off when a function of the minimum set is not in the map");
         free(no_free.entries);
     }
@@ -235,6 +259,10 @@ int main(void) {
     check(!call(&cpu, FN_OUTSIDE, 0, 0, 0), "G17 a function outside the list is not hooked");
 
     mem_write32(&cpu, SLOT, FN_FRAME);
+    char capture[64];
+    snprintf(capture, sizeof(capture), "rvlax_glue_capture.%d.tmp.wav", (int)getpid());
+    check(audio_sink_to_wav(".", capture), "G17b the capture opens inside the allowed directory");
+    check(!audio_sink_to_wav(".", "/tmp/rvlax_glue_capture_outside.wav"), "G17c a capture outside it is refused");
     cpu.timebase = START_TB;
     check(call(&cpu, FN_AXINIT, 0, 0, 0) && cpu.pc == CALLER, "G18 AXInit is replaced and returns to its caller");
     check(g_called[0] == FN_AI_REGISTER && g_called_arg0[0] == FN_FRAME && count_calls(FN_AI_INIT) == 1 &&
@@ -256,6 +284,22 @@ int main(void) {
     check(g_called_count == 1 && g_called[0] == FN_AI_INIT && g_called_arg0[0] == OUT_BASE + 0x180u &&
               g_called_arg1[0] == 0x180u,
           "G27 a frame arms the next buffer through AIInitDMA");
+
+    check(call(&cpu, FN_RESUME, 0, 0, 0) && cpu.pc == CALLER,
+          "G27b the DSP resume callback is replaced and starts a period");
+    check(wav_bytes(capture) == 44 + 384, "G27c the buffer armed last (the frame's, not init's) reaches the sink once");
+    call(&cpu, FN_RESUME, 0, 0, 0);
+    check(wav_bytes(capture) == 44 + 384, "G27d a period with no new buffer sends nothing");
+    call(&cpu, FN_FRAME, 0, 0, 0);
+    call(&cpu, FN_RESUME, 0, 0, 0);
+    check(wav_bytes(capture) == 44 + 2 * 384, "G27e the next frame's buffer is the next period's");
+
+    call(&cpu, FN_FRAME, 0, 0, 0);
+    check(call(&cpu, FN_GET_ADDR, 0, 0, 0) && cpu.gpr[3] == (OUT_BASE & 0x03FFFFE0u),
+          "G27f AIGetDMAStartAddr returns the physical address of the buffer armed last, not the one playing");
+    call(&cpu, FN_RESUME, 0, 0, 0);
+    check(call(&cpu, FN_GET_ADDR, 0, 0, 0) && cpu.gpr[3] == (OUT_BASE & 0x03FFFFE0u),
+          "G27g and it stays after a period consumed that buffer");
 
     const u64 trips = rvlax_hooks_tripwire_count();
     u64 guard_calls = 0;
@@ -318,10 +362,15 @@ int main(void) {
     call(&cpu, FN_HELPER + 4u, 0, 0, 0);
     check(rvlax_hooks_tripwire_count() == trips + 3u, "G35 a resumption in the middle of a function is not a call");
 
+    call(&cpu, FN_FRAME, 0, 0, 0);
     check(call(&cpu, FN_AXQUIT, 0, 0, 0), "G36 AXQuit is replaced");
     check(g_timers_due == TIMERS_NO_DEADLINE, "G37 quit stops the DMA through the AI function and the clock stops");
     check(call(&cpu, FN_ACQUIRE, 5, 0, 0) && cpu.gpr[3] == 0, "G38 acquire returns 0 after quit");
 
+    call(&cpu, FN_RESUME, 0, 0, 0);
+    audio_sink_finish();
+    check(wav_bytes(capture) == 44 + 3 * 384, "G39 after quit nothing more is sent, and the capture is closed");
+    unlink(capture);
     free(map.entries);
     unlink(g_layout_path);
     cpu_free(&cpu);

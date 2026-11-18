@@ -2,6 +2,7 @@
 #ifndef THAWMERE_AUDIO_H
 #define THAWMERE_AUDIO_H
 
+#include "core/cpu.h"
 #include "sym_map.h"
 
 #ifdef __cplusplus
@@ -24,6 +25,25 @@ void audio_hooks_init(const SymMap* map);
  * functions and the slot in the map, otherwise there is no clock.
  */
 void audio_hooks_init_native(const SymMap* map);
+
+/**
+ * One audio period begins: sends the DMA buffer armed during the previous period to the sink (see audio_sink_period).
+ * The clock queues the DSP resume callback first in every tick of the native clock; the native audio library hooks
+ * that function and calls this.
+ */
+void audio_period(CPUState* cpu);
+
+/**
+ * Sends everything the sink receives to a WAV file at path (32 kHz, 16-bit stereo). The file must lie inside
+ * private_dir; a capture is game audio and is never committed. Returns false, with a message, when it does not.
+ */
+bool audio_sink_to_wav(const char* private_dir, const char* path);
+
+/** Finishes the WAV capture, if any. */
+void audio_sink_finish(void);
+
+/** Prints how many periods the sink delivered, how many found no new buffer and the capture state. */
+void audio_report(void);
 
 #ifdef __cplusplus
 }

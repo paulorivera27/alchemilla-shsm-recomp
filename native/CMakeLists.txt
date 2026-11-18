@@ -3,6 +3,7 @@ set(STATICRECOMP_ABI_DIR "${CMAKE_SOURCE_DIR}/lib/ModernGekko/vendor/dolphin/Sou
 
 add_executable(thawmere-native
   audio.c
+  audio_sink.c
   axtrace.c
   bluetooth.c
   boot.c
@@ -47,6 +48,7 @@ endif()
 
 set(THAWMERE_RUNNER_CORE
   audio.c
+  audio_sink.c
   bluetooth.c
   boot.c
   dvd.c
@@ -171,3 +173,9 @@ target_include_directories(thawmere-rvlax-glue-test PRIVATE
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-rvlax-glue-test PRIVATE ${THAWMERE_LIBM})
 endif()
+
+add_executable(thawmere-sink-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/audio/sink_test.c"
+  audio_sink.c)
+target_compile_features(thawmere-sink-test PRIVATE c_std_11)
+target_include_directories(thawmere-sink-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

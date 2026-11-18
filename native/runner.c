@@ -540,10 +540,14 @@ int main(int argc, char** argv) {
         snprintf(layout_path, sizeof(layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.ax-layout", boot.disc_id);
         ax_layout_arg = layout_path;
     }
-    if (rvlax_hooks_init(&cpu, &g_rt.map, ax_layout_arg))
+    if (rvlax_hooks_init(&cpu, &g_rt.map, ax_layout_arg)) {
         audio_hooks_init_native(&g_rt.map);
-    else
+        const char* capture = getenv("THAWMERE_AUDIO_SINK_FILE");
+        if (capture)
+            audio_sink_to_wav(THAWMERE_SOURCE_DIR "/private", capture);
+    } else {
         audio_hooks_init(&g_rt.map);
+    }
     gx_hooks_init(&g_rt.map);
     system_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
@@ -578,7 +582,9 @@ int main(int argc, char** argv) {
     const RunStop stop = run(&cpu);
     report(&cpu, stop);
     system_report();
+    audio_sink_finish();
     rvlax_hooks_report();
+    audio_report();
     dvd_report(&g_rt.map);
     threads_report(&cpu, &g_rt.map);
     hooks_report(&g_rt.map);

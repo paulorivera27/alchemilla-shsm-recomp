@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rvlax_hooks.h"
 
+#include "audio.h"
 #include "boot.h"
 #include "events.h"
 #include "hooks.h"
@@ -212,6 +213,11 @@ static void h_noop(CPUState* cpu) {
     hook_return(cpu, 0);
 }
 
+static void h_period(CPUState* cpu) {
+    audio_period(cpu);
+    hook_return(cpu, 0);
+}
+
 static const Binding g_bindings[] = {
     {"AXInit", h_init},
     {"AXQuit", h_quit},
@@ -245,7 +251,7 @@ static const Binding g_bindings[] = {
     {"AXRmtGetSamplesLeft", h_remote_left},
     {"__AXOutAiCallback", h_frame},
     {"__AXDSPInitCallback", h_noop},
-    {"__AXDSPResumeCallback", h_noop},
+    {"__AXDSPResumeCallback", h_period},
     {"__AXDSPDoneCallback", h_noop},
     {"__AXDSPRequestCallback", h_noop},
 };
