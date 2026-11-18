@@ -5,6 +5,7 @@
 #include "StaticRecompABI.h"
 
 #include "audio.h"
+#include "axtrace.h"
 #include "bluetooth.h"
 #include "boot.h"
 #include "dvd.h"
@@ -536,6 +537,7 @@ int main(int argc, char** argv) {
     dvd_hooks_init(&g_rt.map);
     bluetooth_hooks_init(&g_rt.map);
     timers_hooks_init(&g_rt.map);
+    axtrace_init(&g_rt.map);
     events_set_runner(guest_call);
     events_set_scheduler(sym_map_address_of(&g_rt.map, "__OSReschedule"),
                          sym_map_address_of(&g_rt.map, "OSLoadContext"));
