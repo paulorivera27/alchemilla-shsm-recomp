@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef THAWMERE_RVLAX_H
+#define THAWMERE_RVLAX_H
+
+#include "rvlax_layout.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define RVLAX_FRAME_PAIRS 96u
+#define RVLAX_FRAME_BYTES 0x180u
+#define RVLAX_BUFFERS 3u
+#define RVLAX_AUX_BUSES 3u
+#define RVLAX_REMOTE_CHANNELS 4u
+#define RVLAX_REMOTE_PER_FRAME 18u
+#define RVLAX_REMOTE_CAPACITY 126u
+#define RVLAX_CALL_DEPTH_MAX 4u
+#define RVLAX_VOLUME_UNITY 0x8000u
+
+#define RVLAX_PARAM_RUNNING 0x10u
+#define RVLAX_PARAM_DELAY_ON 0x44u
+#define RVLAX_PARAM_LOWPASS_ON 0xBAu
+#define RVLAX_PARAM_BIQUAD_ON 0xC2u
+#define RVLAX_PARAM_REMOTE_ON 0xD6u
+#define RVLAX_PARAM_REMOTE_FILTER_MODE 0x114u
+
+#define RVLAX_POISON_NONE 0u
+#define RVLAX_POISON_LINKS 1u
+#define RVLAX_POISON_INTERNAL 2u
+
+typedef struct RvlaxGuest {
+    void* ctx;
+    bool (*invoke)(void* ctx, uint32_t function, const uint32_t* args, uint32_t argc, uint32_t* result);
+    void (*store16)(void* ctx, uint32_t where, uint16_t what);
+    void (*store32)(void* ctx, uint32_t where, uint32_t what);
+    uint16_t (*load16)(void* ctx, uint32_t where);
+    uint32_t (*load32)(void* ctx, uint32_t where);
+} RvlaxGuest;
+
+typedef struct RvlaxWiring {
+    uint32_t ai_register_callback;
+    uint32_t ai_init_dma;
+    uint32_t ai_start_dma;
+    uint32_t ai_stop_dma;
+    uint32_t frame_function;
+    uint32_t output_base;
+} RvlaxWiring;
+
+typedef struct RvlaxCounters {
+    uint64_t frames;
+    uint64_t bad_voice_pointers;
+    uint64_t free_ignored;
+    uint64_t priority_ignored;
+    uint64_t acquire_refused;
+    uint64_t bad_arguments;
+    uint64_t voices_dropped;
+    uint64_t calls_not_returned;
+    uint64_t depth_refused;
+    uint64_t calls_while_idle;
+} RvlaxCounters;
+
+typedef enum RvlaxVoiceState {
+    RVLAX_VOICE_FREE = 0,
+    RVLAX_VOICE_OWNED,
+    RVLAX_VOICE_RESERVED,
+} RvlaxVoiceState;
+
+typedef struct RvlaxVoice {
+    RvlaxVoiceState state;
+    uint32_t priority;
+} RvlaxVoice;
+
+typedef struct Rvlax {
+    RvlaxGuest guest;
+    RvlaxLayout layout;
+    RvlaxWiring wiring;
+    uint32_t poison;
+    bool initialised;
+    uint64_t epoch;
+    RvlaxVoice voices[RVLAX_VOICES_MAX];
+    uint32_t frame_callback;
+    uint32_t aux_callback[RVLAX_AUX_BUSES];
+    uint32_t aux_context[RVLAX_AUX_BUSES];
+    uint32_t mode;
+    uint16_t master_volume;
+    uint16_t aux_volume[RVLAX_AUX_BUSES];
+    uint32_t cycle_limit;
+    uint32_t buffer_next;
+    uint32_t depth;
+    uint16_t remote[RVLAX_REMOTE_CHANNELS][RVLAX_REMOTE_CAPACITY];
+    uint32_t remote_head;
+    uint32_t remote_left;
+    RvlaxCounters counters;
+} Rvlax;
+
+/**
+ * Prepares the state with its guest access, validated layout and wiring (the guest functions and memory the output
+ * path uses; the output buffers are RVLAX_BUFFERS blocks of RVLAX_FRAME_BYTES, 32-byte aligned). AX is not
+ * initialised afterwards. The AX-internal words init poisons are chosen with rvlax_set_poison (RVLAX_POISON_*).
+ */
+void rvlax_attach(Rvlax* rx, const RvlaxGuest* guest, const RvlaxLayout* layout, const RvlaxWiring* wiring);
+
+/** Chooses which AX-internal words the next init fills with recognisable invalid values instead of zero. */
+void rvlax_set_poison(Rvlax* rx, uint32_t poison);
+
+/**
+ * AXInit. No effect when already initialised. Otherwise frees every voice, zeroes every voice structure and gives
+ * it its index word and the layout's reset flag word, clears callbacks, mode (0), volumes (unity), the cycle limit
+ * and the Remote store, then registers the frame function as the AI DMA callback, arms the first silent output
+ * buffer and starts the DMA, each through a guest call.
+ */
+void rvlax_init(Rvlax* rx);
+
+/**
+ * AXQuit. Does nothing when not initialised. Stops the DMA, clears the AI DMA callback, the frame and aux callbacks
+ * and all voices; every other entry point is inactive until the next init. Makes no guest callback of its own.
+ */
+void rvlax_quit(Rvlax* rx);
+
+/** AXIsInit. */
+bool rvlax_is_init(const Rvlax* rx);
+
+/**
+ * AXAcquireVoice. Returns the lowest-index free voice, or else takes the owned voice of the lowest priority below
+ * the requested one (the lowest index among equals) after calling its drop callback with the voice as the only
+ * argument; 0 when there is neither. The returned voice holds the priority, callback and context words and
+ * has every optional stage off.
+ */
+uint32_t rvlax_acquire(Rvlax* rx, uint32_t priority, uint32_t callback, uint32_t context);
+
+/** AXFreeVoice. A free, reserved or foreign pointer is ignored and counted. */
+void rvlax_free(Rvlax* rx, uint32_t voice);
+
+/** Changes the priority word and the host-side priority of an owned voice; anything else is counted and ignored. */
+void rvlax_set_priority(Rvlax* rx, uint32_t voice, uint32_t priority);
+
+/** AXRegisterCallback: stores the per-frame callback and returns the previous one (0 when idle). */
+uint32_t rvlax_register_callback(Rvlax* rx, uint32_t callback);
+
+/** Registers (callback, context) for aux bus 0, 1 or 2 (A, B, C); callback 0 unregisters. */
+void rvlax_register_aux(Rvlax* rx, uint32_t bus, uint32_t callback, uint32_t context);
+
+/** Writes the registered callback and context of an aux bus through the two guest pointers; a 0 pointer is skipped. */
+void rvlax_get_aux(Rvlax* rx, uint32_t bus, uint32_t callback_pointer, uint32_t context_pointer);
+
+void rvlax_set_mode(Rvlax* rx, uint32_t mode);
+uint32_t rvlax_get_mode(const Rvlax* rx);
+void rvlax_set_master_volume(Rvlax* rx, uint16_t volume);
+uint16_t rvlax_get_master_volume(const Rvlax* rx);
+void rvlax_set_aux_volume(Rvlax* rx, uint32_t bus, uint16_t volume);
+uint16_t rvlax_get_aux_volume(const Rvlax* rx, uint32_t bus);
+uint32_t rvlax_max_voices(const Rvlax* rx);
+void rvlax_set_cycle_limit(Rvlax* rx, uint32_t limit);
+uint32_t rvlax_get_cycle_limit(const Rvlax* rx);
+
+/** Number of Remote samples produced and not yet consumed. */
+uint32_t rvlax_remote_left(const Rvlax* rx);
+
+/** Appends one sample per channel to the Remote store, discarding the oldest sample when it is full. */
+void rvlax_remote_append(Rvlax* rx, const int16_t samples[RVLAX_REMOTE_CHANNELS]);
+
+/** Copies min(count, left) oldest samples of a channel to the guest buffer as s16 without consuming; returns the count.
+ */
+uint32_t rvlax_remote_get(Rvlax* rx, uint32_t channel, uint32_t buffer, uint32_t count);
+
+/** Consumes min(count, left) samples for every channel and returns how many. */
+uint32_t rvlax_remote_advance(Rvlax* rx, uint32_t count);
+
+/**
+ * One audio frame: calls the frame callback, then writes a silent stereo frame into the next output buffer, appends
+ * silent Remote samples and arms that buffer. Does nothing when not initialised.
+ */
+void rvlax_frame(Rvlax* rx);
+
+/** Returns the guest address of voice index, or 0 for an index outside the array. */
+uint32_t rvlax_voice_address(const Rvlax* rx, uint32_t index);
+
+/** Returns true and the index when address is the start of a voice structure. */
+bool rvlax_voice_index(const Rvlax* rx, uint32_t address, uint32_t* index);
+
+/** Prints the counters to stdout. */
+void rvlax_report(const Rvlax* rx);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

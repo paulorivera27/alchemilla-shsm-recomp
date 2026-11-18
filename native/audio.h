@@ -17,6 +17,14 @@ extern "C" {
  */
 void audio_hooks_init(const SymMap* map);
 
+/**
+ * The audio clock alone, for when the native audio library replaces the AX output code: while an AI DMA is started,
+ * every time the buffer would have played, the callback in the AI DMA callback slot is queued. The DSP callbacks and
+ * the output quit are not touched; the library stops the clock itself by stopping the DMA. Needs the three AI DMA
+ * functions and the slot in the map, otherwise there is no clock.
+ */
+void audio_hooks_init_native(const SymMap* map);
+
 #ifdef __cplusplus
 }
 #endif

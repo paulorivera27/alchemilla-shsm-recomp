@@ -41,6 +41,18 @@ void hooks_add_watches(const char* list);
  */
 void hooks_add_skips(const char* list);
 
+/** Called for a dispatched address inside a watched range that has no handler; boundary is true for a resumption. */
+typedef void (*HookRangeFn)(CPUState* cpu, u32 address, bool boundary);
+
+/**
+ * Calls fn for every dispatched address in [lo, hi) that no handler is registered at. Replaces the previous watch;
+ * a null fn or an empty range clears it.
+ */
+void hooks_set_range_watch(u32 lo, u32 hi, HookRangeFn fn);
+
+/** Returns true when a handler (replacement, observer or filter) is registered at address. */
+bool hooks_has_handler(u32 address);
+
 /** Native work run when a hooked function returns. */
 typedef void (*HookReturnFn)(CPUState* cpu, void* context);
 

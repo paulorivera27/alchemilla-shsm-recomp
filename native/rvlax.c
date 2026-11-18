@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "rvlax.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+
+#define POISON_PATTERN 0xDEAD0000u
+
+typedef enum CallResult {
+    CALL_RETURNED,
+    CALL_REFUSED,
+    CALL_NOT_RETURNED,
+} CallResult;
+
+void rvlax_attach(Rvlax* rx, const RvlaxGuest* guest, const RvlaxLayout* layout, const RvlaxWiring* wiring) {
+    memset(rx, 0, sizeof(*rx));
+    rx->guest = *guest;
+    rx->layout = *layout;
+    rx->wiring = *wiring;
+}
+
+void rvlax_set_poison(Rvlax* rx, uint32_t poison) {
+    rx->poison = poison;
+}
+
+uint32_t rvlax_voice_address(const Rvlax* rx, uint32_t index) {
+    return index < rx->layout.count ? rx->layout.array_base + index * rx->layout.stride : 0u;
+}
+
+bool rvlax_voice_index(const Rvlax* rx, uint32_t address, uint32_t* index) {
+    if (address < rx->layout.array_base)
+        return false;
+    const uint32_t offset = address - rx->layout.array_base;
+    if (offset % rx->layout.stride)
+        return false;
+    const uint32_t found = offset / rx->layout.stride;
+    if (found >= rx->layout.count)
+        return false;
+    *index = found;
+    return true;
+}
+
+/** Runs a guest function by way of the guest interface, bounding how deep the library's own calls may nest. */
+static CallResult guest_call(Rvlax* rx, uint32_t function, const uint32_t* args, uint32_t argc) {
+    if (rx->depth >= RVLAX_CALL_DEPTH_MAX) {
+        rx->counters.depth_refused++;
+        return CALL_REFUSED;
+    }
+    rx->depth++;
+    const bool returned = rx->guest.invoke(rx->guest.ctx, function, args, argc, NULL);
+    rx->depth--;
+    if (!returned)
+        rx->counters.calls_not_returned++;
+    return returned ? CALL_RETURNED : CALL_NOT_RETURNED;
+}
+
+/** Returns the guest address of a word of voice index. */
+static uint32_t voice_word(const Rvlax* rx, uint32_t index, uint32_t offset) {
+    return rx->layout.array_base + index * rx->layout.stride + offset;
+}
+
+static void write_u16(Rvlax* rx, uint32_t address, uint16_t value) {
+    rx->guest.store16(rx->guest.ctx, address, value);
+}
+
+static void write_u32(Rvlax* rx, uint32_t address, uint32_t value) {
+    rx->guest.store32(rx->guest.ctx, address, value);
+}
+
+/** Writes a 32-bit value at a 2-byte aligned address as two halfwords. */
+static void write_split32(Rvlax* rx, uint32_t address, uint32_t value) {
+    write_u16(rx, address, (uint16_t)(value >> 16));
+    write_u16(rx, address + 2u, (uint16_t)value);
+}
+
+/** Puts the optional stages of a voice back to off and its change flags back to the layout's default. */
+static void reset_stages(Rvlax* rx, uint32_t index) {
+    const uint32_t area = rx->layout.param_area;
+    const uint32_t stage_words[] = {RVLAX_PARAM_RUNNING,   RVLAX_PARAM_DELAY_ON,  RVLAX_PARAM_LOWPASS_ON,
+                                    RVLAX_PARAM_BIQUAD_ON, RVLAX_PARAM_REMOTE_ON, RVLAX_PARAM_REMOTE_FILTER_MODE};
+    for (uint32_t i = 0; i < sizeof(stage_words) / sizeof(stage_words[0]); i++)
+        write_u16(rx, voice_word(rx, index, area + stage_words[i]), 0);
+    for (uint32_t i = 0; i < rx->layout.reset_zero_count; i++)
+        write_u16(rx, voice_word(rx, index, rx->layout.reset_zero_words[i]), 0);
+    write_u32(rx, voice_word(rx, index, rx->layout.flag_word), rx->layout.reset_flag_word);
+}
+
+/** Returns the value init writes into word offset of voice index when poisoning. */
+static uint32_t poison_value(uint32_t index, uint32_t offset) {
+    return POISON_PATTERN | ((index & 0xFFu) << 8) | (offset & 0xFFu);
+}
+
+/** Returns the guest address of output buffer slot. */
+static uint32_t buffer_address(const Rvlax* rx, uint32_t slot) {
+    return rx->wiring.output_base + slot * RVLAX_FRAME_BYTES;
+}
+
+/** Writes a silent stereo frame into the next output buffer in the rotation and arms it for the DMA. */
+static void arm_next_buffer(Rvlax* rx) {
+    const uint32_t address = buffer_address(rx, rx->buffer_next);
+    rx->buffer_next = (rx->buffer_next + 1u) % RVLAX_BUFFERS;
+    for (uint32_t i = 0; i < RVLAX_FRAME_BYTES; i += 4u)
+        write_u32(rx, address + i, 0);
+    const uint32_t args[2] = {address, RVLAX_FRAME_BYTES};
+    guest_call(rx, rx->wiring.ai_init_dma, args, 2);
+}
+
+void rvlax_remote_append(Rvlax* rx, const int16_t samples[RVLAX_REMOTE_CHANNELS]) {
+    if (rx->remote_left == RVLAX_REMOTE_CAPACITY) {
+        rx->remote_head = (rx->remote_head + 1u) % RVLAX_REMOTE_CAPACITY;
+        rx->remote_left--;
+    }
+    const uint32_t slot = (rx->remote_head + rx->remote_left) % RVLAX_REMOTE_CAPACITY;
+    for (uint32_t channel = 0; channel < RVLAX_REMOTE_CHANNELS; channel++)
+        rx->remote[channel][slot] = (uint16_t)samples[channel];
+    rx->remote_left++;
+}
+
+void rvlax_init(Rvlax* rx) {
+    if (rx->initialised)
+        return;
+    const RvlaxLayout* layout = &rx->layout;
+    memset(rx->voices, 0, sizeof(rx->voices));
+    rx->frame_callback = 0;
+    memset(rx->aux_callback, 0, sizeof(rx->aux_callback));
+    memset(rx->aux_context, 0, sizeof(rx->aux_context));
+    rx->mode = 0;
+    rx->master_volume = RVLAX_VOLUME_UNITY;
+    for (uint32_t bus = 0; bus < RVLAX_AUX_BUSES; bus++)
+        rx->aux_volume[bus] = RVLAX_VOLUME_UNITY;
+    rx->cycle_limit = 0;
+    rx->buffer_next = 0;
+    rx->remote_head = 0;
+    rx->remote_left = 0;
+    memset(rx->remote, 0, sizeof(rx->remote));
+    for (uint32_t i = 0; i < layout->count; i++) {
+        for (uint32_t offset = 0; offset < layout->stride; offset += 4u)
+            write_u32(rx, voice_word(rx, i, offset), 0);
+        write_u32(rx, voice_word(rx, i, layout->index_word), i);
+        write_u32(rx, voice_word(rx, i, layout->flag_word), layout->reset_flag_word);
+        if (rx->poison & RVLAX_POISON_LINKS)
+            for (uint32_t k = 0; k < layout->link_count; k++)
+                write_u32(rx, voice_word(rx, i, layout->link_words[k]), poison_value(i, layout->link_words[k]));
+        if (rx->poison & RVLAX_POISON_INTERNAL)
+            for (uint32_t k = 0; k < layout->internal_count; k++)
+                write_split32(rx, voice_word(rx, i, layout->internal_words[k]),
+                              poison_value(i, layout->internal_words[k]));
+    }
+    rx->initialised = true;
+    rx->epoch++;
+    const uint64_t epoch = rx->epoch;
+    const uint32_t callback[1] = {rx->wiring.frame_function};
+    guest_call(rx, rx->wiring.ai_register_callback, callback, 1);
+    if (rx->epoch != epoch || !rx->initialised)
+        return;
+    arm_next_buffer(rx);
+    if (rx->epoch != epoch || !rx->initialised)
+        return;
+    guest_call(rx, rx->wiring.ai_start_dma, NULL, 0);
+}
+
+void rvlax_quit(Rvlax* rx) {
+    if (!rx->initialised)
+        return;
+    rx->initialised = false;
+    rx->epoch++;
+    memset(rx->voices, 0, sizeof(rx->voices));
+    rx->frame_callback = 0;
+    memset(rx->aux_callback, 0, sizeof(rx->aux_callback));
+    memset(rx->aux_context, 0, sizeof(rx->aux_context));
+    guest_call(rx, rx->wiring.ai_stop_dma, NULL, 0);
+    const uint32_t none[1] = {0};
+    guest_call(rx, rx->wiring.ai_register_callback, none, 1);
+}
+
+bool rvlax_is_init(const Rvlax* rx) {
+    return rx->initialised;
+}
+
+/** Returns the lowest-index free voice, or RVLAX_VOICES_MAX when none is free. */
+static uint32_t find_free(const Rvlax* rx) {
+    for (uint32_t i = 0; i < rx->layout.count; i++)
+        if (rx->voices[i].state == RVLAX_VOICE_FREE)
+            return i;
+    return RVLAX_VOICES_MAX;
+}
+
+/** Returns the owned voice of the lowest priority below priority, the lowest index among equals, or RVLAX_VOICES_MAX.
+ */
+static uint32_t find_victim(const Rvlax* rx, uint32_t priority) {
+    uint32_t best = RVLAX_VOICES_MAX;
+    for (uint32_t i = 0; i < rx->layout.count; i++) {
+        const RvlaxVoice* v = &rx->voices[i];
+        if (v->state != RVLAX_VOICE_OWNED || v->priority >= priority)
+            continue;
+        if (best == RVLAX_VOICES_MAX || v->priority < rx->voices[best].priority)
+            best = i;
+    }
+    return best;
+}
+
+uint32_t rvlax_acquire(Rvlax* rx, uint32_t priority, uint32_t callback, uint32_t context) {
+    if (!rx->initialised) {
+        rx->counters.calls_while_idle++;
+        return 0;
+    }
+    uint32_t index = find_free(rx);
+    if (index == RVLAX_VOICES_MAX) {
+        index = find_victim(rx, priority);
+        if (index == RVLAX_VOICES_MAX) {
+            rx->counters.acquire_refused++;
+            return 0;
+        }
+        const uint64_t epoch = rx->epoch;
+        const uint32_t victim = rvlax_voice_address(rx, index);
+        rx->voices[index].state = RVLAX_VOICE_RESERVED;
+        rx->counters.voices_dropped++;
+        const uint32_t drop = rx->guest.load32(rx->guest.ctx, voice_word(rx, index, rx->layout.callback_word));
+        if (drop) {
+            const uint32_t args[1] = {victim};
+            guest_call(rx, drop, args, 1);
+        }
+        if (rx->epoch != epoch || !rx->initialised)
+            return 0;
+    }
+    RvlaxVoice* v = &rx->voices[index];
+    v->state = RVLAX_VOICE_OWNED;
+    v->priority = priority;
+    write_u32(rx, voice_word(rx, index, rx->layout.priority_word), priority);
+    write_u32(rx, voice_word(rx, index, rx->layout.callback_word), callback);
+    write_u32(rx, voice_word(rx, index, rx->layout.context_word), context);
+    reset_stages(rx, index);
+    return rvlax_voice_address(rx, index);
+}
+
+void rvlax_free(Rvlax* rx, uint32_t voice) {
+    if (!rx->initialised) {
+        rx->counters.calls_while_idle++;
+        return;
+    }
+    uint32_t index = 0;
+    if (!rvlax_voice_index(rx, voice, &index)) {
+        rx->counters.bad_voice_pointers++;
+        rx->counters.free_ignored++;
+        return;
+    }
+    if (rx->voices[index].state != RVLAX_VOICE_OWNED) {
+        rx->counters.free_ignored++;
+        return;
+    }
+    reset_stages(rx, index);
+    rx->voices[index].state = RVLAX_VOICE_FREE;
+}
+
+void rvlax_set_priority(Rvlax* rx, uint32_t voice, uint32_t priority) {
+    if (!rx->initialised) {
+        rx->counters.calls_while_idle++;
+        return;
+    }
+    uint32_t index = 0;
+    if (!rvlax_voice_index(rx, voice, &index)) {
+        rx->counters.bad_voice_pointers++;
+        rx->counters.priority_ignored++;
+        return;
+    }
+    if (rx->voices[index].state != RVLAX_VOICE_OWNED) {
+        rx->counters.priority_ignored++;
+        return;
+    }
+    rx->voices[index].priority = priority;
+    write_u32(rx, voice_word(rx, index, rx->layout.priority_word), priority);
+}
+
+uint32_t rvlax_register_callback(Rvlax* rx, uint32_t callback) {
+    if (!rx->initialised) {
+        rx->counters.calls_while_idle++;
+        return 0;
+    }
+    const uint32_t previous = rx->frame_callback;
+    rx->frame_callback = callback;
+    return previous;
+}
+
+void rvlax_register_aux(Rvlax* rx, uint32_t bus, uint32_t callback, uint32_t context) {
+    if (!rx->initialised || bus >= RVLAX_AUX_BUSES) {
+        if (rx->initialised)
+            rx->counters.bad_arguments++;
+        else
+            rx->counters.calls_while_idle++;
+        return;
+    }
+    rx->aux_callback[bus] = callback;
+    rx->aux_context[bus] = context;
+}
+
+void rvlax_get_aux(Rvlax* rx, uint32_t bus, uint32_t callback_pointer, uint32_t context_pointer) {
+    if (!rx->initialised || bus >= RVLAX_AUX_BUSES) {
+        if (rx->initialised)
+            rx->counters.bad_arguments++;
+        else
+            rx->counters.calls_while_idle++;
+        return;
+    }
+    if (callback_pointer)
+        write_u32(rx, callback_pointer, rx->aux_callback[bus]);
+    if (context_pointer)
+        write_u32(rx, context_pointer, rx->aux_context[bus]);
+}
+
+void rvlax_set_mode(Rvlax* rx, uint32_t mode) {
+    if (!rx->initialised) {
+        rx->counters.calls_while_idle++;
+        return;
+    }
+    rx->mode = mode;
+}
+
+uint32_t rvlax_get_mode(const Rvlax* rx) {
+    return rx->initialised ? rx->mode : 0u;
+}
+
+void rvlax_set_master_volume(Rvlax* rx, uint16_t volume) {
+    if (!rx->initialised) {
+        rx->counters.calls_while_idle++;
+        return;
+    }
+    rx->master_volume = volume;
+}
+
+uint16_t rvlax_get_master_volume(const Rvlax* rx) {
+    return rx->initialised ? rx->master_volume : 0u;
+}
+
+void rvlax_set_aux_volume(Rvlax* rx, uint32_t bus, uint16_t volume) {
+    if (!rx->initialised || bus >= RVLAX_AUX_BUSES) {
+        if (rx->initialised)
+            rx->counters.bad_arguments++;
+        else
+            rx->counters.calls_while_idle++;
+        return;
+    }
+    rx->aux_volume[bus] = volume;
+}
+
+uint16_t rvlax_get_aux_volume(const Rvlax* rx, uint32_t bus) {
+    return rx->initialised && bus < RVLAX_AUX_BUSES ? rx->aux_volume[bus] : 0u;
+}
+
+uint32_t rvlax_max_voices(const Rvlax* rx) {
+    return rx->initialised ? rx->layout.count : 0u;
+}
+
+void rvlax_set_cycle_limit(Rvlax* rx, uint32_t limit) {
+    if (!rx->initialised) {
+        rx->counters.calls_while_idle++;
+        return;
+    }
+    rx->cycle_limit = limit;
+}
+
+uint32_t rvlax_get_cycle_limit(const Rvlax* rx) {
+    return rx->initialised ? rx->cycle_limit : 0u;
+}
+
+uint32_t rvlax_remote_left(const Rvlax* rx) {
+    return rx->initialised ? rx->remote_left : 0u;
+}
+
+uint32_t rvlax_remote_get(Rvlax* rx, uint32_t channel, uint32_t buffer, uint32_t count) {
+    if (!rx->initialised || channel >= RVLAX_REMOTE_CHANNELS)
+        return 0;
+    const uint32_t n = count < rx->remote_left ? count : rx->remote_left;
+    for (uint32_t i = 0; i < n; i++)
+        write_u16(rx, buffer + 2u * i, rx->remote[channel][(rx->remote_head + i) % RVLAX_REMOTE_CAPACITY]);
+    return n;
+}
+
+uint32_t rvlax_remote_advance(Rvlax* rx, uint32_t count) {
+    if (!rx->initialised)
+        return 0;
+    const uint32_t n = count < rx->remote_left ? count : rx->remote_left;
+    rx->remote_head = (rx->remote_head + n) % RVLAX_REMOTE_CAPACITY;
+    rx->remote_left -= n;
+    return n;
+}
+
+void rvlax_frame(Rvlax* rx) {
+    if (!rx->initialised) {
+        rx->counters.calls_while_idle++;
+        return;
+    }
+    const uint64_t epoch = rx->epoch;
+    rx->counters.frames++;
+    if (rx->frame_callback) {
+        const uint32_t callback = rx->frame_callback;
+        if (guest_call(rx, callback, NULL, 0) == CALL_NOT_RETURNED && rx->epoch == epoch &&
+            rx->frame_callback == callback)
+            rx->frame_callback = 0;
+    }
+    if (!rx->initialised || rx->epoch != epoch)
+        return;
+    const int16_t silence[RVLAX_REMOTE_CHANNELS] = {0, 0, 0, 0};
+    for (uint32_t i = 0; i < RVLAX_REMOTE_PER_FRAME; i++)
+        rvlax_remote_append(rx, silence);
+    arm_next_buffer(rx);
+}
+
+void rvlax_report(const Rvlax* rx) {
+    const RvlaxCounters* c = &rx->counters;
+    printf("rvlax         : %" PRIu64 " frames, %" PRIu64 " voices dropped, %" PRIu64 " acquires refused, %" PRIu64
+           " frees ignored, %" PRIu64 " priority sets ignored\n",
+           c->frames, c->voices_dropped, c->acquire_refused, c->free_ignored, c->priority_ignored);
+    printf("rvlax faults  : %" PRIu64 " bad voice pointers, %" PRIu64 " bad arguments, %" PRIu64
+           " guest calls not returned, %" PRIu64 " refused by the depth bound, %" PRIu64 " calls while idle\n",
+           c->bad_voice_pointers, c->bad_arguments, c->calls_not_returned, c->depth_refused, c->calls_while_idle);
+}

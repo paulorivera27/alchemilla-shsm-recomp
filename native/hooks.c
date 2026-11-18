@@ -31,6 +31,9 @@ static u32 g_hook_count;
 static u64 g_filter[FILTER_BITS / 64u];
 static bool g_full_dispatch;
 static int g_hook_index[HOOK_HASH];
+static u32 g_range_lo;
+static u32 g_range_span;
+static HookRangeFn g_range_fn;
 
 static CallRecord g_log[LOG_MAX];
 static u32 g_log_count;
@@ -163,6 +166,9 @@ void hooks_init(const SymMap* map) {
     for (u32 i = 0; i < HOOK_HASH; i++)
         g_hook_index[i] = -1;
     memset(g_filter, 0, sizeof(g_filter));
+    g_range_lo = 0;
+    g_range_span = 0;
+    g_range_fn = NULL;
     g_map = map;
 }
 
@@ -312,9 +318,21 @@ void hooks_mark_boundary(void) {
     g_at_boundary = true;
 }
 
+void hooks_set_range_watch(u32 lo, u32 hi, HookRangeFn fn) {
+    g_range_lo = lo;
+    g_range_span = fn && hi > lo ? hi - lo : 0;
+    g_range_fn = g_range_span ? fn : NULL;
+}
+
+bool hooks_has_handler(u32 address) {
+    return find_hook(address) != NULL;
+}
+
 bool hooks_dispatch(CPUState* cpu, u32 address) {
     const bool boundary = g_at_boundary;
     g_at_boundary = false;
+    if (address - g_range_lo < g_range_span && !find_hook(address))
+        g_range_fn(cpu, address, boundary);
     if (!g_full_dispatch && !(g_filter[filter_bit(address) / 64u] & (1ull << (filter_bit(address) % 64u))))
         return false;
     if (boundary && g_passed_count && take_repeat(cpu, address))

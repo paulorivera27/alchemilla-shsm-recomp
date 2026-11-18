@@ -82,3 +82,18 @@ void audio_hooks_init(const SymMap* map) {
         fprintf(stderr, "[audio] AI DMA names, the DSP resume callback or the quit hook missing, no audio clock\n");
     }
 }
+
+void audio_hooks_init_native(const SymMap* map) {
+    g_dma_started = false;
+    g_dma_length = 0;
+    g_resume_callback = 0;
+    g_dma_callback = sym_map_address_of(map, "ax_dma_callback");
+    if (g_dma_callback && sym_map_address_of(map, "AIInitDMA") && sym_map_address_of(map, "AIStartDMA") &&
+        sym_map_address_of(map, "AIStopDMA")) {
+        hooks_observe(map, "AIInitDMA", dma_init);
+        hooks_observe(map, "AIStartDMA", dma_start);
+        hooks_observe(map, "AIStopDMA", dma_stop);
+    } else {
+        fprintf(stderr, "[audio] AI DMA names or the AI DMA callback slot missing, no audio clock\n");
+    }
+}

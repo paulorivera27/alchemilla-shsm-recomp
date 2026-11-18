@@ -15,6 +15,7 @@
 #include "interp.h"
 #include "locked_cache.h"
 #include "os.h"
+#include "rvlax_hooks.h"
 #include "sym_map.h"
 #include "system.h"
 #include "threads.h"
@@ -436,6 +437,7 @@ int main(int argc, char** argv) {
     const char* module_arg = NULL;
     const char* map_arg = NULL;
     const char* verified_arg = NULL;
+    const char* ax_layout_arg = NULL;
     u64 dispatch_limit = 200000000ull;
 
     for (int i = 1; i < argc; i++) {
@@ -447,12 +449,14 @@ int main(int argc, char** argv) {
             map_arg = argv[++i];
         else if (strcmp(argv[i], "--verified-map") == 0 && i + 1 < argc)
             verified_arg = argv[++i];
+        else if (strcmp(argv[i], "--ax-layout") == 0 && i + 1 < argc)
+            ax_layout_arg = argv[++i];
         else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc)
             dispatch_limit = strtoull(argv[++i], NULL, 0);
         else {
             fprintf(stderr,
                     "usage: %s [--game <extracted dir>] [--module <g*_recomp.so>] [--map FILE] "
-                    "[--verified-map FILE] [--limit N]\n",
+                    "[--verified-map FILE] [--ax-layout FILE] [--limit N]\n",
                     argv[0]);
             return 2;
         }
@@ -531,7 +535,15 @@ int main(int argc, char** argv) {
     g_rt.trace_budget = trace ? strtoull(trace, NULL, 0) : 0;
     hooks_init(&g_rt.map);
     os_hooks_init(&g_rt.map);
-    audio_hooks_init(&g_rt.map);
+    char layout_path[4400];
+    if (!ax_layout_arg) {
+        snprintf(layout_path, sizeof(layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.ax-layout", boot.disc_id);
+        ax_layout_arg = layout_path;
+    }
+    if (rvlax_hooks_init(&cpu, &g_rt.map, ax_layout_arg))
+        audio_hooks_init_native(&g_rt.map);
+    else
+        audio_hooks_init(&g_rt.map);
     gx_hooks_init(&g_rt.map);
     system_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
@@ -566,6 +578,7 @@ int main(int argc, char** argv) {
     const RunStop stop = run(&cpu);
     report(&cpu, stop);
     system_report();
+    rvlax_hooks_report();
     dvd_report(&g_rt.map);
     threads_report(&cpu, &g_rt.map);
     hooks_report(&g_rt.map);
