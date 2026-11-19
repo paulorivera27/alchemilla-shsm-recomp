@@ -48,7 +48,19 @@ extern "C" {
 #define RVLAX_PARAM_LOOP_HISTORY1 0xB6u
 #define RVLAX_PARAM_LOOP_HISTORY2 0xB8u
 #define RVLAX_PARAM_LOWPASS_ON 0xBAu
+#define RVLAX_PARAM_LOWPASS_HISTORY 0xBCu
+#define RVLAX_PARAM_LOWPASS_A0 0xBEu
+#define RVLAX_PARAM_LOWPASS_B0 0xC0u
 #define RVLAX_PARAM_BIQUAD_ON 0xC2u
+#define RVLAX_PARAM_BIQUAD_X1 0xC4u
+#define RVLAX_PARAM_BIQUAD_X2 0xC6u
+#define RVLAX_PARAM_BIQUAD_Y1 0xC8u
+#define RVLAX_PARAM_BIQUAD_Y2 0xCAu
+#define RVLAX_PARAM_BIQUAD_B0 0xCCu
+#define RVLAX_PARAM_BIQUAD_B1 0xCEu
+#define RVLAX_PARAM_BIQUAD_B2 0xD0u
+#define RVLAX_PARAM_BIQUAD_A1 0xD2u
+#define RVLAX_PARAM_BIQUAD_A2 0xD4u
 #define RVLAX_PARAM_REMOTE_ON 0xD6u
 #define RVLAX_PARAM_REMOTE_FILTER_MODE 0x114u
 
@@ -65,8 +77,8 @@ typedef struct RvlaxDspCounters {
     uint64_t unknown_converter;
     uint64_t unknown_coef_set;
     uint64_t delay_on;
-    uint64_t lowpass_on;
-    uint64_t biquad_on;
+    uint64_t lowpass_voices;
+    uint64_t biquad_voices;
     uint64_t remote_on;
 } RvlaxDspCounters;
 
@@ -93,16 +105,19 @@ void rvlax_device_set32(RvlaxDevice* device, uint32_t offset, uint32_t value);
 uint32_t rvlax_acc_index(uint32_t bus, uint32_t channel);
 
 /**
- * Fills the four-tap conversion tables. Set n is a Blackman-windowed sinc low-pass whose cut-off is 8, 12 or 16 kHz for
- * n = 0, 1, 2 at a 32 kHz input rate; row p of a set places the output instant p / 128 of a sample after the second
- * input sample. The taps are the differences of the rounded running sums of the weights, so every row sums to 32768.
+ * Fills the four-tap conversion tables. Set n (n = 0, 1, 2) is a low-pass design for a cut-off of 8, 12 or 16 kHz at a
+ * 32 kHz input rate; row p places the output instant p / 128 of a sample after the second input sample. Each row is the
+ * least-squares fit, over a passband ending 1 kHz below the cut-off and a stopband starting 1 kHz above it, of a
+ * four-tap response to that delay (stopband energy weighted 1, no constraint in the transition band), with the taps
+ * summing to one. Rows are rounded as differences of rounded running sums, so every row sums to 32768.
  */
 void rvlax_dsp_build_taps(int32_t taps[RVLAX_TAP_SETS][RVLAX_TAP_PHASES][RVLAX_TAPS]);
 
 /**
  * Processes one running voice for one frame: source decoding, sample-rate conversion, envelope and mixing into
- * acc (twelve accumulators of RVLAX_DSP_SAMPLES values, added to what they hold). The device record's running,
- * address, history, conversion, envelope, mix-level and last-output fields are updated; a voice that reaches the end
+ * acc (twelve accumulators of RVLAX_DSP_SAMPLES values, added to what they hold). The stages run in the order source,
+ * conversion, envelope, low-pass, biquad, mix. The device record's running, address, history, conversion, envelope,
+ * filter-history, mix-level and last-output fields are updated; a voice that reaches the end
  * of a non-looping sample leaves with its running word 0. Does nothing unless the running word is 1.
  */
 void rvlax_dsp_process(RvlaxDevice* device, const RvlaxDspEnv* env, int32_t acc[RVLAX_ACCUMULATORS][RVLAX_DSP_SAMPLES]);

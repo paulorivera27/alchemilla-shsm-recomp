@@ -17,6 +17,8 @@
 #define TRIPWIRE_TARGETS_MAX 64u
 #define GUARD_DEPTH_MAX 4u
 
+_Static_assert(RESERVE_BYTES >= RVLAX_RESERVE_BYTES, "the reservation holds the output buffers and the aux blocks");
+
 typedef struct Binding {
     const char* name;
     HookFn fn;

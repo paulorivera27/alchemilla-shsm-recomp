@@ -11,7 +11,7 @@
 #define ARRAY_BASE IMAGE_BASE
 #define STRIDE 0x200u
 #define OUT_BASE (IMAGE_BASE + 0x10000u)
-#define SCRATCH (IMAGE_BASE + 0x11000u)
+#define SCRATCH (IMAGE_BASE + 0x14000u)
 #define FN_REGISTER 0x80200000u
 #define FN_INIT_DMA 0x80200010u
 #define FN_START 0x80200020u
@@ -427,6 +427,8 @@ static void test_hv6(void) {
     rvlax_set_priority(&g_rx, voice(0), 3);
     rvlax_register_aux(&g_rx, 0, 1, 1);
     rvlax_set_aux_volume(&g_rx, 0, 1);
+    check(g_rx.aux_callback[0] == 0 && g_rx.aux_context[0] == 0 && g_rx.aux_volume[0] == 0,
+          "HV6c2 an aux registration or volume before init is ignored");
     rvlax_frame(&g_rx);
     rvlax_quit(&g_rx);
     check(g_call_count == 0, "HV6c a frame or quit before init arms nothing and calls nothing");

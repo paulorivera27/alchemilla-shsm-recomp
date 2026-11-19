@@ -13,12 +13,17 @@
 #define ARRAY_BASE 0x80010000u
 #define STRIDE 0x200u
 #define OUT_BASE 0x80020000u
-#define SCRATCH 0x80021000u
+#define SCRATCH 0x80024000u
 #define FN_REGISTER 0x80200000u
 #define FN_INIT_DMA 0x80200010u
 #define FN_START 0x80200020u
 #define FN_STOP 0x80200030u
 #define FN_FRAME 0x80200040u
+#define FN_AUX_A 0x80200050u
+#define FN_AUX_B 0x80200060u
+#define FN_AUX_C 0x80200070u
+#define FN_FRAME_CB 0x80200080u
+#define AUX_STEP 0x10u
 #define PARAM 0x40u
 #define CALLS_MAX 512u
 
@@ -46,6 +51,20 @@
 #define P_INPUTS 0xACu
 #define P_LOOP_PRED 0xB4u
 #define P_DELAY 0x44u
+#define P_LP_ON 0xBAu
+#define P_LP_HIST 0xBCu
+#define P_LP_A0 0xBEu
+#define P_LP_B0 0xC0u
+#define P_BQ_ON 0xC2u
+#define P_BQ_X1 0xC4u
+#define P_BQ_X2 0xC6u
+#define P_BQ_Y1 0xC8u
+#define P_BQ_Y2 0xCAu
+#define P_BQ_B0 0xCCu
+#define P_BQ_B1 0xCEu
+#define P_BQ_B2 0xD0u
+#define P_BQ_A1 0xD2u
+#define P_BQ_A2 0xD4u
 
 static const char* const TD_TEXT = "# made-up layout\n"
                                    "voice_array_base = 0x80010000\n"
@@ -74,6 +93,26 @@ static uint32_t g_last_arm;
 static bool g_use_block;
 static uint32_t g_out_of_range;
 static Rvlax g_rx;
+
+typedef enum AuxAction {
+    AUX_LEAVE,
+    AUX_DOUBLE,
+    AUX_NEGATE,
+    AUX_UNREGISTER,
+    AUX_QUIT,
+    AUX_FAIL,
+    AUX_REPLACE_FAIL,
+    AUX_HUGE,
+    AUX_TINY,
+    AUX_REENTER,
+} AuxAction;
+
+static AuxAction g_aux_action[3];
+static uint32_t g_aux_calls_seen[3];
+static uint32_t g_aux_pointer[3][3];
+static uint32_t g_aux_context[3];
+static int32_t g_aux_first[3][3];
+static int32_t g_aux_last[3][3];
 
 static void check(bool condition, const char* what) {
     if (!condition) {
@@ -120,6 +159,28 @@ static bool host_block(void* user, uint32_t address, uint16_t* out, uint32_t cou
     return true;
 }
 
+static void aux_double(uint32_t bus, const uint32_t* args) {
+    g_aux_calls_seen[bus]++;
+    g_aux_context[bus] = args[1];
+    for (uint32_t channel = 0; channel < 3u; channel++) {
+        const uint32_t pointer = host_read32(NULL, args[0] + 4u * channel);
+        g_aux_pointer[bus][channel] = pointer;
+        g_aux_first[bus][channel] = (int32_t)host_read32(NULL, pointer);
+        g_aux_last[bus][channel] = (int32_t)host_read32(NULL, pointer + 4u * 95u);
+        for (uint32_t j = 0; j < 96u; j++) {
+            const int32_t value = (int32_t)host_read32(NULL, pointer + 4u * j);
+            if (g_aux_action[bus] == AUX_DOUBLE)
+                host_write32(NULL, pointer + 4u * j, (uint32_t)(2 * value));
+            else if (g_aux_action[bus] == AUX_NEGATE)
+                host_write32(NULL, pointer + 4u * j, (uint32_t)(-value));
+            else if (g_aux_action[bus] == AUX_HUGE)
+                host_write32(NULL, pointer + 4u * j, 0x7FFFFFFFu);
+            else if (g_aux_action[bus] == AUX_TINY)
+                host_write32(NULL, pointer + 4u * j, 0x80000000u);
+        }
+    }
+}
+
 static bool host_call(void* user, uint32_t function, const uint32_t* args, uint32_t argc, uint32_t* result) {
     (void)user;
     (void)result;
@@ -131,6 +192,22 @@ static bool host_call(void* user, uint32_t function, const uint32_t* args, uint3
     g_call_count++;
     if (function == FN_INIT_DMA)
         g_last_arm = args[0];
+    if (function >= FN_AUX_A && function <= FN_AUX_C && (function - FN_AUX_A) % AUX_STEP == 0) {
+        const uint32_t bus = (function - FN_AUX_A) / AUX_STEP;
+        aux_double(bus, args);
+        if (g_aux_action[bus] == AUX_UNREGISTER)
+            rvlax_register_aux(&g_rx, bus, 0, 0);
+        if (g_aux_action[bus] == AUX_QUIT)
+            rvlax_quit(&g_rx);
+        if (g_aux_action[bus] == AUX_REENTER)
+            rvlax_frame(&g_rx);
+        if (g_aux_action[bus] == AUX_FAIL)
+            return false;
+        if (g_aux_action[bus] == AUX_REPLACE_FAIL) {
+            rvlax_register_aux(&g_rx, bus, FN_FRAME_CB, 9);
+            return false;
+        }
+    }
     return true;
 }
 
@@ -167,6 +244,12 @@ static void fresh(void) {
     g_call_count = 0;
     g_last_arm = 0;
     g_out_of_range = 0;
+    memset(g_aux_action, 0, sizeof(g_aux_action));
+    memset(g_aux_calls_seen, 0, sizeof(g_aux_calls_seen));
+    memset(g_aux_pointer, 0, sizeof(g_aux_pointer));
+    memset(g_aux_context, 0, sizeof(g_aux_context));
+    memset(g_aux_first, 0, sizeof(g_aux_first));
+    memset(g_aux_last, 0, sizeof(g_aux_last));
     RvlaxLayout layout;
     char error[160] = "";
     const bool ok = rvlax_layout_parse(TD_TEXT, &layout, error, sizeof(error));
@@ -585,9 +668,16 @@ static int32_t tap_sum(uint32_t set, uint32_t phase) {
     return sum;
 }
 
-static int32_t nyquist_gain(uint32_t set, uint32_t phase) {
-    const int32_t* t = g_rx.taps[set][phase];
-    return abs(t[0] - t[1] + t[2] - t[3]);
+/** Returns the magnitude of a tap row's frequency response at kilohertz for a 32 kHz input rate. */
+static double response(uint32_t set, uint32_t phase, uint32_t kilohertz) {
+    const double w = 3.14159265358979 * (double)kilohertz / 16.0;
+    double re = 0.0;
+    double im = 0.0;
+    for (uint32_t k = 0; k < RVLAX_TAPS; k++) {
+        re += g_rx.taps[set][phase][k] * cos(w * (double)k);
+        im -= g_rx.taps[set][phase][k] * sin(w * (double)k);
+    }
+    return sqrt(re * re + im * im) / 32768.0;
 }
 
 static void run_four_tap(uint32_t set, uint32_t ratio, int32_t value, bool* constant) {
@@ -624,9 +714,12 @@ static void test_four_tap(void) {
     check(g_rx.taps[2][16][1] > g_rx.taps[2][16][2] && g_rx.taps[2][112][2] > g_rx.taps[2][112][1] &&
               g_rx.taps[2][127][2] > g_rx.taps[2][127][1],
           "V18d the instant moves from the second towards the third input sample");
-    check(nyquist_gain(0, 0) < nyquist_gain(1, 0) && nyquist_gain(1, 0) < nyquist_gain(2, 0) &&
-              nyquist_gain(0, 32) < nyquist_gain(1, 32) && nyquist_gain(1, 32) < nyquist_gain(2, 32),
-          "V18e the sets are ordered narrow to wide");
+    bool ordered = true;
+    for (uint32_t phase = 0; phase < RVLAX_TAP_PHASES; phase += 16u)
+        for (uint32_t kilohertz = 10; kilohertz <= 14; kilohertz += 2u)
+            ordered = ordered && response(0, phase, kilohertz) < response(1, phase, kilohertz) &&
+                      response(1, phase, kilohertz) < response(2, phase, kilohertz);
+    check(ordered, "V18e between 10 and 14 kHz the sets are ordered narrow to wide at every sixteenth phase");
 
     fresh();
     const uint32_t v = start_voice(5);
@@ -1301,8 +1394,9 @@ static void test_counters_and_depop_slots(void) {
     w16(pa(v, 0xD6), 1);
     set_flag(v, 1);
     frame();
-    check(g_rx.counters.dsp.lowpass_on == 1 && g_rx.counters.dsp.biquad_on == 1 && g_rx.counters.dsp.remote_on == 1,
-          "F4 the stages that are not built yet are counted");
+    check(g_rx.counters.dsp.lowpass_voices == 1 && g_rx.counters.dsp.biquad_voices == 1 &&
+              g_rx.counters.dsp.remote_on == 1,
+          "F4 the filter stages are counted when they run and the Remote stage when it does not");
 
     fresh();
     v = start_voice(5);
@@ -1424,6 +1518,29 @@ static void test_steal_reacquire(void) {
           "HV3m a new owner that writes the old owner's values is heard after a steal");
 }
 
+static void test_tap_response(void) {
+    fresh();
+    bool passband = true;
+    bool cutoff = true;
+    bool stopband = true;
+    for (uint32_t phase = 0; phase < RVLAX_TAP_PHASES; phase += 8u) {
+        for (uint32_t set = 0; set < RVLAX_TAP_SETS; set++)
+            passband = passband && response(set, phase, 1) > 0.95 && response(set, phase, 1) < 1.05;
+        cutoff = cutoff && response(0, phase, 8) >= 0.35 && response(0, phase, 8) <= 0.7 &&
+                 response(1, phase, 12) >= 0.35 && response(1, phase, 12) <= 0.7;
+        stopband = stopband && response(0, phase, 14) < 0.12 && response(0, phase, 16) < 0.2 &&
+                   response(1, phase, 14) < 0.4 && response(1, phase, 16) < 0.2;
+    }
+    bool peaking = true;
+    for (uint32_t phase = 0; phase < RVLAX_TAP_PHASES; phase += 8u)
+        for (uint32_t kilohertz = 4; kilohertz <= 10; kilohertz += 2u)
+            peaking = peaking && response(2, phase, kilohertz) > 0.95 && response(2, phase, kilohertz) < 1.25;
+    check(peaking, "V18k the widest set stays within +-1.9 dB (0.95 to 1.25) between 4 and 10 kHz");
+    check(passband, "V18h every set is flat to within 5 percent at 1 kHz");
+    check(cutoff, "V18i the narrow and middle sets pass between half and 70 percent at their cut-off");
+    check(stopband, "V18j the narrow and middle sets attenuate near the top of the band");
+}
+
 static void test_tap_symmetry(void) {
     fresh();
     bool ok = true;
@@ -1466,8 +1583,27 @@ static void test_stop_depop_slots_and_bit31(void) {
     set_addresses(v, 0x80000100u, 0x100 + 199, 0);
     set_flag(v, 1);
     frame();
-    check(g_rx.counters.dsp.bad_sample_address == 1 && dev16(0, P_RUNNING) == 1,
-          "A8 a current address with bit 31 set is counted as a bad sample address and never ends");
+    check(g_rx.counters.dsp.bad_sample_address == 0 && out_l(95) == 9500 && dev32(0, P_CUR) == 0x80000160u &&
+              r32(pa(v, P_CUR)) == 0x80000160u,
+          "A8 bit 31 of the current address is ignored like bit 30 and kept");
+    fresh();
+    v = start_voice(5);
+    defaults(v);
+    ramp_data(0x100, 200, 100);
+    set_addresses(v, 0xC0000100u, 0x100 + 5, 0);
+    set_flag(v, 1);
+    frame();
+    check(dev16(0, P_RUNNING) == 0 && out_l(5) == 500 && out_l(6) == 0 && dev32(0, P_CUR) == 0xC0000000u,
+          "A9 with both bits set the voice plays, ends at its loop address and both bits stay");
+    fresh();
+    v = start_voice(5);
+    defaults(v);
+    set_addresses(v, 0x3FFFFFFFu, 0x3FFFFFFFu, 0);
+    w16(pa(v, P_LOOP_FLAG), 0);
+    set_flag(v, 1);
+    frame();
+    check(dev32(0, P_CUR) == 0x5Fu && dev16(0, P_RUNNING) == 1,
+          "A10 an address that counts past 30 bits is stored wrapped, bit 30 stays clear and the voice keeps running");
 }
 
 static void test_gain_zero_and_faults(void) {
@@ -1535,6 +1671,604 @@ static void test_output(void) {
     check(steady, "HV17b and then holds");
 }
 
+static bool all_l(int32_t value) {
+    bool ok = true;
+    for (uint32_t j = 0; j < 96; j++)
+        ok = ok && out_l(j) == value;
+    return ok;
+}
+
+static bool all_r(int32_t value) {
+    bool ok = true;
+    for (uint32_t j = 0; j < 96; j++)
+        ok = ok && out_r(j) == value;
+    return ok;
+}
+
+static bool non_increasing_l(void) {
+    bool ok = true;
+    for (uint32_t j = 1; j < 96; j++)
+        ok = ok && out_l(j) <= out_l(j - 1);
+    return ok;
+}
+
+static bool non_decreasing_l(void) {
+    bool ok = true;
+    for (uint32_t j = 1; j < 96; j++)
+        ok = ok && out_l(j) >= out_l(j - 1);
+    return ok;
+}
+
+/** Returns how many recorded guest calls went to function. */
+static uint32_t calls_to(uint32_t function) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < g_call_count && i < CALLS_MAX; i++)
+        n += g_calls[i].function == function;
+    return n;
+}
+
+/** Returns the index of the first recorded call to function at or after from, or -1. */
+static int call_index(uint32_t function, uint32_t from) {
+    for (uint32_t i = from; i < g_call_count && i < CALLS_MAX; i++)
+        if (g_calls[i].function == function)
+            return (int)i;
+    return -1;
+}
+
+/** Returns the index of the last recorded call to function, or -1. */
+static int last_call_index(uint32_t function) {
+    int found = -1;
+    for (uint32_t i = 0; i < g_call_count && i < CALLS_MAX; i++)
+        if (g_calls[i].function == function)
+            found = (int)i;
+    return found;
+}
+
+/** Starts a voice playing constant PCM16 data with the given mixer control and one mix slot level set. */
+static uint32_t const_voice(uint32_t control, uint32_t slot, uint32_t level, int32_t value) {
+    const uint32_t v = start_voice(5);
+    defaults(v);
+    const_data(0x100, 4000, value);
+    set_addresses(v, 0x100, 0x100 + 3999, 0);
+    w32(pa(v, P_CONTROL), control);
+    w16(pa(v, P_SLOT0 + 4u * slot), level);
+    set_flag(v, 1);
+    return v;
+}
+
+static void lowpass_on(uint32_t v, uint32_t a0, uint32_t b0) {
+    w16(pa(v, P_LP_ON), 1);
+    w16(pa(v, P_LP_A0), a0);
+    w16(pa(v, P_LP_B0), b0);
+}
+
+static void biquad_on(uint32_t v, uint32_t b0, uint32_t b1, uint32_t b2, uint32_t a1, uint32_t a2) {
+    w16(pa(v, P_BQ_ON), 1);
+    w16(pa(v, P_BQ_B0), b0);
+    w16(pa(v, P_BQ_B1), b1);
+    w16(pa(v, P_BQ_B2), b2);
+    w16(pa(v, P_BQ_A1), a1);
+    w16(pa(v, P_BQ_A2), a2);
+}
+
+static void test_v25_lowpass(void) {
+    fresh();
+    uint32_t v = const_voice(1, 0, 0x8000, 8000);
+    lowpass_on(v, 0x4000, 0x4000);
+    frame();
+    static const int32_t expected[8] = {4000, 6000, 7000, 7500, 7750, 7875, 7937, 7968};
+    bool head = true;
+    for (uint32_t j = 0; j < 8; j++)
+        head = head && out_l(j) == expected[j];
+    check(head, "V25a the low-pass output starts 4000 6000 7000 7500 7750 7875 7937 7968");
+    check(out_l(95) == 7999, "V25b it settles at 7999");
+    check(s16(dev16(0, P_LP_HIST)) == out_l(95), "V25c the history after the frame is the last output");
+    frame();
+    check(out_l(0) == 7999 && g_rx.counters.dsp.lowpass_voices == 2, "V25d the next frame continues from the history");
+
+    fresh();
+    v = const_voice(1, 0, 0x4000, 8000);
+    lowpass_on(v, 0x4000, 0x4000);
+    frame();
+    check(out_l(0) == 2000 && out_l(1) == 3000 && s16(dev16(0, P_LP_HIST)) == 7999,
+          "V25e the mix level applies after the filter and the history keeps the unmixed value");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 1000);
+    lowpass_on(v, 0x8000, 0xE000);
+    w16(pa(v, P_LP_ON), 2);
+    frame();
+    check(out_l(0) == 1000 && out_l(1) == 750 && out_l(2) == 812,
+          "V25f a0 is unsigned, b0 is signed and any non-zero on word enables the stage");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 30000);
+    lowpass_on(v, 0xFFFF, 0);
+    frame();
+    check(all_l(32767) && s16(dev16(0, P_LP_HIST)) == 32767, "V25g the output is clamped");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 8000);
+    w16(pa(v, P_LP_A0), 0x4000);
+    w16(pa(v, P_LP_B0), 0x4000);
+    w16(pa(v, P_LP_HIST), 1234);
+    frame();
+    check(all_l(8000) && s16(dev16(0, P_LP_HIST)) == 1234 && g_rx.counters.dsp.lowpass_voices == 0,
+          "V25h a stage whose on word is 0 changes nothing and keeps its history");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 8000);
+    lowpass_on(v, 0x4000, 0x4000);
+    w16(pa(v, P_RUNNING), 0);
+    frame();
+    check(s16(dev16(0, P_LP_HIST)) == 0 && g_rx.counters.dsp.lowpass_voices == 0,
+          "V25i a stopped voice does not run its filter");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 8000);
+    lowpass_on(v, 0x4000, 0x4000);
+    frame();
+    w16(pa(v, P_LP_HIST), 5000);
+    frame();
+    check(out_l(0) == 6500, "V25j a client write of the history word is taken by the byte difference");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 8000);
+    w16(pa(v, P_ENV_LEVEL), 0);
+    w16(pa(v, P_ENV_STEP), 0x0100);
+    lowpass_on(v, 0x4000, 0x4000);
+    frame();
+    bool order = true;
+    int32_t level = 0;
+    int32_t previous = 0;
+    for (uint32_t j = 0; j < 96; j++) {
+        const int32_t x = (8000 * level) >> 15;
+        previous = (0x4000 * x + 0x4000 * previous) >> 15;
+        order = order && out_l(j) == previous;
+        level += 0x100;
+    }
+    check(order && out_l(1) == 31, "V25k the filter runs after the envelope");
+}
+
+static void test_v26_biquad(void) {
+    fresh();
+    uint32_t v = const_voice(1, 0, 0x8000, 1234);
+    biquad_on(v, 0x4000, 0, 0, 0, 0);
+    frame();
+    check(all_l(1234) && g_rx.counters.dsp.biquad_voices == 1, "V26a b0 0x4000 passes the signal");
+    fresh();
+    v = const_voice(1, 0, 0x8000, 1234);
+    biquad_on(v, 0x2000, 0, 0, 0, 0);
+    frame();
+    check(all_l(617), "V26b b0 0x2000 halves it");
+
+    static const int32_t inputs[4] = {8192, 16384, 24576, 8193};
+    static const int32_t rounded[4] = {0, 1, 2, 1};
+    bool ties = true;
+    for (uint32_t i = 0; i < 4; i++) {
+        fresh();
+        v = const_voice(1, 0, 0x8000, inputs[i]);
+        biquad_on(v, 1, 0, 0, 0, 0);
+        frame();
+        ties = ties && all_l(rounded[i]);
+    }
+    check(ties, "V26c exact halves round to even and other values to nearest");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 1000);
+    biquad_on(v, 0xC000, 0, 0, 0, 0);
+    frame();
+    check(all_l(-1000), "V26d the coefficients are signed");
+    fresh();
+    v = const_voice(1, 0, 0x8000, 30000);
+    biquad_on(v, 0x7FFF, 0, 0, 0, 0);
+    frame();
+    check(all_l(32767) && s16(dev16(0, P_BQ_Y1)) == 32767,
+          "V26e the output clamps high and the history holds the clamped value");
+    fresh();
+    v = const_voice(1, 0, 0x8000, -30000);
+    biquad_on(v, 0x7FFF, 0, 0, 0, 0);
+    frame();
+    check(all_l(-32768) && s16(dev16(0, P_BQ_Y1)) == -32768 && s16(dev16(0, P_BQ_Y2)) == -32768,
+          "V26f the output clamps low and the history holds the clamped value");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 1234);
+    biquad_on(v, 0x4000, 0, 0, 0, 0);
+    w16(pa(v, P_BQ_ON), 2);
+    frame();
+    check(all_l(1234) && g_rx.counters.dsp.biquad_voices == 1, "V26g any non-zero on word enables the biquad");
+}
+
+static void test_v27_biquad_history(void) {
+    fresh();
+    uint32_t v = start_voice(5);
+    defaults(v);
+    ramp_data(0x100, 200, 100);
+    set_addresses(v, 0x100, 0x100 + 199, 0);
+    biquad_on(v, 0, 0x4000, 0, 0, 0);
+    set_flag(v, 1);
+    frame();
+    bool delay = out_l(0) == 0;
+    for (uint32_t j = 1; j < 96; j++)
+        delay = delay && out_l(j) == (int32_t)(100 * (j - 1));
+    check(delay, "V27a b1 delays by one sample");
+    check(s16(dev16(0, P_BQ_X1)) == 9500 && s16(dev16(0, P_BQ_X2)) == 9400, "V27b x1 and x2 hold the last two inputs");
+    frame();
+    check(out_l(0) == 9500 && out_l(1) == 9600, "V27c the next frame continues from the history");
+
+    fresh();
+    v = start_voice(5);
+    defaults(v);
+    ramp_data(0x100, 200, 100);
+    set_addresses(v, 0x100, 0x100 + 199, 0);
+    biquad_on(v, 0, 0, 0x4000, 0, 0);
+    set_flag(v, 1);
+    frame();
+    check(out_l(0) == 0 && out_l(1) == 0 && out_l(2) == 0 && out_l(3) == 100 && out_l(95) == 9300,
+          "V27d b2 delays by two samples");
+    frame();
+    check(out_l(0) == 9400 && out_l(1) == 9500 && out_l(2) == 9600, "V27d2 x2 and x1 carry over to the next frame");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 1000);
+    biquad_on(v, 0x4000, 0, 0, 0x2000, 0);
+    frame();
+    check(out_l(0) == 1000 && out_l(1) == 1500 && out_l(2) == 1750 && s16(dev16(0, P_BQ_Y1)) == out_l(95) &&
+              s16(dev16(0, P_BQ_Y2)) == out_l(94),
+          "V27e a1 feeds back the last output and y1 and y2 are kept");
+    frame();
+    check(out_l(0) == 2000, "V27e2 y1 carries over to the next frame");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 1000);
+    biquad_on(v, 0x4000, 0, 0, 0, 0x4000);
+    frame();
+    check(out_l(0) == 1000 && out_l(1) == 1000 && out_l(2) == 2000 && out_l(3) == 2000 && out_l(4) == 3000,
+          "V27f a2 feeds back the output before last");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 100);
+    biquad_on(v, 0x4000, 0, 0, 0, 0x4000);
+    frame();
+    check(out_l(94) == 4800 && out_l(95) == 4800, "V27f2 the second feedback grows by one input every two samples");
+    frame();
+    check(out_l(0) == 4900 && out_l(1) == 4900, "V27f3 y1 and y2 carry over to the next frame");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 1000);
+    biquad_on(v, 0x4000, 0, 0, 0xE000, 0);
+    frame();
+    check(out_l(0) == 1000 && out_l(1) == 500 && out_l(2) == 750, "V27f4 a1 is signed");
+    fresh();
+    v = const_voice(1, 0, 0x8000, 1000);
+    biquad_on(v, 0x4000, 0, 0, 0, 0xC000);
+    frame();
+    check(out_l(0) == 1000 && out_l(1) == 1000 && out_l(2) == 0 && out_l(3) == 0 && out_l(4) == 1000,
+          "V27f5 a2 is signed");
+
+    fresh();
+    v = const_voice(1, 0, 0x8000, 20000);
+    lowpass_on(v, 0xFFFF, 0);
+    biquad_on(v, 0x2000, 0, 0, 0, 0);
+    frame();
+    check(all_l(16384) && g_rx.counters.dsp.lowpass_voices == 1 && g_rx.counters.dsp.biquad_voices == 1,
+          "V27g the biquad runs after the low-pass");
+}
+
+/** Registers the three aux test doubles with distinct contexts. */
+static void register_aux_all(void) {
+    rvlax_register_aux(&g_rx, 0, FN_AUX_A, 0x1234);
+    rvlax_register_aux(&g_rx, 1, FN_AUX_B, 0x5678);
+    rvlax_register_aux(&g_rx, 2, FN_AUX_C, 0x9ABC);
+}
+
+static void test_hv16_aux(void) {
+    fresh();
+    rvlax_register_callback(&g_rx, FN_FRAME_CB);
+    rvlax_register_aux(&g_rx, 0, FN_AUX_A, 0x1234);
+    g_aux_action[0] = AUX_DOUBLE;
+    const_voice(0x00010000, 2, 0x4000, 0x4000);
+    frame();
+    check(g_aux_calls_seen[0] == 1 && g_aux_context[0] == 0x1234, "HV16a aux A is called once with its context");
+    check(g_aux_first[0][0] == 8192 && g_aux_last[0][0] == 8192 && g_aux_first[0][1] == 0 && g_aux_first[0][2] == 0,
+          "HV16b the first buffer holds 8192 and the other two are silent");
+    const uint32_t lowest = OUT_BASE + 3u * 0x180u + 32u;
+    check(g_aux_pointer[0][0] >= lowest && g_aux_pointer[0][1] == g_aux_pointer[0][0] + 96u * 4u &&
+              g_aux_pointer[0][2] == g_aux_pointer[0][1] + 96u * 4u &&
+              g_aux_pointer[0][2] + 96u * 4u <= OUT_BASE + RVLAX_RESERVE_BYTES,
+          "HV16c three pointers, 96 x 4 bytes apart, inside the reserved block after the output buffers");
+    check((g_aux_pointer[0][0] & 31u) == 0 && (g_aux_pointer[0][1] & 31u) == 0 && (g_aux_pointer[0][2] & 31u) == 0,
+          "HV16ca every aux channel buffer is 32-byte aligned");
+    check(all_l(16384) && all_r(0), "HV16d the doubled samples return at unity: L = 16384");
+    check(g_aux_calls_seen[1] == 0 && g_aux_calls_seen[2] == 0 && g_rx.counters.aux_calls[0] == 1 &&
+              g_rx.counters.aux_calls[1] == 0 && calls_to(FN_AUX_A) == 1 && calls_to(FN_AUX_B) == 0 &&
+              calls_to(FN_AUX_C) == 0,
+          "HV16e the other buses are not called");
+    const int callback = call_index(FN_FRAME_CB, 0);
+    const int aux = call_index(FN_AUX_A, 0);
+    const int arm = last_call_index(FN_INIT_DMA);
+    check(callback >= 0 && aux > callback && arm > aux,
+          "HV16f the frame callback runs, then aux, then the buffer is armed");
+
+    rvlax_set_aux_volume(&g_rx, 0, 0x4000);
+    frame();
+    check(non_increasing_l() && out_l(0) < 16384 && out_l(0) > 8192 && out_l(95) == 8192,
+          "HV16g the return volume ramps over the frame");
+    frame();
+    check(all_l(8192), "HV16h and holds: L = 8192");
+    rvlax_register_aux(&g_rx, 0, 0, 0);
+    frame();
+    check(all_l(0) && g_aux_calls_seen[0] == 3, "HV16i after unregistering there is no call and no return");
+}
+
+static void test_aux_buses(void) {
+    fresh();
+    register_aux_all();
+    g_aux_action[0] = AUX_DOUBLE;
+    g_aux_action[1] = AUX_LEAVE;
+    g_aux_action[2] = AUX_NEGATE;
+    const uint32_t v = const_voice(0x00010000 | 0x00200000 | 0x04000000, 2, 0x2000, 0x4000);
+    w16(pa(v, P_SLOT0 + 4u * 4u), 0x4000);
+    w16(pa(v, P_SLOT0 + 4u * 6u), 0x6000);
+    frame();
+    check(g_aux_first[0][0] == 4096 && g_aux_first[1][0] == 8192 && g_aux_first[2][0] == 12288,
+          "HV16j each bus sends its own accumulator");
+    check(g_aux_context[0] == 0x1234 && g_aux_context[1] == 0x5678 && g_aux_context[2] == 0x9ABC,
+          "HV16k each bus gets its own context");
+    check(all_l(2 * 4096 + 8192 - 12288), "HV16l the three returns add up at unity");
+    check(g_aux_pointer[0][0] == OUT_BASE + 3u * 0x180u + 32u &&
+              g_aux_pointer[1][0] == g_aux_pointer[0][0] + RVLAX_AUX_STRIDE &&
+              g_aux_pointer[2][0] == g_aux_pointer[1][0] + RVLAX_AUX_STRIDE,
+          "HV16la each bus has its own exchange block after the output buffers");
+    check((g_aux_pointer[1][0] & 31u) == 0 && (g_aux_pointer[2][0] & 31u) == 0 && (g_aux_pointer[1][2] & 31u) == 0 &&
+              (g_aux_pointer[2][2] & 31u) == 0,
+          "HV16lb the buffers of every bus are 32-byte aligned");
+    rvlax_set_aux_volume(&g_rx, 1, 0x4000);
+    rvlax_set_aux_volume(&g_rx, 2, 0x2000);
+    frame();
+    frame();
+    check(all_l(8192 + 4096 - 3072), "HV16m each bus has its own return volume");
+    rvlax_register_aux(&g_rx, 1, 0, 0);
+    frame();
+    check(all_l(8192 - 3072) && g_aux_calls_seen[1] == 3, "HV16n a bus without a callback is discarded");
+    check(g_rx.counters.aux_calls[0] == 4 && g_rx.counters.aux_calls[1] == 3 && g_rx.counters.aux_calls[2] == 4,
+          "HV16o calls are counted per bus");
+}
+
+static void test_aux_channels(void) {
+    fresh();
+    rvlax_register_aux(&g_rx, 0, FN_AUX_A, 1);
+    const uint32_t v = const_voice(0x00010000 | 0x00020000 | 0x00080000, 2, 0x2000, 0x4000);
+    w16(pa(v, P_SLOT0 + 4u * 3u), 0x4000);
+    w16(pa(v, P_SLOT0 + 4u * 9u), 0x8000);
+    frame();
+    check(g_aux_first[0][0] == 4096 && g_aux_first[0][1] == 8192 && g_aux_first[0][2] == 16384,
+          "HV16p the three buffers hold the left, right and surround accumulators");
+    check(all_l(4096) && all_r(8192) && rvlax_accumulator(&g_rx, 0, 2, 0) == 16384 &&
+              rvlax_accumulator(&g_rx, 0, 2, 95) == 16384,
+          "HV16q the returns go to the matching main channels; stereo mode discards the surround one");
+    rvlax_set_mode(&g_rx, 1);
+    frame();
+    check(all_l(4096 + 16384) && all_r(8192 - 16384), "HV16r the surround return follows the mode rule");
+}
+
+static void test_aux_faults(void) {
+    fresh();
+    rvlax_register_aux(&g_rx, 1, FN_AUX_B, 7);
+    g_aux_action[1] = AUX_FAIL;
+    const_voice(0x00200000, 4, 0x4000, 0x4000);
+    frame();
+    check(all_l(0) && g_rx.counters.calls_not_returned == 1 && g_rx.counters.aux_refused[1] == 1 &&
+              g_rx.counters.aux_calls[1] == 0,
+          "HV16s a callback that does not return is counted and nothing returns");
+    frame();
+    check(g_aux_calls_seen[1] == 1 && g_rx.aux_callback[1] == 0, "HV16t and it is unregistered");
+
+    fresh();
+    rvlax_register_aux(&g_rx, 1, FN_AUX_B, 7);
+    g_aux_action[1] = AUX_REPLACE_FAIL;
+    const_voice(0x00200000, 4, 0x4000, 0x4000);
+    frame();
+    check(g_rx.aux_callback[1] == FN_FRAME_CB && g_rx.aux_context[1] == 9,
+          "HV16sa a callback replaced while a failing one runs is not unregistered with it");
+
+    fresh();
+    rvlax_register_aux(&g_rx, 0, FN_AUX_A, 7);
+    g_aux_action[0] = AUX_DOUBLE;
+    const_voice(0x00010000, 2, 0x4000, 0x4000);
+    g_rx.depth = RVLAX_CALL_DEPTH_MAX;
+    frame();
+    g_rx.depth = 0;
+    check(g_aux_calls_seen[0] == 0 && g_rx.counters.aux_refused[0] == 1 && g_rx.counters.depth_refused >= 1 &&
+              rvlax_accumulator(&g_rx, 0, 0, 0) == 0 && g_rx.aux_callback[0] == FN_AUX_A,
+          "HV16u a call refused by the depth bound brings nothing back and stays registered");
+    frame();
+    check(g_aux_calls_seen[0] == 1, "HV16v the next frame calls it");
+
+    fresh();
+    rvlax_register_aux(&g_rx, 0, FN_AUX_A, 7);
+    g_aux_action[0] = AUX_UNREGISTER;
+    const_voice(0x00010000, 2, 0x4000, 0x4000);
+    frame();
+    check(all_l(8192) && g_rx.aux_callback[0] == 0,
+          "HV16w a callback may unregister itself and its return still counts");
+    frame();
+    check(g_aux_calls_seen[0] == 1, "HV16x and is not called again");
+
+    fresh();
+    register_aux_all();
+    g_aux_action[0] = AUX_QUIT;
+    const_voice(0x00010000, 2, 0x4000, 0x4000);
+    g_call_count = 0;
+    frame();
+    const int aux = call_index(FN_AUX_A, 0);
+    check(!rvlax_is_init(&g_rx) && aux >= 0 && call_index(FN_INIT_DMA, (uint32_t)aux) < 0 && g_aux_calls_seen[1] == 0 &&
+              g_aux_calls_seen[2] == 0,
+          "HV16y a callback that quits ends the frame: nothing is armed and no other bus is called");
+
+    fresh();
+    rvlax_register_aux(&g_rx, 0, FN_AUX_A, 7);
+    g_aux_action[0] = AUX_DOUBLE;
+    const_voice(0x00010000, 2, 0x4000, 0x4000);
+    rvlax_set_aux_volume(&g_rx, 0, 0);
+    frame();
+    check(non_increasing_l() && out_l(0) < 16384 && out_l(0) > 0 && out_l(95) == 0,
+          "HV16z the return volume ramps from unity at the start");
+    frame();
+    check(all_l(0), "HV16za and stays at its value");
+
+    fresh();
+    const_voice(0x00010000, 2, 0x4000, 0x4000);
+    rvlax_set_aux_volume(&g_rx, 0, 0x4000);
+    frame();
+    frame();
+    rvlax_register_aux(&g_rx, 0, FN_AUX_A, 7);
+    g_aux_action[0] = AUX_DOUBLE;
+    frame();
+    check(all_l(8192), "HV16zb the ramp state moves on while no callback is registered");
+    rvlax_set_aux_volume(&g_rx, 0, 0);
+    frame();
+    rvlax_quit(&g_rx);
+    rvlax_init(&g_rx);
+    check(g_rx.aux_previous[0] == 0x8000 && g_rx.master_previous == 0x8000,
+          "HV16zc init puts the ramp start values back to unity");
+}
+
+static void test_hv17_master(void) {
+    fresh();
+    const uint32_t v = const_voice(1, 0, 0x4000, 0x4000);
+    (void)v;
+    frame();
+    check(all_l(8192), "HV17c the level before the change is 8192");
+    rvlax_set_master_volume(&g_rx, 0x4000);
+    frame();
+    check(non_increasing_l() && out_l(0) < 8192 && out_l(0) > 4096 && out_l(95) == 4096,
+          "HV17d the next frame ramps from 8192 to 4096 without rising");
+    frame();
+    check(all_l(4096), "HV17e the following frame is 4096 throughout");
+    rvlax_set_master_volume(&g_rx, 0x8000);
+    frame();
+    check(non_decreasing_l() && out_l(0) > 4096 && out_l(0) < 8192 && out_l(95) == 8192, "HV17f a rise ramps up");
+    rvlax_set_master_volume(&g_rx, 0x4000);
+    rvlax_set_master_volume(&g_rx, 0x2000);
+    frame();
+    check(non_increasing_l() && out_l(95) == 2048 && out_l(0) > 6000,
+          "HV17g the ramp starts from the last frame's value, not from an intermediate setting");
+    rvlax_set_master_volume(&g_rx, 0xC000);
+    frame();
+    frame();
+    check(all_l(12288), "HV17h a volume above unity amplifies");
+    rvlax_set_master_volume(&g_rx, 0);
+    frame();
+    check(out_l(95) == 0 && non_increasing_l(), "HV17i zero ends silent");
+    frame();
+    check(all_l(0) && all_r(0), "HV17j and stays so");
+}
+
+static void test_hv18_mode(void) {
+    fresh();
+    const_voice(0x00000008, 8, 0x8000, 1000);
+    rvlax_set_mode(&g_rx, 1);
+    frame();
+    check(all_l(1000) && all_r(-1000), "HV18a mode 1: the surround accumulator is added to left and taken from right");
+    rvlax_set_mode(&g_rx, 0);
+    frame();
+    check(all_l(0) && all_r(0), "HV18b mode 0 discards it");
+    check(g_rx.counters.mode_frames[0] == 1 && g_rx.counters.mode_frames[1] == 1, "HV18c frames are counted per mode");
+
+    fresh();
+    const uint32_t both = const_voice(0x00000001 | 0x00000002 | 0x00000008, 8, 0x8000, 1000);
+    w16(pa(both, P_SLOT0 + 4), 0x8000);
+    frame();
+    check(all_l(1000) && all_r(1000), "HV18d stereo: left and right alone");
+    rvlax_set_mode(&g_rx, 2);
+    frame();
+    check(all_l(2000) && all_r(0) && g_rx.counters.mode_frames[2] == 1,
+          "HV18e mode 2 follows the same rule and is counted");
+    rvlax_set_mode(&g_rx, 7);
+    frame();
+    check(all_l(2000) && all_r(0) && g_rx.counters.mode_frames[3] == 1,
+          "HV18f an unknown mode follows it too and is counted");
+
+    fresh();
+    const_voice(0x00000001 | 0x00000008, 8, 0x8000, 30000);
+    rvlax_set_mode(&g_rx, 1);
+    rvlax_set_master_volume(&g_rx, 0x4000);
+    frame();
+    frame();
+    check(all_l(30000) && all_r(-15000), "HV18g the sum is scaled by the master volume before it is clamped");
+}
+
+static void test_v22_aux_and_mode(void) {
+    fresh();
+    register_aux_all();
+    const uint32_t v = start_voice(5);
+    defaults(v);
+    const_data(0x100, 4000, 0x4000);
+    set_addresses(v, 0x100, 0x100 + 3999, 0);
+    w32(pa(v, P_CONTROL), 0x1 | 0x2 | 0x8 | 0x10000 | 0x20000 | 0x80000 | 0x200000 | 0x400000 | 0x1000000 | 0x4000000 |
+                              0x8000000 | 0x20000000);
+    for (uint32_t k = 0; k < 12; k++)
+        w16(pa(v, P_SLOT0 + 4u * k), 0x0800u * (k + 1u));
+    for (uint32_t bus = 0; bus < 3; bus++)
+        rvlax_set_aux_volume(&g_rx, bus, 0);
+    set_flag(v, 1);
+    frame();
+    frame();
+    check(g_aux_first[0][0] == 3072 && g_aux_first[0][1] == 4096 && g_aux_first[0][2] == 10240 &&
+              g_aux_first[1][0] == 5120 && g_aux_first[1][1] == 6144 && g_aux_first[1][2] == 11264 &&
+              g_aux_first[2][0] == 7168 && g_aux_first[2][1] == 8192 && g_aux_first[2][2] == 12288,
+          "V22d the aux accumulators reach the callbacks: 1024 k in the slot order");
+    check(rvlax_accumulator(&g_rx, 0, 0, 0) == 1024 && rvlax_accumulator(&g_rx, 0, 1, 0) == 2048 &&
+              rvlax_accumulator(&g_rx, 0, 2, 0) == 9216,
+          "V22e the main accumulators hold 1024, 2048 and 9216");
+    check(all_l(1024) && all_r(2048), "V22f stereo mode: the main surround value is not heard");
+    rvlax_set_mode(&g_rx, 1);
+    frame();
+    check(all_l(1024 + 9216) && all_r(2048 - 9216), "V22g the main surround value follows the mode rule");
+}
+
+static void test_aux_saturation_and_nesting(void) {
+    fresh();
+    rvlax_register_aux(&g_rx, 0, FN_AUX_A, 7);
+    g_aux_action[0] = AUX_HUGE;
+    const_voice(0x00000001 | 0x00010000, 2, 0x4000, 0x4000);
+    frame();
+    check(rvlax_accumulator(&g_rx, 0, 0, 0) == INT32_MAX && rvlax_accumulator(&g_rx, 0, 0, 95) == INT32_MAX &&
+              all_l(32767),
+          "HV16zd an aux return that overflows the accumulator saturates high");
+
+    fresh();
+    rvlax_register_aux(&g_rx, 0, FN_AUX_A, 7);
+    g_aux_action[0] = AUX_TINY;
+    const_voice(0x00000001 | 0x00010000, 2, 0x4000, -30000);
+    frame();
+    check(rvlax_accumulator(&g_rx, 0, 0, 0) == INT32_MIN && all_l(-32768),
+          "HV16ze an aux return that overflows the accumulator saturates low");
+
+    fresh();
+    rvlax_register_aux(&g_rx, 0, FN_AUX_A, 7);
+    g_aux_action[0] = AUX_REENTER;
+    const_voice(0x00010000, 2, 0x4000, 0x4000);
+    g_call_count = 0;
+    frame();
+    check(g_rx.counters.nested_frames_refused == 1 && g_rx.counters.frames == 1 && calls_to(FN_INIT_DMA) == 1 &&
+              calls_to(FN_AUX_A) == 1 && all_l(8192),
+          "HV16zf a frame entered from a callback is refused and the frame in progress completes once");
+    g_aux_action[0] = AUX_LEAVE;
+    frame();
+    check(g_rx.counters.frames == 2 && g_rx.counters.nested_frames_refused == 1,
+          "HV16zg and the next frame runs normally");
+
+    fresh();
+    rvlax_register_aux(&g_rx, 0, FN_AUX_A, 7);
+    w32(OUT_BASE + 3u * 0x180u + 12u, 0xFFFFFFFFu);
+    const_voice(0x00010000, 2, 0x4000, 0x4000);
+    frame();
+    check(r32(OUT_BASE + 3u * 0x180u + 12u) == 0, "HV16zh the unused fourth pointer slot is written as 0");
+}
+
 int main(void) {
     test_v8_hv8();
     test_hv8_block_path();
@@ -1568,9 +2302,21 @@ int main(void) {
     test_range_edges();
     test_steal_reacquire();
     test_tap_symmetry();
+    test_tap_response();
     test_stop_depop_slots_and_bit31();
     test_gain_zero_and_faults();
     test_output();
+    test_v25_lowpass();
+    test_v26_biquad();
+    test_v27_biquad_history();
+    test_hv16_aux();
+    test_aux_buses();
+    test_aux_channels();
+    test_aux_faults();
+    test_hv17_master();
+    test_hv18_mode();
+    test_v22_aux_and_mode();
+    test_aux_saturation_and_nesting();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

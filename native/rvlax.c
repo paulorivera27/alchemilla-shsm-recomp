@@ -8,6 +8,12 @@
 
 #define POISON_PATTERN 0xDEAD0000u
 
+_Static_assert(RVLAX_AUX_POINTER_BYTES + RVLAX_CHANNELS * RVLAX_FRAME_BYTES <= RVLAX_AUX_STRIDE,
+               "an aux exchange block fits its stride");
+_Static_assert(RVLAX_AUX_STRIDE % 32u == 0u, "aux exchange blocks stay 32-byte aligned");
+_Static_assert(RVLAX_AUX_POINTER_BYTES % 32u == 0u && (4u * RVLAX_FRAME_PAIRS) % 32u == 0u,
+               "every aux channel buffer is 32-byte aligned");
+
 typedef enum CallResult {
     CALL_RETURNED,
     CALL_REFUSED,
@@ -133,24 +139,37 @@ static int32_t clamp_sample(int64_t value) {
     return value > 32767 ? 32767 : (value < -32768 ? -32768 : (int32_t)value);
 }
 
+/** Limits a sum to the range of an accumulator. */
+static int32_t saturate_accumulator(int64_t value) {
+    return value > INT32_MAX ? INT32_MAX : (value < INT32_MIN ? INT32_MIN : (int32_t)value);
+}
+
+/** Returns the volume of sample j (0 to 95) of a frame that ramps linearly from previous and reaches current at the
+ * last. */
+static int64_t ramp_volume(int32_t previous, int32_t current, uint32_t j) {
+    return previous + (int64_t)(current - previous) * (int64_t)(j + 1u) / (int64_t)RVLAX_FRAME_PAIRS;
+}
+
 /**
- * Writes the next output buffer in the rotation and arms it for the DMA: the main left and right accumulators scaled
- * by the master volume, which moves linearly from its previous value to its current one across the frame, or silence
- * when sound is false. Each pair holds the right sample first.
+ * Writes the next output buffer in the rotation and arms it for the DMA: the main left and right accumulators, with the
+ * surround accumulator added to left and taken from right unless the mode is 0, scaled by the master volume, which
+ * moves linearly from its previous value to its current one across the frame, or silence when sound is false. Each
+ * pair holds the right sample first.
  */
 static void arm_next_buffer(Rvlax* rx, bool sound) {
     const uint32_t address = buffer_address(rx, rx->buffer_next);
     rx->buffer_next = (rx->buffer_next + 1u) % RVLAX_BUFFERS;
     const int32_t previous = rx->master_previous;
     const int32_t current = rx->master_volume;
+    const bool surround = rx->mode != 0u;
     uint32_t peak = 0;
     for (uint32_t j = 0; j < RVLAX_FRAME_PAIRS; j++) {
         uint32_t pair = 0;
         if (sound) {
-            const int64_t volume =
-                previous + (int64_t)(current - previous) * (int64_t)(j + 1u) / (int64_t)RVLAX_FRAME_PAIRS;
-            const int32_t left = clamp_sample(((int64_t)rx->acc[rvlax_acc_index(0, 0)][j] * volume) >> 15);
-            const int32_t right = clamp_sample(((int64_t)rx->acc[rvlax_acc_index(0, 1)][j] * volume) >> 15);
+            const int64_t volume = ramp_volume(previous, current, j);
+            const int64_t centre = surround ? rx->acc[rvlax_acc_index(0, 2)][j] : 0;
+            const int32_t left = clamp_sample(((int64_t)rx->acc[rvlax_acc_index(0, 0)][j] + centre) * volume >> 15);
+            const int32_t right = clamp_sample(((int64_t)rx->acc[rvlax_acc_index(0, 1)][j] - centre) * volume >> 15);
             pair = ((uint32_t)(uint16_t)right << 16) | (uint16_t)left;
             const uint32_t magnitude = (uint32_t)(abs(left) > abs(right) ? abs(left) : abs(right));
             if (magnitude > peak)
@@ -193,8 +212,10 @@ void rvlax_init(Rvlax* rx) {
     rx->master_previous = RVLAX_VOLUME_UNITY;
     memset(rx->depop, 0, sizeof(rx->depop));
     memset(rx->acc, 0, sizeof(rx->acc));
-    for (uint32_t bus = 0; bus < RVLAX_AUX_BUSES; bus++)
+    for (uint32_t bus = 0; bus < RVLAX_AUX_BUSES; bus++) {
         rx->aux_volume[bus] = RVLAX_VOLUME_UNITY;
+        rx->aux_previous[bus] = RVLAX_VOLUME_UNITY;
+    }
     rx->cycle_limit = 0;
     rx->buffer_next = 0;
     rx->remote_head = 0;
@@ -548,12 +569,65 @@ static void write_back(Rvlax* rx, uint32_t index) {
     write_u32(rx, voice_word(rx, index, rx->layout.flag_word), 0);
 }
 
+/** Returns the guest address of the exchange block of an aux bus: three pointers, then the left, right and surround
+ * buffers. */
+static uint32_t aux_block(const Rvlax* rx, uint32_t bus) {
+    return rx->wiring.output_base + RVLAX_BUFFERS * RVLAX_FRAME_BYTES + bus * RVLAX_AUX_STRIDE;
+}
+
+/** Returns the guest address of channel (0 left, 1 right, 2 surround) of an aux bus's exchange block. */
+static uint32_t aux_buffer(const Rvlax* rx, uint32_t bus, uint32_t channel) {
+    return aux_block(rx, bus) + RVLAX_AUX_POINTER_BYTES + channel * 4u * RVLAX_FRAME_PAIRS;
+}
+
+/**
+ * Sends one aux bus through its registered callback and mixes what comes back into the main accumulators, scaled by the
+ * bus's return volume ramped from its value of the previous frame. A bus without a callback is discarded, as is one
+ * whose callback is refused or does not return. Returns false when the callback re-initialised or quit the library,
+ * which ends the frame.
+ */
+static bool run_aux(Rvlax* rx, uint32_t bus) {
+    const int32_t previous = rx->aux_previous[bus];
+    const int32_t current = rx->aux_volume[bus];
+    rx->aux_previous[bus] = rx->aux_volume[bus];
+    const uint32_t callback = rx->aux_callback[bus];
+    if (!callback)
+        return true;
+    const uint64_t epoch = rx->epoch;
+    write_u32(rx, aux_block(rx, bus) + 4u * RVLAX_CHANNELS, 0);
+    for (uint32_t channel = 0; channel < RVLAX_CHANNELS; channel++) {
+        write_u32(rx, aux_block(rx, bus) + 4u * channel, aux_buffer(rx, bus, channel));
+        for (uint32_t j = 0; j < RVLAX_FRAME_PAIRS; j++)
+            write_u32(rx, aux_buffer(rx, bus, channel) + 4u * j,
+                      (uint32_t)rx->acc[rvlax_acc_index(1u + bus, channel)][j]);
+    }
+    const uint32_t args[2] = {aux_block(rx, bus), rx->aux_context[bus]};
+    const CallResult result = guest_call(rx, callback, args, 2);
+    if (!rx->initialised || rx->epoch != epoch)
+        return false;
+    if (result != CALL_RETURNED) {
+        rx->counters.aux_refused[bus]++;
+        if (result == CALL_NOT_RETURNED && rx->aux_callback[bus] == callback)
+            rx->aux_callback[bus] = 0;
+        return true;
+    }
+    rx->counters.aux_calls[bus]++;
+    for (uint32_t channel = 0; channel < RVLAX_CHANNELS; channel++)
+        for (uint32_t j = 0; j < RVLAX_FRAME_PAIRS; j++) {
+            const int64_t value = (int32_t)rx->guest.load32(rx->guest.ctx, aux_buffer(rx, bus, channel) + 4u * j);
+            int32_t* target = &rx->acc[rvlax_acc_index(0, channel)][j];
+            *target = saturate_accumulator((int64_t)*target + ((value * ramp_volume(previous, current, j)) >> 15));
+        }
+    return true;
+}
+
 static uint16_t dsp_load16(void* ctx, uint32_t where) {
     const Rvlax* rx = (const Rvlax*)ctx;
     return rx->guest.load16(rx->guest.ctx, where);
 }
 
-void rvlax_frame(Rvlax* rx) {
+/** Runs one audio frame; rvlax_frame guards it against nesting. */
+static void frame_body(Rvlax* rx) {
     if (!rx->initialised) {
         rx->counters.calls_while_idle++;
         return;
@@ -579,10 +653,24 @@ void rvlax_frame(Rvlax* rx) {
     for (uint32_t i = 0; i < rx->layout.count; i++)
         if (rx->voices[i].state == RVLAX_VOICE_OWNED)
             write_back(rx, i);
+    for (uint32_t bus = 0; bus < RVLAX_AUX_BUSES; bus++)
+        if (!run_aux(rx, bus))
+            return;
     const int16_t silence[RVLAX_REMOTE_CHANNELS] = {0, 0, 0, 0};
     for (uint32_t i = 0; i < RVLAX_REMOTE_PER_FRAME; i++)
         rvlax_remote_append(rx, silence);
+    rx->counters.mode_frames[rx->mode < RVLAX_MODES - 1u ? rx->mode : RVLAX_MODES - 1u]++;
     arm_next_buffer(rx, true);
+}
+
+void rvlax_frame(Rvlax* rx) {
+    if (rx->in_frame) {
+        rx->counters.nested_frames_refused++;
+        return;
+    }
+    rx->in_frame = true;
+    frame_body(rx);
+    rx->in_frame = false;
 }
 
 uint32_t rvlax_owned_count(const Rvlax* rx) {
@@ -615,15 +703,23 @@ void rvlax_report(const Rvlax* rx) {
     printf("rvlax voices  : %u owned now (peak %u), %" PRIu64 " acquired, %" PRIu64 " freed\n", rvlax_owned_count(rx),
            c->owned_peak, c->voices_acquired, c->voices_freed);
     printf("rvlax output  : %" PRIu64 " frames with sound, peak %u\n", c->sounding_frames, c->output_peak);
+    printf("rvlax mix     : aux calls %" PRIu64 "/%" PRIu64 "/%" PRIu64 " (A/B/C), aux refused or not returned %" PRIu64
+           "/%" PRIu64 "/%" PRIu64 ", mode frames %" PRIu64 " stereo %" PRIu64 " surround %" PRIu64 " DPL2 %" PRIu64
+           " other, voice-frames with low-pass %" PRIu64 " biquad %" PRIu64 "\n",
+           c->aux_calls[0], c->aux_calls[1], c->aux_calls[2], c->aux_refused[0], c->aux_refused[1], c->aux_refused[2],
+           c->mode_frames[0], c->mode_frames[1], c->mode_frames[2], c->mode_frames[3], c->dsp.lowpass_voices,
+           c->dsp.biquad_voices);
     printf("rvlax frames  : %" PRIu64 " voice-frames processed, %" PRIu64 " client stops, %" PRIu64
            " unmapped-bit events, %" PRIu64 " take-all events, %" PRIu64 " PCM gain zero\n",
            c->dsp.voices, c->client_stops, c->unmapped_bit_events, c->take_all_events, c->dsp.pcm_gain_zero);
     printf("rvlax gaps    : %" PRIu64 " bad sample addresses, %" PRIu64 " unsupported formats, %" PRIu64
            " unknown converters, %" PRIu64 " unknown coefficient sets, %" PRIu64 " initial-delay, %" PRIu64
-           " low-pass, %" PRIu64 " biquad, %" PRIu64 " Remote voices not processed\n",
+           " Remote voices not processed\n",
            c->dsp.bad_sample_address, c->dsp.unsupported_format, c->dsp.unknown_converter, c->dsp.unknown_coef_set,
-           c->dsp.delay_on, c->dsp.lowpass_on, c->dsp.biquad_on, c->dsp.remote_on);
+           c->dsp.delay_on, c->dsp.remote_on);
     printf("rvlax faults  : %" PRIu64 " bad voice pointers, %" PRIu64 " bad arguments, %" PRIu64
-           " guest calls not returned, %" PRIu64 " refused by the depth bound, %" PRIu64 " calls while idle\n",
-           c->bad_voice_pointers, c->bad_arguments, c->calls_not_returned, c->depth_refused, c->calls_while_idle);
+           " guest calls not returned, %" PRIu64 " refused by the depth bound, %" PRIu64
+           " nested frames refused, %" PRIu64 " calls while idle\n",
+           c->bad_voice_pointers, c->bad_arguments, c->calls_not_returned, c->depth_refused, c->nested_frames_refused,
+           c->calls_while_idle);
 }

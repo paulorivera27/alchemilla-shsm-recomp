@@ -25,8 +25,8 @@ extern "C" {
  */
 bool rvlax_hooks_init(CPUState* cpu, const SymMap* map, const char* layout_path);
 
-/** As rvlax_hooks_init with the output buffers at output_base (RVLAX_BUFFERS x 0x180 bytes, 32-byte aligned) instead of
- * a reservation; for tests. */
+/** As rvlax_hooks_init with the guest memory at output_base (RVLAX_RESERVE_BYTES: the output buffers, then the aux
+ * exchange blocks; 32-byte aligned) instead of a reservation; for tests. */
 bool rvlax_hooks_init_at(CPUState* cpu, const SymMap* map, const char* layout_path, u32 output_base);
 
 /** Returns the number of calls into the watched library range that nothing replaced and the descriptor does not list as

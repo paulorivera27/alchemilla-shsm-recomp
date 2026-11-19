@@ -7,12 +7,16 @@
 
 #define PI_VALUE 3.14159265358979323846
 #define ADDRESS_MASK 0x3FFFFFFFu
-#define ADDRESS_IGNORED 0x40000000u
+#define ADDRESS_IGNORED 0xC0000000u
 #define MEM1_SIZE 0x01800000u
 #define MEM2_BASE 0x10000000u
 #define MEM2_SIZE 0x04000000u
 #define GUEST_PREFIX 0x80000000u
 #define TAP_SUM 32768
+#define TAP_UNKNOWNS (RVLAX_TAPS + 1u)
+#define TAP_NYQUIST_HZ 16000.0
+#define TAP_TRANSITION (PI_VALUE / 16.0)
+#define TAP_STOP_WEIGHT 1.0
 #define SAMPLE_CLAMP_ADPCM 32767
 #define FORMAT_ADPCM 0u
 #define FORMAT_PCM 2u
@@ -42,28 +46,84 @@ uint32_t rvlax_acc_index(uint32_t bus, uint32_t channel) {
     return channel * RVLAX_BUSES + bus;
 }
 
+/** Returns the integral of cos(m w) for w from a to b. */
+static double band_integral(double a, double b, double m) {
+    if (fabs(m) < 1e-12)
+        return b - a;
+    return (sin(b * m) - sin(a * m)) / m;
+}
+
+/** Solves the TAP_UNKNOWNS-square system a x = rhs by Gaussian elimination with row pivoting. */
+static void solve_system(double a[TAP_UNKNOWNS][TAP_UNKNOWNS], double rhs[TAP_UNKNOWNS], double x[TAP_UNKNOWNS]) {
+    for (uint32_t col = 0; col < TAP_UNKNOWNS; col++) {
+        uint32_t pivot = col;
+        for (uint32_t r = col + 1u; r < TAP_UNKNOWNS; r++)
+            if (fabs(a[r][col]) > fabs(a[pivot][col]))
+                pivot = r;
+        for (uint32_t k = 0; k < TAP_UNKNOWNS; k++) {
+            const double t = a[col][k];
+            a[col][k] = a[pivot][k];
+            a[pivot][k] = t;
+        }
+        const double t = rhs[col];
+        rhs[col] = rhs[pivot];
+        rhs[pivot] = t;
+        for (uint32_t r = col + 1u; r < TAP_UNKNOWNS; r++) {
+            const double factor = a[r][col] / a[col][col];
+            for (uint32_t k = col; k < TAP_UNKNOWNS; k++)
+                a[r][k] -= factor * a[col][k];
+            rhs[r] -= factor * rhs[col];
+        }
+    }
+    for (uint32_t r = TAP_UNKNOWNS; r-- > 0;) {
+        double sum = rhs[r];
+        for (uint32_t k = r + 1u; k < TAP_UNKNOWNS; k++)
+            sum -= a[r][k] * x[k];
+        x[r] = sum / a[r][r];
+    }
+}
+
+/**
+ * Computes one row of real tap weights summing to 1: the least-squares fit of the four-tap response to a delay of
+ * delay input samples over the passband, plus the stopband energy times TAP_STOP_WEIGHT, with the sum fixed by a
+ * Lagrange multiplier. Passband and stopband are the frequency ranges (radians per sample) below pass_edge and from
+ * stop_edge to pi.
+ */
+static void design_row(double pass_edge, double stop_edge, double delay, double weight[RVLAX_TAPS]) {
+    double a[TAP_UNKNOWNS][TAP_UNKNOWNS];
+    double rhs[TAP_UNKNOWNS];
+    double x[TAP_UNKNOWNS];
+    for (uint32_t k = 0; k < RVLAX_TAPS; k++) {
+        for (uint32_t l = 0; l < RVLAX_TAPS; l++) {
+            const double m = (double)k - (double)l;
+            a[k][l] = band_integral(0.0, pass_edge, m);
+            if (stop_edge < PI_VALUE)
+                a[k][l] += TAP_STOP_WEIGHT * band_integral(stop_edge, PI_VALUE, m);
+        }
+        a[k][RVLAX_TAPS] = 1.0;
+        a[RVLAX_TAPS][k] = 1.0;
+        rhs[k] = band_integral(0.0, pass_edge, (double)k - delay);
+    }
+    a[RVLAX_TAPS][RVLAX_TAPS] = 0.0;
+    rhs[RVLAX_TAPS] = 1.0;
+    solve_system(a, rhs, x);
+    for (uint32_t k = 0; k < RVLAX_TAPS; k++)
+        weight[k] = x[k];
+}
+
 void rvlax_dsp_build_taps(int32_t taps[RVLAX_TAP_SETS][RVLAX_TAP_PHASES][RVLAX_TAPS]) {
     static const double cutoff_hz[RVLAX_TAP_SETS] = {8000.0, 12000.0, 16000.0};
     for (uint32_t set = 0; set < RVLAX_TAP_SETS; set++) {
-        const double nyquist_ratio = cutoff_hz[set] / 16000.0;
+        const double cutoff = PI_VALUE * cutoff_hz[set] / TAP_NYQUIST_HZ;
         for (uint32_t phase = 0; phase < RVLAX_TAP_PHASES; phase++) {
-            const double offset = 1.0 + (double)phase / (double)RVLAX_TAP_PHASES;
             double weight[RVLAX_TAPS];
-            double total = 0.0;
-            for (uint32_t k = 0; k < RVLAX_TAPS; k++) {
-                const double d = (double)k - offset;
-                const double x = nyquist_ratio * d;
-                const double kernel = fabs(x) < 1e-12 ? 1.0 : sin(PI_VALUE * x) / (PI_VALUE * x);
-                const double window = 0.42 + 0.5 * cos(PI_VALUE * d / 2.0) + 0.08 * cos(PI_VALUE * d);
-                weight[k] = kernel * window;
-                total += weight[k];
-            }
+            design_row(cutoff - TAP_TRANSITION, cutoff + TAP_TRANSITION, 1.0 + (double)phase / (double)RVLAX_TAP_PHASES,
+                       weight);
             double running = 0.0;
             int32_t previous = 0;
             for (uint32_t k = 0; k < RVLAX_TAPS; k++) {
                 running += weight[k];
-                const int32_t edge =
-                    k + 1u == RVLAX_TAPS ? TAP_SUM : (int32_t)lround((double)TAP_SUM * running / total);
+                const int32_t edge = k + 1u == RVLAX_TAPS ? TAP_SUM : (int32_t)lround((double)TAP_SUM * running);
                 taps[set][phase][k] = edge - previous;
                 previous = edge;
             }
@@ -199,7 +259,7 @@ static void reader_load(Reader* r, const RvlaxDevice* d, const RvlaxDspEnv* env)
     r->shift = divisor == 0u ? 11u : (divisor == 1u ? 0u : 16u);
     r->supported = (r->decoding == FORMAT_ADPCM && r->size == 0u) ||
                    (r->decoding == FORMAT_PCM && (r->size == 1u || r->size == 2u) && divisor != 3u);
-    r->address = rvlax_device_get32(d, RVLAX_PARAM_CURRENT_ADDRESS) & ~ADDRESS_IGNORED;
+    r->address = rvlax_device_get32(d, RVLAX_PARAM_CURRENT_ADDRESS) & ADDRESS_MASK;
     r->loop_address = rvlax_device_get32(d, RVLAX_PARAM_LOOP_ADDRESS) & ADDRESS_MASK;
     r->end_address = rvlax_device_get32(d, RVLAX_PARAM_END_ADDRESS) & ADDRESS_MASK;
     r->pred_scale = rvlax_device_get16(d, RVLAX_PARAM_PRED_SCALE);
@@ -218,7 +278,7 @@ static void reader_load(Reader* r, const RvlaxDevice* d, const RvlaxDspEnv* env)
 /** Writes the reader's state back into the device record. */
 static void reader_store(const Reader* r, RvlaxDevice* d) {
     const uint32_t kept = rvlax_device_get32(d, RVLAX_PARAM_CURRENT_ADDRESS) & ADDRESS_IGNORED;
-    rvlax_device_set32(d, RVLAX_PARAM_CURRENT_ADDRESS, kept | (r->address & ~ADDRESS_IGNORED));
+    rvlax_device_set32(d, RVLAX_PARAM_CURRENT_ADDRESS, kept | (r->address & ADDRESS_MASK));
     rvlax_device_set16(d, RVLAX_PARAM_PRED_SCALE, r->pred_scale);
     rvlax_device_set16(d, RVLAX_PARAM_HISTORY1, (uint16_t)r->history1);
     rvlax_device_set16(d, RVLAX_PARAM_HISTORY2, (uint16_t)r->history2);
@@ -291,6 +351,52 @@ static void envelope(RvlaxDevice* d, int32_t samples[RVLAX_DSP_SAMPLES]) {
     rvlax_device_set16(d, RVLAX_PARAM_ENVELOPE_LEVEL, (uint16_t)level);
 }
 
+/** Applies the one-pole low-pass to the samples when its on word is non-zero. */
+static void lowpass(RvlaxDevice* d, int32_t samples[RVLAX_DSP_SAMPLES], RvlaxDspCounters* counters) {
+    if (!rvlax_device_get16(d, RVLAX_PARAM_LOWPASS_ON))
+        return;
+    counters->lowpass_voices++;
+    const int64_t a0 = rvlax_device_get16(d, RVLAX_PARAM_LOWPASS_A0);
+    const int64_t b0 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_LOWPASS_B0);
+    int64_t previous = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_LOWPASS_HISTORY);
+    for (uint32_t j = 0; j < RVLAX_DSP_SAMPLES; j++) {
+        previous = clamp16((a0 * samples[j] + b0 * previous) >> 15);
+        samples[j] = (int32_t)previous;
+    }
+    rvlax_device_set16(d, RVLAX_PARAM_LOWPASS_HISTORY, (uint16_t)previous);
+}
+
+/** Applies the biquad to the samples when its on word is non-zero. */
+static void biquad(RvlaxDevice* d, int32_t samples[RVLAX_DSP_SAMPLES], RvlaxDspCounters* counters) {
+    if (!rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_ON))
+        return;
+    counters->biquad_voices++;
+    int64_t x1 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_X1);
+    int64_t x2 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_X2);
+    int64_t y1 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_Y1);
+    int64_t y2 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_Y2);
+    const int64_t b0 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_B0);
+    const int64_t b1 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_B1);
+    const int64_t b2 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_B2);
+    const int64_t a1 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_A1);
+    const int64_t a2 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_A2);
+    for (uint32_t j = 0; j < RVLAX_DSP_SAMPLES; j++) {
+        const int64_t x = samples[j];
+        const int64_t scaled = (b0 * x + b1 * x1 + b2 * x2 + a1 * y1 + a2 * y2) * 4;
+        const int64_t rounding = (scaled & 0x10000) ? 0x8000 : 0x7FFF;
+        const int64_t y = clamp16((scaled + rounding) >> 16);
+        x2 = x1;
+        x1 = x;
+        y2 = y1;
+        y1 = y;
+        samples[j] = (int32_t)y;
+    }
+    rvlax_device_set16(d, RVLAX_PARAM_BIQUAD_X1, (uint16_t)x1);
+    rvlax_device_set16(d, RVLAX_PARAM_BIQUAD_X2, (uint16_t)x2);
+    rvlax_device_set16(d, RVLAX_PARAM_BIQUAD_Y1, (uint16_t)y1);
+    rvlax_device_set16(d, RVLAX_PARAM_BIQUAD_Y2, (uint16_t)y2);
+}
+
 /** Mixes the samples into every destination the mixer control enables. */
 static void mix(RvlaxDevice* d, const int32_t samples[RVLAX_DSP_SAMPLES],
                 int32_t acc[RVLAX_ACCUMULATORS][RVLAX_DSP_SAMPLES]) {
@@ -335,10 +441,6 @@ void rvlax_dsp_process(RvlaxDevice* device, const RvlaxDspEnv* env,
     counters->voices++;
     if (rvlax_device_get16(device, RVLAX_PARAM_DELAY_ON))
         counters->delay_on++;
-    if (rvlax_device_get16(device, RVLAX_PARAM_LOWPASS_ON))
-        counters->lowpass_on++;
-    if (rvlax_device_get16(device, RVLAX_PARAM_BIQUAD_ON))
-        counters->biquad_on++;
     if (rvlax_device_get16(device, RVLAX_PARAM_REMOTE_ON))
         counters->remote_on++;
     Reader reader;
@@ -353,5 +455,7 @@ void rvlax_dsp_process(RvlaxDevice* device, const RvlaxDspEnv* env,
         counters->bad_sample_address++;
     reader_store(&reader, device);
     envelope(device, samples);
+    lowpass(device, samples, counters);
+    biquad(device, samples, counters);
     mix(device, samples, acc);
 }

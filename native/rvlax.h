@@ -16,6 +16,10 @@ extern "C" {
 #define RVLAX_FRAME_BYTES 0x180u
 #define RVLAX_BUFFERS 3u
 #define RVLAX_AUX_BUSES 3u
+#define RVLAX_AUX_POINTER_BYTES 32u
+#define RVLAX_AUX_STRIDE 0x4A0u
+#define RVLAX_RESERVE_BYTES (RVLAX_BUFFERS * RVLAX_FRAME_BYTES + RVLAX_AUX_BUSES * RVLAX_AUX_STRIDE)
+#define RVLAX_MODES 4u
 #define RVLAX_REMOTE_CHANNELS 4u
 #define RVLAX_REMOTE_PER_FRAME 18u
 #define RVLAX_REMOTE_CAPACITY 126u
@@ -58,6 +62,7 @@ typedef struct RvlaxCounters {
     uint64_t voices_dropped;
     uint64_t calls_not_returned;
     uint64_t depth_refused;
+    uint64_t nested_frames_refused;
     uint64_t calls_while_idle;
     uint64_t unmapped_bit_events;
     uint64_t take_all_events;
@@ -67,6 +72,9 @@ typedef struct RvlaxCounters {
     uint32_t owned_peak;
     uint32_t output_peak;
     uint64_t sounding_frames;
+    uint64_t aux_calls[RVLAX_AUX_BUSES];
+    uint64_t aux_refused[RVLAX_AUX_BUSES];
+    uint64_t mode_frames[RVLAX_MODES];
     RvlaxDspCounters dsp;
 } RvlaxCounters;
 
@@ -98,12 +106,14 @@ typedef struct Rvlax {
     uint16_t master_volume;
     uint16_t master_previous;
     uint16_t aux_volume[RVLAX_AUX_BUSES];
+    uint16_t aux_previous[RVLAX_AUX_BUSES];
     uint32_t cycle_limit;
     uint32_t buffer_next;
     int32_t depop[RVLAX_ACCUMULATORS];
     int32_t acc[RVLAX_ACCUMULATORS][RVLAX_DSP_SAMPLES];
     int32_t taps[RVLAX_TAP_SETS][RVLAX_TAP_PHASES][RVLAX_TAPS];
     uint32_t depth;
+    bool in_frame;
     uint16_t remote[RVLAX_REMOTE_CHANNELS][RVLAX_REMOTE_CAPACITY];
     uint32_t remote_head;
     uint32_t remote_left;
@@ -112,7 +122,8 @@ typedef struct Rvlax {
 
 /**
  * Prepares the state with its guest access, validated layout and wiring (the guest functions and memory the output
- * path uses; the output buffers are RVLAX_BUFFERS blocks of RVLAX_FRAME_BYTES, 32-byte aligned). AX is not
+ * path uses: output_base starts RVLAX_RESERVE_BYTES of guest memory, 32-byte aligned, holding RVLAX_BUFFERS output
+ * buffers of RVLAX_FRAME_BYTES and then one block of RVLAX_AUX_STRIDE bytes per aux bus). AX is not
  * initialised afterwards. The AX-internal words init poisons are chosen with rvlax_set_poison (RVLAX_POISON_*).
  */
 void rvlax_attach(Rvlax* rx, const RvlaxGuest* guest, const RvlaxLayout* layout, const RvlaxWiring* wiring);
@@ -188,9 +199,13 @@ uint32_t rvlax_remote_advance(Rvlax* rx, uint32_t count);
  * changed (a word that differs from the last copy seen, or one a set flag-word bit of the layout's change map covers;
  * a voice that starts while a flag bit outside the map is set takes every word), processes the running voices
  * into the accumulators (which start from the depop values), writes the running word, envelope level and current
- * address back to the guest and clears the flag word. The main left and right accumulators, scaled by the ramped
- * master volume, become the stereo frame in the next output buffer, which is armed; silent Remote samples are
- * appended. Aux and surround accumulators are not sent anywhere yet. Does nothing when not initialised.
+ * address back to the guest and clears the flag word. Each aux bus with a registered callback then has its left, right
+ * and surround accumulators written to guest buffers, the callback called with an array of three pointers to them and
+ * the registered context, and the buffers read back and added, scaled by the ramped return volume, to the main
+ * accumulators; an aux bus without a callback is discarded. The main accumulators, with the surround one added to
+ * left and taken from right unless the mode is 0, scaled by the ramped master volume, become the stereo frame in the
+ * next output buffer, which is armed; silent Remote samples are appended. Does nothing when not initialised, and
+ * refuses (counting it) a frame entered from a guest call made by the frame in progress.
  */
 void rvlax_frame(Rvlax* rx);
 
