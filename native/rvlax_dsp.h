@@ -20,6 +20,8 @@ extern "C" {
 #define RVLAX_TAP_PHASES 128u
 #define RVLAX_TAPS 4u
 #define RVLAX_MIX_SLOTS 12u
+#define RVLAX_DSP_REMOTE_SAMPLES 18u
+#define RVLAX_REMOTE_ACCUMULATORS 8u
 
 #define RVLAX_PARAM_CONVERTER_TYPE 0x08u
 #define RVLAX_PARAM_COEF_SET 0x0Au
@@ -49,19 +51,14 @@ extern "C" {
 #define RVLAX_PARAM_LOOP_HISTORY2 0xB8u
 #define RVLAX_PARAM_LOWPASS_ON 0xBAu
 #define RVLAX_PARAM_LOWPASS_HISTORY 0xBCu
-#define RVLAX_PARAM_LOWPASS_A0 0xBEu
-#define RVLAX_PARAM_LOWPASS_B0 0xC0u
 #define RVLAX_PARAM_BIQUAD_ON 0xC2u
 #define RVLAX_PARAM_BIQUAD_X1 0xC4u
-#define RVLAX_PARAM_BIQUAD_X2 0xC6u
-#define RVLAX_PARAM_BIQUAD_Y1 0xC8u
-#define RVLAX_PARAM_BIQUAD_Y2 0xCAu
-#define RVLAX_PARAM_BIQUAD_B0 0xCCu
-#define RVLAX_PARAM_BIQUAD_B1 0xCEu
-#define RVLAX_PARAM_BIQUAD_B2 0xD0u
-#define RVLAX_PARAM_BIQUAD_A1 0xD2u
-#define RVLAX_PARAM_BIQUAD_A2 0xD4u
 #define RVLAX_PARAM_REMOTE_ON 0xD6u
+#define RVLAX_PARAM_REMOTE_MIXER_CONTROL 0xD8u
+#define RVLAX_PARAM_REMOTE_MIX_SLOTS 0xDAu
+#define RVLAX_PARAM_REMOTE_LAST_OUTPUT 0xFAu
+#define RVLAX_PARAM_REMOTE_FRACTION 0x10Au
+#define RVLAX_PARAM_REMOTE_LAST_INPUT 0x10Cu
 #define RVLAX_PARAM_REMOTE_FILTER_MODE 0x114u
 
 /** The device-side copy of one voice's parameter area: the 16-bit words of the guest layout, in host byte order. */
@@ -79,7 +76,9 @@ typedef struct RvlaxDspCounters {
     uint64_t delay_on;
     uint64_t lowpass_voices;
     uint64_t biquad_voices;
-    uint64_t remote_on;
+    uint64_t remote_voices;
+    uint64_t remote_lowpass;
+    uint64_t remote_biquad;
 } RvlaxDspCounters;
 
 typedef struct RvlaxDspEnv {
@@ -116,11 +115,16 @@ void rvlax_dsp_build_taps(int32_t taps[RVLAX_TAP_SETS][RVLAX_TAP_PHASES][RVLAX_T
 /**
  * Processes one running voice for one frame: source decoding, sample-rate conversion, envelope and mixing into
  * acc (twelve accumulators of RVLAX_DSP_SAMPLES values, added to what they hold). The stages run in the order source,
- * conversion, envelope, low-pass, biquad, mix. The device record's running, address, history, conversion, envelope,
- * filter-history, mix-level and last-output fields are updated; a voice that reaches the end
- * of a non-looping sample leaves with its running word 0. Does nothing unless the running word is 1.
+ * conversion, envelope, low-pass, biquad, mix. When the Remote-on word is non-zero the Remote path follows: the
+ * filtered samples are filtered again by the Remote filter (mode 2 biquad, any other non-zero mode low-pass), converted
+ * to RVLAX_DSP_REMOTE_SAMPLES samples with coefficient set 0 at a fixed ratio of 0x55555, and mixed into remote_acc
+ * (eight accumulators in the order main 0, aux 0, main 1, aux 1, ... main 3, aux 3, added to what they hold) by the
+ * Remote mixer control and slots. The device record's running, address, history, conversion, envelope, filter-history,
+ * mix-level, last-output and Remote fields are updated; a voice that reaches the end of a non-looping sample leaves
+ * with its running word 0. Does nothing unless the running word is 1.
  */
-void rvlax_dsp_process(RvlaxDevice* device, const RvlaxDspEnv* env, int32_t acc[RVLAX_ACCUMULATORS][RVLAX_DSP_SAMPLES]);
+void rvlax_dsp_process(RvlaxDevice* device, const RvlaxDspEnv* env, int32_t acc[RVLAX_ACCUMULATORS][RVLAX_DSP_SAMPLES],
+                       int32_t remote_acc[RVLAX_REMOTE_ACCUMULATORS][RVLAX_DSP_REMOTE_SAMPLES]);
 
 #ifdef __cplusplus
 }

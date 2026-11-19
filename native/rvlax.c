@@ -91,13 +91,44 @@ static void read_area(Rvlax* rx, uint32_t index, uint16_t out[RVLAX_DEVICE_WORDS
         out[i] = rx->guest.load16(rx->guest.ctx, base + 2u * i);
 }
 
-/** Adds a running voice's last outputs to the depop values and clears them from the record. */
+/** Returns the Remote accumulator slot that the Remote last-output word index belongs to (main words 0-3, aux 4-7). */
+static uint32_t remote_slot_of_word(uint32_t word) {
+    return word < RVLAX_REMOTE_CHANNELS ? 2u * word : 2u * (word - RVLAX_REMOTE_CHANNELS) + 1u;
+}
+
+/** Adds the last outputs held in the arrays to the depop values. */
+static void add_depop(Rvlax* rx, const uint16_t last[RVLAX_ACCUMULATORS],
+                      const uint16_t remote_last[RVLAX_REMOTE_ACCUMULATORS]) {
+    for (uint32_t slot = 0; slot < RVLAX_ACCUMULATORS; slot++)
+        rx->depop[slot] += (int16_t)last[slot];
+    for (uint32_t word = 0; word < RVLAX_REMOTE_ACCUMULATORS; word++)
+        rx->remote_depop[remote_slot_of_word(word)] += (int16_t)remote_last[word];
+}
+
+/** Copies the twelve and the eight last-output words of a device record. */
+static void read_last_outputs(const RvlaxDevice* device, uint16_t last[RVLAX_ACCUMULATORS],
+                              uint16_t remote_last[RVLAX_REMOTE_ACCUMULATORS]) {
+    for (uint32_t slot = 0; slot < RVLAX_ACCUMULATORS; slot++)
+        last[slot] = rvlax_device_get16(device, RVLAX_PARAM_LAST_OUTPUT + 2u * slot);
+    for (uint32_t word = 0; word < RVLAX_REMOTE_ACCUMULATORS; word++)
+        remote_last[word] = rvlax_device_get16(device, RVLAX_PARAM_REMOTE_LAST_OUTPUT + 2u * word);
+}
+
+/** Clears the twelve and the eight last-output words of a device record. */
+static void clear_last_outputs(RvlaxDevice* device) {
+    for (uint32_t slot = 0; slot < RVLAX_ACCUMULATORS; slot++)
+        rvlax_device_set16(device, RVLAX_PARAM_LAST_OUTPUT + 2u * slot, 0);
+    for (uint32_t word = 0; word < RVLAX_REMOTE_ACCUMULATORS; word++)
+        rvlax_device_set16(device, RVLAX_PARAM_REMOTE_LAST_OUTPUT + 2u * word, 0);
+}
+
+/** Adds a running voice's last outputs, main and Remote, to the depop values and clears them from the record. */
 static void depop_voice(Rvlax* rx, RvlaxDevice* device) {
-    for (uint32_t slot = 0; slot < RVLAX_ACCUMULATORS; slot++) {
-        const uint32_t offset = RVLAX_PARAM_LAST_OUTPUT + 2u * slot;
-        rx->depop[slot] += (int16_t)rvlax_device_get16(device, offset);
-        rvlax_device_set16(device, offset, 0);
-    }
+    uint16_t last[RVLAX_ACCUMULATORS];
+    uint16_t remote_last[RVLAX_REMOTE_ACCUMULATORS];
+    read_last_outputs(device, last, remote_last);
+    add_depop(rx, last, remote_last);
+    clear_last_outputs(device);
 }
 
 /** Takes a voice out of play: its last outputs fade out when it was running, and its device record is cleared. */
@@ -212,6 +243,8 @@ void rvlax_init(Rvlax* rx) {
     rx->master_previous = RVLAX_VOLUME_UNITY;
     memset(rx->depop, 0, sizeof(rx->depop));
     memset(rx->acc, 0, sizeof(rx->acc));
+    memset(rx->remote_depop, 0, sizeof(rx->remote_depop));
+    memset(rx->remote_acc, 0, sizeof(rx->remote_acc));
     for (uint32_t bus = 0; bus < RVLAX_AUX_BUSES; bus++) {
         rx->aux_volume[bus] = RVLAX_VOLUME_UNITY;
         rx->aux_previous[bus] = RVLAX_VOLUME_UNITY;
@@ -510,18 +543,16 @@ static void apply_voice(Rvlax* rx, uint32_t index) {
     if (take_all)
         rx->counters.take_all_events++;
     uint16_t last_outputs[RVLAX_ACCUMULATORS];
-    for (uint32_t slot = 0; slot < RVLAX_ACCUMULATORS; slot++)
-        last_outputs[slot] = rvlax_device_get16(&v->device, RVLAX_PARAM_LAST_OUTPUT + 2u * slot);
+    uint16_t remote_last_outputs[RVLAX_REMOTE_ACCUMULATORS];
+    read_last_outputs(&v->device, last_outputs, remote_last_outputs);
     bool flagged[RVLAX_DEVICE_WORDS] = {false};
     mark_flagged(&rx->layout, flag, flagged);
     for (uint32_t w = RVLAX_FIRST_COMPARED_WORD; w < RVLAX_DEVICE_WORDS; w++)
         if (take_all || flagged[w] || guest[w] != v->seen[w])
             v->device.w[w] = guest[w];
     if (was_running && rvlax_device_get16(&v->device, RVLAX_PARAM_RUNNING) != 1u) {
-        for (uint32_t slot = 0; slot < RVLAX_ACCUMULATORS; slot++)
-            rx->depop[slot] += (int16_t)last_outputs[slot];
-        for (uint32_t slot = 0; slot < RVLAX_ACCUMULATORS; slot++)
-            rvlax_device_set16(&v->device, RVLAX_PARAM_LAST_OUTPUT + 2u * slot, 0);
+        add_depop(rx, last_outputs, remote_last_outputs);
+        clear_last_outputs(&v->device);
         rx->counters.client_stops++;
     }
     memcpy(v->seen, guest, sizeof(v->seen));
@@ -541,6 +572,19 @@ static void start_accumulators(Rvlax* rx) {
                 value = 0;
         }
         rx->depop[slot] = value;
+    }
+    for (uint32_t slot = 0; slot < RVLAX_REMOTE_ACCUMULATORS; slot++) {
+        int32_t value = rx->remote_depop[slot];
+        for (uint32_t j = 0; j < RVLAX_DSP_REMOTE_SAMPLES; j++) {
+            rx->remote_acc[slot][j] = value;
+            if (value > RVLAX_REMOTE_DEPOP_SLOPE)
+                value -= RVLAX_REMOTE_DEPOP_SLOPE;
+            else if (value < -RVLAX_REMOTE_DEPOP_SLOPE)
+                value += RVLAX_REMOTE_DEPOP_SLOPE;
+            else
+                value = 0;
+        }
+        rx->remote_depop[slot] = value;
     }
 }
 
@@ -649,16 +693,19 @@ static void frame_body(Rvlax* rx) {
     const RvlaxDspEnv env = {rx, dsp_load16, rx->taps, &rx->counters.dsp};
     for (uint32_t i = 0; i < rx->layout.count; i++)
         if (rx->voices[i].state == RVLAX_VOICE_OWNED)
-            rvlax_dsp_process(&rx->voices[i].device, &env, rx->acc);
+            rvlax_dsp_process(&rx->voices[i].device, &env, rx->acc, rx->remote_acc);
     for (uint32_t i = 0; i < rx->layout.count; i++)
         if (rx->voices[i].state == RVLAX_VOICE_OWNED)
             write_back(rx, i);
     for (uint32_t bus = 0; bus < RVLAX_AUX_BUSES; bus++)
         if (!run_aux(rx, bus))
             return;
-    const int16_t silence[RVLAX_REMOTE_CHANNELS] = {0, 0, 0, 0};
-    for (uint32_t i = 0; i < RVLAX_REMOTE_PER_FRAME; i++)
-        rvlax_remote_append(rx, silence);
+    for (uint32_t j = 0; j < RVLAX_REMOTE_PER_FRAME; j++) {
+        int16_t samples[RVLAX_REMOTE_CHANNELS];
+        for (uint32_t channel = 0; channel < RVLAX_REMOTE_CHANNELS; channel++)
+            samples[channel] = (int16_t)clamp_sample(rx->remote_acc[2u * channel][j]);
+        rvlax_remote_append(rx, samples);
+    }
     rx->counters.mode_frames[rx->mode < RVLAX_MODES - 1u ? rx->mode : RVLAX_MODES - 1u]++;
     arm_next_buffer(rx, true);
 }
@@ -691,6 +738,16 @@ int32_t rvlax_accumulator(const Rvlax* rx, uint32_t bus, uint32_t channel, uint3
     return rx->acc[rvlax_acc_index(bus, channel)][sample];
 }
 
+int32_t rvlax_remote_accumulator(const Rvlax* rx, uint32_t slot, uint32_t sample) {
+    if (slot >= RVLAX_REMOTE_ACCUMULATORS || sample >= RVLAX_DSP_REMOTE_SAMPLES)
+        return 0;
+    return rx->remote_acc[slot][sample];
+}
+
+int32_t rvlax_remote_depop_value(const Rvlax* rx, uint32_t slot) {
+    return slot < RVLAX_REMOTE_ACCUMULATORS ? rx->remote_depop[slot] : 0;
+}
+
 int32_t rvlax_depop_value(const Rvlax* rx, uint32_t slot) {
     return slot < RVLAX_ACCUMULATORS ? rx->depop[slot] : 0;
 }
@@ -714,9 +771,9 @@ void rvlax_report(const Rvlax* rx) {
            c->dsp.voices, c->client_stops, c->unmapped_bit_events, c->take_all_events, c->dsp.pcm_gain_zero);
     printf("rvlax gaps    : %" PRIu64 " bad sample addresses, %" PRIu64 " unsupported formats, %" PRIu64
            " unknown converters, %" PRIu64 " unknown coefficient sets, %" PRIu64 " initial-delay, %" PRIu64
-           " Remote voices not processed\n",
+           " Remote voices processed (low-pass %" PRIu64 ", biquad %" PRIu64 ")\n",
            c->dsp.bad_sample_address, c->dsp.unsupported_format, c->dsp.unknown_converter, c->dsp.unknown_coef_set,
-           c->dsp.delay_on, c->dsp.remote_on);
+           c->dsp.delay_on, c->dsp.remote_voices, c->dsp.remote_lowpass, c->dsp.remote_biquad);
     printf("rvlax faults  : %" PRIu64 " bad voice pointers, %" PRIu64 " bad arguments, %" PRIu64
            " guest calls not returned, %" PRIu64 " refused by the depth bound, %" PRIu64
            " nested frames refused, %" PRIu64 " calls while idle\n",

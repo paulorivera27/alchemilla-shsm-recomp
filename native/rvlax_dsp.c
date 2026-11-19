@@ -27,6 +27,9 @@
 #define CONVERTER_LINEAR 1u
 #define CONVERTER_NONE 2u
 #define POSITION_UNIT 0x10000u
+#define REMOTE_RATIO 0x55555u
+#define REMOTE_COEFFICIENT_SET 0u
+#define REMOTE_BIQUAD_MODE 2u
 
 uint16_t rvlax_device_get16(const RvlaxDevice* device, uint32_t offset) {
     return device->w[offset / 2u];
@@ -363,35 +366,35 @@ static void envelope(RvlaxDevice* d, int32_t samples[RVLAX_DSP_SAMPLES]) {
     rvlax_device_set16(d, RVLAX_PARAM_ENVELOPE_LEVEL, (uint16_t)level);
 }
 
-/** Applies the one-pole low-pass to the samples when its on word is non-zero. */
-static void lowpass(RvlaxDevice* d, int32_t samples[RVLAX_DSP_SAMPLES], RvlaxDspCounters* counters) {
-    if (!rvlax_device_get16(d, RVLAX_PARAM_LOWPASS_ON))
-        return;
-    counters->lowpass_voices++;
-    const int64_t a0 = rvlax_device_get16(d, RVLAX_PARAM_LOWPASS_A0);
-    const int64_t b0 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_LOWPASS_B0);
-    int64_t previous = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_LOWPASS_HISTORY);
+/**
+ * Runs the one-pole low-pass over the samples. The block starts at the history word: history, then a0, then b0, each
+ * 16 bits.
+ */
+static void lowpass_run(RvlaxDevice* d, int32_t samples[RVLAX_DSP_SAMPLES], uint32_t block) {
+    const int64_t a0 = rvlax_device_get16(d, block + 2u);
+    const int64_t b0 = (int16_t)rvlax_device_get16(d, block + 4u);
+    int64_t previous = (int16_t)rvlax_device_get16(d, block);
     for (uint32_t j = 0; j < RVLAX_DSP_SAMPLES; j++) {
         previous = clamp16((a0 * samples[j] + b0 * previous) >> 15);
         samples[j] = (int32_t)previous;
     }
-    rvlax_device_set16(d, RVLAX_PARAM_LOWPASS_HISTORY, (uint16_t)previous);
+    rvlax_device_set16(d, block, (uint16_t)previous);
 }
 
-/** Applies the biquad to the samples when its on word is non-zero. */
-static void biquad(RvlaxDevice* d, int32_t samples[RVLAX_DSP_SAMPLES], RvlaxDspCounters* counters) {
-    if (!rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_ON))
-        return;
-    counters->biquad_voices++;
-    int64_t x1 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_X1);
-    int64_t x2 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_X2);
-    int64_t y1 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_Y1);
-    int64_t y2 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_Y2);
-    const int64_t b0 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_B0);
-    const int64_t b1 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_B1);
-    const int64_t b2 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_B2);
-    const int64_t a1 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_A1);
-    const int64_t a2 = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_A2);
+/**
+ * Runs the biquad over the samples. The block starts at the first input history word: x1, x2, y1, y2, then b0, b1, b2,
+ * a1 and a2, each 16 bits.
+ */
+static void biquad_run(RvlaxDevice* d, int32_t samples[RVLAX_DSP_SAMPLES], uint32_t block) {
+    int64_t x1 = (int16_t)rvlax_device_get16(d, block);
+    int64_t x2 = (int16_t)rvlax_device_get16(d, block + 2u);
+    int64_t y1 = (int16_t)rvlax_device_get16(d, block + 4u);
+    int64_t y2 = (int16_t)rvlax_device_get16(d, block + 6u);
+    const int64_t b0 = (int16_t)rvlax_device_get16(d, block + 8u);
+    const int64_t b1 = (int16_t)rvlax_device_get16(d, block + 10u);
+    const int64_t b2 = (int16_t)rvlax_device_get16(d, block + 12u);
+    const int64_t a1 = (int16_t)rvlax_device_get16(d, block + 14u);
+    const int64_t a2 = (int16_t)rvlax_device_get16(d, block + 16u);
     for (uint32_t j = 0; j < RVLAX_DSP_SAMPLES; j++) {
         const int64_t x = samples[j];
         const int64_t scaled = (b0 * x + b1 * x1 + b2 * x2 + a1 * y1 + a2 * y2) * 4;
@@ -403,10 +406,26 @@ static void biquad(RvlaxDevice* d, int32_t samples[RVLAX_DSP_SAMPLES], RvlaxDspC
         y1 = y;
         samples[j] = (int32_t)y;
     }
-    rvlax_device_set16(d, RVLAX_PARAM_BIQUAD_X1, (uint16_t)x1);
-    rvlax_device_set16(d, RVLAX_PARAM_BIQUAD_X2, (uint16_t)x2);
-    rvlax_device_set16(d, RVLAX_PARAM_BIQUAD_Y1, (uint16_t)y1);
-    rvlax_device_set16(d, RVLAX_PARAM_BIQUAD_Y2, (uint16_t)y2);
+    rvlax_device_set16(d, block, (uint16_t)x1);
+    rvlax_device_set16(d, block + 2u, (uint16_t)x2);
+    rvlax_device_set16(d, block + 4u, (uint16_t)y1);
+    rvlax_device_set16(d, block + 6u, (uint16_t)y2);
+}
+
+/** Applies the one-pole low-pass to the samples when its on word is non-zero. */
+static void lowpass(RvlaxDevice* d, int32_t samples[RVLAX_DSP_SAMPLES], RvlaxDspCounters* counters) {
+    if (!rvlax_device_get16(d, RVLAX_PARAM_LOWPASS_ON))
+        return;
+    counters->lowpass_voices++;
+    lowpass_run(d, samples, RVLAX_PARAM_LOWPASS_HISTORY);
+}
+
+/** Applies the biquad to the samples when its on word is non-zero. */
+static void biquad(RvlaxDevice* d, int32_t samples[RVLAX_DSP_SAMPLES], RvlaxDspCounters* counters) {
+    if (!rvlax_device_get16(d, RVLAX_PARAM_BIQUAD_ON))
+        return;
+    counters->biquad_voices++;
+    biquad_run(d, samples, RVLAX_PARAM_BIQUAD_X1);
 }
 
 /** Mixes the samples into every destination the mixer control enables. */
@@ -445,16 +464,101 @@ static void mix(RvlaxDevice* d, const int32_t samples[RVLAX_DSP_SAMPLES],
     }
 }
 
-void rvlax_dsp_process(RvlaxDevice* device, const RvlaxDspEnv* env,
-                       int32_t acc[RVLAX_ACCUMULATORS][RVLAX_DSP_SAMPLES]) {
+/** Applies the Remote filter, selected by its mode word, to a copy of the filtered samples. */
+static void remote_filter(RvlaxDevice* d, int32_t samples[RVLAX_DSP_SAMPLES], RvlaxDspCounters* counters) {
+    const uint32_t mode = rvlax_device_get16(d, RVLAX_PARAM_REMOTE_FILTER_MODE);
+    if (mode == 0u)
+        return;
+    if (mode == REMOTE_BIQUAD_MODE) {
+        counters->remote_biquad++;
+        biquad_run(d, samples, RVLAX_PARAM_REMOTE_FILTER_MODE + 2u);
+    } else {
+        counters->remote_lowpass++;
+        lowpass_run(d, samples, RVLAX_PARAM_REMOTE_FILTER_MODE + 2u);
+    }
+}
+
+/**
+ * Converts the 96 filtered samples to RVLAX_DSP_REMOTE_SAMPLES with the four-tap method of coefficient set 0 at the
+ * fixed Remote ratio. A position that asks for more than 96 inputs in one frame repeats the last input.
+ */
+static void remote_convert(RvlaxDevice* d, const int32_t in[RVLAX_DSP_SAMPLES], const RvlaxDspEnv* env,
+                           int32_t out[RVLAX_DSP_REMOTE_SAMPLES]) {
+    int32_t history[RVLAX_TAPS];
+    for (uint32_t i = 0; i < RVLAX_TAPS; i++)
+        history[i] = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_REMOTE_LAST_INPUT + 2u * i);
+    uint64_t fraction = rvlax_device_get16(d, RVLAX_PARAM_REMOTE_FRACTION);
+    uint32_t used = 0;
+    for (uint32_t j = 0; j < RVLAX_DSP_REMOTE_SAMPLES; j++) {
+        fraction += REMOTE_RATIO;
+        for (uint64_t whole = fraction >> 16; whole > 0; whole--) {
+            const int32_t next = in[used < RVLAX_DSP_SAMPLES ? used : RVLAX_DSP_SAMPLES - 1u];
+            used++;
+            history[0] = history[1];
+            history[1] = history[2];
+            history[2] = history[3];
+            history[3] = next;
+        }
+        fraction &= 0xFFFFu;
+        const int32_t* tap = env->taps[REMOTE_COEFFICIENT_SET][fraction >> 9];
+        int64_t sum = 0;
+        for (uint32_t k = 0; k < RVLAX_TAPS; k++)
+            sum += (int64_t)history[k] * tap[k];
+        out[j] = clamp16(sum >> 15);
+    }
+    rvlax_device_set16(d, RVLAX_PARAM_REMOTE_FRACTION, (uint16_t)fraction);
+    for (uint32_t i = 0; i < RVLAX_TAPS; i++)
+        rvlax_device_set16(d, RVLAX_PARAM_REMOTE_LAST_INPUT + 2u * i, (uint16_t)history[i]);
+}
+
+/**
+ * Mixes the converted Remote samples into the eight Remote accumulators. Slot k of the Remote mixer control (two bits
+ * at bit 2k, non-zero enables, bit 1 of the field adds the per-sample level step) belongs to channel k / 2, main for an
+ * even k and aux for an odd k; its last output goes to word k / 2 for main and 4 + k / 2 for aux.
+ */
+static void remote_mix(RvlaxDevice* d, const int32_t samples[RVLAX_DSP_REMOTE_SAMPLES],
+                       int32_t remote_acc[RVLAX_REMOTE_ACCUMULATORS][RVLAX_DSP_REMOTE_SAMPLES]) {
+    const uint32_t control = rvlax_device_get16(d, RVLAX_PARAM_REMOTE_MIXER_CONTROL);
+    for (uint32_t slot = 0; slot < RVLAX_REMOTE_ACCUMULATORS; slot++) {
+        const uint32_t field = (control >> (2u * slot)) & 3u;
+        if (!field)
+            continue;
+        const uint32_t offset = RVLAX_PARAM_REMOTE_MIX_SLOTS + 4u * slot;
+        uint32_t level = rvlax_device_get16(d, offset);
+        const uint32_t step = rvlax_device_get16(d, offset + 2u);
+        int32_t last = 0;
+        for (uint32_t j = 0; j < RVLAX_DSP_REMOTE_SAMPLES; j++) {
+            last = clamp16(((int64_t)samples[j] * (int64_t)level) >> 15);
+            remote_acc[slot][j] += last;
+            if (field & 2u)
+                level = (level + step) & 0xFFFFu;
+        }
+        rvlax_device_set16(d, offset, (uint16_t)level);
+        const uint32_t last_word = (slot & 1u) ? RVLAX_REMOTE_ACCUMULATORS / 2u + slot / 2u : slot / 2u;
+        rvlax_device_set16(d, RVLAX_PARAM_REMOTE_LAST_OUTPUT + 2u * last_word, (uint16_t)last);
+    }
+}
+
+/** Runs the Remote path of a voice: filter, conversion and mix. */
+static void remote_path(RvlaxDevice* d, const RvlaxDspEnv* env, const int32_t samples[RVLAX_DSP_SAMPLES],
+                        int32_t remote_acc[RVLAX_REMOTE_ACCUMULATORS][RVLAX_DSP_REMOTE_SAMPLES]) {
+    env->counters->remote_voices++;
+    int32_t filtered[RVLAX_DSP_SAMPLES];
+    memcpy(filtered, samples, sizeof(filtered));
+    remote_filter(d, filtered, env->counters);
+    int32_t converted[RVLAX_DSP_REMOTE_SAMPLES];
+    remote_convert(d, filtered, env, converted);
+    remote_mix(d, converted, remote_acc);
+}
+
+void rvlax_dsp_process(RvlaxDevice* device, const RvlaxDspEnv* env, int32_t acc[RVLAX_ACCUMULATORS][RVLAX_DSP_SAMPLES],
+                       int32_t remote_acc[RVLAX_REMOTE_ACCUMULATORS][RVLAX_DSP_REMOTE_SAMPLES]) {
     if (rvlax_device_get16(device, RVLAX_PARAM_RUNNING) != 1u)
         return;
     RvlaxDspCounters* counters = env->counters;
     counters->voices++;
     if (rvlax_device_get16(device, RVLAX_PARAM_DELAY_ON))
         counters->delay_on++;
-    if (rvlax_device_get16(device, RVLAX_PARAM_REMOTE_ON))
-        counters->remote_on++;
     Reader reader;
     reader_load(&reader, device, env);
     if (!reader.supported)
@@ -470,4 +574,6 @@ void rvlax_dsp_process(RvlaxDevice* device, const RvlaxDspEnv* env,
     lowpass(device, samples, counters);
     biquad(device, samples, counters);
     mix(device, samples, acc);
+    if (rvlax_device_get16(device, RVLAX_PARAM_REMOTE_ON))
+        remote_path(device, env, samples, remote_acc);
 }

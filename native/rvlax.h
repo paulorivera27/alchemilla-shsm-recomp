@@ -21,12 +21,13 @@ extern "C" {
 #define RVLAX_RESERVE_BYTES (RVLAX_BUFFERS * RVLAX_FRAME_BYTES + RVLAX_AUX_BUSES * RVLAX_AUX_STRIDE)
 #define RVLAX_MODES 4u
 #define RVLAX_REMOTE_CHANNELS 4u
-#define RVLAX_REMOTE_PER_FRAME 18u
+#define RVLAX_REMOTE_PER_FRAME RVLAX_DSP_REMOTE_SAMPLES
 #define RVLAX_REMOTE_CAPACITY 126u
 #define RVLAX_CALL_DEPTH_MAX 4u
 #define RVLAX_VOLUME_UNITY 0x8000u
 
 #define RVLAX_DEPOP_SLOPE 32
+#define RVLAX_REMOTE_DEPOP_SLOPE 171
 #define RVLAX_FIRST_COMPARED_WORD 4u
 
 #define RVLAX_POISON_NONE 0u
@@ -111,6 +112,8 @@ typedef struct Rvlax {
     uint32_t buffer_next;
     int32_t depop[RVLAX_ACCUMULATORS];
     int32_t acc[RVLAX_ACCUMULATORS][RVLAX_DSP_SAMPLES];
+    int32_t remote_depop[RVLAX_REMOTE_ACCUMULATORS];
+    int32_t remote_acc[RVLAX_REMOTE_ACCUMULATORS][RVLAX_DSP_REMOTE_SAMPLES];
     int32_t taps[RVLAX_TAP_SETS][RVLAX_TAP_PHASES][RVLAX_TAPS];
     uint32_t depth;
     bool in_frame;
@@ -204,7 +207,9 @@ uint32_t rvlax_remote_advance(Rvlax* rx, uint32_t count);
  * the registered context, and the buffers read back and added, scaled by the ramped return volume, to the main
  * accumulators; an aux bus without a callback is discarded. The main accumulators, with the surround one added to
  * left and taken from right unless the mode is 0, scaled by the ramped master volume, become the stereo frame in the
- * next output buffer, which is armed; silent Remote samples are appended. Does nothing when not initialised, and
+ * next output buffer, which is armed. The Remote accumulators (which also start from depop values) are filled by the
+ * running voices that have the Remote path on; the four main ones, clamped, are appended to the Remote store, the aux
+ * ones are dropped. Does nothing when not initialised, and
  * refuses (counting it) a frame entered from a guest call made by the frame in progress.
  */
 void rvlax_frame(Rvlax* rx);
@@ -220,6 +225,13 @@ int32_t rvlax_accumulator(const Rvlax* rx, uint32_t bus, uint32_t channel, uint3
 
 /** Returns the depop value still to fade out in an accumulator slot (rvlax_acc_index order). */
 int32_t rvlax_depop_value(const Rvlax* rx, uint32_t slot);
+
+/** Returns one sample of a Remote accumulator as left by the last frame (slot 0 main 0, 1 aux 0, 2 main 1, ... 7 aux
+ * 3). */
+int32_t rvlax_remote_accumulator(const Rvlax* rx, uint32_t slot, uint32_t sample);
+
+/** Returns the depop value still to fade out in a Remote accumulator slot. */
+int32_t rvlax_remote_depop_value(const Rvlax* rx, uint32_t slot);
 
 /** Returns the guest address of voice index, or 0 for an index outside the array. */
 uint32_t rvlax_voice_address(const Rvlax* rx, uint32_t index);

@@ -65,6 +65,13 @@
 #define P_BQ_B2 0xD0u
 #define P_BQ_A1 0xD2u
 #define P_BQ_A2 0xD4u
+#define P_REMOTE_ON 0xD6u
+#define P_REMOTE_CONTROL 0xD8u
+#define P_REMOTE_SLOTS 0xDAu
+#define P_REMOTE_LASTOUT 0xFAu
+#define P_REMOTE_FRAC 0x10Au
+#define P_REMOTE_INPUTS 0x10Cu
+#define P_REMOTE_FILTER 0x114u
 
 static const char* const TD_TEXT = "# made-up layout\n"
                                    "voice_array_base = 0x80010000\n"
@@ -1395,8 +1402,8 @@ static void test_counters_and_depop_slots(void) {
     set_flag(v, 1);
     frame();
     check(g_rx.counters.dsp.lowpass_voices == 1 && g_rx.counters.dsp.biquad_voices == 1 &&
-              g_rx.counters.dsp.remote_on == 1,
-          "F4 the filter stages are counted when they run and the Remote stage when it does not");
+              g_rx.counters.dsp.remote_voices == 1,
+          "F4 the filter stages and the Remote path are counted when they run");
 
     fresh();
     v = start_voice(5);
@@ -2040,6 +2047,18 @@ static void test_v27_biquad_history(void) {
           "V27f a2 feeds back the output before last");
 
     fresh();
+    v = start_voice(5);
+    defaults(v);
+    ramp_data(0x100, 200, 1);
+    set_addresses(v, 0x100, 0x100 + 199, 0);
+    biquad_on(v, 0x4000, 0, 0, 0x4000, 0);
+    set_flag(v, 1);
+    frame();
+    check(out_l(94) == 4465 && out_l(95) == 4560, "V27i a running sum builds from the ramp");
+    frame();
+    check(out_l(0) == 4656, "V27j the next frame starts from y1, the last output, and not from y2");
+
+    fresh();
     v = const_voice(1, 0, 0x8000, 100);
     biquad_on(v, 0x4000, 0, 0, 0, 0x4000);
     frame();
@@ -2381,6 +2400,467 @@ static void test_aux_saturation_and_nesting(void) {
     check(r32(OUT_BASE + 3u * 0x180u + 12u) == 0, "HV16zh the unused fourth pointer slot is written as 0");
 }
 
+static int32_t remote_value(uint32_t index) {
+    return s16(r16(SCRATCH + 2u * index));
+}
+
+static uint32_t remote_read(uint32_t channel, uint32_t count) {
+    memset(&g_image[SCRATCH - IMAGE_BASE], 0x77, 2u * 200u);
+    return rvlax_remote_get(&g_rx, channel, SCRATCH, count);
+}
+
+static bool remote_near(uint32_t channel, uint32_t count, int32_t value, int32_t tolerance) {
+    bool ok = remote_read(channel, count) == count;
+    for (uint32_t i = 0; ok && i < count; i++)
+        ok = abs(remote_value(i) - value) <= tolerance;
+    return ok;
+}
+
+static bool remote_all(uint32_t channel, uint32_t count, int32_t value) {
+    return remote_near(channel, count, value, 0);
+}
+
+/** Sets up a PCM16 voice with constant data, the Remote path on and its history preset to the data value. */
+static uint32_t setup_remote(int32_t value, uint32_t control, uint32_t level) {
+    const uint32_t v = start_voice(5);
+    defaults(v);
+    const_data(0x100, 600, value);
+    set_addresses(v, 0x100, 0x100 + 599, 0);
+    w16(pa(v, P_REMOTE_ON), 1);
+    w16(pa(v, P_REMOTE_CONTROL), control);
+    for (uint32_t slot = 0; slot < 8; slot++)
+        w16(pa(v, P_REMOTE_SLOTS + 4u * slot), level);
+    for (uint32_t i = 0; i < 4; i++)
+        w16(pa(v, P_REMOTE_INPUTS + 2u * i), (uint32_t)value);
+    set_flag(v, 1);
+    return v;
+}
+
+static void test_v32_remote_output(void) {
+    fresh();
+    uint32_t v = setup_remote(1000, 0x0001, 0x8000);
+    frame();
+    check(rvlax_remote_left(&g_rx) == 18 && remote_near(0, 18, 1000, 2),
+          "V32a the Remote main 0 channel carries the voice");
+    const int32_t eighteenth = remote_value(17);
+    check(dev16(0, P_REMOTE_FRAC) == 0xFFFAu, "V32b the Remote position fraction is 0xFFFA after one frame");
+    check(s16(dev16(0, P_REMOTE_LASTOUT)) == eighteenth, "V32c the Remote last output is the 18th value");
+    check(remote_all(1, 18, 0) && remote_all(2, 18, 0) && remote_all(3, 18, 0),
+          "V32d the other Remote channels stay silent");
+    rvlax_remote_advance(&g_rx, 18);
+    frame();
+    check(remote_near(0, 18, 1000, 2) && dev16(0, P_REMOTE_FRAC) == 0xFFF4u,
+          "V32e the second frame keeps the values and the fraction is 0xFFF4");
+    rvlax_remote_advance(&g_rx, 18);
+    frame();
+    check(remote_near(0, 18, 1000, 2) && dev16(0, P_REMOTE_FRAC) == 0xFFEEu,
+          "V32f the third frame keeps the values and the fraction drops by six again");
+    check(dev16(0, P_REMOTE_INPUTS + 6u) == 1000, "V32g the last Remote input is stored");
+    bool main_ok = true;
+    for (uint32_t j = 0; j < 96; j++)
+        main_ok = main_ok && out_l(j) == 1000;
+    check(main_ok, "V32h the main output is untouched by the Remote path");
+    check(g_rx.counters.dsp.remote_voices == 3, "V32i the Remote path is counted per voice-frame");
+
+    fresh();
+    v = setup_remote(1000, 0x0001, 0x8000);
+    w16(pa(v, P_REMOTE_ON), 0);
+    frame();
+    check(remote_all(0, 18, 0) && dev16(0, P_REMOTE_FRAC) == 0 && g_rx.counters.dsp.remote_voices == 0,
+          "V32j a voice with the Remote path off adds nothing and keeps its Remote state");
+    fresh();
+    v = setup_remote(1000, 0x0001, 0x8000);
+    w16(pa(v, P_RUNNING), 2);
+    frame();
+    check(remote_all(0, 18, 0) && g_rx.counters.dsp.remote_voices == 0, "V32k a stopped voice adds nothing");
+}
+
+static void test_v33_remote_routing(void) {
+    fresh();
+    uint32_t v = setup_remote(0x4000, 0x8000, 0);
+    w16(pa(v, P_REMOTE_SLOTS + 28u + 2u), 0x0400);
+    frame();
+    check(remote_all(0, 18, 0) && remote_all(1, 18, 0) && remote_all(2, 18, 0) && remote_all(3, 18, 0),
+          "V33a the Remote aux accumulators reach no output");
+    check(dev16(0, P_REMOTE_SLOTS + 28u) == 0x4800u, "V33b the Remote aux 3 level steps once per Remote sample");
+    check(s16(dev16(0, P_REMOTE_LASTOUT + 14u)) == 8704, "V33c the last-output word of aux 3 is word 7");
+    check(rvlax_remote_accumulator(&g_rx, 7, 17) == 8704 && rvlax_remote_accumulator(&g_rx, 7, 0) == 0,
+          "V33d the Remote aux 3 accumulator holds the ramped values");
+    int32_t with_remote[96];
+    for (uint32_t j = 0; j < 96; j++)
+        with_remote[j] = out_l(j);
+    fresh();
+    v = setup_remote(0x4000, 0x8000, 0);
+    w16(pa(v, P_REMOTE_ON), 0);
+    frame();
+    bool same = true;
+    for (uint32_t j = 0; j < 96; j++)
+        same = same && out_l(j) == with_remote[j] && with_remote[j] == 0x4000;
+    check(same, "V33e the main mix equals the same voice with the Remote path off");
+
+    fresh();
+    v = setup_remote(1000, 0x0100, 0x8000);
+    frame();
+    check(remote_near(2, 18, 1000, 2) && remote_all(0, 18, 0) && remote_all(1, 18, 0) && remote_all(3, 18, 0),
+          "V33f field 4 of the control is Remote main 2");
+    check(s16(dev16(0, P_REMOTE_LASTOUT + 4u)) == rvlax_remote_accumulator(&g_rx, 4, 17),
+          "V33g Remote main 2 writes last-output word 2");
+    fresh();
+    v = setup_remote(1000, 0x0040, 0x8000);
+    frame();
+    check(remote_all(0, 18, 0) && remote_all(1, 18, 0) && remote_all(2, 18, 0) && remote_all(3, 18, 0) &&
+              rvlax_remote_accumulator(&g_rx, 3, 17) > 990 && rvlax_remote_accumulator(&g_rx, 2, 17) == 0 &&
+              s16(dev16(0, P_REMOTE_LASTOUT + 10u)) > 990 && s16(dev16(0, P_REMOTE_LASTOUT + 4u)) == 0,
+          "V33h field 3 is Remote aux 1, accumulator 3, last-output word 5");
+}
+
+static void test_remote_ramp_bit(void) {
+    fresh();
+    uint32_t v = setup_remote(1000, 0x0003, 0x0000);
+    w16(pa(v, P_REMOTE_SLOTS + 2u), 0x0100);
+    frame();
+    check(remote_read(0, 18) == 18 && remote_value(0) == 0 && remote_value(17) >= 128 && remote_value(17) <= 135 &&
+              dev16(0, P_REMOTE_SLOTS) == 0x1200u,
+          "V33i a field with bit 1 set steps the level once per Remote sample");
+    fresh();
+    v = setup_remote(1000, 0x0001, 0x8000);
+    w16(pa(v, P_REMOTE_SLOTS + 2u), 0x0100);
+    frame();
+    check(dev16(0, P_REMOTE_SLOTS) == 0x8000u && remote_near(0, 18, 1000, 2),
+          "V33j a field without bit 1 keeps its level");
+    fresh();
+    v = setup_remote(1000, 0x0001, 0x8000);
+    w16(pa(v, P_REMOTE_SLOTS + 4u), 0x1234);
+    w16(pa(v, P_REMOTE_SLOTS + 4u + 2u), 0x0100);
+    frame();
+    check(dev16(0, P_REMOTE_SLOTS + 4u) == 0x1234u && dev16(0, P_REMOTE_LASTOUT + 10u) == 0 &&
+              dev16(0, P_REMOTE_LASTOUT + 2u) == 0,
+          "V33k a slot that the control disables is not written");
+    fresh();
+    v = setup_remote(1000, 0x0001, 0x4000);
+    frame();
+    check(remote_near(0, 18, 500, 2), "V33l the Remote level scales the samples");
+}
+
+static void test_v34_remote_filter(void) {
+    fresh();
+    uint32_t v = setup_remote(1000, 0x0001, 0x8000);
+    w16(pa(v, P_REMOTE_FILTER), 1);
+    w16(pa(v, P_REMOTE_FILTER + 4u), 0x4000);
+    w16(pa(v, P_REMOTE_FILTER + 6u), 0x4000);
+    frame();
+    bool main_ok = true;
+    for (uint32_t j = 0; j < 96; j++)
+        main_ok = main_ok && out_l(j) == 1000;
+    remote_read(0, 18);
+    bool below = remote_value(0) < 950 && remote_value(17) >= 997 && remote_value(17) <= 1002;
+    for (uint32_t i = 0; i < 18; i++)
+        below = below && remote_value(i) <= 1002;
+    check(main_ok && below, "V34a the Remote low-pass settles from below and the main output is unfiltered");
+    check(dev16(0, P_REMOTE_FILTER + 2u) == 999 && g_rx.counters.dsp.remote_lowpass == 1 &&
+              g_rx.counters.dsp.remote_biquad == 0,
+          "V34b the low-pass history is in the Remote filter block and the mode is counted");
+
+    fresh();
+    v = setup_remote(1234, 0x0001, 0x8000);
+    w16(pa(v, P_REMOTE_FILTER), 7);
+    w16(pa(v, P_REMOTE_FILTER + 4u), 0x4000);
+    w16(pa(v, P_REMOTE_FILTER + 6u), 0x4000);
+    frame();
+    check(g_rx.counters.dsp.remote_lowpass == 1 && remote_read(0, 18) == 18 && remote_value(0) < 1100 &&
+              remote_value(17) >= 1228 && remote_value(17) <= 1236,
+          "V34c any mode other than 2 is the low-pass");
+
+    fresh();
+    v = setup_remote(1234, 0x0001, 0x8000);
+    w16(pa(v, P_REMOTE_FILTER), 2);
+    w16(pa(v, P_REMOTE_FILTER + 10u), 0x4000);
+    frame();
+    check(remote_near(0, 18, 1234, 2) && g_rx.counters.dsp.remote_biquad == 1 &&
+              g_rx.counters.dsp.remote_lowpass == 0 && dev16(0, P_REMOTE_FILTER + 2u) == 1234,
+          "V34d mode 2 runs the biquad: pass-through, input history stored");
+    bool main_same = true;
+    for (uint32_t j = 0; j < 96; j++)
+        main_same = main_same && out_l(j) == 1234;
+    check(main_same, "V34e the Remote biquad does not touch the main output");
+
+    int32_t plain[18];
+    int32_t delayed[18];
+    for (uint32_t run = 0; run < 2; run++) {
+        fresh();
+        v = setup_remote(0, 0x0001, 0x8000);
+        ramp_data(0x100, 600, 10);
+        if (run == 1) {
+            w16(pa(v, P_REMOTE_FILTER), 2);
+            w16(pa(v, P_REMOTE_FILTER + 12u), 0x4000);
+        }
+        frame();
+        remote_read(0, 18);
+        for (uint32_t i = 0; i < 18; i++)
+            (run ? delayed : plain)[i] = remote_value(i);
+        if (run == 0)
+            check(dev16(0, P_REMOTE_INPUTS + 6u) == 940 && dev16(0, P_REMOTE_INPUTS + 4u) == 930,
+                  "V32m the last four Remote inputs are the newest consumed samples");
+    }
+    bool lag = true;
+    for (uint32_t i = 0; i < 18; i++)
+        lag = lag && plain[i] - delayed[i] >= 8 && plain[i] - delayed[i] <= 12;
+    check(lag, "V34f the biquad's second coefficient is the one-sample delay (a ramp lags by one input step)");
+}
+
+static void test_hv19_remote_store(void) {
+    fresh();
+    check(rvlax_remote_left(&g_rx) == 0 && rvlax_remote_get(&g_rx, 0, SCRATCH, 10) == 0, "HV19a empty after init");
+    uint32_t v = setup_remote(1000, 0x0001, 0x8000);
+    frame();
+    frame();
+    check(rvlax_remote_left(&g_rx) == 36, "HV19b two frames leave 36 samples");
+    check(remote_near(0, 10, 1000, 2) && rvlax_remote_left(&g_rx) == 36,
+          "HV19c get returns 10 values near 1000 and consumes nothing");
+    check(remote_all(1, 10, 0), "HV19d another channel gives zeros");
+    check(rvlax_remote_get(&g_rx, 4, SCRATCH, 10) == 0, "HV19e a fifth channel returns 0");
+    check(rvlax_remote_advance(&g_rx, 30) == 30 && rvlax_remote_left(&g_rx) == 6, "HV19f advance 30 leaves 6");
+    check(rvlax_remote_advance(&g_rx, 30) == 6 && rvlax_remote_left(&g_rx) == 0, "HV19g the next advance returns 6");
+    (void)v;
+}
+
+static void test_hv20_remote_overflow(void) {
+    fresh();
+    const uint32_t v = start_voice(5);
+    defaults(v);
+    ramp_data(0x100, 1400, 10);
+    set_addresses(v, 0x100, 0x100 + 1399, 0);
+    w16(pa(v, P_REMOTE_ON), 1);
+    w16(pa(v, P_REMOTE_CONTROL), 0x0001);
+    w16(pa(v, P_REMOTE_SLOTS), 0x8000);
+    set_flag(v, 1);
+    const uint32_t frames = RVLAX_REMOTE_CAPACITY / 18u + 3u;
+    int32_t produced[20 * 18];
+    for (uint32_t f = 0; f < frames; f++) {
+        frame();
+        for (uint32_t j = 0; j < 18; j++)
+            produced[f * 18u + j] = rvlax_remote_accumulator(&g_rx, 0, j);
+    }
+    check(rvlax_remote_left(&g_rx) == RVLAX_REMOTE_CAPACITY, "HV20a the store holds exactly its capacity");
+    bool newest = remote_read(0, RVLAX_REMOTE_CAPACITY) == RVLAX_REMOTE_CAPACITY;
+    for (uint32_t i = 0; newest && i < RVLAX_REMOTE_CAPACITY; i++)
+        newest = remote_value(i) == produced[frames * 18u - RVLAX_REMOTE_CAPACITY + i];
+    check(newest && produced[frames * 18u - 1u] > produced[0] + 1000, "HV20b the samples read are the newest ones");
+}
+
+static void test_remote_depop(void) {
+    fresh();
+    uint32_t v = setup_remote(0x4000, 0x0001, 0x8000);
+    frame();
+    w16(pa(v, P_RUNNING), 0);
+    set_flag(v, 1);
+    frame();
+    check(rvlax_remote_accumulator(&g_rx, 0, 0) == 16384 && rvlax_remote_accumulator(&g_rx, 0, 1) == 16384 - 171 &&
+              rvlax_remote_accumulator(&g_rx, 0, 17) == 16384 - 17 * 171 &&
+              rvlax_remote_depop_value(&g_rx, 0) == 16384 - 18 * 171,
+          "HVR1 a client stop fades the Remote output at 171 per sample");
+    check(dev16(0, P_REMOTE_LASTOUT) == 0 && rvlax_remote_accumulator(&g_rx, 2, 0) == 0,
+          "HVR2 the last outputs are cleared");
+    uint32_t frames = 1;
+    bool monotone = true;
+    int32_t before = rvlax_remote_depop_value(&g_rx, 0);
+    while (rvlax_remote_depop_value(&g_rx, 0) != 0 && frames < 100) {
+        frame();
+        frames++;
+        monotone = monotone && rvlax_remote_depop_value(&g_rx, 0) <= before && rvlax_remote_depop_value(&g_rx, 0) >= 0;
+        before = rvlax_remote_depop_value(&g_rx, 0);
+    }
+    check(monotone && frames * 18u > 18u && frames * 18u < 600u,
+          "HVR3 the fade is monotone, non-negative, ends and lasts between 3 ms and 100 ms");
+    frame();
+    check(remote_read(0, 1) == 1 && rvlax_remote_accumulator(&g_rx, 0, 17) == 0, "HVR4 the fade stays at zero");
+
+    fresh();
+    v = setup_remote(0x4000, 0x0001, 0x8000);
+    frame();
+    rvlax_free(&g_rx, v);
+    frame();
+    check(rvlax_remote_accumulator(&g_rx, 0, 0) == 16384 && rvlax_remote_depop_value(&g_rx, 0) == 16384 - 18 * 171,
+          "HVR5 free fades the Remote output");
+
+    fresh();
+    for (uint32_t k = 0; k < 8; k++)
+        rvlax_acquire(&g_rx, 5, 0, 0);
+    v = voice(0);
+    defaults(v);
+    const_data(0x100, 600, 0x4000);
+    set_addresses(v, 0x100, 0x100 + 599, 0);
+    w16(pa(v, P_REMOTE_ON), 1);
+    w16(pa(v, P_REMOTE_CONTROL), 0x0001);
+    w16(pa(v, P_REMOTE_SLOTS), 0x8000);
+    for (uint32_t i = 0; i < 4; i++)
+        w16(pa(v, P_REMOTE_INPUTS + 2u * i), 0x4000);
+    set_flag(v, 1);
+    frame();
+    check(rvlax_acquire(&g_rx, 6, 0, 0) == v, "HVR6a the lowest-index voice is stolen");
+    frame();
+    check(rvlax_remote_accumulator(&g_rx, 0, 0) == 16384, "HVR6b a steal fades the Remote output");
+
+    fresh();
+    v = setup_remote(0x4000, 0x5555, 0);
+    for (uint32_t slot = 0; slot < 8; slot++)
+        w16(pa(v, P_REMOTE_SLOTS + 4u * slot), 0x0800u * (slot + 1u));
+    frame();
+    w16(pa(v, P_RUNNING), 0);
+    set_flag(v, 1);
+    frame();
+    bool slots = true;
+    for (uint32_t slot = 0; slot < 8; slot++)
+        slots = slots && rvlax_remote_accumulator(&g_rx, slot, 0) == (int32_t)(1024 * (slot + 1u));
+    check(slots, "HVR7 every Remote last-output word fades into its own accumulator");
+    check(s16(dev16(0, P_REMOTE_LASTOUT)) == 0 && s16(dev16(0, P_REMOTE_LASTOUT + 14u)) == 0,
+          "HVR8 a stop clears all eight Remote last outputs");
+}
+
+static void test_remote_levels_and_sums(void) {
+    fresh();
+    uint32_t v = setup_remote(0, 0x0001, 0x4000);
+    uint32_t noise = 12345;
+    for (uint32_t j = 0; j < 600; j++) {
+        noise = noise * 1103515245u + 12345u;
+        pcm16_word(0x100 + j, (noise >> 16) & 1u ? 32767 : -32768);
+    }
+    for (uint32_t i = 0; i < 4; i++)
+        w16(pa(v, P_REMOTE_INPUTS + 2u * i), 0x8000);
+    for (uint32_t f = 0; f < 6; f++)
+        frame();
+    remote_read(0, 108);
+    int32_t high = -40000;
+    int32_t low = 40000;
+    for (uint32_t i = 0; i < 108; i++) {
+        high = remote_value(i) > high ? remote_value(i) : high;
+        low = remote_value(i) < low ? remote_value(i) : low;
+    }
+    check(high == 16383 && low == -16384,
+          "V32l the four-tap overshoot on full-scale noise is clamped before the level");
+
+    fresh();
+    v = setup_remote(30000, 0x0001, 0xC000);
+    frame();
+    check(remote_all(0, 18, 32767) && rvlax_remote_accumulator(&g_rx, 0, 5) == 32767,
+          "V33m the Remote mix clamps a level above unity");
+
+    fresh();
+    v = setup_remote(20000, 0x0001, 0x8000);
+    const uint32_t second = start_voice(5);
+    defaults(second);
+    const_data(0x800, 600, 20000);
+    set_addresses(second, 0x800, 0x800 + 599, 0);
+    w16(pa(second, P_REMOTE_ON), 1);
+    w16(pa(second, P_REMOTE_CONTROL), 0x0001);
+    w16(pa(second, P_REMOTE_SLOTS), 0x8000);
+    for (uint32_t i = 0; i < 4; i++)
+        w16(pa(second, P_REMOTE_INPUTS + 2u * i), 20000);
+    set_flag(second, 1);
+    frame();
+    bool summed = true;
+    for (uint32_t j = 0; j < 18; j++)
+        summed = summed && abs(rvlax_remote_accumulator(&g_rx, 0, j) - 40000) <= 4;
+    check(summed, "V33n two voices add into one Remote accumulator");
+    check(remote_all(0, 18, 32767), "V33o the Remote store clamps the accumulator sum");
+    (void)v;
+}
+
+static void test_remote_negative_depop_and_init(void) {
+    fresh();
+    uint32_t v = setup_remote(-16384, 0x0001, 0x8000);
+    frame();
+    w16(pa(v, P_RUNNING), 0);
+    set_flag(v, 1);
+    frame();
+    check(rvlax_remote_accumulator(&g_rx, 0, 0) == -16384 && rvlax_remote_accumulator(&g_rx, 0, 1) == -16384 + 171 &&
+              rvlax_remote_depop_value(&g_rx, 0) == -16384 + 18 * 171,
+          "HVR9 a negative Remote output fades up towards zero at 171 per sample");
+    uint32_t frames = 0;
+    bool never_positive = true;
+    while (rvlax_remote_depop_value(&g_rx, 0) != 0 && frames < 100) {
+        frame();
+        frames++;
+        never_positive = never_positive && rvlax_remote_depop_value(&g_rx, 0) <= 0;
+    }
+    check(never_positive && frames < 100, "HVR9b the negative fade ends at zero without crossing it");
+
+    fresh();
+    v = setup_remote(0x4000, 0x0001, 0x8000);
+    frame();
+    w16(pa(v, P_RUNNING), 0);
+    set_flag(v, 1);
+    frame();
+    check(rvlax_remote_depop_value(&g_rx, 0) != 0 && rvlax_remote_accumulator(&g_rx, 0, 0) != 0,
+          "HVR10a set-up for init");
+    rvlax_quit(&g_rx);
+    rvlax_init(&g_rx);
+    check(rvlax_remote_depop_value(&g_rx, 0) == 0 && rvlax_remote_accumulator(&g_rx, 0, 0) == 0 &&
+              rvlax_remote_left(&g_rx) == 0,
+          "HVR10b init clears the Remote depop, accumulators and store");
+}
+
+static void test_remote_post_filter_wrap_and_set(void) {
+    fresh();
+    uint32_t v = setup_remote(1000, 0x0001, 0x8000);
+    w16(pa(v, P_LP_ON), 1);
+    w16(pa(v, P_LP_A0), 0x4000);
+    w16(pa(v, P_LP_B0), 0x4000);
+    frame();
+    remote_read(0, 18);
+    check(out_l(0) == 500 && remote_value(0) < 950 && remote_value(17) >= 997,
+          "V32n the Remote path takes the samples after the main filters");
+
+    fresh();
+    v = setup_remote(1000, 0x0003, 0x0000);
+    w16(pa(v, P_REMOTE_SLOTS), 0xFFF0);
+    w16(pa(v, P_REMOTE_SLOTS + 2u), 0x0010);
+    frame();
+    remote_read(0, 18);
+    check(dev16(0, P_REMOTE_SLOTS) == 0x0110u && remote_value(0) > 1900 && remote_value(1) == 0 && remote_value(2) < 10,
+          "V33p the Remote level wraps modulo 65536");
+
+    int32_t by_set[2][36];
+    for (uint32_t run = 0; run < 2; run++) {
+        fresh();
+        v = setup_remote(0, 0x0001, 0x8000);
+        uint32_t noise = 777;
+        for (uint32_t j = 0; j < 600; j++) {
+            noise = noise * 1103515245u + 12345u;
+            pcm16_word(0x100 + j, ((noise >> 16) & 1u) ? 8000 : -8000);
+        }
+        w16(pa(v, P_SET), run ? 2u : 0u);
+        frame();
+        frame();
+        remote_read(0, 36);
+        for (uint32_t i = 0; i < 36; i++)
+            by_set[run][i] = remote_value(i);
+    }
+    check(memcmp(by_set[0], by_set[1], sizeof(by_set[0])) == 0,
+          "V32o the Remote converter uses coefficient set 0 whatever the voice's own set word says");
+}
+
+static void test_remote_guest_writes(void) {
+    fresh();
+    const uint32_t v = setup_remote(1000, 0x5555, 0x8000);
+    w16(pa(v, P_REMOTE_FILTER), 1);
+    w16(pa(v, P_REMOTE_FILTER + 4u), 0x4000);
+    w16(pa(v, P_REMOTE_FILTER + 6u), 0x4000);
+    frame();
+    uint8_t before[STRIDE];
+    memcpy(before, &g_image[v - IMAGE_BASE], STRIDE);
+    frame();
+    uint8_t after[STRIDE];
+    memcpy(after, &g_image[v - IMAGE_BASE], STRIDE);
+    uint32_t differing = 0;
+    for (uint32_t i = 0; i < STRIDE; i++)
+        if (before[i] != after[i] && !(i >= PARAM + P_CUR && i < PARAM + P_CUR + 4u) &&
+            !(i >= PARAM + P_ENV_LEVEL && i < PARAM + P_ENV_LEVEL + 2u))
+            differing++;
+    check(differing == 0 && g_out_of_range == 0,
+          "HV8r with the Remote path on only the current address and level reach the guest");
+}
+
 int main(void) {
     test_v8_hv8();
     test_hv8_block_path();
@@ -2429,6 +2909,17 @@ int main(void) {
     test_hv18_mode();
     test_v22_aux_and_mode();
     test_aux_saturation_and_nesting();
+    test_v32_remote_output();
+    test_v33_remote_routing();
+    test_remote_ramp_bit();
+    test_v34_remote_filter();
+    test_hv19_remote_store();
+    test_hv20_remote_overflow();
+    test_remote_depop();
+    test_remote_levels_and_sums();
+    test_remote_post_filter_wrap_and_set();
+    test_remote_negative_depop_and_init();
+    test_remote_guest_writes();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
