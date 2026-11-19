@@ -7,7 +7,10 @@
 
 #define PI_VALUE 3.14159265358979323846
 #define ADDRESS_MASK 0x3FFFFFFFu
-#define ADDRESS_IGNORED 0xC0000000u
+#define ADDRESS_BIT30 0x40000000u
+#define PREFIX_NIBBLE_MASK 0xE0000000u
+#define PREFIX_NIBBLE 0x80000000u
+#define PREFIX_STRIP 0x1FFFFFFFu
 #define MEM1_SIZE 0x01800000u
 #define MEM2_BASE 0x10000000u
 #define MEM2_SIZE 0x04000000u
@@ -154,18 +157,22 @@ typedef struct Reader {
     bool bad_address;
 } Reader;
 
-/** Returns the 16-bit big-endian word at an even physical byte address, or 0 and a fault note when it is outside. */
-static uint16_t load_half(Reader* r, uint64_t physical) {
+/**
+ * Returns the 16-bit big-endian word at an even byte address, or 0 and a fault note when it is outside memory. An
+ * address with the 0x80000000 or 0x90000000 prefix names MEM1 or MEM2 like the unprefixed physical form.
+ */
+static uint16_t load_half(Reader* r, uint32_t address) {
+    const uint32_t physical = (address & PREFIX_NIBBLE_MASK) == PREFIX_NIBBLE ? address & PREFIX_STRIP : address;
     const bool in_mem1 = physical < MEM1_SIZE;
     const bool in_mem2 = physical >= MEM2_BASE && physical < MEM2_BASE + MEM2_SIZE;
     if (!in_mem1 && !in_mem2) {
         r->bad_address = true;
         return 0;
     }
-    return r->env->load16(r->env->ctx, GUEST_PREFIX | (uint32_t)physical);
+    return r->env->load16(r->env->ctx, GUEST_PREFIX | physical);
 }
 
-/** Returns the byte at a physical byte address. */
+/** Returns the byte at a byte address, with the address forms of load_half. */
 static uint32_t load_byte(Reader* r, uint32_t physical) {
     const uint16_t half = load_half(r, physical & ~1u);
     return (physical & 1u) ? (half & 0xFFu) : (uint32_t)(half >> 8);
@@ -180,6 +187,11 @@ static void pick_pair(const Reader* r, int32_t* c1, int32_t* c2) {
 
 static int32_t clamp16(int64_t value) {
     return value > 32767 ? 32767 : (value < -32768 ? -32768 : (int32_t)value);
+}
+
+/** Moves the running address on by count units and clears bit 30; bit 31 stays. */
+static void advance(Reader* r, uint32_t count) {
+    r->address = (r->address + count) & ~ADDRESS_BIT30;
 }
 
 /** Applies the end-of-sample rule: back to the loop address, then loop or stop. */
@@ -216,7 +228,7 @@ static int32_t reader_next(Reader* r) {
     } else {
         int64_t raw;
         if (r->size == 2u)
-            raw = (int16_t)load_half(r, (uint64_t)r->address * 2u);
+            raw = (int16_t)load_half(r, r->address * 2u);
         else
             raw = (int64_t)load_byte(r, r->address);
         const int64_t sum = ((r->gain * raw) >> r->shift) + (((int64_t)c1 * r->history1) >> r->shift) +
@@ -225,24 +237,25 @@ static int32_t reader_next(Reader* r) {
     }
     r->history2 = r->history1;
     r->history1 = value;
-    r->address = r->address + 1u;
+    advance(r, 1u);
     bool header = false;
     if (adpcm) {
         if ((r->end_address & 15u) == 0u && r->address == r->end_address) {
-            r->address = r->loop_address + 1u;
+            r->address = r->loop_address;
+            advance(r, 1u);
             return value;
         }
-        if ((r->end_address & 15u) == 1u && r->address == ((r->end_address - 1u) & ADDRESS_MASK)) {
+        if ((r->end_address & 15u) == 1u && r->address == r->end_address - 1u) {
             r->address = r->loop_address;
             return value;
         }
         if ((r->address & 15u) == 0u) {
             r->pred_scale = (uint16_t)load_byte(r, r->address >> 1);
-            r->address = r->address + 2u;
+            r->address += 2u;
             header = true;
         }
     }
-    const uint32_t after_end = (r->end_address + (header ? 3u : 1u)) & ADDRESS_MASK;
+    const uint32_t after_end = r->end_address + (header ? 3u : 1u);
     if (r->address == after_end)
         reach_end(r);
     return value;
@@ -259,7 +272,7 @@ static void reader_load(Reader* r, const RvlaxDevice* d, const RvlaxDspEnv* env)
     r->shift = divisor == 0u ? 11u : (divisor == 1u ? 0u : 16u);
     r->supported = (r->decoding == FORMAT_ADPCM && r->size == 0u) ||
                    (r->decoding == FORMAT_PCM && (r->size == 1u || r->size == 2u) && divisor != 3u);
-    r->address = rvlax_device_get32(d, RVLAX_PARAM_CURRENT_ADDRESS) & ADDRESS_MASK;
+    r->address = rvlax_device_get32(d, RVLAX_PARAM_CURRENT_ADDRESS) & ~ADDRESS_BIT30;
     r->loop_address = rvlax_device_get32(d, RVLAX_PARAM_LOOP_ADDRESS) & ADDRESS_MASK;
     r->end_address = rvlax_device_get32(d, RVLAX_PARAM_END_ADDRESS) & ADDRESS_MASK;
     r->pred_scale = rvlax_device_get16(d, RVLAX_PARAM_PRED_SCALE);
@@ -277,8 +290,7 @@ static void reader_load(Reader* r, const RvlaxDevice* d, const RvlaxDspEnv* env)
 
 /** Writes the reader's state back into the device record. */
 static void reader_store(const Reader* r, RvlaxDevice* d) {
-    const uint32_t kept = rvlax_device_get32(d, RVLAX_PARAM_CURRENT_ADDRESS) & ADDRESS_IGNORED;
-    rvlax_device_set32(d, RVLAX_PARAM_CURRENT_ADDRESS, kept | (r->address & ADDRESS_MASK));
+    rvlax_device_set32(d, RVLAX_PARAM_CURRENT_ADDRESS, r->address);
     rvlax_device_set16(d, RVLAX_PARAM_PRED_SCALE, r->pred_scale);
     rvlax_device_set16(d, RVLAX_PARAM_HISTORY1, (uint16_t)r->history1);
     rvlax_device_set16(d, RVLAX_PARAM_HISTORY2, (uint16_t)r->history2);

@@ -669,8 +669,8 @@ static int32_t tap_sum(uint32_t set, uint32_t phase) {
 }
 
 /** Returns the magnitude of a tap row's frequency response at kilohertz for a 32 kHz input rate. */
-static double response(uint32_t set, uint32_t phase, uint32_t kilohertz) {
-    const double w = 3.14159265358979 * (double)kilohertz / 16.0;
+static double response(uint32_t set, uint32_t phase, double kilohertz) {
+    const double w = 3.14159265358979 * kilohertz / 16.0;
     double re = 0.0;
     double im = 0.0;
     for (uint32_t k = 0; k < RVLAX_TAPS; k++) {
@@ -1265,8 +1265,8 @@ static void test_address_limits(void) {
     set_addresses(v, 0x40000100u, 0x100 + 199, 0);
     set_flag(v, 1);
     frame();
-    check(out_l(95) == 9500 && dev32(0, P_CUR) == 0x40000160u && r32(pa(v, P_CUR)) == 0x40000160u,
-          "A1 bit 30 of the current address is ignored and kept");
+    check(out_l(95) == 9500 && dev32(0, P_CUR) == 0x160u && r32(pa(v, P_CUR)) == 0x160u,
+          "A1 bit 30 of the current address is ignored and dropped on write-back");
 
     fresh();
     v = start_voice(5);
@@ -1531,11 +1531,27 @@ static void test_tap_response(void) {
         stopband = stopband && response(0, phase, 14) < 0.12 && response(0, phase, 16) < 0.2 &&
                    response(1, phase, 14) < 0.4 && response(1, phase, 16) < 0.2;
     }
+    static const double cutoff_khz[RVLAX_TAP_SETS] = {8.0, 12.0, 16.0};
     bool peaking = true;
-    for (uint32_t phase = 0; phase < RVLAX_TAP_PHASES; phase += 8u)
-        for (uint32_t kilohertz = 4; kilohertz <= 10; kilohertz += 2u)
-            peaking = peaking && response(2, phase, kilohertz) > 0.95 && response(2, phase, kilohertz) < 1.25;
-    check(peaking, "V18k the widest set stays within +-1.9 dB (0.95 to 1.25) between 4 and 10 kHz");
+    bool in_range = true;
+    for (uint32_t set = 0; set < RVLAX_TAP_SETS; set++) {
+        const double top = cutoff_khz[set] < 10.0 ? cutoff_khz[set] : 10.0;
+        for (uint32_t phase = 0; phase < RVLAX_TAP_PHASES; phase++) {
+            for (double kilohertz = 4.0; kilohertz <= top; kilohertz += 0.5)
+                peaking = peaking && response(set, phase, kilohertz) <= 1.25;
+            for (uint32_t k = 0; k < RVLAX_TAPS; k++)
+                in_range = in_range && abs(g_rx.taps[set][phase][k]) <= 33000;
+        }
+    }
+    bool wide_flat = true;
+    for (uint32_t phase = 0; phase < RVLAX_TAP_PHASES; phase++)
+        for (double kilohertz = 4.0; kilohertz <= 10.0; kilohertz += 0.5)
+            wide_flat = wide_flat && response(2, phase, kilohertz) >= 0.95;
+    check(wide_flat, "V18m the widest set has gain at least 0.95 from 4 to 10 kHz");
+    check(response(2, 32, 16.0) > 0.6 && response(2, 32, 16.0) < 0.655,
+          "V18n the widest set is the full-band design: its gain at 16 kHz at phase 32 is between 0.6 and 0.655");
+    check(peaking, "V18k every set has gain at most 1.25 from 4 kHz to the lower of its cut-off and 10 kHz");
+    check(in_range, "V18l every tap has magnitude at most 33000");
     check(passband, "V18h every set is flat to within 5 percent at 1 kHz");
     check(cutoff, "V18i the narrow and middle sets pass between half and 70 percent at their cut-off");
     check(stopband, "V18j the narrow and middle sets attenuate near the top of the band");
@@ -1585,7 +1601,93 @@ static void test_stop_depop_slots_and_bit31(void) {
     frame();
     check(g_rx.counters.dsp.bad_sample_address == 0 && out_l(95) == 9500 && dev32(0, P_CUR) == 0x80000160u &&
               r32(pa(v, P_CUR)) == 0x80000160u,
-          "A8 bit 31 of the current address is ignored like bit 30 and kept");
+          "A8a PCM16 with bit 31 plays from the byte address that wraps modulo 2^32, bit 31 kept");
+    frame();
+    frame();
+    check(dev16(0, P_RUNNING) == 1 && dev32(0, P_CUR) == 0x80000220u && r16(pa(v, P_RUNNING)) == 1,
+          "A8b PCM16 with bit 31 never reaches the end address and keeps running");
+
+    fresh();
+    v = setup_adpcm(0, 0x500);
+    w32(pa(v, P_CUR), 0x80000412u);
+    frame();
+    bool silent = true;
+    for (uint32_t j = 0; j < 96; j++)
+        silent = silent && out_l(j) == 0;
+    check(silent && g_rx.counters.dsp.bad_sample_address == 1 && dev16(0, P_RUNNING) == 1,
+          "A8c ADPCM with bit 31 reads outside memory, which is silence");
+
+    fresh();
+    v = start_voice(5);
+    defaults(v);
+    w16(pa(v, P_FORMAT), 0x0019);
+    w16(pa(v, P_GAIN), 0x0100);
+    byte_at(0x100, 0x01);
+    byte_at(0x101, 0x7F);
+    byte_at(0x102, 0x80);
+    byte_at(0x103, 0xFF);
+    set_addresses(v, 0x80000100u, 0x103, 0);
+    set_flag(v, 1);
+    frame();
+    check(g_rx.counters.dsp.bad_sample_address == 0 && out_l(0) == 256 && out_l(1) == 32512 && out_l(2) == -32768 &&
+              out_l(3) == -256 && dev32(0, P_CUR) == 0x80000160u && dev16(0, P_RUNNING) == 1,
+          "A8d PCM8 with the 0x80000000 form reads MEM1 and never ends");
+
+    fresh();
+    v = setup_adpcm(0, 0x500);
+    w32(pa(v, P_CUR), 0x40000412u);
+    frame();
+    check(out_l(0) == 1 && out_l(13) == -7 && dev16(0, P_RUNNING) == 0 && dev32(0, P_CUR) == 0x500u &&
+              g_rx.counters.dsp.bad_sample_address == 0,
+          "A8e ADPCM with bit 30 set plays as without it");
+
+    fresh();
+    v = start_voice(5);
+    defaults(v);
+    w16(pa(v, P_FORMAT), 0x0019);
+    w16(pa(v, P_GAIN), 0x0100);
+    byte_at(0x100, 0x01);
+    set_addresses(v, 0x40000100u, 0x103, 0);
+    set_flag(v, 1);
+    frame();
+    check(out_l(0) == 256 && g_rx.counters.dsp.bad_sample_address == 0,
+          "A8f PCM8 with bit 30 set reads the same byte as without it");
+
+    fresh();
+    v = start_voice(5);
+    defaults(v);
+    w16(pa(v, P_FORMAT), 0x0019);
+    set_addresses(v, 0x91800000u, 0x103, 0);
+    set_flag(v, 1);
+    frame();
+    check(g_rx.counters.dsp.bad_sample_address == 0, "A8g PCM8 with the 0x90000000 form reads MEM2");
+    fresh();
+    v = start_voice(5);
+    defaults(v);
+    w16(pa(v, P_FORMAT), 0x0019);
+    set_addresses(v, 0x93FFFFC0u, 0x103, 0);
+    set_flag(v, 1);
+    frame();
+    check(g_rx.counters.dsp.bad_sample_address == 1,
+          "A8h PCM8 with the 0x90000000 form crossing the end of MEM2 reads outside");
+    fresh();
+    v = start_voice(5);
+    defaults(v);
+    w16(pa(v, P_FORMAT), 0x0019);
+    set_addresses(v, 0x81800000u, 0x103, 0);
+    set_flag(v, 1);
+    frame();
+    check(g_rx.counters.dsp.bad_sample_address == 1,
+          "A8i PCM8 with the 0x80000000 form starting past the end of MEM1 is outside");
+
+    fresh();
+    v = setup_adpcm(0, 0x3FFFFFFFu);
+    w32(pa(v, P_CUR), 0x414u);
+    w32(pa(v, P_END), 0x480u);
+    frame();
+    check(dev16(0, P_RUNNING) == 1 && dev32(0, P_CUR) == 0u && r32(pa(v, P_CUR)) == 0u,
+          "A8j an address set to loop address + 1 has bit 30 cleared like any advance");
+
     fresh();
     v = start_voice(5);
     defaults(v);
@@ -1593,8 +1695,10 @@ static void test_stop_depop_slots_and_bit31(void) {
     set_addresses(v, 0xC0000100u, 0x100 + 5, 0);
     set_flag(v, 1);
     frame();
-    check(dev16(0, P_RUNNING) == 0 && out_l(5) == 500 && out_l(6) == 0 && dev32(0, P_CUR) == 0xC0000000u,
-          "A9 with both bits set the voice plays, ends at its loop address and both bits stay");
+    check(out_l(95) == 9500 && dev32(0, P_CUR) == 0x80000160u && r32(pa(v, P_CUR)) == 0x80000160u &&
+              dev16(0, P_RUNNING) == 1,
+          "A9 a client's bit 30 is dropped on write-back and bit 31 stays");
+
     fresh();
     v = start_voice(5);
     defaults(v);
@@ -1603,7 +1707,15 @@ static void test_stop_depop_slots_and_bit31(void) {
     set_flag(v, 1);
     frame();
     check(dev32(0, P_CUR) == 0x5Fu && dev16(0, P_RUNNING) == 1,
-          "A10 an address that counts past 30 bits is stored wrapped, bit 30 stays clear and the voice keeps running");
+          "A10 an end address of 0x3FFFFFFF is never met, the address wraps past bit 30 and the voice keeps running");
+
+    fresh();
+    v = start_voice(5);
+    defaults(v);
+    set_addresses(v, 0xBFFFFFFFu, 0x3FFFFFFFu, 0);
+    set_flag(v, 1);
+    frame();
+    check(dev32(0, P_CUR) == 0x8000005Fu, "A11 the carry out of bit 29 clears bit 30 and keeps bit 31");
 }
 
 static void test_gain_zero_and_faults(void) {
