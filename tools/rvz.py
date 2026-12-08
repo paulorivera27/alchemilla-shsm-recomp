@@ -84,8 +84,9 @@ class RVZ:
                 blob = self.dctx.decompressobj().decompress(blob)
             p = 0
             if partition:
-                (nexc,) = struct.unpack('>H', blob[:2])
-                p = 2 + nexc * 22
+                for _ in range(max(1, self.chunk // 0x200000)):
+                    (nexc,) = struct.unpack('>H', blob[p:p + 2])
+                    p += 2 + nexc * 22
                 if not compressed:
                     p = (p + 3) & ~3
             body = blob[p:]

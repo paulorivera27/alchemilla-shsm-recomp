@@ -28,7 +28,7 @@ samples for a host sink or a WAV file.
 | `tools/` | Python helpers: DOL and RVZ inspection, SDK symbol map builder (`sdk_symbols/`), reverse-engineering scripts (`re/`) |
 | `patches/` | Fixes for third-party code (ModernGekko, DolRecomp) applied to the local checkout by `scripts/apply-patches.sh` |
 | `scripts/` | Build, patch applier, disc extraction, legal guard, hook installer |
-| `tests/legal-check/` | Self-test for the legal guard |
+| `tests/` | Unit tests with made-up data (build targets outside the default build) and the legal guard's self-test |
 | `private/`, `build/` | Not committed (game data, notes, build output) |
 
 ## Setup
