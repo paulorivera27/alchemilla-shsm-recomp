@@ -1,0 +1,13 @@
+diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+index abd25e8d9e..2c0ad5e74f 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+@@ -651,7 +651,7 @@ static void handle_bp(u32 value, bool bigEndian) {
+     g_gxState.bpRegCache[0xFE] = 0x00FFFFFF;
+     const u32 merged = (g_gxState.bpRegCache[regId] & ~ssMask) | (value & ssMask);
+     value = (regId << 24) | (merged & 0x00FFFFFF);
+-    if (g_gxState.bpRegCache[regId] == value && regId != 0x52)
++    if (g_gxState.bpRegCache[regId] == value && regId != 0x52 && regId != 0x65)
+       return;
+     g_gxState.bpRegCache[regId] = value;
+   }
