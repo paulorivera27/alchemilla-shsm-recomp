@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Direct calls (bl) into [lo,hi) from code outside it, grouped by target, with caller function starts:
 xcalls.py main.dol map[,map] lo hi [exclude_lo-exclude_hi,...]"""
 import struct, sys, collections

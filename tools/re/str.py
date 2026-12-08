@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Print C strings at DOL virtual addresses: str.py main.dol addr..."""
 import struct, sys
 d = open(sys.argv[1], 'rb').read()

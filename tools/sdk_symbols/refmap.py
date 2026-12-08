@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Reads decomp-toolkit (dtk) symbol maps from decompilation projects as name/size/order references."""
 import bisect
 import os

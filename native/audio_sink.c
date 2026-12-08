@@ -1,14 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#define _DEFAULT_SOURCE
+#define _GNU_SOURCE
+#define _FILE_OFFSET_BITS 64
 #include "audio_sink.h"
 
 #include <fcntl.h>
+#include <inttypes.h>
 #include <limits.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define WAV_HEADER_BYTES 44u
+#define WAV_HEADER_SIZE_FIELD_BASE 36u
+#define WAV_DATA_LIMIT (0xFFFFFFFFu - WAV_HEADER_SIZE_FIELD_BASE)
+#define WAV_SLOTS 4u
+
+typedef struct WavSlot {
+    bool used;
+    FILE* file;
+    int fd;
+    uint64_t dropped;
+} WavSlot;
+
+static WavSlot g_wav_slots[WAV_SLOTS];
+static uint32_t g_wav_limit = WAV_DATA_LIMIT;
+static AudioSinkWriteFn g_write = write;
+static int64_t default_seek(int fd, int64_t offset, int whence);
+static AudioSinkSeekFn g_seek = default_seek;
 
 void audio_sink_init(AudioSink* sink, AudioSinkLoad16 load16) {
     memset(sink, 0, sizeof(*sink));
@@ -128,43 +148,199 @@ static void wav_header(uint8_t* out, uint32_t data_bytes) {
     put32(out + 40, data_bytes);
 }
 
-FILE* audio_sink_open_wav(const char* path) {
-    const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+/**
+ * Opens path for writing through its resolved directory: the canonical directory is opened once without following a
+ * link in its last component, and the file is created relative to that descriptor without following a link in the
+ * file name. The file is opened without blocking and without becoming the controlling terminal; a failed open prints
+ * nothing. A file that opens and is not a regular file is closed again with nothing written and the reason is
+ * reported; a regular one is made blocking again. It is not truncated. When root is not NULL the resolved path must
+ * lie inside the resolved root. Returns the descriptor or -1.
+ */
+static int create_in_resolved_directory(const char* root, const char* path) {
+    char target[PATH_MAX];
+    if (!resolve(path, target, sizeof(target)))
+        return -1;
+    if (root) {
+        char real_root[PATH_MAX];
+        if (!realpath(root, real_root))
+            return -1;
+        const size_t n = strlen(real_root);
+        if (strncmp(target, real_root, n) != 0 || target[n] != '/')
+            return -1;
+    }
+    char* slash = strrchr(target, '/');
+    if (!slash)
+        return -1;
+    *slash = '\0';
+    const char* name = slash + 1;
+    const int dir_fd = open(target[0] ? target : "/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir_fd < 0)
+        return -1;
+    const int fd = openat(dir_fd, name, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, 0600);
+    close(dir_fd);
     if (fd < 0)
-        return NULL;
-    FILE* file = fdopen(fd, "wb");
-    if (!file) {
+        return -1;
+    struct stat info;
+    if (fstat(fd, &info) != 0) {
+        fprintf(stderr, "[audio] cannot examine %s (%s), no capture\n", path, strerror(errno));
         close(fd);
+        return -1;
+    }
+    if (!S_ISREG(info.st_mode)) {
+        fprintf(stderr, "[audio] %s is not a regular file, no capture\n", path);
+        close(fd);
+        return -1;
+    }
+    const int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) != 0) {
+        fprintf(stderr, "[audio] cannot make %s blocking (%s), no capture\n", path, strerror(errno));
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/** The system seek, as AudioSinkSeekFn. */
+static int64_t default_seek(int fd, int64_t offset, int whence) {
+    return (int64_t)lseek(fd, (off_t)offset, whence);
+}
+
+/**
+ * Stream write of a WAV sink: writes all of the buffer to the descriptor, retrying after an interrupted call. Returns
+ * the bytes written, or -1 when nothing could be written; a call that writes 0 bytes counts as an error, so the loop
+ * ends.
+ */
+static ssize_t wav_cookie_write(void* cookie, const char* buffer, size_t size) {
+    const WavSlot* slot = (const WavSlot*)cookie;
+    size_t done = 0;
+    while (done < size) {
+        const ssize_t n = g_write(slot->fd, buffer + done, size - done);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return done ? (ssize_t)done : -1;
+        done += (size_t)n;
+    }
+    return (ssize_t)done;
+}
+
+/** Stream seek of a WAV sink: moves the descriptor and reports the new position through offset. */
+static int wav_cookie_seek(void* cookie, off64_t* offset, int whence) {
+    const WavSlot* slot = (const WavSlot*)cookie;
+    const int64_t position = g_seek(slot->fd, (int64_t)*offset, whence);
+    if (position < 0)
+        return -1;
+    *offset = (off64_t)position;
+    return 0;
+}
+
+/** Stream close of a WAV sink: closes the descriptor and releases the slot, so no slot outlives its stream. */
+static int wav_cookie_close(void* cookie) {
+    WavSlot* slot = (WavSlot*)cookie;
+    const int result = close(slot->fd);
+    memset(slot, 0, sizeof(*slot));
+    return result;
+}
+
+/** Returns the slot of a stream still open, or NULL. */
+static WavSlot* slot_of(const FILE* file) {
+    for (uint32_t i = 0; i < WAV_SLOTS; i++)
+        if (g_wav_slots[i].used && g_wav_slots[i].file == file)
+            return &g_wav_slots[i];
+    return NULL;
+}
+
+/**
+ * Opens a WAV sink at path, confined to root when root is not NULL. A free slot is taken first, and an existing file
+ * is truncated only once the stream exists, so every refusal before that point (no slot, path, open, stream) leaves
+ * an existing file as it was; a failure of the truncation or of the header write after it does not. The stream
+ * releases its slot when it is closed, whichever call closes it. Writes the empty header; returns NULL on failure.
+ */
+static FILE* open_wav(const char* root, const char* path) {
+    WavSlot* slot = NULL;
+    for (uint32_t i = 0; i < WAV_SLOTS && !slot; i++)
+        if (!g_wav_slots[i].used)
+            slot = &g_wav_slots[i];
+    if (!slot)
+        return NULL;
+    memset(slot, 0, sizeof(*slot));
+    slot->used = true;
+    slot->fd = create_in_resolved_directory(root, path);
+    if (slot->fd < 0) {
+        memset(slot, 0, sizeof(*slot));
         return NULL;
     }
+    const cookie_io_functions_t functions = {NULL, wav_cookie_write, wav_cookie_seek, wav_cookie_close};
+    FILE* file = fopencookie(slot, "w", functions);
+    if (!file) {
+        close(slot->fd);
+        memset(slot, 0, sizeof(*slot));
+        return NULL;
+    }
+    slot->file = file;
     uint8_t header[WAV_HEADER_BYTES];
     wav_header(header, 0);
-    if (fwrite(header, 1, sizeof(header), file) != sizeof(header)) {
+    if (ftruncate(slot->fd, 0) != 0 || fwrite(header, 1, sizeof(header), file) != sizeof(header)) {
         fclose(file);
         return NULL;
     }
     return file;
 }
 
+FILE* audio_sink_open_wav(const char* path) {
+    return open_wav(NULL, path);
+}
+
+FILE* audio_sink_open_wav_in(const char* dir, const char* path) {
+    return open_wav(dir, path);
+}
+
+void audio_sink_set_io_hooks(AudioSinkWriteFn write_fn, AudioSinkSeekFn seek_fn) {
+    g_write = write_fn ? write_fn : write;
+    g_seek = seek_fn ? seek_fn : default_seek;
+}
+
+void audio_sink_set_wav_limit(uint32_t data_bytes) {
+    g_wav_limit = data_bytes && data_bytes < WAV_DATA_LIMIT ? data_bytes : WAV_DATA_LIMIT;
+}
+
 void audio_sink_write_wav(void* ctx, const int16_t* samples, uint32_t frames) {
     FILE* file = (FILE*)ctx;
     static uint8_t chunk[AUDIO_SINK_FRAMES_MAX * 4u];
-    for (uint32_t i = 0; i < frames * 2u; i++) {
-        chunk[2u * i] = (uint8_t)((uint16_t)samples[i] & 0xFFu);
-        chunk[2u * i + 1u] = (uint8_t)((uint16_t)samples[i] >> 8);
+    WavSlot* slot = slot_of(file);
+    while (frames) {
+        const uint32_t count = frames < AUDIO_SINK_FRAMES_MAX ? frames : AUDIO_SINK_FRAMES_MAX;
+        const off_t end = ftello(file);
+        const uint64_t data = end >= (off_t)WAV_HEADER_BYTES ? (uint64_t)(end - (off_t)WAV_HEADER_BYTES) : 0u;
+        bool failed = end < 0 || (slot && slot->dropped) || data + (uint64_t)count * 4u > g_wav_limit;
+        if (!failed) {
+            for (uint32_t i = 0; i < count * 2u; i++) {
+                chunk[2u * i] = (uint8_t)((uint16_t)samples[i] & 0xFFu);
+                chunk[2u * i + 1u] = (uint8_t)((uint16_t)samples[i] >> 8);
+            }
+            failed = fwrite(chunk, 1, (size_t)count * 4u, file) != (size_t)count * 4u || fflush(file) != 0;
+        }
+        if (failed && slot)
+            slot->dropped++;
+        samples += (size_t)count * 2u;
+        frames -= count;
     }
-    fwrite(chunk, 1, (size_t)frames * 4u, file);
-    fflush(file);
 }
 
 bool audio_sink_close_wav(FILE* file) {
-    const long end = ftell(file);
-    if (end >= (long)WAV_HEADER_BYTES) {
+    const WavSlot* slot = slot_of(file);
+    const uint64_t dropped = slot ? slot->dropped : 0;
+    bool patched = false;
+    const off_t end = ftello(file);
+    if (end >= (off_t)WAV_HEADER_BYTES) {
         uint8_t header[WAV_HEADER_BYTES];
-        wav_header(header, (uint32_t)(end - (long)WAV_HEADER_BYTES));
-        fseek(file, 0, SEEK_SET);
-        fwrite(header, 1, sizeof(header), file);
+        const uint64_t data = (uint64_t)(end - (off_t)WAV_HEADER_BYTES);
+        wav_header(header, (uint32_t)(data < WAV_DATA_LIMIT ? data : WAV_DATA_LIMIT));
+        patched = fseeko(file, 0, SEEK_SET) == 0 && fwrite(header, 1, sizeof(header), file) == sizeof(header);
     }
+    if (dropped)
+        fprintf(stderr, "[audio] the WAV capture dropped sample pieces: %" PRIu64 " (size limit or a stream error)\n",
+                dropped);
     const bool clean = !ferror(file);
-    return fclose(file) == 0 && clean;
+    return fclose(file) == 0 && clean && patched && dropped == 0;
 }

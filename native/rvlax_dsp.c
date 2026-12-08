@@ -27,6 +27,7 @@
 #define CONVERTER_LINEAR 1u
 #define CONVERTER_NONE 2u
 #define POSITION_UNIT 0x10000u
+#define RATIO_LIMIT 0x100000u
 #define REMOTE_RATIO 0x55555u
 #define REMOTE_COEFFICIENT_SET 0u
 #define REMOTE_BIQUAD_MODE 2u
@@ -301,7 +302,11 @@ static void reader_store(const Reader* r, RvlaxDevice* d) {
         rvlax_device_set16(d, RVLAX_PARAM_RUNNING, 0);
 }
 
-/** Produces the 96 converted samples of a voice into out. */
+/**
+ * Produces the 96 converted samples of a voice into out. A conversion ratio above RATIO_LIMIT (16.0 input samples per
+ * output sample in 16.16 fixed point) is replaced by RATIO_LIMIT and counted once for the voice-frame; the limit is a
+ * robustness bound, and the none converter ignores the ratio.
+ */
 static void convert(RvlaxDevice* d, Reader* r, const RvlaxDspEnv* env, int32_t out[RVLAX_DSP_SAMPLES]) {
     uint32_t type = rvlax_device_get16(d, RVLAX_PARAM_CONVERTER_TYPE);
     if (type > CONVERTER_NONE) {
@@ -317,7 +322,11 @@ static void convert(RvlaxDevice* d, Reader* r, const RvlaxDspEnv* env, int32_t o
     for (uint32_t i = 0; i < RVLAX_TAPS; i++)
         history[i] = (int16_t)rvlax_device_get16(d, RVLAX_PARAM_LAST_INPUT + 2u * i);
     uint64_t fraction = rvlax_device_get16(d, RVLAX_PARAM_FRACTION);
-    const uint64_t ratio = rvlax_device_get32(d, RVLAX_PARAM_RATIO);
+    uint64_t ratio = rvlax_device_get32(d, RVLAX_PARAM_RATIO);
+    if (type != CONVERTER_NONE && ratio > RATIO_LIMIT) {
+        env->counters->ratio_clamped++;
+        ratio = RATIO_LIMIT;
+    }
     for (uint32_t j = 0; j < RVLAX_DSP_SAMPLES; j++) {
         if (type == CONVERTER_NONE) {
             const int32_t next = reader_next(r);

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """DOL loading, a minimal Gekko/Broadway decoder and static analysis (functions, call graph, data references)."""
 import bisect
 import struct

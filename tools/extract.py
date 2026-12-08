@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Inspects an RVZ Wii image and optionally extracts its game partition filesystem."""
 import os
 import struct

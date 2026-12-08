@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Disassemble a virtual address range of a DOL: dis.py main.dol map start end"""
 import struct, sys, capstone
 d = open(sys.argv[1], 'rb').read()

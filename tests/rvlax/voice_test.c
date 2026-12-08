@@ -1392,6 +1392,48 @@ static void test_stream_and_clamps(void) {
     check(rvlax_accumulator(&g_rx, 0, 0, 0) == 32767, "E18 the mixed value is clamped");
 }
 
+/** Plays 2000 ramp words through a converter type at a ratio for one frame and copies the 96 left outputs. */
+static void ratio_run(uint32_t type, uint32_t ratio, int32_t out[96]) {
+    fresh();
+    const uint32_t v = start_voice(5);
+    defaults(v);
+    w16(pa(v, P_TYPE), type);
+    w16(pa(v, P_SET), 1);
+    w32(pa(v, P_RATIO), ratio);
+    ramp_data(0x100, 2000, 10);
+    set_addresses(v, 0x100, 0x100 + 1999, 0);
+    set_flag(v, 1);
+    frame();
+    for (uint32_t j = 0; j < 96; j++)
+        out[j] = out_l(j);
+}
+
+static void test_ratio_limit(void) {
+    int32_t base[96];
+    int32_t other[96];
+    for (uint32_t type = 0; type < 2; type++) {
+        ratio_run(type, 0x100000, base);
+        check(g_rx.counters.dsp.ratio_clamped == 0, "R1 a ratio of exactly 16.0 is not clamped");
+        check(base[95] != 0 && base[95] != base[94], "R1b the capped ratio still moves through the data");
+        ratio_run(type, 0x100001, other);
+        check(g_rx.counters.dsp.ratio_clamped == 1 && memcmp(base, other, sizeof(base)) == 0,
+              "R2 a ratio just above the limit plays as the limit and is counted once");
+        ratio_run(type, 0xFFFFFFFFu, other);
+        check(g_rx.counters.dsp.ratio_clamped == 1 && memcmp(base, other, sizeof(base)) == 0,
+              "R3 the largest ratio plays as the limit and is counted once");
+        frame();
+        check(g_rx.counters.dsp.ratio_clamped == 2 && g_rx.counters.dsp.voices == 2, "R4 the count is per voice-frame");
+    }
+    ratio_run(1, 0xFFFFFFFFu, base);
+    ratio_run(7, 0xFFFFFFFFu, other);
+    check(g_rx.counters.dsp.ratio_clamped == 1 && g_rx.counters.dsp.unknown_converter == 1 &&
+              memcmp(base, other, sizeof(base)) == 0,
+          "R5 an unknown converter type is limited as linear");
+    ratio_run(2, 0xFFFFFFFFu, other);
+    check(g_rx.counters.dsp.ratio_clamped == 0 && other[0] == 0 && other[1] == 10 && other[95] == 950,
+          "R6 the none converter ignores the ratio and is not counted");
+}
+
 static void test_counters_and_depop_slots(void) {
     fresh();
     uint32_t v = start_voice(5);
@@ -1997,6 +2039,108 @@ static void test_v26_biquad(void) {
     w16(pa(v, P_BQ_ON), 2);
     frame();
     check(all_l(1234) && g_rx.counters.dsp.biquad_voices == 1, "V26g any non-zero on word enables the biquad");
+}
+
+/** Runs the biquad of the specification on n inputs: state is x1, x2, y1, y2; coef is b0, b1, b2, a1, a2. */
+static void biquad_reference(const int32_t* in, uint32_t n, const int32_t coef[5], int64_t state[4], int32_t* out,
+                             uint32_t* ties, uint32_t* clamps) {
+    for (uint32_t j = 0; j < n; j++) {
+        const int64_t x = in[j];
+        const int64_t sum =
+            coef[0] * x + coef[1] * state[0] + coef[2] * state[1] + coef[3] * state[2] + coef[4] * state[3];
+        const int64_t t = sum * 4;
+        const int64_t r = ((t >> 16) & 1) ? 0x8000 : 0x7FFF;
+        int64_t y = (t + r) >> 16;
+        if ((t & 0xFFFF) == 0x8000)
+            (*ties)++;
+        if (y > 32767 || y < -32768) {
+            (*clamps)++;
+            y = y > 32767 ? 32767 : -32768;
+        }
+        state[1] = state[0];
+        state[0] = x;
+        state[3] = state[2];
+        state[2] = y;
+        out[j] = (int32_t)y;
+    }
+}
+
+/** Writes 192 inputs for two frames at the voice's sample address. */
+static void biquad_inputs(const int32_t* in) {
+    for (uint32_t j = 0; j < 192; j++)
+        pcm16_word(0x100 + j, in[j]);
+}
+
+/** Runs two frames of a made-up input through the biquad alone and compares every output and the history words. */
+static bool biquad_matches(const int32_t* in, const int32_t coef[5], uint32_t* ties, uint32_t* clamps) {
+    fresh();
+    const uint32_t v = const_voice(1, 0, 0x8000, 0);
+    biquad_inputs(in);
+    biquad_on(v, (uint32_t)coef[0], (uint32_t)coef[1], (uint32_t)coef[2], (uint32_t)coef[3], (uint32_t)coef[4]);
+    int64_t state[4] = {0, 0, 0, 0};
+    int32_t expected[192];
+    biquad_reference(in, 192, coef, state, expected, ties, clamps);
+    bool same = true;
+    frame();
+    for (uint32_t j = 0; j < 96; j++)
+        same = same && out_l(j) == expected[j];
+    same = same && s16(dev16(0, P_BQ_Y1)) == expected[95] && s16(dev16(0, P_BQ_Y2)) == expected[94] &&
+           s16(dev16(0, P_BQ_X1)) == in[95] && s16(dev16(0, P_BQ_X2)) == in[94];
+    frame();
+    for (uint32_t j = 0; j < 96; j++)
+        same = same && out_l(j) == expected[96 + j];
+    same = same && s16(dev16(0, P_BQ_Y1)) == expected[191] && s16(dev16(0, P_BQ_Y2)) == expected[190] &&
+           s16(dev16(0, P_BQ_X1)) == in[191] && s16(dev16(0, P_BQ_X2)) == in[190];
+    return same && g_rx.counters.dsp.biquad_voices == 2;
+}
+
+static void test_biquad_arithmetic(void) {
+    int32_t noise[192];
+    uint32_t state = 12345;
+    for (uint32_t j = 0; j < 192; j++) {
+        state = state * 1103515245u + 12345u;
+        noise[j] = (int32_t)((state >> 16) % 24001u) - 12000;
+    }
+    static const int32_t mixed[5] = {0x2C00, 0x1234, (int16_t)0xF321, 0x0E10, (int16_t)0xF100};
+    uint32_t ties = 0;
+    uint32_t clamps = 0;
+    check(biquad_matches(noise, mixed, &ties, &clamps),
+          "V35a all five coefficients and the history match the reference");
+    check(clamps == 0, "V35b the made-up case never clamps, so the arithmetic is what is compared");
+
+    static const int32_t single[5] = {0x1000, 0x1000, (int16_t)0xE800, 0x1800, (int16_t)0xE400};
+    bool each = true;
+    for (uint32_t k = 0; k < 5; k++) {
+        int32_t coef[5] = {k == 0 ? 0 : 0x2000, 0, 0, 0, 0};
+        coef[k] = single[k];
+        each = each && biquad_matches(noise, coef, &ties, &clamps);
+    }
+    check(each && clamps == 0, "V35c every coefficient on its own, with a plain b0 beside it, matches the reference");
+
+    static const int32_t tie_pattern[8] = {8192, 16384, -16384, -8192, 16384, -16384, 8192, -16384};
+    int32_t tie_input[192];
+    for (uint32_t j = 0; j < 192; j++)
+        tie_input[j] = tie_pattern[j % 8u];
+    static const int32_t sum_pair[5] = {1, 1, 0, 0, 0};
+    ties = 0;
+    clamps = 0;
+    check(biquad_matches(tie_input, sum_pair, &ties, &clamps), "V35d exact halves round as the reference says");
+    check(ties >= 128 && clamps == 0, "V35e the made-up input produces many exact halves of both signs");
+
+    fresh();
+    const uint32_t v = const_voice(1, 0, 0x8000, 0);
+    biquad_inputs(noise);
+    biquad_on(v, 0x2C00, 0x1234, 0xF321, 0x0E10, 0xF100);
+    w16(pa(v, P_BQ_ON), 0);
+    w16(pa(v, P_BQ_X1), 111);
+    w16(pa(v, P_BQ_Y2), 222);
+    frame();
+    bool same = true;
+    for (uint32_t j = 0; j < 96; j++)
+        same = same && out_l(j) == noise[j];
+    check(same && g_rx.counters.dsp.biquad_voices == 0 && s16(dev16(0, P_BQ_X1)) == 111 &&
+              s16(dev16(0, P_BQ_Y2)) == 222 && s16(dev16(0, P_BQ_X2)) == 0 && s16(dev16(0, P_BQ_Y1)) == 0,
+          "V35f with the on word clear the samples and the history words are untouched whatever the coefficients");
 }
 
 static void test_v27_biquad_history(void) {
@@ -2888,6 +3032,7 @@ int main(void) {
     test_pcm_terms();
     test_address_limits();
     test_stream_and_clamps();
+    test_ratio_limit();
     test_counters_and_depop_slots();
     test_reacquire();
     test_changed_words_only();
@@ -2901,6 +3046,7 @@ int main(void) {
     test_v25_lowpass();
     test_v26_biquad();
     test_v27_biquad_history();
+    test_biquad_arithmetic();
     test_hv16_aux();
     test_aux_buses();
     test_aux_channels();

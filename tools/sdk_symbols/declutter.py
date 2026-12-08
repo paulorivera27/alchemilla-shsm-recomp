@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Removes misplaced names: demangled-C++ DSY collisions and library placements far from their cluster.
 
 Two failure modes produce wrong names: a Dolphin signature can collide with an unrelated game function

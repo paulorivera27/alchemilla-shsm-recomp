@@ -152,10 +152,12 @@ void rvlax_quit(Rvlax* rx);
 bool rvlax_is_init(const Rvlax* rx);
 
 /**
- * AXAcquireVoice. Returns the lowest-index free voice, or else takes the owned voice of the lowest priority below
- * the requested one (the lowest index among equals) after calling its drop callback with the voice as the only
- * argument; 0 when there is neither. The returned voice holds the priority, callback and context words and
- * has every optional stage off.
+ * AXAcquireVoice. Hands out a free voice when there is one, always the free voice with the lowest index. When no
+ * voice is free (a voice whose drop callback is still running does not count as free), only voices of lower priority
+ * than the request are candidates: the one with the lowest priority is taken (the lowest index if several share it),
+ * and its drop callback, if it has one, is called first with the voice as the single argument. Returns 0 when no voice
+ * qualifies, when the library is not initialised, and when the library is quit or initialised again during the drop
+ * callback. The returned voice carries the priority, callback and context given and has every optional stage off.
  */
 uint32_t rvlax_acquire(Rvlax* rx, uint32_t priority, uint32_t callback, uint32_t context);
 
@@ -236,8 +238,11 @@ int32_t rvlax_remote_depop_value(const Rvlax* rx, uint32_t slot);
 /** Returns the guest address of voice index, or 0 for an index outside the array. */
 uint32_t rvlax_voice_address(const Rvlax* rx, uint32_t index);
 
-/** Returns true and the index when address is the start of a voice structure. */
-bool rvlax_voice_index(const Rvlax* rx, uint32_t address, uint32_t* index);
+/**
+ * Looks address up among the voice structures: true, with the voice's position in the array stored in index, when it
+ * is exactly where a voice structure begins.
+ */
+bool rvlax_index_of_voice_address(const Rvlax* rx, uint32_t address, uint32_t* index);
 
 /** Prints the counters to stdout. */
 void rvlax_report(const Rvlax* rx);

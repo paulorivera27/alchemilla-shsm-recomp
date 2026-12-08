@@ -72,6 +72,7 @@ typedef struct RvlaxDspCounters {
     uint64_t bad_sample_address;
     uint64_t unsupported_format;
     uint64_t unknown_converter;
+    uint64_t ratio_clamped;
     uint64_t unknown_coef_set;
     uint64_t delay_on;
     uint64_t lowpass_voices;

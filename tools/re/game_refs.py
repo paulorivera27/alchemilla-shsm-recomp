@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Counts lines that look like hardcoded game references in a source tree.
 
 usage: game_refs.py ROOT [--game REGEX] [PATH...]

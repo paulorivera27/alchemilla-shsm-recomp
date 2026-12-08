@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Per-library ordered alignment by cross-decomp size-LCS voting.
 
 The SDK libraries occupy contiguous address ranges in the DOL. Within a library, each decompilation lists

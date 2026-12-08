@@ -114,9 +114,10 @@ void audio_hooks_init(const SymMap* map) {
 }
 
 /**
- * AIGetDMAStartAddr: returns the physical address of the buffer armed last, as the register read of the original
- * does (measured: the two start registers read back the last write and the function masks them). The movie player
- * calls it right after the AX frame armed its buffer, to find that buffer and mix into its own.
+ * AIGetDMAStartAddr: returns the physical address of the last armed buffer masked to 0x03FFFFE0, which assumes the
+ * buffer lies in MEM1 (the library reserves its output buffers in MEM1); the mask is unverified for MEM2 and for
+ * unaligned values. The movie player calls it right after the AX frame armed its buffer, to find that buffer and mix
+ * into its own.
  */
 static void ai_get_dma_start_addr(CPUState* cpu) {
     hook_return(cpu, audio_sink_last_armed(sink_for(cpu)) & 0x03FFFFE0u);
@@ -149,7 +150,7 @@ bool audio_sink_to_wav(const char* private_dir, const char* path) {
         fprintf(stderr, "[audio] the sink file %s is not inside %s, no capture\n", path, private_dir);
         return false;
     }
-    g_sink_file = audio_sink_open_wav(path);
+    g_sink_file = audio_sink_open_wav_in(private_dir, path);
     if (!g_sink_file) {
         fprintf(stderr, "[audio] cannot open %s, no capture\n", path);
         return false;

@@ -14,8 +14,11 @@
 
 #define LAYOUT_FILE_MAX 65536u
 #define RESERVE_BYTES 0x1300u
+#define MEM1_SIZE 0x01800000u
+#define ADDRESS_PHYSICAL_MASK 0x3FFFFFFFu
 #define TRIPWIRE_TARGETS_MAX 64u
 #define GUARD_DEPTH_MAX 4u
+#define ARRAY_BYTES_MAX 0x1000000u
 
 _Static_assert(RESERVE_BYTES >= RVLAX_RESERVE_BYTES, "the reservation holds the output buffers and the aux blocks");
 
@@ -336,19 +339,41 @@ typedef struct GuardSlot {
 static GuardSlot g_guard_slots[GUARD_DEPTH_MAX];
 static u32 g_array_size;
 
-/** Returns the host pointer of the voice array. */
-static const u8* array_bytes(CPUState* cpu) {
-    return (const u8*)get_ram_ptr(cpu, g_rx.layout.array_base, 4, NULL);
+/**
+ * Returns the host pointer of size bytes at a guest address, or NULL. The whole range [address, address + size) must
+ * lie in one mapping of guest RAM (MEM1 or MEM2): the pointer is used for all size bytes. A size of 0, a size above
+ * ARRAY_BYTES_MAX (the voice array limit of the layout loader) and a size above a RAM region are refused before the
+ * mapping lookup, whose own size check wraps for such sizes.
+ */
+static u8* ram_range(CPUState* cpu, u32 address, u32 size) {
+    if (!size || size > ARRAY_BYTES_MAX || size > cpu->ram_size || (cpu->exram && size > cpu->exram_size))
+        return NULL;
+    return get_ram_ptr(cpu, address, size, NULL);
 }
 
-/** Compares the voice array with the copy taken when a pure function was entered; reports a write outside its voice. */
+/** Returns the host pointer of the voice array, all g_array_size bytes in one mapping, or NULL. */
+static const u8* array_bytes(CPUState* cpu) {
+    return ram_range(cpu, g_rx.layout.array_base, g_array_size);
+}
+
+/**
+ * Compares the voice array with the copy taken when a pure function was entered; reports a write outside its voice.
+ * When the array is not wholly mapped the call is counted as not checked. The depth decrement is also made by the
+ * sweep at the next entry; it is kept so that the depth is exact between calls.
+ */
 static void guard_exit(CPUState* cpu, void* context) {
     GuardSlot* slot = (GuardSlot*)context;
     const u8* now = array_bytes(cpu);
+    if (!now) {
+        g_guard_skipped++;
+        if (g_guard_depth)
+            g_guard_depth--;
+        return;
+    }
     u32 own = 0;
     u32 own_end = 0;
     u32 index = 0;
-    if (rvlax_voice_index(&g_rx, slot->voice, &index)) {
+    if (rvlax_index_of_voice_address(&g_rx, slot->voice, &index)) {
         own = index * g_rx.layout.stride;
         own_end = own + g_rx.layout.stride;
     }
@@ -373,8 +398,10 @@ static void guard_exit(CPUState* cpu, void* context) {
         g_guard_depth--;
 }
 
-/** Filter on a function the descriptor lists as pure: copies the voice array, lets the function run and compares at
- * return. */
+/**
+ * Filter on a function the descriptor lists as pure: copies the voice array, lets the function run and compares at
+ * return. A call whose array is not wholly in one mapping at entry or at return is counted as not checked.
+ */
 static bool guard_enter(CPUState* cpu) {
     g_guard_calls++;
     while (g_guard_depth && !hooks_return_pending(&g_guard_slots[g_guard_depth - 1u]))
@@ -384,7 +411,12 @@ static bool guard_enter(CPUState* cpu) {
         return false;
     }
     GuardSlot* slot = &g_guard_slots[g_guard_depth];
-    memcpy(slot->before, array_bytes(cpu), g_array_size);
+    const u8* before = array_bytes(cpu);
+    if (!before) {
+        g_guard_skipped++;
+        return false;
+    }
+    memcpy(slot->before, before, g_array_size);
     slot->function = cpu->pc;
     slot->voice = hook_arg(cpu, 0);
     if (hooks_after(cpu, guard_exit, slot))
@@ -437,10 +469,21 @@ static bool install_guards(CPUState* cpu, const SymMap* map, const RvlaxLayout* 
     return true;
 }
 
-/** Returns true when the whole voice array lies in guest RAM. */
+/** Returns true when the whole voice array lies in one mapping of guest RAM. */
 static bool array_in_ram(CPUState* cpu, const RvlaxLayout* layout) {
-    const u32 size = layout->stride * layout->count;
-    return get_ram_ptr(cpu, layout->array_base, 4, NULL) && get_ram_ptr(cpu, layout->array_base + size - 4u, 4, NULL);
+    return ram_range(cpu, layout->array_base, layout->stride * layout->count) != NULL;
+}
+
+/**
+ * Returns true when the whole output reservation at address lies in MEM1 through one of the two windows the RAM lookup
+ * maps: the cached one at 0x80000000 or the uncached one at 0xC0000000. Any other top bits are refused.
+ */
+static bool reservation_in_mem1(u32 address) {
+    const u32 window = address & ~ADDRESS_PHYSICAL_MASK;
+    const u32 physical = address & ADDRESS_PHYSICAL_MASK;
+    if (window != 0x80000000u && window != 0xC0000000u)
+        return false;
+    return physical < MEM1_SIZE && RVLAX_RESERVE_BYTES <= MEM1_SIZE - physical;
 }
 
 /** Maps the THAWMERE_RVLAX_POISON setting to core flags. */
@@ -533,6 +576,10 @@ static bool init_with(CPUState* cpu, const SymMap* map, const char* layout_path,
         fprintf(stderr, "[rvlax] no room in the MEM1 arena for the output buffers, native audio library off\n");
         return false;
     }
+    if (!reservation_in_mem1(reserved)) {
+        fprintf(stderr, "[rvlax] the output buffers at %08x are not in MEM1, native audio library off\n", reserved);
+        return false;
+    }
     const RvlaxGuest guest = {cpu,          guest_invoke, guest_store16,     guest_store32,
                               guest_load16, guest_load32, guest_read16_block};
     const RvlaxWiring wiring = {ai_register, ai_init, ai_start, ai_stop, sym_map_address_of(map, "__AXOutAiCallback"),
@@ -572,6 +619,10 @@ bool rvlax_hooks_init(CPUState* cpu, const SymMap* map, const char* layout_path)
 
 bool rvlax_hooks_init_at(CPUState* cpu, const SymMap* map, const char* layout_path, u32 output_base) {
     return init_with(cpu, map, layout_path, output_base);
+}
+
+u64 rvlax_hooks_guard_skipped(void) {
+    return g_guard_skipped;
 }
 
 u32 rvlax_hooks_guard_last_function(void) {

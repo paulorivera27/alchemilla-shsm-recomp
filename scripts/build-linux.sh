@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds the DolRecomp tool, the native runner and the recompiled game module on Linux.
 # Output: build/linux-<arch>/. Extracts the disc from private/ first if needed (scripts/extract-disc.sh).
 # Installs the repository's git hooks (scripts/install-hooks.sh) when run inside a git checkout.

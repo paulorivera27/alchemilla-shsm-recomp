@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Exact comparison of screenshots: imgdiff.py refdir outdir name... (prints identical, or the differing pixel count and box)"""
 import sys
 from PIL import Image, ImageChops

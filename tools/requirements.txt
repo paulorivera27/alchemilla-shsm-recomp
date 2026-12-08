@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 zstandard>=0.22
 capstone>=5.0
 pillow>=10

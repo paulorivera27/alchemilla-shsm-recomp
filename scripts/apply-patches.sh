@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Applies this project's fixes for the ModernGekko submodule (patches/moderngekko/), its RecompCore tree
 # (patches/recompcore/) and DolRecomp (patches/dolrecomp/) to the local checkout.
 # Safe to re-run: the files a series touches are compared with HEAD plus each leading part of the series (built in a

@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/types.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,6 +20,10 @@ typedef void (*AudioSinkOutput)(void* ctx, const int16_t* samples, uint32_t fram
 /** Reads a big-endian 16-bit word of guest memory. */
 typedef uint16_t (*AudioSinkLoad16)(void* ctx, uint32_t address);
 
+/**
+ * The sink state. The sink and the WAV functions below are single-threaded: the WAV slot table and the sample chunk
+ * buffer are not locked, so all calls must come from one thread.
+ */
 typedef struct AudioSink {
     AudioSinkLoad16 load16;
     void* load_ctx;
@@ -71,16 +76,57 @@ uint32_t audio_sink_last_armed(const AudioSink* sink);
 bool audio_sink_path_allowed(const char* dir, const char* path);
 
 /**
- * Opens a WAV file sink (32 kHz, 16-bit stereo) at path, which must pass audio_sink_path_allowed; NULL on failure.
- * A link in the last component of the path is not followed, so the file cannot end up outside the checked directory.
+ * Opens a WAV file sink (32 kHz, 16-bit stereo) at path; NULL on failure. The directory part of the path is resolved
+ * once and the resolved directory is opened with O_DIRECTORY and O_NOFOLLOW; the file is then created relative to
+ * that descriptor, and a link as the file name is not followed (a dangling link included). A swap of an earlier
+ * component of the path between the resolution and the open is not closed. Links in earlier components are resolved,
+ * not refused: use audio_sink_open_wav_in to confine the file to a directory. The file is opened without blocking and
+ * must be a regular file. A non-regular file that opens (a device, a FIFO with a reader) is closed again with nothing
+ * written and reported on stderr; one whose open itself fails (a FIFO with no reader, a directory) is refused without
+ * a message. Blocking mode is restored before anything is written. At most four sinks are open at once. An existing
+ * file is truncated only once the stream exists, so a refused open (no free place, path, open, file type) leaves it as
+ * it was. A sink releases its place when its stream is closed by any call.
  */
 FILE* audio_sink_open_wav(const char* path);
 
-/** Writes samples to a WAV sink opened by audio_sink_open_wav; ctx is the FILE. A failed write shows in the result of
- * audio_sink_close_wav. */
+/**
+ * As audio_sink_open_wav, and the resolved path must also lie inside the resolved directory dir, checked on the same
+ * resolution that is opened (see audio_sink_path_allowed for the rules); NULL otherwise.
+ */
+FILE* audio_sink_open_wav_in(const char* dir, const char* path);
+
+/** Replacement for write(2), for tests. */
+typedef ssize_t (*AudioSinkWriteFn)(int fd, const void* buffer, size_t size);
+
+/** Replacement for lseek(2), for tests; offsets are 64 bits whatever the translation unit's file offset size. */
+typedef int64_t (*AudioSinkSeekFn)(int fd, int64_t offset, int whence);
+
+/**
+ * Replaces the write and seek calls a WAV sink makes on its descriptor, for tests; a NULL argument restores the
+ * system call. Applies to all sinks, at their next call.
+ */
+void audio_sink_set_io_hooks(AudioSinkWriteFn write_fn, AudioSinkSeekFn seek_fn);
+
+/**
+ * Sets how many bytes of sample data a WAV sink accepts, for tests; 0, or a value above the largest the 32-bit header
+ * sizes can describe (0xFFFFFFFF less 36), selects that largest value. Applies to all sinks, at their next write.
+ */
+void audio_sink_set_wav_limit(uint32_t data_bytes);
+
+/**
+ * Writes frames stereo frames of samples to a WAV sink opened by audio_sink_open_wav; ctx is the FILE. Any number of
+ * frames is accepted and handled in pieces of at most AUDIO_SINK_FRAMES_MAX frames. A piece that would take the sample
+ * data past the limit, a piece written when the position of the stream cannot be read, and a piece whose write or
+ * flush fails are dropped and counted, and so is every later piece of that sink, so samples never follow a gap. The
+ * drops show in the result of audio_sink_close_wav.
+ */
 void audio_sink_write_wav(void* ctx, const int16_t* samples, uint32_t frames);
 
-/** Patches the sizes into the header of a WAV sink and closes it. Returns false when a write failed at any time. */
+/**
+ * Patches the sizes into the header of a WAV sink and closes it. Returns false when a write failed at any time, the
+ * header could not be read back in position or written, or any piece of samples was dropped (the count of dropped
+ * pieces is printed to stderr).
+ */
 bool audio_sink_close_wav(FILE* file);
 
 #ifdef __cplusplus

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Prints the section table of a GameCube/Wii DOL executable."""
 import struct, sys, hashlib
 d = open(sys.argv[1], 'rb').read()

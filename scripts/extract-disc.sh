@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Extracts your disc image to private/extracted/<disc ID> with nodtool (github.com/encounter/nod).
 # Usage: scripts/extract-disc.sh [IMAGE]
 #   IMAGE defaults to the first .rvz, .wia, .iso, .wbfs, .ciso, .gcz or .nfs file in private/.

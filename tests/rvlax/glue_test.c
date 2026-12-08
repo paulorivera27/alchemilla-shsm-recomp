@@ -252,6 +252,53 @@ int main(void) {
         free(taken.entries);
     }
 
+    {
+        const u32 saved_size = cpu.ram_size;
+        static const u32 short_sizes[] = {0u, 0x200u, 0xFFFu, 0x400000u, 0x400800u, 0x401000u - 1u};
+        for (size_t i = 0; i < sizeof(short_sizes) / sizeof(short_sizes[0]); i++) {
+            cpu.ram_size = short_sizes[i];
+            SymMap cut = make_map(-1);
+            hooks_init(&cut);
+            const bool on = rvlax_hooks_init_at(&cpu, &cut, write_layout(FULL, "AXInit", ""), OUT_BASE);
+            check(!on && !hooks_has_handler(FN_AXINIT),
+                  "G14e off when the voice array does not lie wholly in one mapping of guest RAM");
+            free(cut.entries);
+        }
+        cpu.ram_size = saved_size;
+    }
+    {
+        static const u32 bad_bases[] = {0x90000000u,
+                                        0x90410000u,
+                                        0x10000000u,
+                                        0x80000000u + 0x01800000u - 0x1000u,
+                                        0x80000000u + 0x01800000u,
+                                        0xFFFFFFE0u,
+                                        0x00400000u,
+                                        0x40400000u,
+                                        0xD0000000u};
+        for (size_t i = 0; i < sizeof(bad_bases) / sizeof(bad_bases[0]); i++) {
+            SymMap placed = make_map(-1);
+            hooks_init(&placed);
+            const bool on = rvlax_hooks_init_at(&cpu, &placed, write_layout(FULL, "AXInit", ""), bad_bases[i]);
+            check(!on && !rvlax_active() && !hooks_has_handler(FN_AXINIT),
+                  "G14c off, with nothing hooked, when the output buffers are not wholly in MEM1");
+            free(placed.entries);
+        }
+        const u32 limit = 0x80000000u + 0x01800000u - RVLAX_RESERVE_BYTES;
+        SymMap placed = make_map(-1);
+        hooks_init(&placed);
+        check(rvlax_hooks_init_at(&cpu, &placed, write_layout(FULL, "AXInit", ""), limit & ~0x1Fu) && rvlax_active(),
+              "G14d the last reservation that fits in MEM1 is accepted");
+        free(placed.entries);
+        SymMap uncached = make_map(-1);
+        hooks_init(&uncached);
+        check(rvlax_hooks_init_at(&cpu, &uncached, write_layout(FULL, "AXInit", ""),
+                                  0xC0000000u + (limit & ~0x1Fu) - 0x80000000u) &&
+                  rvlax_active(),
+              "G14f the last reservation that fits in the uncached MEM1 window is accepted");
+        free(uncached.entries);
+    }
+
     hooks_init(&map);
     g_called_count = 0;
     check(start(&cpu, &map, write_layout(FULL, "AXInit", "")) && rvlax_active(), "G15 starts with a good descriptor");
@@ -346,6 +393,43 @@ int main(void) {
     rvlax_hooks_guard_counts(&calls_now, &violations_now);
     check(violations_now == before_leak + 1u,
           "G28f returns that were dropped do not leave the guard permanently skipping calls");
+    {
+        const u32 saved_size = cpu.ram_size;
+        rvlax_hooks_guard_counts(&calls_now, &violations_now);
+        const u64 violations_base = violations_now;
+        u64 skipped = rvlax_hooks_guard_skipped();
+        cpu.ram_size = 0x400800u;
+        call(&cpu, FN_PURE, ARRAY_BASE, 0, 0);
+        cpu.ram_size = saved_size;
+        mem_write32(&cpu, ARRAY_BASE + 3u * STRIDE + 0x60, 0x13572468u);
+        cpu.pc = HOOKS_RETURN_TRAP;
+        hooks_return(&cpu);
+        rvlax_hooks_guard_counts(&calls_now, &violations_now);
+        check(violations_now == violations_base && rvlax_hooks_guard_skipped() == skipped + 1u,
+              "G28g a voice array that is only partly mapped at entry is skipped without a copy");
+        skipped = rvlax_hooks_guard_skipped();
+        call(&cpu, FN_PURE, ARRAY_BASE, 0, 0);
+        mem_write32(&cpu, ARRAY_BASE + 3u * STRIDE + 0x60, 0x24681357u);
+        cpu.ram_size = 0x400800u;
+        cpu.pc = HOOKS_RETURN_TRAP;
+        hooks_return(&cpu);
+        cpu.ram_size = saved_size;
+        rvlax_hooks_guard_counts(&calls_now, &violations_now);
+        check(violations_now == violations_base && cpu.pc == CALLER && rvlax_hooks_guard_skipped() == skipped + 1u,
+              "G28h a voice array that is only partly mapped at return is skipped without a comparison");
+        skipped = rvlax_hooks_guard_skipped();
+        cpu.ram_size = STRIDE;
+        call(&cpu, FN_PURE, ARRAY_BASE, 0, 0);
+        cpu.ram_size = saved_size;
+        check(rvlax_hooks_guard_skipped() == skipped + 1u,
+              "G28j a RAM region smaller than the voice array is refused before the mapping lookup");
+        call(&cpu, FN_PURE, 0x1234, 0, 0);
+        mem_write32(&cpu, ARRAY_BASE + 5u * STRIDE + 0x60, 0x0A0B0C0Du);
+        cpu.pc = HOOKS_RETURN_TRAP;
+        hooks_return(&cpu);
+        rvlax_hooks_guard_counts(&calls_now, &violations_now);
+        check(violations_now == violations_base + 1u, "G28i the guard works again once the array is mapped");
+    }
     call(&cpu, FN_AXINIT, 0, 0, 0);
     check(rvlax_hooks_tripwire_count() == trips, "G29 a replaced function is not a tripwire report");
     call(&cpu, FN_OUTSIDE, 0, 0, 0);

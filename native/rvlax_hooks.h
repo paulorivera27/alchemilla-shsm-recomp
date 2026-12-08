@@ -19,22 +19,33 @@ extern "C" {
  * stays off unless every function of the table that is in the map is listed as verified, and the AI DMA callback slot
  * is in the map. THAWMERE_RVLAX_POISON (links, internal or all) makes init write invalid values into the
  * library-internal words instead of zero. Call after boot_setup and before the game runs. Returns false, with one
- * message on stderr, when it stays off for any reason found by the checks: the old stand-in path then applies. If
- * the hooks cannot be set up after the checks passed it prints an error and exits, since a half-hooked library is
- * worse than none.
+ * message on stderr, when it stays off for any reason found by the checks, among them output buffers that do not lie
+ * in MEM1 (the cached 0x80000000 and uncached 0xC0000000 windows): the old stand-in path then applies. If the hooks
+ * cannot be set up after the checks passed it prints an error and exits, since a half-hooked library is worse than
+ * none.
  */
 bool rvlax_hooks_init(CPUState* cpu, const SymMap* map, const char* layout_path);
 
-/** As rvlax_hooks_init with the guest memory at output_base (RVLAX_RESERVE_BYTES: the output buffers, then the aux
- * exchange blocks; 32-byte aligned) instead of a reservation; for tests. */
+/**
+ * As rvlax_hooks_init with the guest memory at output_base (RVLAX_RESERVE_BYTES: the output buffers, then the aux
+ * exchange blocks; 32-byte aligned) instead of a reservation; for tests.
+ */
 bool rvlax_hooks_init_at(CPUState* cpu, const SymMap* map, const char* layout_path, u32 output_base);
 
-/** Returns the number of calls into the watched library range that nothing replaced and the descriptor does not list as
- * pure. */
+/**
+ * Returns the number of calls into the watched library range that nothing replaced and the descriptor does not list as
+ * pure.
+ */
 u64 rvlax_hooks_tripwire_count(void);
 
 /** Returns how many calls of pure functions were dispatched and how many violated the purity guard; for tests. */
 void rvlax_hooks_guard_counts(u64* calls, u64* violations);
+
+/**
+ * Returns how many calls of pure functions were not checked (guard depth exhausted, the voice array not wholly
+ * mapped at entry or at return, or the return hook could not be registered); for tests.
+ */
+u64 rvlax_hooks_guard_skipped(void);
 
 /** Returns the entry address of the pure function that last violated the guard, 0 if none; for tests. */
 u32 rvlax_hooks_guard_last_function(void);

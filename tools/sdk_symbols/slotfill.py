@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """High-precision slot fill: name an unnamed function when a decomp brackets it uniquely by size.
 
 For each still-unnamed reference function, find its nearest already-named neighbours in the decomp's own

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Labelled contact sheet of PNGs: sheet.py out.png cols width in1.png in2.png ..."""
 import sys
 from PIL import Image, ImageDraw

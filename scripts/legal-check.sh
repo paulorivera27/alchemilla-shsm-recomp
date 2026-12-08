@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Legal guard: refuses commits that would add game data, game-derived output, keys, Claude configs or
 # restricted names.
 #

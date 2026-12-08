@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Places reference object files onto the DOL by layout (function offsets and sizes) and names functions."""
 import bisect
 import collections

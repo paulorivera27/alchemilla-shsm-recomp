@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # SDK symbol map builder
 
 Locates the Revolution SDK functions inside a stripped `main.dol` and writes a DolRecomp symbol map plus

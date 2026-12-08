@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """C strings referenced by lis/addi pairs or r13/r2-relative addi in [lo,hi): strrefs.py main.dol lo hi r13 r2
 
 r13 and r2 are the small-data base addresses of the game (hex); read them from the game, never hardcode them."""

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Summarise functions of a DOL: fsum.py main.dol map[,map] addr...
 For each address prints the function's size (up to the first blr followed by padding or a new prologue), the direct
 calls with their map names, referenced C strings (lis/addi pairs) and the r13-relative offsets it reads and writes."""

@@ -541,6 +541,11 @@ int main(int argc, char** argv) {
         ax_layout_arg = layout_path;
     }
     if (rvlax_hooks_init(&cpu, &g_rt.map, ax_layout_arg)) {
+        const char* axtrace = getenv("THAWMERE_AXTRACE");
+        if (axtrace && *axtrace) {
+            fprintf(stderr, "error: THAWMERE_AXTRACE cannot be combined with THAWMERE_RVLAX: both hook the AX names\n");
+            return 2;
+        }
         audio_hooks_init_native(&g_rt.map);
         const char* capture = getenv("THAWMERE_AUDIO_SINK_FILE");
         if (capture)

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Disassembles every text section of a DOL and reports instruction-set coverage and function counts."""
 import collections
 import json

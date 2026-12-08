@@ -286,7 +286,7 @@ static void test_hv1(void) {
           "HV1e equal and lower priority are refused");
     check(g_call_count == 0, "HV1f a refused acquire makes no guest call");
     const uint32_t taken = rvlax_acquire(&g_rx, 6, 0x80300009u, 0x80400009u);
-    check(taken == voice(0), "HV1g the oldest voice of the lowest priority is taken");
+    check(taken == voice(0), "HV1g the lowest-index voice of the lowest priority is taken");
     check(g_call_count == 1 && g_calls[0].function == 0x80300000u && g_calls[0].argc == 1 &&
               g_calls[0].args[0] == taken,
           "HV1h exactly one guest call, to the old callback with the voice");
@@ -334,9 +334,10 @@ static void test_hv2_ties(void) {
     rvlax_set_priority(&g_rx, voice(5), 3);
     g_call_count = 0;
     check(rvlax_acquire(&g_rx, 9, 0x80300000u + 30, 0) == voice(4),
-          "T3 the oldest of the lowest priority is the victim");
+          "T3 the lowest-index voice of the lowest priority is the victim");
     check(g_calls[0].function == 0x80300004u, "T4 the victim's own callback ran");
-    check(rvlax_acquire(&g_rx, 9, 0x80300000u + 31, 0) == voice(6), "T5 then the next oldest of that priority");
+    check(rvlax_acquire(&g_rx, 9, 0x80300000u + 31, 0) == voice(6),
+          "T5 then the next lowest-index voice of that priority");
     check(rvlax_acquire(&g_rx, 9, 0x80300000u + 32, 0) == voice(5), "T6 then the next priority");
 }
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds scratch repositories and checks that scripts/legal-check.sh rejects each forbidden case and accepts the
 # allowed ones, in --staged, --all, --history and --message modes. Restricted names are assembled at run time. Usage: tests/legal-check/selftest.sh
 set -u

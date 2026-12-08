@@ -4,8 +4,10 @@ A personal, private static recompilation of a Wii game. DolRecomp translates the
 that C is compiled to a native x86-64 library on your own machine. A native runner replaces the Wii SDK
 functions that would reach hardware or the IOS coprocessor.
 
-Status: early. The headless runner starts the recompiled game and runs its system start-up as far as the first
-disc access; there is no disc, save, graphics, audio or input support yet.
+Status: early. The headless runner starts the recompiled game, reads the disc files, runs the retrace and audio
+clocks and plays the opening movies. There is no save, graphics or input support yet. Audio has two paths: a silent
+stand-in, and an opt-in native audio library (`THAWMERE_RVLAX=1`) that needs a private layout descriptor and produces
+samples for a host sink or a WAV file.
 
 ## Legal
 
@@ -41,12 +43,13 @@ Put your own dump of the game in `private/`, then run `scripts/extract-disc.sh` 
 
 ```sh
 build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*_recomp.so>] \
-  [--map FILE] [--verified-map FILE] [--limit N]
+  [--map FILE] [--verified-map FILE] [--ax-layout FILE] [--limit N]
 ```
 
 Without options the runner takes the game extracted under `private/extracted/`, the module the build recorded and the
 symbol maps `private/maps/<disc ID>.map` and `private/maps/<disc ID>.verified.map` (`address size name` per line,
-built on your machine with `tools/sdk_symbols`; the second one overrides the first). It is headless and prints a
+built on your machine with `tools/sdk_symbols`; the second one overrides the first) and the audio layout descriptor
+`private/maps/<disc ID>.ax-layout` (used only with `THAWMERE_RVLAX=1`). It is headless and prints a
 report when it stops: stop reason, call stack and every hardware register access by device.
 
 | Variable | Effect |
@@ -57,6 +60,11 @@ report when it stops: stop reason, call stack and every hardware register access
 | `THAWMERE_WATCH=<addr,...>` | Prints arguments and call stack on entry to each address |
 | `THAWMERE_SKIP=<addr,...>` | Makes each address return 0 instead of running |
 | `THAWMERE_PEEK=<addr,...>` | Prints the memory word at each address when the run ends |
+| `THAWMERE_DVD=<any value>` | Logs each disc read when the variable is set |
+| `THAWMERE_RVLAX=1` | Turns on the native audio library; it stays off, with the reason printed, when the descriptor is missing or a name it needs is not on the verified list |
+| `THAWMERE_RVLAX_POISON=links\|internal\|all` | Fills the library's private words with a marker, to find reads of state it should not need |
+| `THAWMERE_AUDIO_SINK_FILE=<file>` | Writes the library's output as a 32 kHz 16-bit stereo WAV; the file must lie inside `private/` |
+| `THAWMERE_AXTRACE=<file>` | Records calls into the audio library by name with their arguments, for measuring; the runner refuses to start when the native audio library is active and this is set (see `native/axtrace.h` for the `THAWMERE_AXTRACE_*` settings) |
 
 ## License
 

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # usage: tools/re/make_patch.sh patches/recompcore/NNNN-name.patch FILE...  (FILE relative to vendor/dolphin)
 # Writes the patch as the difference between FILE with every other recompcore patch applied and FILE as it is now.
 # Stages the base in the submodule index only to diff against it and resets the index afterwards; nothing is

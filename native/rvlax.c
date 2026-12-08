@@ -36,7 +36,7 @@ uint32_t rvlax_voice_address(const Rvlax* rx, uint32_t index) {
     return index < rx->layout.count ? rx->layout.array_base + index * rx->layout.stride : 0u;
 }
 
-bool rvlax_voice_index(const Rvlax* rx, uint32_t address, uint32_t* index) {
+bool rvlax_index_of_voice_address(const Rvlax* rx, uint32_t address, uint32_t* index) {
     if (address < rx->layout.array_base)
         return false;
     const uint32_t offset = address - rx->layout.array_base;
@@ -175,8 +175,10 @@ static int32_t saturate_accumulator(int64_t value) {
     return value > INT32_MAX ? INT32_MAX : (value < INT32_MIN ? INT32_MIN : (int32_t)value);
 }
 
-/** Returns the volume of sample j (0 to 95) of a frame that ramps linearly from previous and reaches current at the
- * last. */
+/**
+ * Returns the volume of sample j (0 to 95) of a frame that ramps linearly from previous and reaches current at the
+ * last.
+ */
 static int64_t ramp_volume(int32_t previous, int32_t current, uint32_t j) {
     return previous + (int64_t)(current - previous) * (int64_t)(j + 1u) / (int64_t)RVLAX_FRAME_PAIRS;
 }
@@ -306,7 +308,9 @@ static uint32_t find_free(const Rvlax* rx) {
     return RVLAX_VOICES_MAX;
 }
 
-/** Returns the owned voice of the lowest priority below priority, the lowest index among equals, or RVLAX_VOICES_MAX.
+/**
+ * Picks the voice to take when none is free: among owned voices with a priority below the one requested, the one with
+ * the lowest priority, ties going to the lowest index. Returns RVLAX_VOICES_MAX when no voice qualifies.
  */
 static uint32_t find_victim(const Rvlax* rx, uint32_t priority) {
     uint32_t best = RVLAX_VOICES_MAX;
@@ -366,7 +370,7 @@ void rvlax_free(Rvlax* rx, uint32_t voice) {
         return;
     }
     uint32_t index = 0;
-    if (!rvlax_voice_index(rx, voice, &index)) {
+    if (!rvlax_index_of_voice_address(rx, voice, &index)) {
         rx->counters.bad_voice_pointers++;
         rx->counters.free_ignored++;
         return;
@@ -387,7 +391,7 @@ void rvlax_set_priority(Rvlax* rx, uint32_t voice, uint32_t priority) {
         return;
     }
     uint32_t index = 0;
-    if (!rvlax_voice_index(rx, voice, &index)) {
+    if (!rvlax_index_of_voice_address(rx, voice, &index)) {
         rx->counters.bad_voice_pointers++;
         rx->counters.priority_ignored++;
         return;
@@ -770,10 +774,10 @@ void rvlax_report(const Rvlax* rx) {
            " unmapped-bit events, %" PRIu64 " take-all events, %" PRIu64 " PCM gain zero\n",
            c->dsp.voices, c->client_stops, c->unmapped_bit_events, c->take_all_events, c->dsp.pcm_gain_zero);
     printf("rvlax gaps    : %" PRIu64 " bad sample addresses, %" PRIu64 " unsupported formats, %" PRIu64
-           " unknown converters, %" PRIu64 " unknown coefficient sets, %" PRIu64 " initial-delay, %" PRIu64
-           " Remote voices processed (low-pass %" PRIu64 ", biquad %" PRIu64 ")\n",
-           c->dsp.bad_sample_address, c->dsp.unsupported_format, c->dsp.unknown_converter, c->dsp.unknown_coef_set,
-           c->dsp.delay_on, c->dsp.remote_voices, c->dsp.remote_lowpass, c->dsp.remote_biquad);
+           " unknown converters, %" PRIu64 " clamped ratios, %" PRIu64 " unknown coefficient sets, %" PRIu64
+           " initial-delay, %" PRIu64 " Remote voices processed (low-pass %" PRIu64 ", biquad %" PRIu64 ")\n",
+           c->dsp.bad_sample_address, c->dsp.unsupported_format, c->dsp.unknown_converter, c->dsp.ratio_clamped,
+           c->dsp.unknown_coef_set, c->dsp.delay_on, c->dsp.remote_voices, c->dsp.remote_lowpass, c->dsp.remote_biquad);
     printf("rvlax faults  : %" PRIu64 " bad voice pointers, %" PRIu64 " bad arguments, %" PRIu64
            " guest calls not returned, %" PRIu64 " refused by the depth bound, %" PRIu64
            " nested frames refused, %" PRIu64 " calls while idle\n",

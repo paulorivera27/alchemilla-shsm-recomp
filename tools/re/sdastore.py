@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Find stores to / loads from an r13-relative SDA offset: sdastore.py main.dol offset(hex, signed) [store|load|both]"""
 import struct, sys
 d = open(sys.argv[1], 'rb').read()
