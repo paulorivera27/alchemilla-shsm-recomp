@@ -116,9 +116,10 @@ void audio_sink_set_wav_limit(uint32_t data_bytes);
 /**
  * Writes frames stereo frames of samples to a WAV sink opened by audio_sink_open_wav; ctx is the FILE. Any number of
  * frames is accepted and handled in pieces of at most AUDIO_SINK_FRAMES_MAX frames. A piece that would take the sample
- * data past the limit, a piece written when the position of the stream cannot be read, and a piece whose write or
- * flush fails are dropped and counted, and so is every later piece of that sink, so samples never follow a gap. The
- * drops show in the result of audio_sink_close_wav.
+ * data past the limit, or that is written when the position of the stream cannot be read, is dropped whole and
+ * counted. A piece whose write or flush fails is counted as dropped too, though part of it may already be in the
+ * file. Every later piece of that sink is skipped and counted, so samples never follow a gap, and
+ * audio_sink_close_wav returns false.
  */
 void audio_sink_write_wav(void* ctx, const int16_t* samples, uint32_t frames);
 
