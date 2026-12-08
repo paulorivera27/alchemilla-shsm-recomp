@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Minimal read-only RVZ (Dolphin WIA/RVZ) reader for Wii partition data."""
 import struct
 import hashlib

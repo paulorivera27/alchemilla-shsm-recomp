@@ -1,9 +1,8 @@
 # Reuse and provenance
 
 Licence facts for code that is not original to this repository. The project is GPL-3.0-or-later; every C source and
-header, script, hook and tool carries an SPDX line, except `tools/rvz.py`, whose origin is still to be confirmed. Build
-files, patches and dot-files carry none; they follow the project licence or that of the code they patch. This file
-records only licence and derivation, no game data.
+header, script, hook and tool carries an SPDX line. Build files, patches and dot-files carry none; they follow the
+project licence or that of the code they patch. This file records only licence and derivation, no game data.
 
 ## Third-party code in the tree
 
@@ -33,6 +32,10 @@ files, which were then changed here:
 
 ## External tools and references
 
+- `tools/rvz.py` is the author's own reader for the WIA/RVZ disc image format, written to the public format
+  description that Dolphin ships (`docs/WiaAndRvz.md`). By comparison it contains no code from Dolphin's reader: it
+  handles one compression method and zero-fills the generated padding data instead of reproducing it (inference; no
+  record of the original writing session survives).
 - `scripts/extract-disc.sh` downloads a pinned release of the third-party tool nodtool to `build/`; it is not part
   of the tree and not redistributed. Its licence is MIT OR Apache-2.0 (`license` field of its `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release; licence files `LICENSE-MIT` and `LICENSE-APACHE` in its repository root, file bodies not read).
 - `tools/sdk_symbols` reads symbol maps from public decompilation projects checked out by the user, outside the
