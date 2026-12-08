@@ -110,6 +110,74 @@ static bool parse_change_map(char* value, RvlaxLayout* layout) {
     return true;
 }
 
+static const char* const g_setter_names[RVLAX_SETTER_COUNT] = {
+    [RVLAX_SETTER_STATE] = "AXSetVoiceState",
+    [RVLAX_SETTER_TYPE] = "AXSetVoiceType",
+    [RVLAX_SETTER_SRC_TYPE] = "AXSetVoiceSrcType",
+    [RVLAX_SETTER_ADDR] = "AXSetVoiceAddr",
+    [RVLAX_SETTER_CURRENT_ADDR] = "AXSetVoiceCurrentAddr",
+    [RVLAX_SETTER_ADPCM] = "AXSetVoiceAdpcm",
+    [RVLAX_SETTER_ADPCM_LOOP] = "AXSetVoiceAdpcmLoop",
+    [RVLAX_SETTER_SRC] = "AXSetVoiceSrc",
+    [RVLAX_SETTER_SRC_RATIO] = "AXSetVoiceSrcRatio",
+    [RVLAX_SETTER_LPF] = "AXSetVoiceLpf",
+    [RVLAX_SETTER_LPF_COEFS] = "AXSetVoiceLpfCoefs",
+    [RVLAX_SETTER_BIQUAD] = "AXSetVoiceBiquad",
+    [RVLAX_SETTER_BIQUAD_COEFS] = "AXSetVoiceBiquadCoefs",
+    [RVLAX_SETTER_RMT_ON] = "AXSetVoiceRmtOn",
+    [RVLAX_SETTER_GET_LPF_COEFS] = "AXGetLpfCoefs",
+};
+
+const char* rvlax_setter_name(uint32_t setter) {
+    return setter < RVLAX_SETTER_COUNT ? g_setter_names[setter] : NULL;
+}
+
+/** Returns the function of RvlaxSetter with this name, or RVLAX_SETTER_COUNT. */
+static uint32_t find_setter(const char* name) {
+    uint32_t setter = 0;
+    while (setter < RVLAX_SETTER_COUNT && strcmp(g_setter_names[setter], name) != 0)
+        setter++;
+    return setter;
+}
+
+/** Replaces the marks of the native_setters list with the names in value, noting the names that are unknown. */
+static void parse_native_setters(char* value, RvlaxLayout* layout) {
+    for (uint32_t i = 0; i < RVLAX_SETTER_COUNT; i++)
+        layout->setters[i].listed = false;
+    layout->unknown_setter_count = 0;
+    char* tokens[LINE_MAX_LEN / 2u];
+    const int found = split_tokens(value, tokens, (int)(LINE_MAX_LEN / 2u));
+    for (int i = 0; i < found; i++) {
+        const char* token = tokens[i];
+        const uint32_t setter = find_setter(token);
+        if (setter < RVLAX_SETTER_COUNT) {
+            layout->setters[setter].listed = true;
+            continue;
+        }
+        if (layout->unknown_setter_count < RVLAX_UNKNOWN_SETTERS_MAX)
+            snprintf(layout->unknown_setters[layout->unknown_setter_count], RVLAX_NAME_MAX, "%.*s",
+                     (int)(RVLAX_NAME_MAX - 1u), token);
+        layout->unknown_setter_count++;
+    }
+}
+
+/** Stores the set or the clear mask of the setter called name; a key for an unknown name is ignored. */
+static void parse_setter_mask(const char* name, const char* value, bool clear, RvlaxLayout* layout) {
+    const uint32_t setter = find_setter(name);
+    if (setter == RVLAX_SETTER_COUNT)
+        return;
+    RvlaxSetterEntry* entry = &layout->setters[setter];
+    uint32_t mask = 0;
+    const bool ok = parse_number(value, &mask);
+    if (clear) {
+        entry->clear = ok ? mask : 0u;
+        entry->bad_clear = !ok;
+    } else {
+        entry->set = ok ? mask : 0u;
+        entry->bad_set = !ok;
+    }
+}
+
 typedef struct NumberKey {
     const char* name;
     size_t offset;
@@ -184,6 +252,14 @@ static bool apply(RvlaxLayout* layout, const char* key, char* value, bool* seen,
         ok = parse_change_map(value, layout);
     } else if (strcmp(key, "pure_addresses") == 0) {
         ok = parse_number_list(value, layout->pure_addresses, &layout->pure_address_count, RVLAX_PURE_ADDRESSES_MAX);
+    } else if (strcmp(key, "stop_pending_word") == 0) {
+        layout->has_stop_pending_word = parse_number(value, &layout->stop_pending_word);
+    } else if (strcmp(key, "native_setters") == 0) {
+        parse_native_setters(value, layout);
+    } else if (strncmp(key, "setter_flag.", 12) == 0) {
+        parse_setter_mask(key + 12, value, false, layout);
+    } else if (strncmp(key, "setter_clear.", 13) == 0) {
+        parse_setter_mask(key + 13, value, true, layout);
     }
     if (!ok)
         fail(error, error_size, "bad value for %s", key);
@@ -319,4 +395,32 @@ bool rvlax_layout_check(const RvlaxLayout* layout, char* error, size_t error_siz
         }
     }
     return true;
+}
+
+/** True when the stop-pending word is present and lies where the state setter may write it. */
+static bool stop_pending_usable(const RvlaxLayout* layout) {
+    const uint32_t offset = layout->stop_pending_word;
+    const uint32_t words[5] = {layout->index_word, layout->priority_word, layout->callback_word, layout->context_word,
+                               layout->flag_word};
+    return layout->has_stop_pending_word && offset % 4u == 0u && fits(layout, offset, 4u) &&
+           !overlaps(offset, 4u, layout->param_area, RVLAX_PARAM_AREA_SIZE) && !hits_named(words, offset, 4u);
+}
+
+const char* rvlax_layout_setter_problem(const RvlaxLayout* layout, uint32_t setter) {
+    if (setter >= RVLAX_SETTER_COUNT)
+        return "not a function the library implements";
+    if (setter == RVLAX_SETTER_GET_LPF_COEFS)
+        return NULL;
+    const RvlaxSetterEntry* entry = &layout->setters[setter];
+    if (entry->bad_set)
+        return "unreadable setter_flag value";
+    if (entry->bad_clear)
+        return "unreadable setter_clear value";
+    if (!entry->set)
+        return "setter_flag is missing or zero";
+    if (entry->set & entry->clear)
+        return "setter_flag and setter_clear overlap";
+    if (setter == RVLAX_SETTER_STATE && !stop_pending_usable(layout))
+        return "stop_pending_word is missing or unusable";
+    return NULL;
 }

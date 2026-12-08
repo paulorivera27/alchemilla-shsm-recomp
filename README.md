@@ -65,6 +65,7 @@ report when it stops: stop reason, call stack and every hardware register access
 | `THAWMERE_RVLAX_POISON=links\|internal\|all` | Fills the library's private words with a marker, to find reads of state it should not need |
 | `THAWMERE_AUDIO_SINK_FILE=<file>` | Writes the library's output as a 32 kHz 16-bit stereo WAV; the file must lie inside `private/` |
 | `THAWMERE_AXTRACE=<file>` | Records calls into the audio library by name with their arguments, for measuring; the runner refuses to start when the native audio library is active and this is set (see `native/axtrace.h` for the `THAWMERE_AXTRACE_*` settings) |
+| `THAWMERE_AXPROBE=<file>` | Measures the audio voice setters: calls them many times on scratch memory with made-up arguments and writes what changed (and the coefficient helper over all inputs); the file must lie inside `private/`; takes arena memory, so not for baseline runs; skipped, with a message, when `THAWMERE_AXTRACE` is set |
 
 ## License
 

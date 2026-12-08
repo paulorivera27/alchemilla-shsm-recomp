@@ -42,6 +42,7 @@ typedef struct RvlaxGuest {
     uint16_t (*load16)(void* ctx, uint32_t where);
     uint32_t (*load32)(void* ctx, uint32_t where);
     bool (*read16_block)(void* ctx, uint32_t where, uint16_t* out, uint32_t count);
+    bool (*mapped)(void* ctx, uint32_t where, uint32_t size);
 } RvlaxGuest;
 
 typedef struct RvlaxWiring {
@@ -76,6 +77,8 @@ typedef struct RvlaxCounters {
     uint64_t aux_calls[RVLAX_AUX_BUSES];
     uint64_t aux_refused[RVLAX_AUX_BUSES];
     uint64_t mode_frames[RVLAX_MODES];
+    uint64_t setter_calls;
+    uint64_t setter_bad_pointers;
     RvlaxDspCounters dsp;
 } RvlaxCounters;
 
@@ -215,6 +218,76 @@ uint32_t rvlax_remote_advance(Rvlax* rx, uint32_t count);
  * refuses (counting it) a frame entered from a guest call made by the frame in progress.
  */
 void rvlax_frame(Rvlax* rx);
+
+/**
+ * AXSetVoiceState: no effect at all when the 32-bit state equals the running word of the voice. Otherwise stores the
+ * low half there, sets the stop-pending word to 1 when all 32 bits of state are zero, and updates the flag word.
+ *
+ * Common to this and the other voice setters and to AXGetLpfCoefs: they write guest memory only, whether or not AX is
+ * initialised, and take any voice pointer, in the voice array or not. Each setter ends by removing its clear mask from
+ * the voice's flag word and adding its set mask (both from the layout). A call is counted in setter_calls; when the
+ * guest interface's mapped function (NULL: everything is accessible) refuses a range the call needs, nothing is stored
+ * and the call is also counted in setter_bad_pointers. A source structure is read whole before anything is stored.
+ * The mapped function of rvlax_hooks accepts only ranges wholly in one virtual mapping of MEM1 or MEM2: physical
+ * addresses, the locked-cache window and all other pointers are refused and counted.
+ */
+void rvlax_set_voice_state(Rvlax* rx, uint32_t voice, uint32_t state);
+
+/** AXSetVoiceType. */
+void rvlax_set_voice_type(Rvlax* rx, uint32_t voice, uint16_t type);
+
+/** AXSetVoiceSrcType: only the values 0 to 4 store converter fields; every value updates the flag word. */
+void rvlax_set_voice_src_type(Rvlax* rx, uint32_t voice, uint32_t type);
+
+/**
+ * AXSetVoiceAddr: copies the 16-byte address structure at source; for the two PCM formats it also zeroes the ADPCM
+ * coefficients and state and sets the gain.
+ */
+void rvlax_set_voice_addr(Rvlax* rx, uint32_t voice, uint32_t source);
+
+/** AXSetVoiceCurrentAddr. */
+void rvlax_set_voice_current_addr(Rvlax* rx, uint32_t voice, uint32_t address);
+
+/** AXSetVoiceAdpcm: copies the 40-byte structure at source. */
+void rvlax_set_voice_adpcm(Rvlax* rx, uint32_t voice, uint32_t source);
+
+/** AXSetVoiceAdpcmLoop: copies the 6-byte structure at source. */
+void rvlax_set_voice_adpcm_loop(Rvlax* rx, uint32_t voice, uint32_t source);
+
+/** AXSetVoiceSrc: copies the 14-byte converter structure at source. */
+void rvlax_set_voice_src(Rvlax* rx, uint32_t voice, uint32_t source);
+
+/**
+ * AXSetVoiceSrcRatio: stores ratio * 65536 truncated toward zero as a 32-bit value, 0 for ratios of 0 or less and
+ * 0xFFFFFFFF for NaN and for products of 2^32 or more.
+ */
+void rvlax_set_voice_src_ratio(Rvlax* rx, uint32_t voice, float ratio);
+
+/** AXSetVoiceLpf: copies the 8-byte low-pass structure at source. */
+void rvlax_set_voice_lpf(Rvlax* rx, uint32_t voice, uint32_t source);
+
+/** AXSetVoiceLpfCoefs. */
+void rvlax_set_voice_lpf_coefs(Rvlax* rx, uint32_t voice, uint16_t a0, uint16_t b0);
+
+/** AXSetVoiceBiquad: copies the 20-byte biquad structure at source. */
+void rvlax_set_voice_biquad(Rvlax* rx, uint32_t voice, uint32_t source);
+
+/** AXSetVoiceBiquadCoefs: coefs holds b0, b1, b2, a1, a2. */
+void rvlax_set_voice_biquad_coefs(Rvlax* rx, uint32_t voice, const uint16_t coefs[5]);
+
+/** AXSetVoiceRmtOn. */
+void rvlax_set_voice_rmt_on(Rvlax* rx, uint32_t voice, uint16_t on);
+
+/**
+ * Computes the one-pole low-pass coefficients for a cut-off of freq Hz at 32000 Hz: with w = 2 pi freq / 32000 and
+ * c = 2 - cos w, the feedback gain b = c - sqrt(c^2 - 1) in Q15 truncated, and a0 = 32767 - b0 modulo 2^16. The
+ * rounding of each single-precision step is part of the result: the source file must be compiled without
+ * floating-point contraction and run in round-to-nearest mode.
+ */
+void rvlax_lpf_coefs(uint16_t freq, uint16_t* a0, uint16_t* b0);
+
+/** AXGetLpfCoefs: stores the coefficients of rvlax_lpf_coefs through the two guest pointers; no flag word. */
+void rvlax_get_lpf_coefs(Rvlax* rx, uint16_t freq, uint32_t a0_pointer, uint32_t b0_pointer);
 
 /** Returns how many voices are owned right now. */
 uint32_t rvlax_owned_count(const Rvlax* rx);

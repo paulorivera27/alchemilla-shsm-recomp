@@ -46,6 +46,11 @@ static u64 g_trip_total;
 static const SymMap* g_map;
 static char g_unhooked[RVLAX_NAMES_MAX][RVLAX_NAME_MAX];
 static u32 g_unhooked_count;
+static u32 g_setter_address[RVLAX_SETTER_COUNT];
+static u32 g_setter_count;
+static u32 g_shared_address[RVLAX_SETTER_COUNT];
+static u32 g_guarded[RVLAX_NAMES_MAX + RVLAX_PURE_ADDRESSES_MAX];
+static u32 g_guarded_count;
 
 static uint32_t guest_load32(void* ctx, uint32_t where) {
     return mem_read32((CPUState*)ctx, where);
@@ -232,6 +237,102 @@ static void h_period(CPUState* cpu) {
     hook_return(cpu, 0);
 }
 
+static void h_set_voice_state(CPUState* cpu) {
+    rvlax_set_voice_state(&g_rx, hook_arg(cpu, 0), hook_arg(cpu, 1));
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_type(CPUState* cpu) {
+    rvlax_set_voice_type(&g_rx, hook_arg(cpu, 0), (uint16_t)hook_arg(cpu, 1));
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_src_type(CPUState* cpu) {
+    rvlax_set_voice_src_type(&g_rx, hook_arg(cpu, 0), hook_arg(cpu, 1));
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_addr(CPUState* cpu) {
+    rvlax_set_voice_addr(&g_rx, hook_arg(cpu, 0), hook_arg(cpu, 1));
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_current_addr(CPUState* cpu) {
+    rvlax_set_voice_current_addr(&g_rx, hook_arg(cpu, 0), hook_arg(cpu, 1));
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_adpcm(CPUState* cpu) {
+    rvlax_set_voice_adpcm(&g_rx, hook_arg(cpu, 0), hook_arg(cpu, 1));
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_adpcm_loop(CPUState* cpu) {
+    rvlax_set_voice_adpcm_loop(&g_rx, hook_arg(cpu, 0), hook_arg(cpu, 1));
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_src(CPUState* cpu) {
+    rvlax_set_voice_src(&g_rx, hook_arg(cpu, 0), hook_arg(cpu, 1));
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_src_ratio(CPUState* cpu) {
+    rvlax_set_voice_src_ratio(&g_rx, hook_arg(cpu, 0), (float)cpu->fpr[1]);
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_lpf(CPUState* cpu) {
+    rvlax_set_voice_lpf(&g_rx, hook_arg(cpu, 0), hook_arg(cpu, 1));
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_lpf_coefs(CPUState* cpu) {
+    rvlax_set_voice_lpf_coefs(&g_rx, hook_arg(cpu, 0), (uint16_t)hook_arg(cpu, 1), (uint16_t)hook_arg(cpu, 2));
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_biquad(CPUState* cpu) {
+    rvlax_set_voice_biquad(&g_rx, hook_arg(cpu, 0), hook_arg(cpu, 1));
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_biquad_coefs(CPUState* cpu) {
+    uint16_t coefs[5];
+    for (u32 i = 0; i < 5u; i++)
+        coefs[i] = (uint16_t)hook_arg(cpu, 1u + i);
+    rvlax_set_voice_biquad_coefs(&g_rx, hook_arg(cpu, 0), coefs);
+    hook_return(cpu, 0);
+}
+
+static void h_set_voice_rmt_on(CPUState* cpu) {
+    rvlax_set_voice_rmt_on(&g_rx, hook_arg(cpu, 0), (uint16_t)hook_arg(cpu, 1));
+    hook_return(cpu, 0);
+}
+
+static void h_get_lpf_coefs(CPUState* cpu) {
+    rvlax_get_lpf_coefs(&g_rx, (uint16_t)hook_arg(cpu, 0), hook_arg(cpu, 1), hook_arg(cpu, 2));
+    hook_return(cpu, 0);
+}
+
+static const HookFn g_setter_handlers[RVLAX_SETTER_COUNT] = {
+    [RVLAX_SETTER_STATE] = h_set_voice_state,
+    [RVLAX_SETTER_TYPE] = h_set_voice_type,
+    [RVLAX_SETTER_SRC_TYPE] = h_set_voice_src_type,
+    [RVLAX_SETTER_ADDR] = h_set_voice_addr,
+    [RVLAX_SETTER_CURRENT_ADDR] = h_set_voice_current_addr,
+    [RVLAX_SETTER_ADPCM] = h_set_voice_adpcm,
+    [RVLAX_SETTER_ADPCM_LOOP] = h_set_voice_adpcm_loop,
+    [RVLAX_SETTER_SRC] = h_set_voice_src,
+    [RVLAX_SETTER_SRC_RATIO] = h_set_voice_src_ratio,
+    [RVLAX_SETTER_LPF] = h_set_voice_lpf,
+    [RVLAX_SETTER_LPF_COEFS] = h_set_voice_lpf_coefs,
+    [RVLAX_SETTER_BIQUAD] = h_set_voice_biquad,
+    [RVLAX_SETTER_BIQUAD_COEFS] = h_set_voice_biquad_coefs,
+    [RVLAX_SETTER_RMT_ON] = h_set_voice_rmt_on,
+    [RVLAX_SETTER_GET_LPF_COEFS] = h_get_lpf_coefs,
+};
+
 static const Binding g_bindings[] = {
     {"AXInit", h_init},
     {"AXQuit", h_quit},
@@ -351,6 +452,15 @@ static u8* ram_range(CPUState* cpu, u32 address, u32 size) {
     return get_ram_ptr(cpu, address, size, NULL);
 }
 
+/**
+ * The mapped function the library gets: accepts a range only when ram_range does, that is when it lies wholly in one
+ * virtual mapping of MEM1 or MEM2. Physical addresses and the locked-cache window, which the guest accessors serve
+ * too, are refused, as is every other pointer.
+ */
+static bool guest_mapped(void* ctx, uint32_t where, uint32_t size) {
+    return ram_range((CPUState*)ctx, where, size) != NULL;
+}
+
 /** Returns the host pointer of the voice array, all g_array_size bytes in one mapping, or NULL. */
 static const u8* array_bytes(CPUState* cpu) {
     return ram_range(cpu, g_rx.layout.array_base, g_array_size);
@@ -446,7 +556,130 @@ static bool register_bindings(const SymMap* map) {
     return true;
 }
 
-/** Puts the purity guard on every function the descriptor lists as pure; false when a guard cannot be set. */
+/**
+ * Returns the name of the function the library already replaces at address, from the table or from the setters chosen
+ * so far, or NULL.
+ */
+static const char* replaced_at(const SymMap* map, u32 address) {
+    for (size_t i = 0; i < BINDING_COUNT; i++) {
+        const SymMapEntry* entry = find_entry(map, g_bindings[i].name);
+        if (entry && entry->address == address)
+            return g_bindings[i].name;
+    }
+    for (u32 i = 0; i < RVLAX_SETTER_COUNT; i++)
+        if (g_setter_address[i] && g_setter_address[i] == address)
+            return rvlax_setter_name(i);
+    return NULL;
+}
+
+/** True when name is one of the functions the descriptor's native_setters lists. */
+static bool is_listed_setter(const RvlaxLayout* layout, const char* name) {
+    for (u32 i = 0; i < RVLAX_SETTER_COUNT; i++)
+        if (layout->setters[i].listed && strcmp(rvlax_setter_name(i), name) == 0)
+            return true;
+    return false;
+}
+
+/**
+ * Picks the functions of the descriptor's native_setters list to replace. A bad entry is reported and stays game code;
+ * so is one whose map address is that of a function already replaced, which is noted so that no guard is put there.
+ * Returns false, with the reason printed, when a usable one fails a check every replaced function must pass.
+ */
+static bool choose_setters(const SymMap* map, const RvlaxLayout* layout) {
+    memset(g_setter_address, 0, sizeof(g_setter_address));
+    memset(g_shared_address, 0, sizeof(g_shared_address));
+    g_setter_count = 0;
+    for (u32 i = 0; i < layout->unknown_setter_count && i < RVLAX_UNKNOWN_SETTERS_MAX; i++)
+        fprintf(stderr, "[rvlax] native setter %s stays game code: not a function the library implements\n",
+                layout->unknown_setters[i]);
+    if (layout->unknown_setter_count > RVLAX_UNKNOWN_SETTERS_MAX)
+        fprintf(stderr, "[rvlax] %u more unknown names in native_setters\n",
+                layout->unknown_setter_count - RVLAX_UNKNOWN_SETTERS_MAX);
+    for (u32 i = 0; i < RVLAX_SETTER_COUNT; i++) {
+        if (!layout->setters[i].listed)
+            continue;
+        const char* name = rvlax_setter_name(i);
+        const SymMapEntry* entry = find_entry(map, name);
+        const char* problem = entry ? rvlax_layout_setter_problem(layout, i) : "not in the map";
+        if (problem) {
+            fprintf(stderr, "[rvlax] native setter %s stays game code: %s\n", name, problem);
+            continue;
+        }
+        const char* other = replaced_at(map, entry->address);
+        if (other) {
+            fprintf(stderr, "[rvlax] native setter %s stays game code: its map address is that of %s\n", name, other);
+            g_shared_address[i] = entry->address;
+            continue;
+        }
+        if (!is_verified(layout, name)) {
+            fprintf(stderr, "[rvlax] %s is in the map but not listed as verified, native audio library off\n", name);
+            return false;
+        }
+        if (hooks_has_handler(entry->address)) {
+            fprintf(stderr, "[rvlax] %s already has a handler, native audio library off\n", name);
+            return false;
+        }
+        g_setter_address[i] = entry->address;
+        g_setter_count++;
+    }
+    return true;
+}
+
+/** Replaces the functions choose_setters picked. */
+static bool register_setters(const SymMap* map) {
+    for (u32 i = 0; i < RVLAX_SETTER_COUNT; i++) {
+        if (g_setter_address[i] && !hooks_register(map, rvlax_setter_name(i), g_setter_handlers[i])) {
+            fprintf(stderr, "[rvlax] %s could not be hooked\n", rvlax_setter_name(i));
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * True when no purity guard belongs at address: it is the entry of a function replaced natively from the
+ * native_setters list, or the address a listed function shares with a replaced one.
+ */
+static bool is_unguarded(u32 address) {
+    for (u32 i = 0; i < RVLAX_SETTER_COUNT; i++)
+        if ((g_setter_address[i] && g_setter_address[i] == address) ||
+            (g_shared_address[i] && g_shared_address[i] == address))
+            return true;
+    return false;
+}
+
+/** True when an earlier pure entry already put the guard at address. */
+static bool is_guarded(u32 address) {
+    for (u32 i = 0; i < g_guarded_count; i++)
+        if (g_guarded[i] == address)
+            return true;
+    return false;
+}
+
+/**
+ * Puts the purity guard on one pure entry. None is set where is_unguarded exempts the address or an earlier entry has
+ * set one. Where the library replaces a function of its table, or another hook is already registered, the entry is
+ * reported and the address left as it is. False when a guard cannot be set.
+ */
+static bool guard_entry(const SymMap* map, const char* entry, u32 address) {
+    if (is_unguarded(address) || is_guarded(address))
+        return true;
+    const char* replaced = replaced_at(map, address);
+    if (replaced) {
+        fprintf(stderr, "[rvlax] pure entry %s is not guarded: the library replaces %s there\n", entry, replaced);
+        return true;
+    }
+    if (hooks_has_handler(address)) {
+        fprintf(stderr, "[rvlax] pure entry %s is not guarded: the address already has a hook\n", entry);
+        return true;
+    }
+    if (!hooks_filter_at(address, "pure", guard_enter))
+        return false;
+    g_guarded[g_guarded_count++] = address;
+    return true;
+}
+
+/** Puts the purity guard on the pure entries of the descriptor (see guard_entry); false when a guard cannot be set. */
 static bool install_guards(CPUState* cpu, const SymMap* map, const RvlaxLayout* layout) {
     g_array_size = layout->stride * layout->count;
     (void)cpu;
@@ -457,15 +690,20 @@ static bool install_guards(CPUState* cpu, const SymMap* map, const RvlaxLayout* 
             return false;
     }
     g_guard_depth = 0;
+    g_guarded_count = 0;
     for (u32 i = 0; i < layout->pure_name_count; i++) {
-        if (!find_entry(map, layout->pure_names[i]))
+        const SymMapEntry* entry = find_entry(map, layout->pure_names[i]);
+        if (!entry)
             fprintf(stderr, "[rvlax] pure name %s is not in the map\n", layout->pure_names[i]);
-        else if (!hooks_filter(map, layout->pure_names[i], guard_enter))
+        else if (!guard_entry(map, layout->pure_names[i], entry->address))
             return false;
     }
-    for (u32 i = 0; i < layout->pure_address_count; i++)
-        if (!hooks_filter_at(layout->pure_addresses[i], "pure", guard_enter))
+    for (u32 i = 0; i < layout->pure_address_count; i++) {
+        char label[24];
+        snprintf(label, sizeof(label), "at %08x", layout->pure_addresses[i]);
+        if (!guard_entry(map, label, layout->pure_addresses[i]))
             return false;
+    }
     return true;
 }
 
@@ -527,7 +765,7 @@ static bool init_with(CPUState* cpu, const SymMap* map, const char* layout_path,
         }
     }
     for (u32 i = 0; i < layout.verified_count; i++) {
-        if (!find_entry(map, layout.verified_names[i])) {
+        if (!find_entry(map, layout.verified_names[i]) && !is_listed_setter(&layout, layout.verified_names[i])) {
             fprintf(stderr, "[rvlax] verified name %s is not in the map, native audio library off\n",
                     layout.verified_names[i]);
             return false;
@@ -547,6 +785,8 @@ static bool init_with(CPUState* cpu, const SymMap* map, const char* layout_path,
             return false;
         }
     }
+    if (!choose_setters(map, &layout))
+        return false;
     if (!sym_map_address_of(map, "ax_dma_callback")) {
         fprintf(stderr, "[rvlax] the AI DMA callback slot is not in the map, native audio library off\n");
         return false;
@@ -580,8 +820,8 @@ static bool init_with(CPUState* cpu, const SymMap* map, const char* layout_path,
         fprintf(stderr, "[rvlax] the output buffers at %08x are not in MEM1, native audio library off\n", reserved);
         return false;
     }
-    const RvlaxGuest guest = {cpu,          guest_invoke, guest_store16,     guest_store32,
-                              guest_load16, guest_load32, guest_read16_block};
+    const RvlaxGuest guest = {cpu,          guest_invoke, guest_store16,      guest_store32,
+                              guest_load16, guest_load32, guest_read16_block, guest_mapped};
     const RvlaxWiring wiring = {ai_register, ai_init, ai_start, ai_stop, sym_map_address_of(map, "__AXOutAiCallback"),
                                 reserved};
     rvlax_attach(&g_rx, &guest, &layout, &wiring);
@@ -595,7 +835,7 @@ static bool init_with(CPUState* cpu, const SymMap* map, const char* layout_path,
     g_guard_calls = g_guard_skipped = g_guard_violations = 0;
     g_guard_last_function = 0;
     g_guard_reported_count = 0;
-    if (!register_bindings(map) || !install_guards(cpu, map, &layout)) {
+    if (!register_bindings(map) || !register_setters(map) || !install_guards(cpu, map, &layout)) {
         fprintf(stderr, "[rvlax] hooks could not be set up after the checks passed, refusing to run\n");
         exit(1);
     }
@@ -646,6 +886,10 @@ void rvlax_hooks_report(void) {
     if (!g_active)
         return;
     rvlax_report(&g_rx);
+    if (g_setter_count)
+        printf("rvlax setters : %u functions native, %" PRIu64 " calls, %" PRIu64
+               " refused for an unreadable pointer\n",
+               g_setter_count, g_rx.counters.setter_calls, g_rx.counters.setter_bad_pointers);
     printf("rvlax tripwire: %" PRIu64 " calls into the library range, %u distinct targets reported\n", g_trip_total,
            g_trip_seen_count);
     printf("rvlax guard   : %" PRIu64 " pure calls checked, %" PRIu64 " not checked (depth), %" PRIu64 " violations\n",

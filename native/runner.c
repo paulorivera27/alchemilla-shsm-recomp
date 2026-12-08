@@ -5,6 +5,7 @@
 #include "StaticRecompABI.h"
 
 #include "audio.h"
+#include "axprobe.h"
 #include "axtrace.h"
 #include "bluetooth.h"
 #include "boot.h"
@@ -559,6 +560,7 @@ int main(int argc, char** argv) {
     bluetooth_hooks_init(&g_rt.map);
     timers_hooks_init(&g_rt.map);
     axtrace_init(&g_rt.map);
+    axprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
     events_set_runner(guest_call);
     events_set_scheduler(sym_map_address_of(&g_rt.map, "__OSReschedule"),
                          sym_map_address_of(&g_rt.map, "OSLoadContext"));

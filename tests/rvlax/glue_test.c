@@ -174,6 +174,388 @@ static bool start(CPUState* cpu, SymMap* map, const char* layout_path) {
     return on;
 }
 
+#define FN_SETTER_BASE 0x80101200u
+#define FN_SETTER_END 0x80101400u
+#define SETTER_VOICE 0x80420000u
+#define SETTER_SOURCE 0x80421000u
+#define SETTER_OUT 0x80421800u
+#define SETTER_SPAN 0x200u
+
+static const char* const SETTERS[RVLAX_SETTER_COUNT] = {
+    "AXSetVoiceState",    "AXSetVoiceType",      "AXSetVoiceSrcType",     "AXSetVoiceAddr",     "AXSetVoiceCurrentAddr",
+    "AXSetVoiceAdpcm",    "AXSetVoiceAdpcmLoop", "AXSetVoiceSrc",         "AXSetVoiceSrcRatio", "AXSetVoiceLpf",
+    "AXSetVoiceLpfCoefs", "AXSetVoiceBiquad",    "AXSetVoiceBiquadCoefs", "AXSetVoiceRmtOn",    "AXGetLpfCoefs"};
+
+static u32 setter_fn(u32 setter) {
+    return FN_SETTER_BASE + 0x10u * setter;
+}
+
+/** The made-up map with every setter at an address of its own inside the library range; skip leaves one out. */
+static SymMap make_setter_map(int skip) {
+    SymMap base = make_map(-1);
+    SymMap map = {0};
+    map.capacity = 64;
+    map.entries = (SymMapEntry*)calloc(map.capacity, sizeof(SymMapEntry));
+    for (u32 i = 0; i < base.count; i++)
+        if (strcmp(base.entries[i].name, SETTERS[0]) != 0)
+            add(&map, base.entries[i].address, 0x10, base.entries[i].name);
+    free(base.entries);
+    for (u32 i = 0; i < RVLAX_SETTER_COUNT; i++)
+        if ((int)i != skip)
+            add(&map, setter_fn(i), 0x10, SETTERS[i]);
+    add(&map, FN_SETTER_END, 0x10, "AXSetterRangeEnd");
+    qsort(map.entries, map.count, sizeof(map.entries[0]), by_address);
+    return map;
+}
+
+/** Appends the setter names to text, leaving out the one with index skip. */
+static void append_setters(char* text, size_t size, int skip) {
+    for (u32 i = 0; i < RVLAX_SETTER_COUNT; i++) {
+        if ((int)i == skip)
+            continue;
+        const size_t used = strlen(text);
+        snprintf(text + used, size - used, " %s", SETTERS[i]);
+    }
+}
+
+/**
+ * Writes the setter descriptor: all setters pure, masks 1 << index (made up), stop-pending word 0x34, the names of the
+ * list native (when listed) and extra lines last. unverified leaves one setter out of the verified list.
+ */
+static const char* setter_layout(bool listed, int unverified, const char* extra) {
+    char verified[1024];
+    char names[1024] = "";
+    char body[4096];
+    snprintf(verified, sizeof(verified), "%s", FULL);
+    append_setters(verified, sizeof(verified), unverified);
+    append_setters(names, sizeof(names), -1);
+    int used = snprintf(body, sizeof(body), "range_last = AXSetterRangeEnd\npure_names =%s\nstop_pending_word = 0x34\n",
+                        names);
+    for (u32 i = 0; i + 1u < RVLAX_SETTER_COUNT; i++)
+        used += snprintf(body + used, sizeof(body) - (size_t)used, "setter_flag.%s = 0x%x\n", SETTERS[i], 1u << i);
+    if (listed)
+        used += snprintf(body + used, sizeof(body) - (size_t)used, "native_setters =%s\n", names);
+    snprintf(body + used, sizeof(body) - (size_t)used, "%s", extra);
+    return write_layout(verified, "AXInit", body);
+}
+
+/** Zeroes the test voice and output words and fills the source with halfwords 0x1100, 0x1101 and so on. */
+static void setter_memory(CPUState* cpu) {
+    for (u32 i = 0; i < SETTER_SPAN; i += 4u)
+        mem_write32(cpu, SETTER_VOICE + i, 0);
+    for (u32 i = 0; i < 32u; i++)
+        mem_write16(cpu, SETTER_SOURCE + 2u * i, (u16)(0x1100u + i));
+    mem_write32(cpu, SETTER_OUT, 0);
+}
+
+/** Calls setter with all six integer argument registers and the float register set. */
+static bool call_setter(CPUState* cpu, u32 setter, const u32 args[6], double ratio) {
+    cpu->lr = CALLER;
+    cpu->pc = setter_fn(setter);
+    cpu->gpr[1] = STACK;
+    for (u32 i = 0; i < 6u; i++)
+        cpu->gpr[3u + i] = args[i];
+    cpu->fpr[1] = ratio;
+    return hooks_dispatch(cpu, setter_fn(setter));
+}
+
+/** True when the voice holds exactly these halfwords at parameter offsets from first on, plus the flag word. */
+static bool voice_holds(CPUState* cpu, u32 first, const u16* words, u32 count, u32 flag) {
+    bool good = true;
+    for (u32 i = 0; i < SETTER_SPAN; i += 2u) {
+        u16 expected = 0;
+        if (i == 0x30u)
+            expected = (u16)(flag >> 16);
+        else if (i == 0x32u)
+            expected = (u16)flag;
+        else if (i >= 0x40u + first && i < 0x40u + first + 2u * count)
+            expected = words[(i - 0x40u - first) / 2u];
+        good = good && mem_read16(cpu, SETTER_VOICE + i) == expected;
+    }
+    return good;
+}
+
+/**
+ * Every replaced function, called as guest code would, with its arguments in the registers. The coefficients expected
+ * at 333 Hz are computed from the helper's single-precision arithmetic.
+ */
+static void check_handlers(CPUState* cpu) {
+    static const u16 source[20] = {0x1100, 0x1101, 0x1102, 0x1103, 0x1104, 0x1105, 0x1106, 0x1107, 0x1108, 0x1109,
+                                   0x110A, 0x110B, 0x110C, 0x110D, 0x110E, 0x110F, 0x1110, 0x1111, 0x1112, 0x1113};
+    static const u16 type[1] = {0x0009};
+    static const u16 converter[2] = {0, 2};
+    static const u16 current[2] = {0x1234, 0x5678};
+    static const u16 ratio[2] = {0x0002, 0x8000};
+    static const u16 lowpass[2] = {0x0AAA, 0x0BBB};
+    static const u16 biquad[5] = {0x0101, 0x0202, 0x0303, 0x0404, 0x0505};
+    static const u16 state[1] = {5};
+    static const u16 remote[1] = {3};
+    const struct {
+        u32 setter;
+        u32 args[6];
+        u32 first;
+        const u16* words;
+        u32 count;
+    } cases[] = {
+        {RVLAX_SETTER_STATE, {SETTER_VOICE, 5, 0, 0, 0, 0}, 0x10, state, 1},
+        {RVLAX_SETTER_TYPE, {SETTER_VOICE, 0x70009, 0, 0, 0, 0}, 0x12, type, 1},
+        {RVLAX_SETTER_SRC_TYPE, {SETTER_VOICE, 4, 0, 0, 0, 0}, 0x08, converter, 2},
+        {RVLAX_SETTER_ADDR, {SETTER_VOICE, SETTER_SOURCE, 0, 0, 0, 0}, 0x6E, source, 8},
+        {RVLAX_SETTER_CURRENT_ADDR, {SETTER_VOICE, 0x12345678, 0, 0, 0, 0}, 0x7A, current, 2},
+        {RVLAX_SETTER_ADPCM, {SETTER_VOICE, SETTER_SOURCE, 0, 0, 0, 0}, 0x7E, source, 20},
+        {RVLAX_SETTER_ADPCM_LOOP, {SETTER_VOICE, SETTER_SOURCE, 0, 0, 0, 0}, 0xB4, source, 3},
+        {RVLAX_SETTER_SRC, {SETTER_VOICE, SETTER_SOURCE, 0, 0, 0, 0}, 0xA6, source, 7},
+        {RVLAX_SETTER_SRC_RATIO, {SETTER_VOICE, 0xDEAD, 0, 0, 0, 0}, 0xA6, ratio, 2},
+        {RVLAX_SETTER_LPF, {SETTER_VOICE, SETTER_SOURCE, 0, 0, 0, 0}, 0xBA, source, 4},
+        {RVLAX_SETTER_LPF_COEFS, {SETTER_VOICE, 0x10AAA, 0x20BBB, 0, 0, 0}, 0xBE, lowpass, 2},
+        {RVLAX_SETTER_BIQUAD, {SETTER_VOICE, SETTER_SOURCE, 0, 0, 0, 0}, 0xC2, source, 10},
+        {RVLAX_SETTER_BIQUAD_COEFS, {SETTER_VOICE, 0x70101, 0x0202, 0x0303, 0x0404, 0x90505}, 0xCC, biquad, 5},
+        {RVLAX_SETTER_RMT_ON, {SETTER_VOICE, 0x10003, 0, 0, 0, 0}, 0xD6, remote, 1},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        setter_memory(cpu);
+        const bool handled = call_setter(cpu, cases[i].setter, cases[i].args, 2.5);
+        char what[96];
+        snprintf(what, sizeof(what), "G44 %s is replaced and uses its arguments", SETTERS[cases[i].setter]);
+        check(handled && cpu->pc == CALLER &&
+                  voice_holds(cpu, cases[i].first, cases[i].words, cases[i].count, 1u << cases[i].setter),
+              what);
+    }
+    setter_memory(cpu);
+    const u32 stop[6] = {SETTER_VOICE, 0, 0, 0, 0, 0};
+    mem_write16(cpu, SETTER_VOICE + 0x50u, 1);
+    call_setter(cpu, RVLAX_SETTER_STATE, stop, 0);
+    check(mem_read32(cpu, SETTER_VOICE + 0x34u) == 1u && mem_read16(cpu, SETTER_VOICE + 0x50u) == 0,
+          "G45 a stop reaches the stop-pending word of the descriptor");
+
+    setter_memory(cpu);
+    const u32 wide_state[6] = {SETTER_VOICE, 0x00010000u, 0, 0, 0, 0};
+    mem_write32(cpu, SETTER_VOICE + 0x34u, 0x0BADF00Du);
+    call_setter(cpu, RVLAX_SETTER_STATE, wide_state, 0);
+    check(mem_read32(cpu, SETTER_VOICE + 0x30u) == 1u << RVLAX_SETTER_STATE &&
+              mem_read16(cpu, SETTER_VOICE + 0x50u) == 0 && mem_read32(cpu, SETTER_VOICE + 0x34u) == 0x0BADF00Du,
+          "G45b the state setter gets the whole register: no skip, field 0 and no stop");
+
+    setter_memory(cpu);
+    static const u16 untouched[2] = {0x5A5A, 0xA5A5};
+    const u32 wide_type[6] = {SETTER_VOICE, 0x00010002u, 0, 0, 0, 0};
+    mem_write16(cpu, SETTER_VOICE + 0x48u, untouched[0]);
+    mem_write16(cpu, SETTER_VOICE + 0x4Au, untouched[1]);
+    call_setter(cpu, RVLAX_SETTER_SRC_TYPE, wide_type, 0);
+    check(voice_holds(cpu, 0x08, untouched, 2, 1u << RVLAX_SETTER_SRC_TYPE),
+          "G45c the converter type setter gets the whole register: the flag alone");
+
+    setter_memory(cpu);
+    const u32 narrow[6] = {SETTER_VOICE, 0, 0, 0, 0, 0};
+    call_setter(cpu, RVLAX_SETTER_SRC_RATIO, narrow, 1.0 - 0x1p-40);
+    check(mem_read32(cpu, SETTER_VOICE + 0xE6u) == 0x10000u,
+          "G46 the float register is rounded to single precision before the conversion");
+
+    setter_memory(cpu);
+    const u32 lpf[6] = {0x1014D, SETTER_OUT, SETTER_OUT + 2u, 0, 0, 0};
+    check(call_setter(cpu, RVLAX_SETTER_GET_LPF_COEFS, lpf, 0) && cpu->pc == CALLER &&
+              mem_read16(cpu, SETTER_OUT) == 0x0819 && mem_read16(cpu, SETTER_OUT + 2u) == 0x77E6 &&
+              voice_holds(cpu, 0, NULL, 0, 0),
+          "G47 AXGetLpfCoefs is replaced, takes the low half of the frequency and touches no voice");
+}
+
+/** Runs the end-of-run report with stdout sent to a file and returns its text. */
+static const char* report_text(void) {
+    static char text[8192];
+    char path[64];
+    snprintf(path, sizeof(path), "rvlax_glue_report.%d.tmp", (int)getpid());
+    fflush(stdout);
+    const int saved = dup(1);
+    FILE* file = fopen(path, "w+");
+    if (saved < 0 || !file)
+        exit(2);
+    dup2(fileno(file), 1);
+    rvlax_hooks_report();
+    fflush(stdout);
+    dup2(saved, 1);
+    close(saved);
+    rewind(file);
+    const size_t n = fread(text, 1, sizeof(text) - 1u, file);
+    text[n] = '\0';
+    fclose(file);
+    unlink(path);
+    return text;
+}
+
+/** Returns a mask of the setters the dispatcher treats as replaced when called on the test voice. */
+static u32 replaced_mask(CPUState* cpu) {
+    const u32 args[6] = {SETTER_VOICE, SETTER_SOURCE, SETTER_OUT, 0, 0, 0};
+    u32 mask = 0;
+    for (u32 i = 0; i < RVLAX_SETTER_COUNT; i++) {
+        if (i == RVLAX_SETTER_GET_LPF_COEFS) {
+            const u32 lpf[6] = {100, SETTER_OUT, SETTER_OUT + 2u, 0, 0, 0};
+            mask |= (u32)call_setter(cpu, i, lpf, 0) << i;
+        } else {
+            mask |= (u32)call_setter(cpu, i, args, 1.0) << i;
+        }
+        hooks_drop_returns(0);
+    }
+    return mask;
+}
+
+static u32 g_other_calls;
+
+/** A filter someone else registered: counts the call and lets the function run. */
+static bool other_hook(CPUState* cpu) {
+    (void)cpu;
+    g_other_calls++;
+    return false;
+}
+
+static void test_native_setters(CPUState* cpu) {
+    const u32 all = (1u << RVLAX_SETTER_COUNT) - 1u;
+    u64 calls = 0;
+    u64 violations = 0;
+    u64 calls_before = 0;
+    SymMap map = make_setter_map(-1);
+
+    setter_memory(cpu);
+    check(start(cpu, &map, setter_layout(false, -1, "")), "G40 starts with setter masks and no native_setters key");
+    rvlax_hooks_guard_counts(&calls_before, &violations);
+    const u32 none = replaced_mask(cpu);
+    rvlax_hooks_guard_counts(&calls, &violations);
+    check(none == 0 && calls == calls_before + RVLAX_SETTER_COUNT && voice_holds(cpu, 0, NULL, 0, 0),
+          "G40b without the key every function stays guarded game code");
+    check(!strstr(report_text(), "rvlax setters"), "G40c and the report has no setter line");
+
+    unsetenv("THAWMERE_RVLAX");
+    check(!start(cpu, &map, setter_layout(true, -1, "")), "G41 off with the library off");
+    bool hooked = false;
+    for (u32 i = 0; i < RVLAX_SETTER_COUNT; i++)
+        hooked = hooked || hooks_has_handler(setter_fn(i));
+    check(!hooked, "G41b and no setter is hooked");
+    setenv("THAWMERE_RVLAX", "1", 1);
+
+    char pure_address[64];
+    snprintf(pure_address, sizeof(pure_address), "pure_addresses = 0x%x\n", setter_fn(3));
+    check(start(cpu, &map, setter_layout(true, -1, pure_address)),
+          "G42 starts with every function native, a pure address on one of them included");
+    rvlax_hooks_guard_counts(&calls_before, &violations);
+    const u64 trips = rvlax_hooks_tripwire_count();
+    check_handlers(cpu);
+    rvlax_hooks_guard_counts(&calls, &violations);
+    check(calls == calls_before && rvlax_hooks_tripwire_count() == trips,
+          "G43 a replaced setter is neither guarded nor a tripwire report");
+    check(strstr(report_text(), "rvlax setters : 15 functions native, 19 calls, 0 refused for an unreadable pointer\n"),
+          "G48 the report counts the native calls");
+    const u32 bad[6] = {0xCC001000u, 1, 0, 0, 0, 0};
+    setter_memory(cpu);
+    check(call_setter(cpu, RVLAX_SETTER_TYPE, bad, 0) && cpu->pc == CALLER, "G49 a bad voice pointer still returns");
+    const u32 bad_source[6] = {SETTER_VOICE, 0xCC001000u, 0, 0, 0, 0};
+    call_setter(cpu, RVLAX_SETTER_SRC, bad_source, 0);
+    const u32 straddle[6] = {SETTER_VOICE, 0x80000000u + 0x01800000u - 2u, 0, 0, 0, 0};
+    call_setter(cpu, RVLAX_SETTER_SRC, straddle, 0);
+    check(voice_holds(cpu, 0, NULL, 0, 0), "G49b and an unreadable source stores nothing");
+    check(strstr(report_text(), "rvlax setters : 15 functions native, 22 calls, 3 refused for an unreadable pointer\n"),
+          "G49c refused calls are counted");
+
+    char spoiled[256];
+    snprintf(spoiled, sizeof(spoiled),
+             "setter_flag.AXSetVoiceType = 0\nsetter_clear.AXSetVoiceAddr = 0x%x\nsetter_flag.AXSetVoiceSrc = junk\n"
+             "native_setters = AXSetVoiceState AXSetVoiceType AXSetVoiceAddr AXSetVoiceSrc AXSetVoiceRmtOn NoSuch\n",
+             1u << RVLAX_SETTER_ADDR);
+    check(start(cpu, &map, setter_layout(true, -1, spoiled)), "G50 bad entries do not stop the start");
+    rvlax_hooks_guard_counts(&calls_before, &violations);
+    const u32 some = replaced_mask(cpu);
+    rvlax_hooks_guard_counts(&calls, &violations);
+    check(some == ((1u << RVLAX_SETTER_STATE) | (1u << RVLAX_SETTER_RMT_ON)),
+          "G50b zero, overlapping and unreadable masks leave only those functions as game code");
+    check(calls == calls_before + RVLAX_SETTER_COUNT - 2u, "G50c which run under the purity guard");
+    check(strstr(report_text(), "rvlax setters : 2 functions native"), "G50d the report counts the replaced ones");
+
+    check(start(cpu, &map, setter_layout(true, -1, "stop_pending_word = junk\n")) &&
+              replaced_mask(cpu) == (all & ~(1u << RVLAX_SETTER_STATE)),
+          "G51 without a stop-pending word only the state setter stays game code");
+
+    check(!start(cpu, &map, setter_layout(true, RVLAX_SETTER_RMT_ON, "")),
+          "G52 off when a function to be replaced is not listed as verified");
+    check(!hooks_has_handler(setter_fn(0)) && !hooks_has_handler(FN_AXINIT), "G52b with nothing hooked");
+    check(start(cpu, &map, setter_layout(true, RVLAX_SETTER_RMT_ON, "setter_flag.AXSetVoiceRmtOn = 0\n")) &&
+              replaced_mask(cpu) == (all & ~(1u << RVLAX_SETTER_RMT_ON)),
+          "G52c a function left as game code needs no verification");
+
+    SymMap partial = make_setter_map(RVLAX_SETTER_ADPCM);
+    check(start(cpu, &partial, setter_layout(true, RVLAX_SETTER_ADPCM, "")) &&
+              replaced_mask(cpu) == (all & ~(1u << RVLAX_SETTER_ADPCM)),
+          "G53 a name that is not in the map does not stop the others");
+    check(start(cpu, &partial, setter_layout(true, -1, "")) &&
+              replaced_mask(cpu) == (all & ~(1u << RVLAX_SETTER_ADPCM)),
+          "G53b nor does a listed function that is verified and not in the map");
+    check(strstr(report_text(), "rvlax setters : 14 functions native"), "G53c and the others are replaced");
+    check(!start(cpu, &partial, setter_layout(false, -1, "")),
+          "G53d off when a verified name that is not in native_setters is not in the map");
+    free(partial.entries);
+
+    SymMap shared = make_setter_map(-1);
+    for (u32 i = 0; i < shared.count; i++) {
+        if (strcmp(shared.entries[i].name, SETTERS[RVLAX_SETTER_LPF]) == 0)
+            shared.entries[i].address = FN_AXQUIT;
+        if (strcmp(shared.entries[i].name, SETTERS[RVLAX_SETTER_BIQUAD]) == 0)
+            shared.entries[i].address = setter_fn(RVLAX_SETTER_TYPE);
+    }
+    qsort(shared.entries, shared.count, sizeof(shared.entries[0]), by_address);
+    char shared_pure[64];
+    snprintf(shared_pure, sizeof(shared_pure), "pure_addresses = 0x%x\n", FN_AXQUIT);
+    check(start(cpu, &shared, setter_layout(true, -1, shared_pure)),
+          "G55 a function at the address of a replaced one does not stop the start");
+    check(strstr(report_text(), "rvlax setters : 13 functions native") && hooks_replaced(FN_AXQUIT) &&
+              hooks_replaced(setter_fn(RVLAX_SETTER_TYPE)),
+          "G55b it is not replaced and the other function keeps its replacement");
+    free(shared.entries);
+
+    check(start(cpu, &map, setter_layout(false, -1, "pure_names = AXInit AXSetVoiceType\n")) &&
+              hooks_replaced(FN_AXINIT),
+          "G56 a pure name of a replaced function does not stop the start and the replacement stays");
+    rvlax_hooks_guard_counts(&calls_before, &violations);
+    replaced_mask(cpu);
+    rvlax_hooks_guard_counts(&calls, &violations);
+    check(calls == calls_before + 1u, "G56b the other pure name is still guarded");
+
+    char pure_replaced[96];
+    snprintf(pure_replaced, sizeof(pure_replaced), "pure_names = AXSetVoiceType\npure_addresses = 0x%x 0x%x\n",
+             FN_AXQUIT, setter_fn(RVLAX_SETTER_SRC));
+    check(start(cpu, &map, setter_layout(false, -1, pure_replaced)) && hooks_replaced(FN_AXQUIT),
+          "G57 a pure address of a replaced function does not stop the start and the replacement stays");
+    rvlax_hooks_guard_counts(&calls_before, &violations);
+    replaced_mask(cpu);
+    rvlax_hooks_guard_counts(&calls, &violations);
+    check(calls == calls_before + 2u, "G57b the other pure entries are still guarded");
+
+    char repeated[160];
+    snprintf(repeated, sizeof(repeated), "pure_names = AXSetVoiceType AXSetVoiceType\npure_addresses = 0x%x 0x%x\n",
+             setter_fn(RVLAX_SETTER_TYPE), setter_fn(RVLAX_SETTER_TYPE));
+    check(start(cpu, &map, setter_layout(false, -1, repeated)),
+          "G58 a function listed as pure by name and by address does not stop the start");
+    rvlax_hooks_guard_counts(&calls_before, &violations);
+    replaced_mask(cpu);
+    rvlax_hooks_guard_counts(&calls, &violations);
+    check(calls == calls_before + 1u, "G58b and is guarded once");
+
+    hooks_init(&map);
+    hooks_filter_at(setter_fn(RVLAX_SETTER_TYPE), "someone else", other_hook);
+    hooks_filter_at(setter_fn(RVLAX_SETTER_SRC), "someone else", other_hook);
+    char taken[96];
+    snprintf(taken, sizeof(taken), "pure_names = AXSetVoiceType\npure_addresses = 0x%x\n", setter_fn(RVLAX_SETTER_SRC));
+    check(rvlax_hooks_init_at(cpu, &map, setter_layout(false, -1, taken), OUT_BASE),
+          "G59 pure entries on addresses hooked before the library do not stop the start");
+    rvlax_hooks_guard_counts(&calls_before, &violations);
+    g_other_calls = 0;
+    replaced_mask(cpu);
+    rvlax_hooks_guard_counts(&calls, &violations);
+    check(calls == calls_before && g_other_calls == 2u, "G59b the earlier hooks stay and no guard is added");
+
+    hooks_init(&map);
+    hooks_filter_at(setter_fn(RVLAX_SETTER_LPF), "someone else", NULL);
+    check(!rvlax_hooks_init_at(cpu, &map, setter_layout(true, -1, ""), OUT_BASE),
+          "G54 off when a function to be replaced already has a handler");
+    free(map.entries);
+}
+
 int main(void) {
     CPUState cpu;
     if (!cpu_init(&cpu))
@@ -478,6 +860,7 @@ int main(void) {
     check(wav_bytes(capture) == 44 + 3 * 384, "G39 after quit nothing more is sent, and the capture is closed");
     unlink(capture);
     free(map.entries);
+    test_native_setters(&cpu);
     unlink(g_layout_path);
     cpu_free(&cpu);
     if (g_failures) {

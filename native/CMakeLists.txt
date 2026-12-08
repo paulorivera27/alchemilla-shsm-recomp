@@ -1,9 +1,12 @@
 set(GXR "${CMAKE_SOURCE_DIR}/lib/ModernGekko/vendor/dolphin/GXRuntime")
 set(STATICRECOMP_ABI_DIR "${CMAKE_SOURCE_DIR}/lib/ModernGekko/vendor/dolphin/Source/Core/Core/PowerPC/StaticRecomp")
 
+set_source_files_properties(rvlax.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+
 add_executable(thawmere-native
   audio.c
   audio_sink.c
+  axprobe.c
   axtrace.c
   bluetooth.c
   boot.c
@@ -159,6 +162,10 @@ add_executable(thawmere-rvlax-test EXCLUDE_FROM_ALL
   rvlax_dsp.c
   rvlax_layout.c)
 target_compile_features(thawmere-rvlax-test PRIVATE c_std_11)
+target_compile_options(thawmere-rvlax-test PRIVATE
+  -fsanitize=float-cast-overflow
+  -fno-sanitize-recover=float-cast-overflow)
+target_link_options(thawmere-rvlax-test PRIVATE -fsanitize=float-cast-overflow)
 target_include_directories(thawmere-rvlax-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-rvlax-test PRIVATE ${THAWMERE_LIBM})

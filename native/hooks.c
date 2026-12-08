@@ -328,6 +328,11 @@ bool hooks_has_handler(u32 address) {
     return find_hook(address) != NULL;
 }
 
+bool hooks_replaced(u32 address) {
+    const HookEntry* hook = find_hook(address);
+    return hook && hook->fn && !hook->observe;
+}
+
 bool hooks_dispatch(CPUState* cpu, u32 address) {
     const bool boundary = g_at_boundary;
     g_at_boundary = false;

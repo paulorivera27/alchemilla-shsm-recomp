@@ -2,6 +2,7 @@
 #include "rvlax.h"
 #include "rvlax_layout.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +21,7 @@
 #define PARAM 0x40u
 #define CALLS_MAX 256u
 
-/** The made-up descriptor of the specification: 8 voices, stride 0x200, parameter area at 0x40. */
+/** The made-up descriptor of the tests: 8 voices, stride 0x200, parameter area at 0x40. */
 static const char* const TD_TEXT = "# made-up layout\n"
                                    "voice_array_base = 0x80100000\n"
                                    "voice_stride = 0x200\n"
@@ -712,6 +713,641 @@ static void test_remote(void) {
     check(r16(SCRATCH) == 5, "S17 the fourth channel");
 }
 
+#define SET_PARAM 0x40u
+#define SET_FLAG 0x08u
+#define SET_STOP 0x0Cu
+#define SET_VOICE (SCRATCH + 0x2000u)
+#define SET_SOURCE (SCRATCH + 0x3000u)
+#define SET_OUT (SCRATCH + 0x3800u)
+
+/** A made-up descriptor for the setters; the voice used by the tests lies outside its array. */
+static const char* const SETTER_TEXT = "voice_array_base = 0x80100000\n"
+                                       "voice_stride = 0x200\n"
+                                       "voice_count = 8\n"
+                                       "index_word = 0x04\n"
+                                       "context_word = 0x10\n"
+                                       "priority_word = 0x14\n"
+                                       "callback_word = 0x18\n"
+                                       "flag_word = 0x08\n"
+                                       "stop_pending_word = 0x0C\n"
+                                       "param_area = 0x40\n"
+                                       "param_variant = L3\n";
+
+static const char* const SETTER_MASKS = "setter_flag.AXSetVoiceState = 0x01000000\n"
+                                        "setter_flag.AXSetVoiceType = 0x02000000\n"
+                                        "setter_flag.AXSetVoiceSrcType = 0x04000000\n"
+                                        "setter_flag.AXSetVoiceAddr = 0x00000030\n"
+                                        "setter_clear.AXSetVoiceAddr = 0x000000C0\n"
+                                        "setter_flag.AXSetVoiceCurrentAddr = 0x08000000\n"
+                                        "setter_flag.AXSetVoiceAdpcm = 0x10000000\n"
+                                        "setter_flag.AXSetVoiceAdpcmLoop = 0x20000000\n"
+                                        "setter_flag.AXSetVoiceSrc = 0x00000100\n"
+                                        "setter_clear.AXSetVoiceSrc = 0x00000200\n"
+                                        "setter_flag.AXSetVoiceSrcRatio = 0x00000200\n"
+                                        "setter_flag.AXSetVoiceLpf = 0x00000400\n"
+                                        "setter_flag.AXSetVoiceLpfCoefs = 0x00000800\n"
+                                        "setter_flag.AXSetVoiceBiquad = 0x00001000\n"
+                                        "setter_flag.AXSetVoiceBiquadCoefs = 0x00002000\n"
+                                        "setter_flag.AXSetVoiceRmtOn = 0x00004000\n";
+
+static uint8_t g_expected[IMAGE_SIZE];
+static uint32_t g_blocked_lo;
+static uint32_t g_blocked_hi;
+static uint8_t g_fill;
+static uint32_t g_flag_start;
+
+/** Refuses any range that touches the blocked one or leaves the image. */
+static bool host_mapped(void* user, uint32_t address, uint32_t size) {
+    (void)user;
+    if (address < IMAGE_BASE || address - IMAGE_BASE > IMAGE_SIZE - size)
+        return false;
+    return !(address < g_blocked_hi && g_blocked_lo < address + size);
+}
+
+static void expect16(uint32_t address, uint16_t value) {
+    g_expected[address - IMAGE_BASE] = (uint8_t)(value >> 8);
+    g_expected[address - IMAGE_BASE + 1u] = (uint8_t)value;
+}
+
+static void expect32(uint32_t address, uint32_t value) {
+    expect16(address, (uint16_t)(value >> 16));
+    expect16(address + 2u, (uint16_t)value);
+}
+
+static uint32_t param_at(uint32_t offset) {
+    return SET_VOICE + SET_PARAM + offset;
+}
+
+/** Writes a word into the image and into the expected image, as a precondition of a vector. */
+static void preset16(uint32_t address, uint16_t value) {
+    host_write16(NULL, address, value);
+    expect16(address, value);
+}
+
+static void preset32(uint32_t address, uint32_t value) {
+    host_write32(NULL, address, value);
+    expect32(address, value);
+}
+
+/** Fills the image, zeroes the stop-pending word, sets the flag word and takes the image as the expected one. */
+static void setter_begin(void) {
+    memset(g_image, g_fill, sizeof(g_image));
+    host_write32(NULL, SET_VOICE + SET_FLAG, g_flag_start);
+    host_write32(NULL, SET_VOICE + SET_STOP, 0);
+    memcpy(g_expected, g_image, sizeof(g_image));
+    g_blocked_lo = g_blocked_hi = 0;
+    memset(&g_rx.counters, 0, sizeof(g_rx.counters));
+}
+
+/** Expects the flag word the vector started from, with clear removed and set added. */
+static void expect_flag(uint32_t set, uint32_t clear) {
+    expect32(SET_VOICE + SET_FLAG, (g_flag_start & ~clear) | set);
+}
+
+static void setter_check(const char* what) {
+    char text[160];
+    snprintf(text, sizeof(text), "%s (fill %02X, flag %08X)", what, g_fill, g_flag_start);
+    check(memcmp(g_image, g_expected, sizeof(g_image)) == 0 && g_out_of_range == 0 && g_call_count == 0, text);
+}
+
+/** Puts a source structure of halfwords at address in both images. */
+static void source_at(uint32_t address, const uint16_t* words, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++)
+        preset16(address + 2u * i, words[i]);
+}
+
+static void expect_words(uint32_t offset, const uint16_t* words, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++)
+        expect16(param_at(offset) + 2u * i, words[i]);
+}
+
+/** Builds an uninitialised instance on the setter descriptor with the access check in place. */
+static void setter_instance(void) {
+    char text[4096];
+    snprintf(text, sizeof(text), "%s%s", SETTER_TEXT, SETTER_MASKS);
+    RvlaxLayout layout;
+    char error[160] = "";
+    check(rvlax_layout_parse(text, &layout, error, sizeof(error)), "the setter descriptor parses");
+    const RvlaxGuest guest = {NULL, host_call, host_write16, host_write32, host_read16, host_read32, NULL, host_mapped};
+    const RvlaxWiring wiring = {FN_REGISTER, FN_INIT_DMA, FN_START, FN_STOP, FN_FRAME, OUT_BASE};
+    rvlax_attach(&g_rx, &guest, &layout, &wiring);
+    g_call_count = 0;
+    g_call_hook = NULL;
+    g_out_of_range = 0;
+}
+
+static void scalar_vectors(void) {
+    setter_begin();
+    rvlax_set_voice_type(&g_rx, SET_VOICE, (uint16_t)0x00030007u);
+    expect16(param_at(0x12), 0x0007);
+    expect_flag(0x02000000u, 0);
+    setter_check("T1 type");
+
+    static const struct {
+        uint32_t type;
+        int words;
+        uint16_t first;
+        uint16_t second;
+    } converters[] = {{0, 1, 2, 0},           {1, 1, 1, 0},           {2, 2, 0, 0},           {3, 2, 0, 1},
+                      {4, 2, 0, 2},           {5, 0, 0, 0},           {0x00020002u, 0, 0, 0}, {0x00050001u, 0, 0, 0},
+                      {0x00070000u, 0, 0, 0}, {0xFFFFFFFEu, 0, 0, 0}, {0x80000003u, 0, 0, 0}};
+    for (size_t i = 0; i < sizeof(converters) / sizeof(converters[0]); i++) {
+        setter_begin();
+        rvlax_set_voice_src_type(&g_rx, SET_VOICE, converters[i].type);
+        if (converters[i].words >= 1)
+            expect16(param_at(0x08), converters[i].first);
+        if (converters[i].words >= 2)
+            expect16(param_at(0x0A), converters[i].second);
+        expect_flag(0x04000000u, 0);
+        setter_check("T2 converter type");
+    }
+
+    setter_begin();
+    rvlax_set_voice_current_addr(&g_rx, SET_VOICE, 0xD1ABCDE4u);
+    expect32(param_at(0x7A), 0xD1ABCDE4u);
+    expect_flag(0x08000000u, 0);
+    setter_check("T3 current address");
+
+    setter_begin();
+    rvlax_set_voice_rmt_on(&g_rx, SET_VOICE, (uint16_t)0x00C50009u);
+    expect16(param_at(0xD6), 0x0009);
+    expect_flag(0x00004000u, 0);
+    setter_check("T4 Remote on");
+
+    setter_begin();
+    rvlax_set_voice_lpf_coefs(&g_rx, SET_VOICE, 0xA001, 0x0BEE);
+    expect32(param_at(0xBE), 0xA0010BEEu);
+    expect_flag(0x00000800u, 0);
+    setter_check("T5 low-pass coefficients");
+
+    static const uint16_t coefs[5] = {0x2001, 0xE002, 0x2003, 0x0004, 0x0005};
+    setter_begin();
+    rvlax_set_voice_biquad_coefs(&g_rx, SET_VOICE, coefs);
+    expect_words(0xCC, coefs, 5);
+    expect_flag(0x00002000u, 0);
+    setter_check("T6 biquad coefficients");
+}
+
+static void address_vectors(void) {
+    static const uint16_t formats[] = {0x000A, 0x0019, 0x0000, 0x0009, 0x000B, 0x0018, 0x001A, 0x010A, 0x0A00, 0x1900};
+    for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+        const uint16_t source[8] = {0x0001, formats[i], 0x0011, 0x2233, 0x0044, 0x5566, 0x0077, 0x8899};
+        setter_begin();
+        source_at(SET_SOURCE, source, 8);
+        rvlax_set_voice_addr(&g_rx, SET_VOICE, SET_SOURCE);
+        expect_words(0x6E, source, 8);
+        if (formats[i] == 0x000A || formats[i] == 0x0019) {
+            for (uint32_t offset = 0x7E; offset < 0xA6; offset += 2u)
+                expect16(param_at(offset), 0);
+            expect16(param_at(0x9E), formats[i] == 0x000A ? 0x0800 : 0x0100);
+        }
+        expect_flag(0x00000030u, 0x000000C0u);
+        setter_check("T7 address block");
+    }
+}
+
+static void structure_vectors(void) {
+    uint16_t adpcm[20];
+    for (uint32_t i = 0; i < 20; i++)
+        adpcm[i] = (uint16_t)(0xA000u + 3u * i);
+    static const uint16_t loop[3] = {0x00C1, 0xD2D3, 0xE4E5};
+    static const uint16_t converter[7] = {0x0001, 0x8000, 0x0123, 0xFFF1, 0xFFF2, 0xFFF3, 0xFFF4};
+    static const uint16_t lowpass[4] = {0x0001, 0xBEE1, 0x2468, 0x5B97};
+    static const uint16_t biquad[10] = {0x0000, 0x0102, 0x0304, 0x0506, 0x0708, 0x1112, 0x1314, 0x1516, 0x1718, 0x191A};
+    const struct {
+        void (*set)(Rvlax*, uint32_t, uint32_t);
+        const uint16_t* words;
+        uint32_t count;
+        uint32_t offset;
+        uint32_t flag;
+        uint32_t clear;
+    } vectors[] = {{rvlax_set_voice_adpcm, adpcm, 20, 0x7E, 0x10000000u, 0},
+                   {rvlax_set_voice_adpcm_loop, loop, 3, 0xB4, 0x20000000u, 0},
+                   {rvlax_set_voice_src, converter, 7, 0xA6, 0x00000100u, 0x00000200u},
+                   {rvlax_set_voice_lpf, lowpass, 4, 0xBA, 0x00000400u, 0},
+                   {rvlax_set_voice_biquad, biquad, 10, 0xC2, 0x00001000u, 0}};
+    for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); i++) {
+        setter_begin();
+        source_at(SET_SOURCE, vectors[i].words, vectors[i].count);
+        vectors[i].set(&g_rx, SET_VOICE, SET_SOURCE);
+        expect_words(vectors[i].offset, vectors[i].words, vectors[i].count);
+        expect_flag(vectors[i].flag, vectors[i].clear);
+        setter_check("T8 structure copy");
+    }
+
+    setter_begin();
+    rvlax_set_voice_src(&g_rx, SET_VOICE, param_at(0xA6));
+    expect_flag(0x00000100u, 0x00000200u);
+    setter_check("T9 a voice handed its own block back is unchanged");
+
+    setter_begin();
+    for (uint32_t i = 0; i < 7; i++)
+        preset16(param_at(0xA4) + 2u * i, converter[i]);
+    rvlax_set_voice_src(&g_rx, SET_VOICE, param_at(0xA4));
+    expect_words(0xA6, converter, 7);
+    expect_flag(0x00000100u, 0x00000200u);
+    setter_check("T10 an overlapping source is read before anything is stored");
+
+    setter_begin();
+    for (uint32_t i = 0; i < 8; i++)
+        preset16(param_at(0x6C) + 2u * i, (uint16_t)(0x0100u + i));
+    rvlax_set_voice_addr(&g_rx, SET_VOICE, param_at(0x6C));
+    for (uint32_t i = 0; i < 8; i++)
+        expect16(param_at(0x6E) + 2u * i, (uint16_t)(0x0100u + i));
+    expect_flag(0x00000030u, 0x000000C0u);
+    setter_check("T11 an overlapping address structure is read before anything is stored");
+}
+
+static void ratio_vectors(void) {
+    static const struct {
+        float ratio;
+        uint32_t fixed;
+    } vectors[] = {{0.75f, 0x0000C000u},
+                   {2.25f, 0x00024000u},
+                   {1.0f + 0x1p-17f, 0x00010000u},
+                   {3.0f - 0x1p-18f, 0x0002FFFFu},
+                   {-2.5f, 0},
+                   {131072.0f, 0xFFFFFFFFu},
+                   {65536.0f, 0xFFFFFFFFu},
+                   {65536.0f - 0x1p-7f, 0xFFFFFE00u},
+                   {32768.5f, 0x80008000u},
+                   {0x1p-16f, 1},
+                   {0x1p-17f, 0},
+                   {0x1p-140f, 0},
+                   {-0x1p-20f, 0},
+                   {0.0f, 0},
+                   {-0.0f, 0},
+                   {INFINITY, 0xFFFFFFFFu},
+                   {-INFINITY, 0},
+                   {NAN, 0xFFFFFFFFu},
+                   {-NAN, 0xFFFFFFFFu}};
+    for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); i++) {
+        setter_begin();
+        rvlax_set_voice_src_ratio(&g_rx, SET_VOICE, vectors[i].ratio);
+        expect32(param_at(0xA6), vectors[i].fixed);
+        expect_flag(0x00000200u, 0);
+        setter_check("T12 ratio");
+    }
+}
+
+static void state_vectors(void) {
+    static const struct {
+        uint16_t running;
+        uint32_t stop;
+        uint32_t argument;
+        bool writes;
+        bool stops;
+    } vectors[] = {{0x0001, 0, 0, true, true},
+                   {0x0000, 0x0BADF00Du, 0, false, false},
+                   {0x4C21, 0, 0x4C21, false, false},
+                   {0x0006, 0x0BADF00Du, 0x00070006u, true, false},
+                   {0x0000, 0x0BADF00Du, 0x00030000u, true, false},
+                   {0x0000, 0, 0x0006, true, false},
+                   {0x9001, 0, 0x9001, false, false},
+                   {0x9001, 0x0BADF00Du, 0xFFFF9001u, true, false}};
+    for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); i++) {
+        setter_begin();
+        preset16(param_at(0x10), vectors[i].running);
+        preset32(SET_VOICE + SET_STOP, vectors[i].stop);
+        rvlax_set_voice_state(&g_rx, SET_VOICE, vectors[i].argument);
+        if (vectors[i].writes) {
+            expect16(param_at(0x10), (uint16_t)vectors[i].argument);
+            expect_flag(0x01000000u, 0);
+        }
+        if (vectors[i].stops)
+            expect32(SET_VOICE + SET_STOP, 1);
+        setter_check("T13 state");
+        check(g_rx.counters.setter_calls == 1 && g_rx.counters.setter_bad_pointers == 0, "T13 state call counted");
+    }
+}
+
+typedef void (*SetterCall)(uint32_t voice, uint32_t source);
+
+static void call_state(uint32_t voice, uint32_t source) {
+    (void)source;
+    rvlax_set_voice_state(&g_rx, voice, 0);
+}
+static void call_type(uint32_t voice, uint32_t source) {
+    (void)source;
+    rvlax_set_voice_type(&g_rx, voice, 1);
+}
+static void call_src_type(uint32_t voice, uint32_t source) {
+    (void)source;
+    rvlax_set_voice_src_type(&g_rx, voice, 3);
+}
+static void call_addr(uint32_t voice, uint32_t source) {
+    rvlax_set_voice_addr(&g_rx, voice, source);
+}
+static void call_current(uint32_t voice, uint32_t source) {
+    (void)source;
+    rvlax_set_voice_current_addr(&g_rx, voice, 2);
+}
+static void call_adpcm(uint32_t voice, uint32_t source) {
+    rvlax_set_voice_adpcm(&g_rx, voice, source);
+}
+static void call_adpcm_loop(uint32_t voice, uint32_t source) {
+    rvlax_set_voice_adpcm_loop(&g_rx, voice, source);
+}
+static void call_src(uint32_t voice, uint32_t source) {
+    rvlax_set_voice_src(&g_rx, voice, source);
+}
+static void call_ratio(uint32_t voice, uint32_t source) {
+    (void)source;
+    rvlax_set_voice_src_ratio(&g_rx, voice, 1.0f);
+}
+static void call_lpf(uint32_t voice, uint32_t source) {
+    rvlax_set_voice_lpf(&g_rx, voice, source);
+}
+static void call_lpf_coefs(uint32_t voice, uint32_t source) {
+    (void)source;
+    rvlax_set_voice_lpf_coefs(&g_rx, voice, 1, 2);
+}
+static void call_biquad(uint32_t voice, uint32_t source) {
+    rvlax_set_voice_biquad(&g_rx, voice, source);
+}
+static void call_biquad_coefs(uint32_t voice, uint32_t source) {
+    static const uint16_t coefs[5] = {1, 2, 3, 4, 5};
+    (void)source;
+    rvlax_set_voice_biquad_coefs(&g_rx, voice, coefs);
+}
+static void call_rmt_on(uint32_t voice, uint32_t source) {
+    (void)source;
+    rvlax_set_voice_rmt_on(&g_rx, voice, 1);
+}
+
+/** Runs one refused call: nothing may change and it counts as one call with a bad pointer. */
+static void refused(SetterCall run, uint32_t source, uint32_t lo, uint32_t hi, const char* what) {
+    setter_begin();
+    preset16(param_at(0x10), 1);
+    g_blocked_lo = lo;
+    g_blocked_hi = hi;
+    run(SET_VOICE, source);
+    setter_check(what);
+    check(g_rx.counters.setter_calls == 1 && g_rx.counters.setter_bad_pointers == 1, what);
+}
+
+static void access_vectors(void) {
+    static const struct {
+        SetterCall run;
+        uint32_t last_byte;
+        uint32_t source_bytes;
+    } setters[] = {{call_state, 0x11, 0},        {call_type, 0x13, 0},      {call_src_type, 0x0B, 0},
+                   {call_addr, 0x7D, 16},        {call_current, 0x7D, 0},   {call_adpcm, 0xA5, 40},
+                   {call_adpcm_loop, 0xB9, 6},   {call_src, 0xB3, 14},      {call_ratio, 0xA9, 0},
+                   {call_lpf, 0xC1, 8},          {call_lpf_coefs, 0xC1, 0}, {call_biquad, 0xD5, 20},
+                   {call_biquad_coefs, 0xD5, 0}, {call_rmt_on, 0xD7, 0}};
+    for (size_t i = 0; i < sizeof(setters) / sizeof(setters[0]); i++) {
+        const uint32_t last = param_at(setters[i].last_byte);
+        refused(setters[i].run, SET_SOURCE, last, last + 1u, "T14 an inaccessible field refuses the call");
+        refused(setters[i].run, SET_SOURCE, SET_VOICE + SET_FLAG + 3u, SET_VOICE + SET_FLAG + 4u,
+                "T15 an inaccessible flag word refuses the call");
+        if (setters[i].source_bytes)
+            refused(setters[i].run, SET_SOURCE, SET_SOURCE + setters[i].source_bytes - 1u,
+                    SET_SOURCE + setters[i].source_bytes, "T16 an inaccessible source refuses the call");
+        setter_begin();
+        setters[i].run(IMAGE_BASE - 0x1000u, SET_SOURCE);
+        setter_check("T17 a voice pointer outside memory stores nothing");
+        check(g_rx.counters.setter_bad_pointers == 1, "T17 and is counted");
+    }
+
+    refused(call_state, 0, SET_VOICE + SET_STOP, SET_VOICE + SET_STOP + 4u,
+            "T18 a stop with an inaccessible stop-pending word is refused");
+    setter_begin();
+    g_blocked_lo = SET_VOICE + SET_STOP;
+    g_blocked_hi = g_blocked_lo + 4u;
+    preset16(param_at(0x10), 0);
+    rvlax_set_voice_state(&g_rx, SET_VOICE, 1);
+    expect16(param_at(0x10), 1);
+    expect_flag(0x01000000u, 0);
+    setter_check("T19 a state other than stop does not need the stop-pending word");
+    setter_begin();
+    g_blocked_lo = SET_VOICE + SET_FLAG;
+    g_blocked_hi = g_blocked_lo + 8u;
+    preset16(param_at(0x10), 1);
+    rvlax_set_voice_state(&g_rx, SET_VOICE, 1);
+    setter_check("T20 an unchanged state needs neither word");
+    check(g_rx.counters.setter_bad_pointers == 0, "T20 and is not a bad pointer");
+
+    setter_begin();
+    rvlax_set_voice_src_type(&g_rx, SET_VOICE, 9);
+    expect_flag(0x04000000u, 0);
+    setter_check("T21 a converter type without fields still updates the flag word");
+
+    started("");
+    memset(&g_rx.counters, 0, sizeof(g_rx.counters));
+    rvlax_set_voice_rmt_on(&g_rx, voice(2), 7);
+    check(r16(voice(2) + PARAM + 0xD6) == 7 && g_rx.counters.setter_calls == 1 &&
+              g_rx.counters.setter_bad_pointers == 0,
+          "T22 without an access check every pointer is accepted");
+}
+
+/** The PCM form of the address setter needs the whole range up to the end of the ADPCM state, and no more. */
+static void pcm_access_vectors(void) {
+    static const uint16_t source[8] = {0x0001, 0x000A, 0x0011, 0x2233, 0x0044, 0x5566, 0x0077, 0x8899};
+    setter_begin();
+    source_at(SET_SOURCE, source, 8);
+    g_blocked_lo = param_at(0xA5);
+    g_blocked_hi = g_blocked_lo + 1u;
+    rvlax_set_voice_addr(&g_rx, SET_VOICE, SET_SOURCE);
+    setter_check("T23 a PCM address block with an inaccessible last byte stores nothing");
+    check(g_rx.counters.setter_calls == 1 && g_rx.counters.setter_bad_pointers == 1, "T23 and is counted");
+
+    setter_begin();
+    source_at(SET_SOURCE, source, 8);
+    g_blocked_lo = param_at(0xA6);
+    g_blocked_hi = g_blocked_lo + 1u;
+    rvlax_set_voice_addr(&g_rx, SET_VOICE, SET_SOURCE);
+    expect_words(0x6E, source, 8);
+    for (uint32_t offset = 0x7E; offset < 0xA6; offset += 2u)
+        expect16(param_at(offset), 0);
+    expect16(param_at(0x9E), 0x0800);
+    expect_flag(0x00000030u, 0x000000C0u);
+    setter_check("T24 the byte after the PCM range is not needed");
+    check(g_rx.counters.setter_bad_pointers == 0, "T24 and nothing is refused");
+}
+
+static void test_setters(void) {
+    static const uint8_t fills[] = {0x77, 0x00, 0xFF, 0xA5};
+    static const uint32_t flags[] = {0, 0xFFFFFFFFu, 0x000000C5u, 0x80000200u, 0x5A5A5A5Au};
+    setter_instance();
+    for (size_t f = 0; f < sizeof(fills); f++) {
+        for (size_t g = 0; g < sizeof(flags) / sizeof(flags[0]); g++) {
+            g_fill = fills[f];
+            g_flag_start = flags[g];
+            scalar_vectors();
+            address_vectors();
+            structure_vectors();
+            ratio_vectors();
+            state_vectors();
+        }
+    }
+    g_fill = 0x77;
+    g_flag_start = 0;
+    access_vectors();
+    setter_instance();
+    pcm_access_vectors();
+}
+
+static void lpf_through_guest(uint16_t freq, uint16_t* a0, uint16_t* b0) {
+    setter_begin();
+    rvlax_get_lpf_coefs(&g_rx, freq, SET_OUT, SET_OUT + 8u);
+    *a0 = r16(SET_OUT);
+    *b0 = r16(SET_OUT + 8u);
+    expect16(SET_OUT, *a0);
+    expect16(SET_OUT + 8u, *b0);
+    setter_check("H1 only the two halfwords at the output pointers change");
+}
+
+/**
+ * Properties that follow from the definition, and a few values computed from the helper's single-precision arithmetic.
+ * The value at 63676 differs when the helper is compiled with floating-point contraction.
+ */
+static void test_lpf_coefs(void) {
+    const uint16_t floor_b0 = (uint16_t)floor((3.0 - sqrt(8.0)) * 32768.0);
+    uint16_t previous = 0xFFFF;
+    uint32_t bad_sum = 0;
+    uint32_t bad_order = 0;
+    uint32_t bad_range = 0;
+    for (uint32_t n = 0; n <= 0xFFFFu; n++) {
+        uint16_t a0 = 0;
+        uint16_t b0 = 0;
+        rvlax_lpf_coefs((uint16_t)n, &a0, &b0);
+        bad_sum += (uint16_t)(a0 + b0) != 0x7FFFu;
+        bad_range += b0 < floor_b0 || b0 > 32768u;
+        if (n <= 16000u) {
+            bad_order += b0 > previous;
+            previous = b0;
+        }
+    }
+    check(bad_sum == 0, "H2 a0 + b0 is 0x7FFF modulo 2^16 for every input");
+    check(bad_order == 0, "H3 b0 never rises from 0 to 16000 Hz");
+    check(bad_range == 0, "H4 b0 stays within the range of the filter");
+
+    setter_instance();
+    g_fill = 0x77;
+    g_flag_start = 0;
+    uint16_t a0 = 0;
+    uint16_t b0 = 0;
+    lpf_through_guest(0, &a0, &b0);
+    check(a0 == 0xFFFF && b0 == 0x8000, "H5 cut-off 0");
+    lpf_through_guest(8000, &a0, &b0);
+    check(b0 == (uint16_t)floor((2.0 - sqrt(3.0)) * 32768.0), "H6 a quarter of the sample rate");
+    lpf_through_guest(16000, &a0, &b0);
+    check(b0 == floor_b0, "H7 half the sample rate");
+
+    static const struct {
+        uint16_t freq;
+        uint16_t a0;
+        uint16_t b0;
+    } computed[] = {{2, 0xFFFF, 0x8000},     {333, 0x0819, 0x77E6},   {9000, 0x6126, 0x1ED9},
+                    {11025, 0x65F6, 0x1A09}, {37397, 0x4F93, 0x306C}, {63676, 0x07E2, 0x781D}};
+    for (size_t i = 0; i < sizeof(computed) / sizeof(computed[0]); i++) {
+        lpf_through_guest(computed[i].freq, &a0, &b0);
+        char text[96];
+        snprintf(text, sizeof(text), "H8 coefficients computed from the definition at %u", computed[i].freq);
+        check(a0 == computed[i].a0 && b0 == computed[i].b0, text);
+    }
+
+    setter_begin();
+    g_blocked_lo = SET_OUT + 9u;
+    g_blocked_hi = g_blocked_lo + 1u;
+    rvlax_get_lpf_coefs(&g_rx, 333, SET_OUT, SET_OUT + 8u);
+    setter_check("H9 an inaccessible output pointer stores nothing");
+    check(g_rx.counters.setter_calls == 1 && g_rx.counters.setter_bad_pointers == 1, "H9 and is counted");
+    setter_begin();
+    g_blocked_lo = SET_OUT;
+    g_blocked_hi = g_blocked_lo + 2u;
+    rvlax_get_lpf_coefs(&g_rx, 333, SET_OUT, SET_OUT + 8u);
+    setter_check("H10 either output pointer");
+}
+
+/** Parses the setter descriptor with extra lines and returns the problem of setter, or NULL. */
+static const char* problem_of(const char* extra, uint32_t setter) {
+    char text[4096];
+    snprintf(text, sizeof(text), "%s%s%s", SETTER_TEXT, SETTER_MASKS, extra);
+    static RvlaxLayout layout;
+    char error[160] = "";
+    if (!rvlax_layout_parse(text, &layout, error, sizeof(error)))
+        return "parse failed";
+    return rvlax_layout_setter_problem(&layout, setter);
+}
+
+static uint32_t listed_count(const RvlaxLayout* layout) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < RVLAX_SETTER_COUNT; i++)
+        n += layout->setters[i].listed;
+    return n;
+}
+
+static void test_setter_layout(void) {
+    RvlaxLayout l = parse_td("");
+    check(listed_count(&l) == 0 && l.unknown_setter_count == 0 && !l.has_stop_pending_word,
+          "N1 without the keys nothing is listed");
+
+    l = parse_td("native_setters = AXSetVoiceType, AXGetLpfCoefs Nonsense\tAXSetVoiceAddr\r\n"
+                 "setter_flag.AXSetVoiceType = 0x20\nsetter_clear.AXSetVoiceType = 5\n"
+                 "setter_flag.NoSuchSetter = junk\nstop_pending_word = 0x1C0\n");
+    check(listed_count(&l) == 3 && l.setters[RVLAX_SETTER_TYPE].listed && l.setters[RVLAX_SETTER_ADDR].listed &&
+              l.setters[RVLAX_SETTER_GET_LPF_COEFS].listed,
+          "N2 the listed names are marked, whatever the order of the keys");
+    check(l.setters[RVLAX_SETTER_TYPE].set == 0x20u && l.setters[RVLAX_SETTER_TYPE].clear == 5u &&
+              l.has_stop_pending_word && l.stop_pending_word == 0x1C0u,
+          "N3 masks and the stop-pending word are read");
+    check(l.unknown_setter_count == 1 && !strcmp(l.unknown_setters[0], "Nonsense"), "N4 an unknown name is kept");
+
+    l = parse_td("native_setters = a b c d e f g h i j "
+                 "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n");
+    check(l.unknown_setter_count == 11 && listed_count(&l) == 0,
+          "N5 many unknown names are counted, not a parse error");
+    l = parse_td(
+        "native_setters = kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n");
+    check(l.unknown_setter_count == 1 && strlen(l.unknown_setters[0]) == RVLAX_NAME_MAX - 1u,
+          "N6 an over-long name is cut");
+    l = parse_td("native_setters = AXSetVoiceType bogus\nnative_setters = AXSetVoiceAddr\n");
+    check(listed_count(&l) == 1 && l.setters[RVLAX_SETTER_ADDR].listed && l.unknown_setter_count == 0,
+          "N7 a later list replaces the earlier one");
+
+    uint32_t clean = 0;
+    for (uint32_t i = 0; i < RVLAX_SETTER_COUNT; i++)
+        clean += problem_of("", i) == NULL;
+    check(clean == RVLAX_SETTER_COUNT, "N8 the full descriptor serves every function");
+    check(problem_of("setter_flag.AXSetVoiceType = 0\n", RVLAX_SETTER_TYPE) != NULL, "N9 a zero set mask");
+    check(problem_of("setter_flag.AXSetVoiceType = 0x1g\n", RVLAX_SETTER_TYPE) != NULL,
+          "N10 an unreadable set mask spoils that function");
+    check(problem_of("setter_flag.AXSetVoiceType = 0x1g\n", RVLAX_SETTER_ADDR) == NULL, "N11 and no other");
+    check(problem_of("setter_flag.AXSetVoiceType = junk\nsetter_flag.AXSetVoiceType = 2\n", RVLAX_SETTER_TYPE) == NULL,
+          "N12 a later value replaces an unreadable one");
+    check(problem_of("setter_clear.AXSetVoiceType = -1\n", RVLAX_SETTER_TYPE) != NULL, "N13 an unreadable clear mask");
+    check(problem_of("setter_clear.AXSetVoiceAddr = 0xD0\n", RVLAX_SETTER_ADDR) != NULL, "N14 overlapping masks");
+    check(problem_of("setter_flag.AXGetLpfCoefs = junk\nsetter_clear.AXGetLpfCoefs = junk\n",
+                     RVLAX_SETTER_GET_LPF_COEFS) == NULL,
+          "N15 AXGetLpfCoefs takes no masks");
+    check(problem_of("", RVLAX_SETTER_COUNT) != NULL && rvlax_setter_name(RVLAX_SETTER_COUNT) == NULL,
+          "N16 a number outside the table");
+
+    static const char* const bad_stops[] = {
+        "stop_pending_word = junk\n",  "stop_pending_word = 0x0E\n", "stop_pending_word = 0x200\n",
+        "stop_pending_word = 0x1FE\n", "stop_pending_word = 0x40\n", "stop_pending_word = 0x3C0\n",
+        "stop_pending_word = 0x08\n",  "stop_pending_word = 0x04\n", "stop_pending_word = 0x10\n",
+        "stop_pending_word = 0x14\n",  "stop_pending_word = 0x18\n", "stop_pending_word = 0x164\n"};
+    for (size_t i = 0; i < sizeof(bad_stops) / sizeof(bad_stops[0]); i++) {
+        check(problem_of(bad_stops[i], RVLAX_SETTER_STATE) != NULL, bad_stops[i]);
+        check(problem_of(bad_stops[i], RVLAX_SETTER_TYPE) == NULL, "N17 only the state setter needs the word");
+    }
+    check(problem_of("stop_pending_word = 0x168\n", RVLAX_SETTER_STATE) == NULL,
+          "N18 the first word after the parameter area is usable");
+    char without[4096];
+    snprintf(without, sizeof(without), "%s%s", TD_TEXT, SETTER_MASKS);
+    char error[160] = "";
+    check(rvlax_layout_parse(without, &l, error, sizeof(error)) &&
+              rvlax_layout_setter_problem(&l, RVLAX_SETTER_STATE) != NULL &&
+              rvlax_layout_setter_problem(&l, RVLAX_SETTER_TYPE) == NULL,
+          "N19 a missing stop-pending word spoils the state setter only");
+    check(rvlax_layout_parse(TD_TEXT, &l, error, sizeof(error)) &&
+              rvlax_layout_setter_problem(&l, RVLAX_SETTER_TYPE) != NULL,
+          "N20 a missing set mask");
+}
+
 int main(void) {
     test_layout();
     test_hv1();
@@ -729,6 +1365,9 @@ int main(void) {
     test_init_state();
     test_poison();
     test_remote();
+    test_setter_layout();
+    test_setters();
+    test_lpf_coefs();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

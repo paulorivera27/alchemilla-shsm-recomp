@@ -53,6 +53,9 @@ void hooks_set_range_watch(u32 lo, u32 hi, HookRangeFn fn);
 /** Returns true when a handler (replacement, observer or filter) is registered at address. */
 bool hooks_has_handler(u32 address);
 
+/** Returns true when address has a replacement, so the original does not run (an observer or filter is not one). */
+bool hooks_replaced(u32 address);
+
 /** Native work run when a hooked function returns. */
 typedef void (*HookReturnFn)(CPUState* cpu, void* context);
 

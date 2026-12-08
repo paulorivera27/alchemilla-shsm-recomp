@@ -2,11 +2,33 @@
 #include "rvlax.h"
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define POISON_PATTERN 0xDEAD0000u
+
+#define PARAM_LOWPASS_COEFS (RVLAX_PARAM_LOWPASS_HISTORY + 2u)
+#define PARAM_BIQUAD_COEFS 0xCCu
+
+#define FORMAT_PCM16 0x000Au
+#define FORMAT_PCM8 0x0019u
+#define GAIN_PCM16 0x0800u
+#define GAIN_PCM8 0x0100u
+
+#define ADDRESS_WORDS ((RVLAX_PARAM_ADPCM_COEFS - RVLAX_PARAM_LOOP_FLAG) / 2u)
+#define ADPCM_WORDS ((RVLAX_PARAM_RATIO - RVLAX_PARAM_ADPCM_COEFS) / 2u)
+#define ADDRESS_PCM_WORDS (ADDRESS_WORDS + ADPCM_WORDS)
+#define CONVERTER_WORDS ((RVLAX_PARAM_LOOP_PRED_SCALE - RVLAX_PARAM_RATIO) / 2u)
+#define ADPCM_LOOP_WORDS ((RVLAX_PARAM_LOWPASS_ON - RVLAX_PARAM_LOOP_PRED_SCALE) / 2u)
+#define LOWPASS_WORDS ((RVLAX_PARAM_BIQUAD_ON - RVLAX_PARAM_LOWPASS_ON) / 2u)
+#define BIQUAD_WORDS ((RVLAX_PARAM_REMOTE_ON - RVLAX_PARAM_BIQUAD_ON) / 2u)
+#define SOURCE_WORDS_MAX ADPCM_WORDS
+
+_Static_assert(ADDRESS_WORDS == 8u && ADPCM_WORDS == 20u && CONVERTER_WORDS == 7u && ADPCM_LOOP_WORDS == 3u &&
+                   LOWPASS_WORDS == 4u && BIQUAD_WORDS == 10u,
+               "the setter structures have their public sizes");
 
 _Static_assert(RVLAX_AUX_POINTER_BYTES + RVLAX_CHANNELS * RVLAX_FRAME_BYTES <= RVLAX_AUX_STRIDE,
                "an aux exchange block fits its stride");
@@ -722,6 +744,179 @@ void rvlax_frame(Rvlax* rx) {
     rx->in_frame = true;
     frame_body(rx);
     rx->in_frame = false;
+}
+
+/** Returns true when the guest range can be accessed. */
+static bool is_mapped(const Rvlax* rx, uint32_t where, uint32_t size) {
+    return !rx->guest.mapped || rx->guest.mapped(rx->guest.ctx, where, size);
+}
+
+/** Removes the clear mask of setter from the flag word of voice and adds its set mask. */
+static void mark_change(Rvlax* rx, RvlaxSetter setter, uint32_t voice) {
+    const RvlaxSetterEntry* entry = &rx->layout.setters[setter];
+    const uint32_t address = voice + rx->layout.flag_word;
+    const uint32_t flag = rx->guest.load32(rx->guest.ctx, address);
+    write_u32(rx, address, (flag & ~entry->clear) | entry->set);
+}
+
+/**
+ * Finishes a setter call that stores count words at a parameter-area offset of voice and then updates the flag word;
+ * nothing is stored when either place cannot be accessed.
+ */
+static void set_words(Rvlax* rx, RvlaxSetter setter, uint32_t voice, uint32_t offset, const uint16_t* words,
+                      uint32_t count) {
+    rx->counters.setter_calls++;
+    const uint32_t base = voice + rx->layout.param_area + offset;
+    if ((count && !is_mapped(rx, base, 2u * count)) || !is_mapped(rx, voice + rx->layout.flag_word, 4u)) {
+        rx->counters.setter_bad_pointers++;
+        return;
+    }
+    for (uint32_t i = 0; i < count; i++)
+        write_u16(rx, base + 2u * i, words[i]);
+    mark_change(rx, setter, voice);
+}
+
+/** Reads count halfwords of a source structure; an inaccessible one counts as a refused call and returns false. */
+static bool read_source(Rvlax* rx, uint32_t source, uint16_t* words, uint32_t count) {
+    if (!is_mapped(rx, source, 2u * count)) {
+        rx->counters.setter_calls++;
+        rx->counters.setter_bad_pointers++;
+        return false;
+    }
+    for (uint32_t i = 0; i < count; i++)
+        words[i] = rx->guest.load16(rx->guest.ctx, source + 2u * i);
+    return true;
+}
+
+/** A setter that copies a structure of count halfwords to a parameter-area offset. */
+static void copy_structure(Rvlax* rx, RvlaxSetter setter, uint32_t voice, uint32_t offset, uint32_t source,
+                           uint32_t count) {
+    uint16_t words[SOURCE_WORDS_MAX];
+    if (read_source(rx, source, words, count))
+        set_words(rx, setter, voice, offset, words, count);
+}
+
+void rvlax_set_voice_state(Rvlax* rx, uint32_t voice, uint32_t state) {
+    rx->counters.setter_calls++;
+    const uint32_t field = voice + rx->layout.param_area + RVLAX_PARAM_RUNNING;
+    if (!is_mapped(rx, field, 2u)) {
+        rx->counters.setter_bad_pointers++;
+        return;
+    }
+    if (state == rx->guest.load16(rx->guest.ctx, field))
+        return;
+    const uint32_t pending = voice + rx->layout.stop_pending_word;
+    if (!is_mapped(rx, voice + rx->layout.flag_word, 4u) || (!state && !is_mapped(rx, pending, 4u))) {
+        rx->counters.setter_bad_pointers++;
+        return;
+    }
+    write_u16(rx, field, (uint16_t)state);
+    if (!state)
+        write_u32(rx, pending, 1u);
+    mark_change(rx, RVLAX_SETTER_STATE, voice);
+}
+
+void rvlax_set_voice_type(Rvlax* rx, uint32_t voice, uint16_t type) {
+    set_words(rx, RVLAX_SETTER_TYPE, voice, RVLAX_PARAM_STREAM, &type, 1);
+}
+
+void rvlax_set_voice_src_type(Rvlax* rx, uint32_t voice, uint32_t type) {
+    static const struct {
+        uint16_t words[2];
+        uint16_t count;
+    } converters[] = {{{2, 0}, 1}, {{1, 0}, 1}, {{0, 0}, 2}, {{0, 1}, 2}, {{0, 2}, 2}};
+    const bool known = type < sizeof(converters) / sizeof(converters[0]);
+    set_words(rx, RVLAX_SETTER_SRC_TYPE, voice, RVLAX_PARAM_CONVERTER_TYPE, known ? converters[type].words : NULL,
+              known ? converters[type].count : 0u);
+}
+
+void rvlax_set_voice_addr(Rvlax* rx, uint32_t voice, uint32_t source) {
+    uint16_t words[ADDRESS_PCM_WORDS] = {0};
+    if (!read_source(rx, source, words, ADDRESS_WORDS))
+        return;
+    const uint16_t format = words[(RVLAX_PARAM_FORMAT - RVLAX_PARAM_LOOP_FLAG) / 2u];
+    uint32_t count = ADDRESS_WORDS;
+    if (format == FORMAT_PCM16 || format == FORMAT_PCM8) {
+        words[(RVLAX_PARAM_GAIN - RVLAX_PARAM_LOOP_FLAG) / 2u] = format == FORMAT_PCM16 ? GAIN_PCM16 : GAIN_PCM8;
+        count = ADDRESS_PCM_WORDS;
+    }
+    set_words(rx, RVLAX_SETTER_ADDR, voice, RVLAX_PARAM_LOOP_FLAG, words, count);
+}
+
+void rvlax_set_voice_current_addr(Rvlax* rx, uint32_t voice, uint32_t address) {
+    const uint16_t words[2] = {(uint16_t)(address >> 16), (uint16_t)address};
+    set_words(rx, RVLAX_SETTER_CURRENT_ADDR, voice, RVLAX_PARAM_CURRENT_ADDRESS, words, 2);
+}
+
+void rvlax_set_voice_adpcm(Rvlax* rx, uint32_t voice, uint32_t source) {
+    copy_structure(rx, RVLAX_SETTER_ADPCM, voice, RVLAX_PARAM_ADPCM_COEFS, source, ADPCM_WORDS);
+}
+
+void rvlax_set_voice_adpcm_loop(Rvlax* rx, uint32_t voice, uint32_t source) {
+    copy_structure(rx, RVLAX_SETTER_ADPCM_LOOP, voice, RVLAX_PARAM_LOOP_PRED_SCALE, source, ADPCM_LOOP_WORDS);
+}
+
+void rvlax_set_voice_src(Rvlax* rx, uint32_t voice, uint32_t source) {
+    copy_structure(rx, RVLAX_SETTER_SRC, voice, RVLAX_PARAM_RATIO, source, CONVERTER_WORDS);
+}
+
+/** Converts a conversion ratio to 16.16, saturating to the unsigned 32-bit range; NaN gives the upper limit. */
+static uint32_t ratio_to_fixed(float ratio) {
+    const double scaled = (double)ratio * 65536.0;
+    if (isnan(scaled) || scaled >= 4294967296.0)
+        return 0xFFFFFFFFu;
+    if (scaled <= 0.0)
+        return 0u;
+    return (uint32_t)scaled;
+}
+
+void rvlax_set_voice_src_ratio(Rvlax* rx, uint32_t voice, float ratio) {
+    const uint32_t fixed = ratio_to_fixed(ratio);
+    const uint16_t words[2] = {(uint16_t)(fixed >> 16), (uint16_t)fixed};
+    set_words(rx, RVLAX_SETTER_SRC_RATIO, voice, RVLAX_PARAM_RATIO, words, 2);
+}
+
+void rvlax_set_voice_lpf(Rvlax* rx, uint32_t voice, uint32_t source) {
+    copy_structure(rx, RVLAX_SETTER_LPF, voice, RVLAX_PARAM_LOWPASS_ON, source, LOWPASS_WORDS);
+}
+
+void rvlax_set_voice_lpf_coefs(Rvlax* rx, uint32_t voice, uint16_t a0, uint16_t b0) {
+    const uint16_t words[2] = {a0, b0};
+    set_words(rx, RVLAX_SETTER_LPF_COEFS, voice, PARAM_LOWPASS_COEFS, words, 2);
+}
+
+void rvlax_set_voice_biquad(Rvlax* rx, uint32_t voice, uint32_t source) {
+    copy_structure(rx, RVLAX_SETTER_BIQUAD, voice, RVLAX_PARAM_BIQUAD_ON, source, BIQUAD_WORDS);
+}
+
+void rvlax_set_voice_biquad_coefs(Rvlax* rx, uint32_t voice, const uint16_t coefs[5]) {
+    set_words(rx, RVLAX_SETTER_BIQUAD_COEFS, voice, PARAM_BIQUAD_COEFS, coefs, 5);
+}
+
+void rvlax_set_voice_rmt_on(Rvlax* rx, uint32_t voice, uint16_t on) {
+    set_words(rx, RVLAX_SETTER_RMT_ON, voice, RVLAX_PARAM_REMOTE_ON, &on, 1);
+}
+
+void rvlax_lpf_coefs(uint16_t freq, uint16_t* a0, uint16_t* b0) {
+    const float angle = 0x1.921fb6p+2f * (float)freq / 32000.0f;
+    const float c = 2.0f - (float)cos((double)angle);
+    const float gain = c - sqrtf(c * c - 1.0f);
+    const uint32_t q = (uint32_t)(gain * 32768.0f);
+    *b0 = (uint16_t)q;
+    *a0 = (uint16_t)(32767u - q);
+}
+
+void rvlax_get_lpf_coefs(Rvlax* rx, uint16_t freq, uint32_t a0_pointer, uint32_t b0_pointer) {
+    rx->counters.setter_calls++;
+    if (!is_mapped(rx, a0_pointer, 2u) || !is_mapped(rx, b0_pointer, 2u)) {
+        rx->counters.setter_bad_pointers++;
+        return;
+    }
+    uint16_t a0 = 0;
+    uint16_t b0 = 0;
+    rvlax_lpf_coefs(freq, &a0, &b0);
+    write_u16(rx, a0_pointer, a0);
+    write_u16(rx, b0_pointer, b0);
 }
 
 uint32_t rvlax_owned_count(const Rvlax* rx) {
