@@ -37,5 +37,11 @@ files, which were then changed here:
 
 - `scripts/extract-disc.sh` downloads a pinned release of the third-party tool nodtool to `build/`; it is not part
   of the tree and not redistributed. Its licence is MIT OR Apache-2.0 (`license` field of its `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release; licence files `LICENSE-MIT` and `LICENSE-APACHE` in its repository root, file bodies not read).
+- With `THAWMERE_AURORA=ON` the build uses Aurora, which sits inside the `lib/ModernGekko` submodule under its own
+  MIT licence (`GXRuntime/graphics/aurora/LICENSE`, Luke Street). Its configure step downloads three pinned packages to
+  `build/`, not tracked and not redistributed: the prebuilt Dawn package at tag v20260618.032059 (BSD-3-Clause
+  upstream; the package ships no licence file; no hash is pinned by Aurora), imgui v1.91.9b-docking (MIT, hash pinned)
+  and Tracy at commit 6789e7d (BSD-3-Clause). It links installed system libraries: SDL3 (Zlib), libxxhash
+  (BSD-2-Clause), GoogleTest (BSD-3-Clause), abseil (Apache-2.0), zlib, libpng, FreeType, SQLite and zstd.
 - `tools/sdk_symbols` reads symbol maps from public decompilation projects checked out by the user, outside the
   repository, as references for names and layout. No code or data from them is copied into the tree.
