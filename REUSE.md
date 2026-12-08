@@ -22,6 +22,9 @@ files, which were then changed here:
 - `scripts/extract-disc.sh`, `scripts/build-linux.sh`, `scripts/apply-patches.sh`, `.clang-format`, `LICENSE`.
 - `tools/` top level and `tools/sdk_symbols`. The reverse-engineering helpers in `tools/re/` came from the same author's
   untracked notes of that project, and `tools/re/fsum.py` and `tools/re/game_refs.py` were written here.
+- `tools/rvz.py` is a reader for the WIA/RVZ disc image format from the author's earlier project, where no record of
+  how it was written survives. A comparison with Dolphin's reader and format description found no copied code: what
+  they share is set by the file format (inference from that comparison).
 
 ## Written from behaviour and public specifications
 
@@ -32,9 +35,6 @@ files, which were then changed here:
 
 ## External tools and references
 
-- `tools/rvz.py` is a reader for the WIA/RVZ disc image format from the author's earlier project, where no record of
-  how it was written survives. A comparison with Dolphin's reader and format description found no copied code: what
-  they share is set by the file format (inference from that comparison).
 - `scripts/extract-disc.sh` downloads a pinned release of the third-party tool nodtool to `build/`; it is not part
   of the tree and not redistributed. Its licence is MIT OR Apache-2.0 (`license` field of its `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release; licence files `LICENSE-MIT` and `LICENSE-APACHE` in its repository root, file bodies not read).
 - `tools/sdk_symbols` reads symbol maps from public decompilation projects checked out by the user, outside the
