@@ -13,6 +13,7 @@ add_executable(thawmere-native
   dvd.c
   events.c
   gx.c
+  gxfifo.c
   hooks.c
   interp.c
   ios_info.c
@@ -143,6 +144,19 @@ if(THAWMERE_LIBM)
   target_link_libraries(thawmere-report-test PRIVATE ${THAWMERE_LIBM})
 endif()
 
+add_executable(thawmere-gxfifo-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/gxfifo/gxfifo_test.c"
+  gxfifo.c
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-gxfifo-test PRIVATE c_std_11)
+target_include_directories(thawmere-gxfifo-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-gxfifo-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
 add_executable(thawmere-axtrace-test EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tests/axtrace/axtrace_test.c"
   axtrace.c
@@ -204,35 +218,33 @@ add_executable(thawmere-sink-test EXCLUDE_FROM_ALL
 target_compile_features(thawmere-sink-test PRIVATE c_std_11)
 target_include_directories(thawmere-sink-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
-option(THAWMERE_AURORA
-  "Build the Aurora graphics backend. Downloads only Dawn, imgui and Tracy; every other dependency must be installed \
-(GTest, abseil, zlib, libpng, freetype, sqlite3, zstd, SDL3, libxxhash) and the Aurora provider choices are fixed"
-  OFF)
-if(THAWMERE_AURORA)
-  find_package(PkgConfig REQUIRED)
-  if(NOT TARGET xxhash)
-    pkg_check_modules(THAWMERE_XXHASH REQUIRED IMPORTED_TARGET libxxhash)
-    add_library(xxhash INTERFACE)
-    target_link_libraries(xxhash INTERFACE PkgConfig::THAWMERE_XXHASH)
-  endif()
-  find_package(GTest CONFIG REQUIRED)
-  if(NOT TARGET gtest)
-    add_library(gtest INTERFACE)
-    target_link_libraries(gtest INTERFACE GTest::gtest)
-    add_library(gtest_main INTERFACE)
-    target_link_libraries(gtest_main INTERFACE GTest::gtest_main)
-  endif()
-  find_package(absl CONFIG REQUIRED GLOBAL)
-  find_package(ZLIB REQUIRED GLOBAL)
-  find_package(PNG REQUIRED GLOBAL)
-  find_package(Freetype REQUIRED GLOBAL)
-  find_package(SQLite3 REQUIRED GLOBAL)
-  find_package(zstd CONFIG REQUIRED GLOBAL)
-  set(AURORA_DAWN_PROVIDER package CACHE STRING "" FORCE)
-  set(AURORA_SDL3_PROVIDER system CACHE STRING "" FORCE)
-  set(AURORA_SDL3_LINKAGE shared CACHE STRING "" FORCE)
-  set(AURORA_ENABLE_CARD OFF CACHE BOOL "" FORCE)
-  set(AURORA_ENABLE_DVD OFF CACHE BOOL "" FORCE)
-  set(AURORA_ENABLE_RMLUI OFF CACHE BOOL "" FORCE)
-  add_subdirectory("${GXR}/graphics/aurora" aurora EXCLUDE_FROM_ALL)
+find_package(PkgConfig REQUIRED)
+if(NOT TARGET xxhash)
+  pkg_check_modules(THAWMERE_XXHASH REQUIRED IMPORTED_TARGET libxxhash)
+  add_library(xxhash INTERFACE)
+  target_link_libraries(xxhash INTERFACE PkgConfig::THAWMERE_XXHASH)
 endif()
+find_package(GTest CONFIG REQUIRED)
+if(NOT TARGET gtest)
+  add_library(gtest INTERFACE)
+  target_link_libraries(gtest INTERFACE GTest::gtest)
+  add_library(gtest_main INTERFACE)
+  target_link_libraries(gtest_main INTERFACE GTest::gtest_main)
+endif()
+find_package(absl CONFIG REQUIRED GLOBAL)
+find_package(ZLIB REQUIRED GLOBAL)
+find_package(PNG REQUIRED GLOBAL)
+find_package(Freetype REQUIRED GLOBAL)
+find_package(SQLite3 REQUIRED GLOBAL)
+find_package(zstd CONFIG REQUIRED GLOBAL)
+set(AURORA_DAWN_PROVIDER package CACHE STRING "" FORCE)
+set(AURORA_SDL3_PROVIDER system CACHE STRING "" FORCE)
+set(AURORA_SDL3_LINKAGE shared CACHE STRING "" FORCE)
+set(AURORA_ENABLE_CARD OFF CACHE BOOL "" FORCE)
+set(AURORA_ENABLE_DVD OFF CACHE BOOL "" FORCE)
+set(AURORA_ENABLE_RMLUI OFF CACHE BOOL "" FORCE)
+add_subdirectory("${GXR}/graphics/aurora" aurora EXCLUDE_FROM_ALL)
+target_sources(thawmere-native PRIVATE gx_aurora.cpp)
+target_compile_features(thawmere-native PRIVATE cxx_std_20)
+target_include_directories(thawmere-native PRIVATE "${GXR}/graphics/aurora/lib")
+target_link_libraries(thawmere-native PRIVATE aurora::core aurora::gx aurora::vi PNG::PNG)

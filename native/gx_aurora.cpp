@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "gx_aurora.h"
+
+extern "C" {
+#include "gxfifo.h"
+#include "hooks.h"
+#include "timers.h"
+}
+
+#include <aurora/aurora.h>
+#include <aurora/event.h>
+#include <aurora/gfx.h>
+
+#include "gx/fifo.hpp"
+#include "gx/recomp.hpp"
+
+#include <png.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cinttypes>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+constexpr u32 kMem2Base = 0x10000000u;
+constexpr u32 kLogShown = 20u;
+constexpr auto kReadbackWait = std::chrono::seconds(5);
+
+CPUState* g_cpu;
+bool g_open;
+bool g_frame_open;
+bool g_closed;
+u64 g_frames;
+u64 g_copies;
+u64 g_frames_skipped;
+u64 g_bytes;
+u64 g_log[LOG_FATAL + 1];
+u32 g_log_shown;
+u32 g_peak_draws;
+u64 g_draws;
+std::string g_shot_dir;
+std::vector<u64> g_shot_retraces;
+size_t g_shot_next;
+u64 g_dump_retrace = ~0ull;
+u32 g_shots_written;
+constexpr u32 kKinds = 7u;
+u64 g_resolved[kKinds];
+u64 g_unresolved[kKinds];
+
+/** Returns the number of guest bytes from a physical address to the end of its memory region, 0 outside RAM. */
+u32 available_at(u32 phys) {
+    if (phys < g_cpu->ram_size)
+        return g_cpu->ram_size - phys;
+    if (g_cpu->exram && phys >= kMem2Base && phys - kMem2Base < g_cpu->exram_size)
+        return g_cpu->exram_size - (phys - kMem2Base);
+    return 0;
+}
+
+/**
+ * Resolves a guest virtual or physical address for Aurora's display lists, arrays and textures. A range outside RAM or
+ * running past the end of its memory region is refused, and the first few of each kind are reported.
+ */
+bool resolve(void*, std::uint32_t address, std::uint32_t size, aurora::gx::recomp::AddressSpace,
+             aurora::gx::recomp::ResourceKind kind, const void** data, std::uint32_t* available) {
+    const u32 k = static_cast<u32>(kind) < kKinds ? static_cast<u32>(kind) : 0u;
+    const u32 phys = address & 0x3FFFFFFFu;
+    const u32 avail = available_at(phys);
+    const u8* host =
+        avail != 0 && avail >= size ? get_ram_ptr(g_cpu, phys | 0x80000000u, size ? size : 1u, nullptr) : nullptr;
+    if (!host) {
+        if (g_unresolved[k]++ < 8)
+            std::fprintf(stderr, "[gx] unresolved %u: address %08x size %u available %u\n", k, address, size, avail);
+        return false;
+    }
+    g_resolved[k]++;
+    *data = host;
+    *available = avail;
+    return true;
+}
+
+/** Counts Aurora's log lines by level and prints the first warnings and errors. */
+void on_log(AuroraLogLevel level, const char* module, const char* message, unsigned int len) {
+    if (level < LOG_DEBUG || level > LOG_FATAL)
+        return;
+    g_log[level]++;
+    if (level >= LOG_WARNING && (g_log_shown < kLogShown || level == LOG_FATAL)) {
+        g_log_shown++;
+        std::fprintf(stderr, "[aurora] %s: %.*s\n", module ? module : "", static_cast<int>(len), message);
+    }
+    if (level == LOG_FATAL)
+        std::abort();
+}
+
+/** Writes an RGBA image as a PNG file. Returns false on any failure. */
+bool write_png(const std::string& path, const uint8_t* rgba, uint32_t width, uint32_t height) {
+    FILE* file = std::fopen(path.c_str(), "wb");
+    if (!file)
+        return false;
+    png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+    png_infop info = png ? png_create_info_struct(png) : nullptr;
+    bool ok = false;
+    if (png && info && setjmp(png_jmpbuf(png)) == 0) {
+        png_init_io(png, file);
+        png_set_IHDR(png, info, width, height, 8, PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
+                     PNG_FILTER_TYPE_DEFAULT);
+        png_write_info(png, info);
+        for (uint32_t y = 0; y < height; y++)
+            png_write_row(png, const_cast<png_bytep>(rgba + static_cast<size_t>(y) * width * 4u));
+        png_write_end(png, nullptr);
+        ok = true;
+    }
+    png_destroy_write_struct(png ? &png : nullptr, info ? &info : nullptr);
+    return std::fclose(file) == 0 && ok;
+}
+
+/** Reads THAWMERE_GX_SHOTS, a comma-separated list of retrace numbers, skipping entries that are not numbers. */
+void parse_shots() {
+    const char* list = std::getenv("THAWMERE_GX_SHOTS");
+    for (const char* p = list; p && *p;) {
+        char* end = nullptr;
+        const unsigned long long retrace = std::strtoull(p, &end, 10);
+        if (end != p)
+            g_shot_retraces.push_back(retrace);
+        p = (end != p && *end) ? end + 1 : (end != p ? end : p + 1);
+    }
+    std::sort(g_shot_retraces.begin(), g_shot_retraces.end());
+}
+
+/** Reads THAWMERE_GX_DUMP, a retrace number; any other value is reported and nothing is dumped. */
+void parse_dump() {
+    const char* text = std::getenv("THAWMERE_GX_DUMP");
+    if (!text || !*text)
+        return;
+    char* end = nullptr;
+    const unsigned long long retrace = std::strtoull(text, &end, 10);
+    if (*text >= '0' && *text <= '9' && !*end)
+        g_dump_retrace = retrace;
+    else
+        std::fprintf(stderr, "[gx] THAWMERE_GX_DUMP \"%s\" is not a retrace number; ignored\n", text);
+}
+
+/** Waits for the framebuffer readback requested for this frame and writes it to the shot folder. */
+void write_shot(u64 retrace) {
+    const uint8_t* rgba = nullptr;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    bool got = false;
+    const auto deadline = std::chrono::steady_clock::now() + kReadbackWait;
+    while (!(got = aurora_take_framebuffer_readback(&rgba, &width, &height)) &&
+           std::chrono::steady_clock::now() < deadline) {
+        aurora_pump_framebuffer_readback();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const std::string path = g_shot_dir + "/retrace-" + std::to_string(retrace) + ".png";
+    if (!got)
+        std::fprintf(stderr, "[gx] readback for retrace %" PRIu64 " never completed\n", retrace);
+    else if (!write_png(path, rgba, width, height))
+        std::fprintf(stderr, "[gx] cannot write %s\n", path.c_str());
+    else {
+        g_shots_written++;
+        std::printf("[gx] retrace %" PRIu64 ": %ux%u -> %s\n", retrace, width, height, path.c_str());
+    }
+}
+
+/** Passes one pipe store to Aurora's command buffer. */
+void on_pipe(void*, const u8* data, u32 size) {
+    aurora::gx::fifo::write_data(data, size);
+    g_bytes += size;
+}
+
+/** Maps THAWMERE_GX_BACKEND to an Aurora backend, auto for an unset or unknown value. */
+AuroraBackend backend_from_env() {
+    const char* name = std::getenv("THAWMERE_GX_BACKEND");
+    if (!name || !*name || std::strcmp(name, "auto") == 0)
+        return BACKEND_AUTO;
+    if (std::strcmp(name, "vulkan") == 0)
+        return BACKEND_VULKAN;
+    if (std::strcmp(name, "opengl") == 0)
+        return BACKEND_OPENGL;
+    if (std::strcmp(name, "null") == 0)
+        return BACKEND_NULL;
+    std::fprintf(stderr, "[gx] unknown THAWMERE_GX_BACKEND \"%s\", using auto\n", name);
+    return BACKEND_AUTO;
+}
+
+/** Handles pending window events. Closing the window stops the run the way an interrupt does. */
+void pump_events() {
+    for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++) {
+        if (event->type == AURORA_EXIT && !g_closed) {
+            g_closed = true;
+            std::printf("[gx] window closed; stopping\n");
+            std::raise(SIGINT);
+        }
+    }
+}
+
+/** Opens the next frame if none is open. */
+void begin_frame() {
+    if (!g_frame_open)
+        g_frame_open = aurora_begin_frame();
+    if (!g_frame_open)
+        g_frames_skipped++;
+}
+
+/** Decodes the queued bytes, presents the frame, saves a screenshot if one is due and opens the next frame. */
+void present(u64 retrace) {
+    if (g_frame_open) {
+        if (retrace >= g_dump_retrace) {
+            g_dump_retrace = ~0ull;
+            const std::string path = g_shot_dir + "/frame-" + std::to_string(retrace) + ".bin";
+            FILE* file = std::fopen(path.c_str(), "wb");
+            const size_t size = aurora::gx::fifo::get_buffer_size();
+            bool written = file && std::fwrite(aurora::gx::fifo::get_buffer_data(), 1, size, file) == size;
+            if (file && std::fclose(file) != 0)
+                written = false;
+            if (written)
+                std::printf("[gx] retrace %" PRIu64 ": %zu command bytes -> %s\n", retrace, size, path.c_str());
+            else
+                std::fprintf(stderr, "[gx] cannot write %s\n", path.c_str());
+        }
+        aurora::gx::fifo::drain();
+        bool shot = false;
+        while (g_shot_next < g_shot_retraces.size() && g_shot_retraces[g_shot_next] <= retrace) {
+            shot = true;
+            g_shot_next++;
+        }
+        if (shot)
+            aurora_request_framebuffer_readback();
+        aurora_end_frame();
+        g_frame_open = false;
+        g_frames++;
+        if (const AuroraStats* stats = aurora_get_stats()) {
+            g_peak_draws = std::max(g_peak_draws, stats->drawCallCount);
+            g_draws += stats->drawCallCount;
+        }
+        if (shot)
+            write_shot(retrace);
+    } else {
+        aurora::gx::fifo::clear_buffer();
+    }
+    pump_events();
+    begin_frame();
+}
+
+/** Presents the frame once the game's display copy has been written to the pipe. */
+void display_copied(CPUState*, void*) {
+    g_copies++;
+    present(timers_retraces());
+}
+
+/** Lets GXCopyDisp run and presents the frame when it returns. */
+bool copy_display(CPUState* cpu) {
+    if (!hooks_after(cpu, display_copied, nullptr))
+        std::fprintf(stderr, "[gx] too many pending returns; display copy not presented\n");
+    return false;
+}
+
+} // namespace
+
+bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
+    g_cpu = cpu;
+    g_shot_dir = shot_dir;
+    parse_shots();
+    parse_dump();
+    AuroraConfig config{};
+    config.appName = "Thawmere";
+    config.desiredBackend = backend_from_env();
+    config.allowCpuAdapter = true;
+    config.windowWidth = 1920;
+    config.windowHeight = 1080;
+    config.logCallback = on_log;
+    config.logLevel = LOG_WARNING;
+    config.mem1Size = 0;
+    config.mem2Size = 0;
+    char arg0[] = "thawmere-native";
+    char* argv[] = {arg0, nullptr};
+    const AuroraInfo info = aurora_initialize(1, argv, &config);
+    if (!info.window) {
+        std::fprintf(stderr, "error: Aurora could not start\n");
+        return false;
+    }
+    g_open = true;
+    aurora::gx::recomp::set_guest_address_resolver(resolve, nullptr);
+    gxfifo_enable(on_pipe, nullptr);
+    if (!hooks_filter(map, "GXCopyDisp", copy_display))
+        std::fprintf(stderr, "[gx] GXCopyDisp is not in the map; frames are presented at each retrace\n");
+    pump_events();
+    begin_frame();
+    std::printf("gx: Aurora started (backend %d)\n", static_cast<int>(info.backend));
+    return true;
+}
+
+void gx_aurora_frame(u64 retrace) {
+    if (!g_open)
+        return;
+    if (g_copies == 0)
+        present(retrace);
+    else
+        pump_events();
+}
+
+void gx_aurora_report(void) {
+    if (!g_open)
+        return;
+    std::printf("\nGX (Aurora)   : %" PRIu64 " pipe bytes, %" PRIu64 " frames presented, %" PRIu64
+                " not begun, %" PRIu64 " display copies\n",
+                g_bytes, g_frames, g_frames_skipped, g_copies);
+    std::printf("Aurora log    : %" PRIu64 " debug, %" PRIu64 " info, %" PRIu64 " warning, %" PRIu64 " error, %" PRIu64
+                " fatal\n",
+                g_log[LOG_DEBUG], g_log[LOG_INFO], g_log[LOG_WARNING], g_log[LOG_ERROR], g_log[LOG_FATAL]);
+    std::printf("Aurora draws  : %" PRIu64 " in all, at most %u in a frame; %u screenshots written\n", g_draws,
+                g_peak_draws, g_shots_written);
+    static const char* names[kKinds] = {"generic", "fifo", "display list", "vertex array",
+                                        "texture", "tlut", "copy dest"};
+    std::printf("guest lookups :");
+    for (u32 k = 0; k < kKinds; k++)
+        std::printf(" %s %" PRIu64 "/%" PRIu64, names[k], g_resolved[k], g_resolved[k] + g_unresolved[k]);
+    std::printf("\nFIFO redirects: %" PRIu64 "\n", gxfifo_redirects());
+}
+
+void gx_aurora_shutdown(void) {
+    if (!g_open)
+        return;
+    if (g_frame_open) {
+        aurora::gx::fifo::clear_buffer();
+        aurora_end_frame();
+        g_frame_open = false;
+    }
+    aurora_shutdown();
+    g_open = false;
+}

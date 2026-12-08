@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef THAWMERE_GX_AURORA_H
+#define THAWMERE_GX_AURORA_H
+
+#include "core/cpu.h"
+#include "sym_map.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * Starts Aurora and routes the write-gather pipe to its command decoder. The backend comes from THAWMERE_GX_BACKEND
+ * (auto, vulkan, opengl or null; default auto); an unknown value falls back to auto. Guest memory is resolved for
+ * display lists, arrays and textures. THAWMERE_GX_SHOTS lists retrace numbers whose frames are saved as PNG files
+ * in shot_dir; THAWMERE_GX_DUMP names a retrace whose frame's command bytes are written there. A frame is presented
+ * when GXCopyDisp returns; until the first display copy, at each retrace. Returns false when Aurora cannot start.
+ */
+bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir);
+
+/** At a retrace: handles window events, and presents the frame while no display copy has been seen. */
+void gx_aurora_frame(u64 retrace);
+
+/** Prints the bytes, frames and Aurora log counts. */
+void gx_aurora_report(void);
+
+/** Closes the open frame and shuts Aurora down. */
+void gx_aurora_shutdown(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

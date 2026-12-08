@@ -5,7 +5,8 @@ that C is compiled to a native x86-64 library on your own machine. A native runn
 functions that would reach hardware or the IOS coprocessor.
 
 Status: early. The headless runner starts the recompiled game, reads the disc files, runs the retrace and audio
-clocks and plays the opening movies. There is no save, graphics or input support yet. Audio has two paths: a silent
+clocks and plays the opening movies. Graphics through Aurora are opt-in and unfinished (`THAWMERE_GX=aurora`); there is
+no save or input support yet. Audio has two paths: a silent
 stand-in, and an opt-in native audio library (`THAWMERE_RVLAX=1`) that needs a private layout descriptor and produces
 samples for a host sink or a WAV file.
 
@@ -26,7 +27,7 @@ samples for a host sink or a WAV file.
 | `native/` | The runner: loads the recompiled module, sets up memory, runs it and replaces system functions by name through a private symbol map |
 | `lib/ModernGekko` | Git submodule (GPL-3.0-or-later): DolRecomp, the module tooling and the runtime pieces, pinned to a commit |
 | `tools/` | Python helpers: DOL and RVZ inspection, SDK symbol map builder (`sdk_symbols/`), reverse-engineering scripts (`re/`) |
-| `patches/` | Fixes for third-party code (ModernGekko, DolRecomp) applied to the local checkout by `scripts/apply-patches.sh` |
+| `patches/` | Fixes for third-party code (ModernGekko, DolRecomp, Aurora) applied to the local checkout by `scripts/apply-patches.sh` |
 | `scripts/` | Build, patch applier, disc extraction, legal guard, hook installer |
 | `tests/` | Unit tests with made-up data (build targets outside the default build) and the legal guard's self-test |
 | `private/`, `build/` | Not committed (game data, notes, build output) |
@@ -41,6 +42,9 @@ tests/legal-check/selftest.sh   # optional: proves the guard works
 
 Put your own dump of the game in `private/`, then run `scripts/extract-disc.sh` and `scripts/build-linux.sh`.
 
+The runner links Aurora, so the build needs SDL3, libxxhash, GoogleTest, abseil, zlib, libpng, freetype, sqlite3 and
+zstd installed, and a first configure downloads Aurora's prebuilt Dawn package, imgui and Tracy into `build/`.
+
 ```sh
 build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*_recomp.so>] \
   [--map FILE] [--verified-map FILE] [--ax-layout FILE] [--limit N]
@@ -49,7 +53,7 @@ build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*
 Without options the runner takes the game extracted under `private/extracted/`, the module the build recorded and the
 symbol maps `private/maps/<disc ID>.map` and `private/maps/<disc ID>.verified.map` (`address size name` per line,
 built on your machine with `tools/sdk_symbols`; the second one overrides the first) and the audio layout descriptor
-`private/maps/<disc ID>.ax-layout` (used only with `THAWMERE_RVLAX=1`). It is headless and prints a
+`private/maps/<disc ID>.ax-layout` (used only with `THAWMERE_RVLAX=1`). It is headless unless `THAWMERE_GX=aurora` is set, and prints a
 report when it stops: stop reason, call stack and every hardware register access by device.
 
 | Variable | Effect |
@@ -66,6 +70,10 @@ report when it stops: stop reason, call stack and every hardware register access
 | `THAWMERE_AUDIO_SINK_FILE=<file>` | Writes the library's output as a 32 kHz 16-bit stereo WAV; the file must lie inside `private/` |
 | `THAWMERE_AXTRACE=<file>` | Records calls into the audio library by name with their arguments, for measuring; the runner refuses to start when the native audio library is active and this is set (see `native/axtrace.h` for the `THAWMERE_AXTRACE_*` settings) |
 | `THAWMERE_AXPROBE=<file>` | Measures the audio voice setters: calls them many times on scratch memory with made-up arguments and writes what changed (and the coefficient helper over all inputs); the file must lie inside `private/`; takes arena memory, so not for baseline runs; skipped, with a message, when `THAWMERE_AXTRACE` is set |
+| `THAWMERE_GX=aurora` | Opens a window and renders the game's graphics commands with Aurora; a frame is shown at each display copy; closing the window stops the run; Aurora keeps its shader and pipeline caches in `~/.local/share/Thawmere/`; any other value is reported and the run stays headless |
+| `THAWMERE_GX_BACKEND=<name>` | Aurora backend: `auto` (default), `vulkan`, `opengl` or `null`; anything else falls back to `auto` |
+| `THAWMERE_GX_SHOTS=<n,...>` | Saves the frames shown at these retraces as PNG files in `private/shots/` (create the folder first) |
+| `THAWMERE_GX_DUMP=<n>` | Writes the graphics command bytes of the frame shown at retrace `n` to `private/shots/` |
 
 ## License
 

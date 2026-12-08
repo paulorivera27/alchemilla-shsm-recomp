@@ -12,6 +12,8 @@
 #include "dvd.h"
 #include "events.h"
 #include "gx.h"
+#include "gx_aurora.h"
+#include "gxfifo.h"
 #include "hooks.h"
 #include "interp.h"
 #include "locked_cache.h"
@@ -162,6 +164,8 @@ static u64 external_read(CPUState* cpu, u32 ea, u8 size) {
     u64 cached = 0;
     if (locked_cache_read(ea, size, &cached))
         return cached;
+    if (gxfifo_read(ea, size, &cached))
+        return cached;
     mmio_record(cpu, ea, size, false, 0);
     return 0;
 }
@@ -187,6 +191,8 @@ static void external_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
         return;
     }
     if (locked_cache_write(ea, value, size))
+        return;
+    if (gxfifo_write(cpu, ea, value, size))
         return;
     mmio_record(cpu, ea, size, true, value);
 }
@@ -561,6 +567,23 @@ int main(int argc, char** argv) {
     timers_hooks_init(&g_rt.map);
     axtrace_init(&g_rt.map);
     axprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
+    signal(SIGINT, on_signal);
+    signal(SIGTERM, on_signal);
+    const char* gx_mode = getenv("THAWMERE_GX");
+    if (gx_mode && strcmp(gx_mode, "aurora") == 0) {
+        if (!gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots")) {
+            audio_sink_finish();
+            dvd_shutdown();
+            sym_map_free(&g_rt.map);
+            dlclose(handle);
+            free(cpu.exram);
+            cpu_free(&cpu);
+            return 1;
+        }
+        timers_set_retrace_observer(gx_aurora_frame);
+    } else if (gx_mode && *gx_mode) {
+        fprintf(stderr, "THAWMERE_GX=%s is not a mode (use aurora); running headless\n", gx_mode);
+    }
     events_set_runner(guest_call);
     events_set_scheduler(sym_map_address_of(&g_rt.map, "__OSReschedule"),
                          sym_map_address_of(&g_rt.map, "OSLoadContext"));
@@ -582,8 +605,6 @@ int main(int argc, char** argv) {
     if (g_rt.module->on_state_loaded)
         g_rt.module->on_state_loaded(&cpu);
 
-    signal(SIGINT, on_signal);
-    signal(SIGTERM, on_signal);
     printf("running from %08x (limit %" PRIu64 " dispatches)\n", cpu.pc, dispatch_limit);
     g_rt.dispatch_limit = dispatch_limit;
     const RunStop stop = run(&cpu);
@@ -596,6 +617,8 @@ int main(int argc, char** argv) {
     threads_report(&cpu, &g_rt.map);
     hooks_report(&g_rt.map);
     hooks_report_tail(&g_rt.map);
+    gx_aurora_report();
+    gx_aurora_shutdown();
     peek(&cpu, getenv("THAWMERE_PEEK"));
 
     dvd_shutdown();

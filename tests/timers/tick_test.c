@@ -34,6 +34,14 @@ typedef struct Call {
 static int g_failures;
 static Call g_calls[CALLS_MAX];
 static u32 g_call_count;
+static u64 g_observed;
+static u32 g_observations;
+
+/** Records the retrace number the observer is given. */
+static void observe(u64 retrace) {
+    g_observed = retrace;
+    g_observations++;
+}
 
 static void check(bool condition, const char* what) {
     if (!condition) {
@@ -116,6 +124,7 @@ int main(void) {
     hooks_init(&map);
     timers_hooks_init(&map);
     events_set_runner(record_call);
+    timers_set_retrace_observer(observe);
     mem_write32(&cpu, FAKE_COUNT, 0);
     mem_write32(&cpu, FAKE_PRE_SLOT, FAKE_PRE);
     mem_write32(&cpu, FAKE_POST_SLOT, FAKE_POST);
@@ -222,6 +231,9 @@ int main(void) {
         timers_audio_stop(&cpu);
         check(g_timers_due == retrace_at(16), "stopping the clock leaves only the retrace deadline");
     }
+
+    check(g_observations == timers_retraces() && g_observed == timers_retraces(),
+          "the observer is called once per retrace with that retrace's number");
 
     free(map.entries);
     cpu_free(&cpu);

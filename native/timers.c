@@ -49,6 +49,7 @@ static u64 g_retrace_start;
 static u64 g_next_slot;
 static u64 g_next_retrace;
 static u64 g_retraces;
+static void (*g_retrace_observer)(u64 retrace);
 static u64 g_retraces_held;
 static bool g_retrace_held;
 static bool g_retrace_released;
@@ -213,6 +214,8 @@ static void signal_retrace(CPUState* cpu) {
     events_post_timer(mem_read32(cpu, g_post_callback), &count, 1);
     events_post_timer(g_wakeup_thread, &g_retrace_queue, 1);
     g_retraces++;
+    if (g_retrace_observer)
+        g_retrace_observer(g_retraces);
 }
 
 /** Remembers a slot callback queued by the clock, so a stop can drop it even if the slot changes later. */
@@ -283,6 +286,10 @@ void timers_poll(CPUState* cpu) {
 
 u64 timers_dec_exceptions(void) {
     return g_dec_exceptions;
+}
+
+void timers_set_retrace_observer(void (*observer)(u64 retrace)) {
+    g_retrace_observer = observer;
 }
 
 u64 timers_retraces(void) {

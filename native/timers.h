@@ -65,6 +65,10 @@ u64 timers_dec_exceptions(void);
 /** Returns the number of retraces signalled. */
 u64 timers_retraces(void);
 
+/** Sets a function called at each signalled retrace with its number (the new timers_retraces count), before the
+ * retrace callbacks run; NULL removes it. */
+void timers_set_retrace_observer(void (*observer)(u64 retrace));
+
 /** Prints the decrementer and retrace state. */
 void timers_report(CPUState* cpu);
 

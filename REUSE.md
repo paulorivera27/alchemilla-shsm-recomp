@@ -10,7 +10,7 @@ project licence or that of the code they patch. This file records only licence a
 |---|---|---|
 | `lib/ModernGekko` (submodule, pinned by the superproject commit) | ModernGekko, with the DolRecomp and Dolphin runtime pieces it vendors | GPL-3.0-or-later (nested projects keep their own notices) |
 | `native/ios_info.[ch]` | Table of IOS versions derived from Dolphin's IOS version-info source; the file header keeps the Dolphin copyright and states the derivation | GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
-| `patches/` | Changes against ModernGekko and DolRecomp, applied to the local checkout by `scripts/apply-patches.sh` | Same licence as the code they patch |
+| `patches/` | Changes against ModernGekko, DolRecomp and the Aurora copy in the vendored runtime, applied to the local checkout by `scripts/apply-patches.sh` | Same licence as the code they patch |
 
 ## Code from the author's earlier project
 
@@ -18,7 +18,8 @@ The author's earlier project (chainbound, GPL-3.0-or-later, same sole author) su
 files, which were then changed here:
 
 - `native/sym_map.[ch]`, `native/hooks.[ch]`, `native/events.[ch]`, `native/threads.[ch]`, `native/dvd.[ch]`,
-  `native/timers.c` (retrace part), `native/locked_cache.[ch]`, parts of `native/runner.c` and `native/system.c`.
+  `native/timers.c` (retrace part), `native/locked_cache.[ch]`, `native/gxfifo.[ch]`, parts of `native/runner.c` and
+  `native/system.c`.
 - `scripts/extract-disc.sh`, `scripts/build-linux.sh`, `scripts/apply-patches.sh`, `.clang-format`, `LICENSE`.
 - `tools/` top level and `tools/sdk_symbols`. The reverse-engineering helpers in `tools/re/` came from the same author's
   untracked notes of that project, and `tools/re/fsum.py` and `tools/re/game_refs.py` were written here.
@@ -37,11 +38,13 @@ files, which were then changed here:
 
 - `scripts/extract-disc.sh` downloads a pinned release of the third-party tool nodtool to `build/`; it is not part
   of the tree and not redistributed. Its licence is MIT OR Apache-2.0 (`license` field of its `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release; licence files `LICENSE-MIT` and `LICENSE-APACHE` in its repository root, file bodies not read).
-- With `THAWMERE_AURORA=ON` the build uses Aurora, which sits inside the `lib/ModernGekko` submodule under its own
+- The runner links Aurora, which sits inside the `lib/ModernGekko` submodule under its own
   MIT licence (`GXRuntime/graphics/aurora/LICENSE`, Luke Street). Its configure step downloads three pinned packages to
   `build/`, not tracked and not redistributed: the prebuilt Dawn package at tag v20260618.032059 (BSD-3-Clause
-  upstream; the package ships no licence file; no hash is pinned by Aurora), imgui v1.91.9b-docking (MIT, hash pinned)
-  and Tracy at commit 6789e7d (BSD-3-Clause). It links installed system libraries: SDL3 (Zlib), libxxhash
-  (BSD-2-Clause), GoogleTest (BSD-3-Clause), abseil (Apache-2.0), zlib, libpng, FreeType, SQLite and zstd.
+  upstream; the package ships no licence file; Aurora pins no hash, so `patches/recompcore/` pins the x86-64 Linux one),
+  imgui v1.91.9b-docking (MIT, hash pinned) and Tracy at commit 6789e7d (BSD-3-Clause). It links installed system
+  libraries: SDL3 (Zlib), libxxhash
+  (BSD-2-Clause), GoogleTest (BSD-3-Clause), abseil (Apache-2.0), zlib (Zlib), libpng (libpng-2.0), FreeType (used
+  under the FTL), SQLite (public domain) and zstd (used under BSD-3-Clause).
 - `tools/sdk_symbols` reads symbol maps from public decompilation projects checked out by the user, outside the
   repository, as references for names and layout. No code or data from them is copied into the tree.
