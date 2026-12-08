@@ -19,6 +19,7 @@ add_executable(thawmere-native
   ios_info.c
   locked_cache.c
   os.c
+  pad.c
   runner.c
   rvlax.c
   rvlax_dsp.c
@@ -80,6 +81,19 @@ target_include_directories(thawmere-dvd-test PRIVATE
   "${STATICRECOMP_ABI_DIR}")
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-dvd-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-pad-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/pad/pad_test.c"
+  pad.c
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-pad-test PRIVATE c_std_11)
+target_include_directories(thawmere-pad-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-pad-test PRIVATE ${THAWMERE_LIBM})
 endif()
 
 add_executable(thawmere-timers-test EXCLUDE_FROM_ALL

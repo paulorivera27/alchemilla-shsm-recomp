@@ -18,6 +18,7 @@
 #include "interp.h"
 #include "locked_cache.h"
 #include "os.h"
+#include "pad.h"
 #include "rvlax_hooks.h"
 #include "sym_map.h"
 #include "system.h"
@@ -564,6 +565,7 @@ int main(int argc, char** argv) {
     system_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     bluetooth_hooks_init(&g_rt.map);
+    pad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"));
     timers_hooks_init(&g_rt.map);
     axtrace_init(&g_rt.map);
     axprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
@@ -610,6 +612,7 @@ int main(int argc, char** argv) {
     const RunStop stop = run(&cpu);
     report(&cpu, stop);
     system_report();
+    pad_report();
     audio_sink_finish();
     rvlax_hooks_report();
     audio_report();
