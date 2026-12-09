@@ -15,8 +15,10 @@ indexed stores are not seen.
 The scan is linear: branches are not followed, so values that depend on a path show as '?'. Argument registers are
 those read before any write on the linear path, so a register only written on a skipped branch can still be
 missed. A b to a named function is a tail call and does not extend the scan. A BP word taken from a state word
-([sda]+off) is shown as 'via +off'; its register id is learned from stores into that word of a value whose top
-byte is known (a constant or an rlwimi of one) anywhere in the functions given, and shown when found."""
+([sda]+off) is shown as 'via <base><+/-off>'; its register id is learned from stores into that word of a value whose top
+byte is known (a constant or an rlwimi of one) anywhere in the functions given, and then shown as
+'<id> (via <base><+/-off>)'."""
+import re
 import struct
 import sys
 
@@ -36,6 +38,11 @@ addrs = struct.unpack('>18I', d[72:144])
 sizes = struct.unpack('>18I', d[144:216])
 PIPE = 0xCC010000
 LOGICAL = {28, 60, 124, 284, 316, 412, 444, 476, 24, 536, 792, 824, 26, 922, 954}
+
+
+def via_text(key):
+    """Formats a state word key (base, offset) as the base followed by the signed offset."""
+    return f'{key[0]:#x}{key[1]:+#x}'
 
 
 def v2o(v):
@@ -203,7 +210,7 @@ def summarise(start):
                 if bp is not None:
                     pipe[-1] += f' {bp:02x}'
                 elif rt in src:
-                    pipe[-1] += ' via ' + ('%#x+%#x' % src[rt])
+                    pipe[-1] += ' via ' + via_text(src[rt])
                 else:
                     pipe[-1] += ' ?'
                 pending = None
@@ -301,9 +308,9 @@ results = [(int(a, 16), summarise(int(a, 16))) for a in sys.argv[3:]]
 
 def known(text):
     for key, tops in TOPS.items():
-        tag = ' via ' + ('%#x+%#x' % key)
-        if tag in text and len(tops) == 1:
-            text = text.replace(tag, f' {next(iter(tops)):02x} (via +{key[1]:#x})')
+        tag = re.compile(re.escape(' via ' + via_text(key)) + r'(?![0-9a-fx])')
+        if len(tops) == 1:
+            text = tag.sub(f' {next(iter(tops)):02x} (via {via_text(key)})', text)
     return text
 
 
