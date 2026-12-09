@@ -164,6 +164,12 @@ add_executable(thawmere-gx-shadow-test EXCLUDE_FROM_ALL
 target_compile_features(thawmere-gx-shadow-test PRIVATE cxx_std_17)
 target_include_directories(thawmere-gx-shadow-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
+add_executable(thawmere-gx-layout-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/gx_hooks/layout_test.cpp"
+  gx_layout.cpp)
+target_compile_features(thawmere-gx-layout-test PRIVATE cxx_std_17)
+target_include_directories(thawmere-gx-layout-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
 add_executable(thawmere-gxfifo-test EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tests/gxfifo/gxfifo_test.c"
   gxfifo.c
@@ -264,7 +270,7 @@ set(AURORA_ENABLE_CARD OFF CACHE BOOL "" FORCE)
 set(AURORA_ENABLE_DVD OFF CACHE BOOL "" FORCE)
 set(AURORA_ENABLE_RMLUI OFF CACHE BOOL "" FORCE)
 add_subdirectory("${GXR}/graphics/aurora" aurora EXCLUDE_FROM_ALL)
-target_sources(thawmere-native PRIVATE gx_aurora.cpp)
+target_sources(thawmere-native PRIVATE gx_aurora.cpp gx_hooks.cpp gx_layout.cpp gx_shadow.cpp)
 target_compile_features(thawmere-native PRIVATE cxx_std_20)
 target_include_directories(thawmere-native PRIVATE "${GXR}/graphics/aurora/lib")
 target_link_libraries(thawmere-native PRIVATE aurora::core aurora::gx aurora::vi PNG::PNG)

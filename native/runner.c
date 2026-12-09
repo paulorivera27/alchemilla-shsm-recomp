@@ -13,6 +13,7 @@
 #include "events.h"
 #include "gx.h"
 #include "gx_aurora.h"
+#include "gx_hooks.h"
 #include "gxfifo.h"
 #include "hooks.h"
 #include "interp.h"
@@ -583,8 +584,21 @@ int main(int argc, char** argv) {
             return 1;
         }
         timers_set_retrace_observer(gx_aurora_frame);
+    } else if (gx_mode && strcmp(gx_mode, "shadow") == 0) {
+        char gx_layout_path[4400];
+        snprintf(gx_layout_path, sizeof(gx_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.gx-layout",
+                 boot.disc_id);
+        if (!gx_shadow_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) {
+            audio_sink_finish();
+            dvd_shutdown();
+            sym_map_free(&g_rt.map);
+            dlclose(handle);
+            free(cpu.exram);
+            cpu_free(&cpu);
+            return 1;
+        }
     } else if (gx_mode && *gx_mode) {
-        fprintf(stderr, "THAWMERE_GX=%s is not a mode (use aurora); running headless\n", gx_mode);
+        fprintf(stderr, "THAWMERE_GX=%s is not a mode (use aurora or shadow); running headless\n", gx_mode);
     }
     events_set_runner(guest_call);
     events_set_scheduler(sym_map_address_of(&g_rt.map, "__OSReschedule"),
@@ -621,6 +635,7 @@ int main(int argc, char** argv) {
     hooks_report(&g_rt.map);
     hooks_report_tail(&g_rt.map);
     gx_aurora_report();
+    gx_shadow_report();
     gx_aurora_shutdown();
     peek(&cpu, getenv("THAWMERE_PEEK"));
 

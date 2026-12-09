@@ -19,7 +19,10 @@ files, which were then changed here:
 
 - `native/sym_map.[ch]`, `native/hooks.[ch]`, `native/events.[ch]`, `native/threads.[ch]`, `native/dvd.[ch]`,
   `native/timers.c` (retrace part), `native/locked_cache.[ch]`, `native/gxfifo.[ch]`, `native/gx_shadow.[ch]pp` (parser
-  bounds, nesting limit, two Aurora commands, and display-list writes attributed to the caller added here), parts of
+  bounds, nesting limit, two Aurora commands, and display-list writes attributed to the caller added here),
+  `native/gx_hooks.{cpp,h}` (the shadow-mode call handlers of chainbound's `native/gx_aurora.cpp` at `7736b91`, its last change before chainbound `081d55b`: argument
+  repacking and the compare loop kept; the game constants moved to a private layout file, the hook table limited to
+  names in the verified map, the headless start and the omit switch added here, the dump count switch added here; the per-frame texture-content hashing dropped, so textures are keyed by address and header only), parts of
   `native/runner.c` and `native/system.c`.
 - `scripts/extract-disc.sh`, `scripts/build-linux.sh`, `scripts/apply-patches.sh`, `.clang-format`, `LICENSE`.
 - `tools/` top level and `tools/sdk_symbols`. The reverse-engineering helpers in `tools/re/` came from the same author's
@@ -31,7 +34,7 @@ files, which were then changed here:
 
 ## Written from behaviour and public specifications
 
-- `native/gx.c`, `native/audio.c`, `native/axtrace.c`, `native/audio_sink.[ch]` and `native/rvlax*.[ch]` are new code
+- `native/gx_layout.[ch]pp`, `native/gx.c`, `native/audio.c`, `native/axtrace.c`, `native/audio_sink.[ch]` and `native/rvlax*.[ch]` are new code
   written to the observed behaviour of the functions they replace. The audio library was written under a clean-room
   process with separate specification and implementation roles; its sources and open questions are kept in the
   author's private notes and not in the tree.

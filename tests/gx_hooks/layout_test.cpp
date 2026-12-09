@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "gx_layout.hpp"
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+namespace {
+
+int g_failures;
+
+/** Records a failed check. */
+void check(bool condition, const char* what) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL: %s\n", what);
+        g_failures++;
+    }
+}
+
+/** Writes a file with the given text. */
+void write_file(const std::string& path, const std::string& text) {
+    std::ofstream out(path);
+    out << text;
+}
+
+const char kGood[] = "# comment\n"
+                     "gx_lib_lo = 0x1000   # trailing comment\n"
+                     "gx_lib_hi = 0x2000\n"
+                     "state_pointer_r2 = -0x40\n"
+                     "z_offset_word = 0x10\n"
+                     "z_scale_word = 0x14\n"
+                     "texobj_mode0 = 0x21\n"
+                     "texobj_mode1 = 0x22\n"
+                     "texobj_image0 = 0x23\n"
+                     "texobj_image3 = 0x24\n"
+                     "texobj_format = 0x25\n"
+                     "texobj_tlut = 0x26\n"
+                     "texobj_flags = 0x27\n";
+
+/** Returns kGood with one line replaced by another, or removed when the replacement is empty. */
+std::string with(const std::string& key, const std::string& replacement) {
+    std::string text = kGood;
+    const size_t at = text.find(key);
+    const size_t end = text.find('\n', at);
+    text.replace(at, end - at + 1, replacement.empty() ? "" : replacement + "\n");
+    return text;
+}
+
+} // namespace
+
+int main() {
+    const std::string path = (std::filesystem::temp_directory_path() / "gx_layout_test.tmp").string();
+    gx_layout::Layout layout;
+    std::string error;
+
+    write_file(path, kGood);
+    check(gx_layout::load(path.c_str(), &layout, &error), "a complete layout loads");
+    check(layout.lib_lo == 0x1000 && layout.lib_hi == 0x2000, "library range read, trailing comment ignored");
+    check(layout.state_pointer_r2 == -0x40, "negative values read");
+    check(layout.texobj_flags == 0x27 && layout.texobj_image3 == 0x24, "texture object words read");
+
+    write_file(path, with("z_scale_word", ""));
+    error.clear();
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a missing key fails");
+    check(error.find("z_scale_word") != std::string::npos, "the error names the missing key");
+
+    write_file(path, with("texobj_tlut", "texobj_tlut = banana"));
+    error.clear();
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a key that is not a number fails");
+    check(error.find("texobj_tlut") != std::string::npos, "the error names the bad key");
+
+    write_file(path, with("texobj_mode0", "texobj_mode0 ="));
+    check(!gx_layout::load(path.c_str(), &layout, &error), "an empty value fails");
+
+    write_file(path, with("gx_lib_hi", "gx_lib_hi = 0x1000"));
+    error.clear();
+    check(!gx_layout::load(path.c_str(), &layout, &error), "an empty library range fails");
+
+    write_file(path, with("gx_lib_hi", "gx_lib_hi = 0x100000000"));
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a library end past 32 bits fails");
+
+    write_file(path, with("z_offset_word", "z_offset_word = -4"));
+    error.clear();
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a negative word offset fails");
+    check(error.find("z_offset_word") != std::string::npos, "the error names the out-of-range key");
+
+    write_file(path, with("texobj_flags", "texobj_flags = 0x10000"));
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a word offset past 0xffff fails");
+
+    write_file(path, with("state_pointer_r2", "state_pointer_r2 = -0x8001"));
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a state pointer displacement past 16 bits fails");
+
+    write_file(path, with("state_pointer_r2", "state_pointer_r2 = 99999999999999999999"));
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a value that overflows 64 bits fails");
+
+    std::filesystem::remove(path);
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a missing file fails");
+
+    write_file(path, "# header\n00001000 0x20 Alpha\n00002000 0x30 Beta\n00002000 30 -\n00005000 8 Gamma\n00005000 8 "
+                     "-\n00006000 8 Delta\nzzz 4 Bad\n100000000 4 "
+                     "Big\n\nshort\n00004000 8 Alpha\n");
+    std::map<std::string, uint32_t> functions;
+    check(gx_layout::load_addresses(path.c_str(), &functions), "a map file loads");
+    check(functions.size() == 2 && functions["Delta"] == 0x6000, "names and addresses are read");
+    check(functions["Alpha"] == 0x4000, "a name listed twice keeps its last address");
+    check(!functions.count("Beta") && !functions.count("Gamma"), "a removal row drops the names at its address");
+    check(!functions.count("Bad") && !functions.count("Big") && !functions.count("-"),
+          "removal entries, comments, bad or wide addresses and short lines are skipped");
+    std::filesystem::remove(path);
+    check(!gx_layout::load_addresses(path.c_str(), &functions), "a missing map file fails");
+
+    const std::set<std::string> list = gx_layout::split_names(" One, ,Two ,,One");
+    check(list.size() == 2 && list.count("One") && list.count("Two"), "a name list is split and deduplicated");
+    check(gx_layout::split_names(nullptr).empty() && gx_layout::split_names("").empty(), "an empty list has no names");
+
+    if (g_failures) {
+        std::fprintf(stderr, "%d check(s) failed\n", g_failures);
+        return 1;
+    }
+    std::printf("gx layout tests passed\n");
+    return 0;
+}

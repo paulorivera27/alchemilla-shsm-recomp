@@ -54,7 +54,8 @@ build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*
 Without options the runner takes the game extracted under `private/extracted/`, the module the build recorded and the
 symbol maps `private/maps/<disc ID>.map` and `private/maps/<disc ID>.verified.map` (`address size name` per line,
 built on your machine with `tools/sdk_symbols`; the second one overrides the first) and the audio layout descriptor
-`private/maps/<disc ID>.ax-layout` (used only with `THAWMERE_RVLAX=1`). It is headless unless `THAWMERE_GX=aurora` is set, and prints a
+`private/maps/<disc ID>.ax-layout` (used only with `THAWMERE_RVLAX=1`) and the graphics layout descriptor
+`private/maps/<disc ID>.gx-layout` (used only with `THAWMERE_GX=shadow`). It is headless unless `THAWMERE_GX=aurora` is set, and prints a
 report when it stops: stop reason, call stack and every hardware register access by device.
 
 | Variable | Effect |
@@ -72,7 +73,10 @@ report when it stops: stop reason, call stack and every hardware register access
 | `THAWMERE_AXTRACE=<file>` | Records calls into the audio library by name with their arguments, for measuring; the runner refuses to start when the native audio library is active and this is set (see `native/axtrace.h` for the `THAWMERE_AXTRACE_*` settings) |
 | `THAWMERE_AXPROBE=<file>` | Measures the audio voice setters: calls them many times on scratch memory with made-up arguments and writes what changed (and the coefficient helper over all inputs); the file must lie inside `private/`; takes arena memory, so not for baseline runs; skipped, with a message, when `THAWMERE_AXTRACE` is set |
 | `THAWMERE_PAD=<retrace:mask,...>` | Scripted controller for testing: controller 1 connects when the game registers its connect callback (needs the KPAD names in the private map) and, from each listed retrace (decimal, strictly increasing, at most 64 steps), holds the buttons of the hexadecimal mask (no `0x`); an invalid script is reported and no controller is connected |
-| `THAWMERE_GX=aurora` | Opens a window and renders the game's graphics commands with Aurora; a frame is shown at each display copy; closing the window stops the run; Aurora keeps its shader and pipeline caches in `~/.local/share/Thawmere/`; any other value is reported and the run stays headless |
+| `THAWMERE_GX=aurora` | Opens a window and renders the game's graphics commands with Aurora; a frame is shown at each display copy; closing the window stops the run; Aurora keeps its shader and pipeline caches in `~/.local/share/Thawmere/`; `shadow` stays headless and compares the registers of the game's command stream with the ones Aurora's graphics API produces for the same calls (hooks only for names on the verified list; needs the graphics layout descriptor); any other value is reported and the run stays headless |
+| `THAWMERE_GX_OMIT=<name,...>` | With `THAWMERE_GX=shadow`: leaves these hooks out (a name that is not a hook is reported); `GXInit` cannot be left out |
+| `THAWMERE_GX_DUMP_AT=<n>` | With `THAWMERE_GX=shadow`: prints both command streams and the differing compare points from compare point `n` - 3; a value that is not a number is reported and ignored |
+| `THAWMERE_GX_DUMP_COUNT=<n>` | With `THAWMERE_GX=shadow`: number of calls printed after `THAWMERE_GX_DUMP_AT` (default 60, at most 1000000); an invalid value is reported and 60 is used, a larger one is reported and 1000000 is used |
 | `THAWMERE_GX_BACKEND=<name>` | Aurora backend: `auto` (default), `vulkan`, `opengl` or `null`; anything else falls back to `auto` |
 | `THAWMERE_GX_SHOTS=<n,...>` | Saves the frames shown at these retraces as PNG files in `private/shots/` (create the folder first); a file holds the rendered picture at its render size, so with `THAWMERE_RES` other than `auto` it is not stretched to the aspect ratio |
 | `THAWMERE_GX_DUMP=<n>` | Writes the graphics command bytes of the frame shown at retrace `n` to `private/shots/` |
