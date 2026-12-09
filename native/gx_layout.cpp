@@ -7,6 +7,7 @@
 #include <iterator>
 #include <map>
 #include <sstream>
+#include <vector>
 
 namespace gx_layout {
 
@@ -85,21 +86,46 @@ bool load(const char* path, Layout* out, std::string* error) {
     out->texobj_flags = static_cast<uint32_t>(fields[11].value);
     out->light_color = static_cast<uint32_t>(fields[12].value);
     out->light_params = static_cast<uint32_t>(fields[13].value);
-    out->has_bp_sent_not = false;
-    out->bp_sent_not = 0;
-    out->replace.clear();
-    const auto flag = values.find("bp_sent_not");
-    if (flag != values.end()) {
+    struct Optional {
+        const char* key;
+        bool* has;
+        uint32_t* value;
+    };
+    const Optional optional[] = {{"bp_sent_not", &out->has_bp_sent_not, &out->bp_sent_not},
+                                 {"dirty_state", &out->has_dirty_state, &out->dirty_state},
+                                 {"dirty_vat", &out->has_dirty_vat, &out->dirty_vat}};
+    bool tlut_present[5] = {};
+    const Optional tlut[] = {{"tlut_callback_word", &tlut_present[0], &out->tlut_callback_word},
+                             {"tlut_regions", &tlut_present[1], &out->tlut_regions},
+                             {"tlut_region_size", &tlut_present[2], &out->tlut_region_size},
+                             {"tlut_region_count", &tlut_present[3], &out->tlut_region_count},
+                             {"tlut_region_register", &tlut_present[4], &out->tlut_region_register}};
+    std::vector<Optional> fields_optional(std::begin(optional), std::end(optional));
+    fields_optional.insert(fields_optional.end(), std::begin(tlut), std::end(tlut));
+    for (const Optional& field : fields_optional) {
+        *field.has = false;
+        *field.value = 0;
+        const auto found = values.find(field.key);
+        if (found == values.end())
+            continue;
         char* end = nullptr;
         errno = 0;
-        const long long value = std::strtoll(flag->second.c_str(), &end, 0);
-        if (flag->second.empty() || *end || errno || value < 0 || value > 0xffff) {
-            *error = std::string("layout key bp_sent_not is not a number from 0 to 0xffff in ") + path;
+        const long long value = std::strtoll(found->second.c_str(), &end, 0);
+        if (found->second.empty() || *end || errno || value < 0 || value > 0xffff) {
+            *error = std::string("layout key ") + field.key + " is not a number from 0 to 0xffff in " + path;
             return false;
         }
-        out->has_bp_sent_not = true;
-        out->bp_sent_not = static_cast<uint32_t>(value);
+        *field.has = true;
+        *field.value = static_cast<uint32_t>(value);
     }
+    const int tlut_keys = tlut_present[0] + tlut_present[1] + tlut_present[2] + tlut_present[3] + tlut_present[4];
+    if (tlut_keys != 0 && (tlut_keys != 5 || out->tlut_region_register + 4u > out->tlut_region_size)) {
+        *error = std::string("the TLUT region keys in ") + path +
+                 " must all be present, with the tlut_region_register word inside tlut_region_size, or all be absent";
+        return false;
+    }
+    out->has_tlut_regions = tlut_keys == 5;
+    out->replace.clear();
     const auto list = values.find("byname_replace");
     if (list == values.end())
         return true;

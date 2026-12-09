@@ -576,8 +576,8 @@ int main(int argc, char** argv) {
     char gx_layout_path[4400];
     snprintf(gx_layout_path, sizeof(gx_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.gx-layout", boot.disc_id);
     if (gx_mode && strcmp(gx_mode, "aurora") == 0) {
-        if (!gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots") ||
-            (gx_byname_requested() && !gx_byname_init(&cpu, &g_rt.map, verified_arg, gx_layout_path))) {
+        if ((gx_byname_requested() && !gx_byname_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) ||
+            !gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots")) {
             gx_aurora_shutdown();
             audio_sink_finish();
             dvd_shutdown();

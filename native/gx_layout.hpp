@@ -26,17 +26,31 @@ struct Layout {
     uint32_t light_params = 0;
     bool has_bp_sent_not = false;
     uint32_t bp_sent_not = 0;
+    bool has_dirty_state = false;
+    uint32_t dirty_state = 0;
+    bool has_dirty_vat = false;
+    uint32_t dirty_vat = 0;
+    bool has_tlut_regions = false;
+    uint32_t tlut_callback_word = 0;
+    uint32_t tlut_regions = 0;
+    uint32_t tlut_region_size = 0;
+    uint32_t tlut_region_count = 0;
+    uint32_t tlut_region_register = 0;
     std::map<std::string, int> replace;
 };
 
 /**
  * Reads a layout file of key = value lines ('#' starts a comment). Returns false and describes the first problem in
  * error when the file cannot be read, a key is missing, not a number or out of range (state pointer: -0x8000 to 0x7fff;
- * words and offsets: 0 to 0xffff), or the library range is empty or past 32 bits. Two keys are optional: bp_sent_not
- * (a halfword offset in the state block, 0 to 0xffff) and byname_replace, a comma-separated list of name:value entries
- * naming the functions the by-name mode replaces, where value is the halfword the game's function stores at
- * bp_sent_not (0 or 1) or '-' when it stores none. An entry without ':value', with another value, listed twice, or a
- * 0/1 value without bp_sent_not fails.
+ * words and offsets: 0 to 0xffff), or the library range is empty or past 32 bits. Optional keys: bp_sent_not (a
+ * halfword offset in the state block), dirty_state (the offset of the dirty-state word) and dirty_vat (the offset of
+ * the dirty-VAT byte), the five TLUT region keys, all or none (tlut_callback_word: the state word holding the TLUT
+ * region callback; tlut_regions: the offset of the default callback's region array; tlut_region_size and
+ * tlut_region_count: its record size and record count; tlut_region_register: the offset in a record of the TLUT
+ * register word, which must end inside the record), 0 to 0xffff each, and byname_replace, a comma-separated list of
+ * name:value entries naming the functions the by-name mode replaces, where value is the halfword the game's function
+ * stores at bp_sent_not (0 or 1) or '-' when it stores none. An entry without ':value', with another value, listed
+ * twice, or a 0/1 value without bp_sent_not fails.
  */
 bool load(const char* path, Layout* out, std::string* error);
 

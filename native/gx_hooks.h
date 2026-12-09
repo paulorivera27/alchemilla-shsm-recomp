@@ -28,20 +28,34 @@ bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
 bool gx_byname_requested(void);
 
 /**
- * Starts the by-name mode next to the Aurora window: each function in the layout's byname_replace list (and in the
- * verified map at the symbol map's address) is replaced by the matching Aurora graphics API call, whose bytes join the
- * game's pipe bytes in Aurora's command buffer in program order; the game's function does not run, and the halfword it
- * would store in the state block is stored instead. GXInit, GXBegin, GXCopyDisp, GXSetZTexture and the handlers with no
- * Aurora counterpart are never replaced. Returns false when a file cannot be read or a layout key is wrong.
+ * Starts the by-name mode next to the Aurora window; call it before gx_aurora_init so that a replaced GXCopyDisp
+ * presents the frame. Each function in the layout's byname_replace list (and in the verified map at the symbol map's
+ * address) is replaced by the matching Aurora graphics API call, whose bytes join the game's pipe bytes in Aurora's
+ * command buffer in program order; the game's function does not run, and the halfword it would store in the state block
+ * is stored instead when the list gives one. GXInit is hooked to start Aurora's GX state before the game's GXInit runs.
+ * A replaced GXBegin is closed with Aurora's GXEnd after the last byte of its vertices (count times the vertex size of
+ * Aurora's descriptor and format). A replaced GXGetProjectionv answers from Aurora's projection. The layout's
+ * dirty_state word and dirty_vat byte are checked at GXBegin, GXFlush, GXCallDisplayList and GXSetDrawSync and counted
+ * when set. GXInit, GXSetMisc, GXLoadTlut, GXClearBoundingBox, GXSetScissorBoxOffset and GXSetZTexture are never
+ * replaced. Returns false when a file cannot be read, a layout key is wrong, GXBegin is listed without dirty_state, or
+ * GXInit cannot be hooked.
  */
 bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_path, const char* layout_path);
 
 /**
- * Prints the hook, compare and mismatch counts, or in by-name mode the calls replaced per name. With
- * THAWMERE_GX_BYNAME=1 the shadow mode becomes the by-name check: the replaced names pass their calls to Aurora's API
- * while the game's function still runs, its pipe bytes reach only the game's stream, and every other pipe byte reaches
- * both. Aurora's GXInit runs in neither by-name mode, so the Aurora stream matches the by-name mode's as long as the
- * replaced Aurora functions read no Aurora state that the game's skipped calls would have set.
+ * In by-name mode, passes one pipe store to Aurora's command buffer (closing an open GXBegin at its vertex byte count)
+ * and returns true; otherwise returns false and does nothing.
+ */
+bool gx_byname_pipe(const u8* data, u32 size);
+
+/**
+ * Prints the hook, compare and mismatch counts, or in by-name mode the calls replaced per name, the vertex-count and
+ * store-origin counters and the tripwire count. With THAWMERE_GX_BYNAME=1 the shadow mode becomes the by-name check:
+ * Aurora's GXInit runs before the game's, the replaced names pass their calls to Aurora's API while the game's function
+ * still runs, its pipe bytes reach only the game's stream, and every other pipe byte reaches both. The check also
+ * compares each replaced GXBegin's vertex byte count with the one the game's vertex registers give, and counts pipe
+ * stores made from inside replaced functions (the game's functions run there, so the count is not zero). Every mode
+ * but by-name compares each GXGetProjectionv result with Aurora's projection.
  */
 void gx_shadow_report(void);
 

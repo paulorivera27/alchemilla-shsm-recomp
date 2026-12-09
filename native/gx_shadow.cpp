@@ -102,15 +102,14 @@ long aurora_payload(uint16_t sub, const uint8_t* p, size_t avail) {
     }
 }
 
-/** True for BP registers that are commands, copy sources, cache masks or TMEM placement rather than draw state. */
+/**
+ * True for BP registers that are commands, copy sources, cache masks or texture TMEM placement rather than draw state.
+ * The TLUT registers (0x98-0x9B, 0xB8-0xBB) are compared: their TMEM offset picks the palette a load placed there.
+ */
 bool bp_ignored(uint32_t reg) {
     if (reg >= 0x8C && reg <= 0x93)
         return true;
     if (reg >= 0xAC && reg <= 0xB3)
-        return true;
-    if (reg >= 0x98 && reg <= 0x9B)
-        return true;
-    if (reg >= 0xB8 && reg <= 0xBB)
         return true;
     switch (reg) {
     case 0x0F:
@@ -148,14 +147,14 @@ float as_float(uint32_t v) {
     return f;
 }
 
-/** True when two XF values are equal, allowing the 340/342 viewport origin and z rounding. */
+/** True when two XF values are equal, allowing float rounding in the viewport origin and z. */
 bool xf_equal(uint32_t addr, uint32_t a, uint32_t b) {
     if (a == b)
         return true;
     const float fa = as_float(a);
     const float fb = as_float(b);
     if (addr == 0x101D || addr == 0x101E)
-        return std::fabs(fa - fb) <= 2.01f;
+        return std::fabs(fa - fb) <= std::fabs(fa) * 1e-6f;
     if (addr == 0x101C || addr == 0x101F)
         return std::fabs(fa - fb) <= std::max(1.0f, std::fabs(fa) * 1e-6f);
     return false;

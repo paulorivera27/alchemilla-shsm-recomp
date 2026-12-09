@@ -2,6 +2,7 @@
 #include "gx_aurora.h"
 
 extern "C" {
+#include "gx_hooks.h"
 #include "gxfifo.h"
 #include "hooks.h"
 #include "system.h"
@@ -176,7 +177,8 @@ void write_shot(u64 retrace) {
 
 /** Passes one pipe store to Aurora's command buffer. */
 void on_pipe(void*, const u8* data, u32 size) {
-    aurora::gx::fifo::write_data(data, size);
+    if (!gx_byname_pipe(data, size))
+        aurora::gx::fifo::write_data(data, size);
     g_bytes += size;
 }
 
@@ -319,7 +321,10 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     VISetFrameBufferScale(scale);
     aurora::gx::recomp::set_guest_address_resolver(resolve, nullptr);
     gxfifo_enable(on_pipe, nullptr);
-    if (!hooks_filter(map, "GXCopyDisp", copy_display))
+    const u32 copy = sym_map_address_of(map, "GXCopyDisp");
+    if (copy && hooks_has_handler(copy))
+        std::printf("[gx] GXCopyDisp is replaced by name; frames are presented there\n");
+    else if (!hooks_filter(map, "GXCopyDisp", copy_display))
         std::fprintf(stderr, "[gx] GXCopyDisp is not in the map; frames are presented at each retrace\n");
     pump_events();
     begin_frame();
@@ -330,6 +335,11 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
         std::printf("gx: Aurora started (backend %d, picture %s, render size of the window)\n",
                     static_cast<int>(info.backend), wide ? "16:9" : "4:3");
     return true;
+}
+
+void gx_aurora_display_copied(void) {
+    if (g_open)
+        display_copied(nullptr, nullptr);
 }
 
 void gx_aurora_frame(u64 retrace) {

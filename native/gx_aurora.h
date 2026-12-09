@@ -14,13 +14,17 @@ extern "C" {
  * (auto, vulkan, opengl or null; default auto); an unknown value falls back to auto. Guest memory is resolved for
  * display lists, arrays and textures. THAWMERE_GX_SHOTS lists retrace numbers whose frames are saved as PNG files
  * in shot_dir; THAWMERE_GX_DUMP names a retrace whose frame's command bytes are written there. A frame is presented
- * when GXCopyDisp returns; until the first display copy, at each retrace. The picture keeps the aspect ratio the
- * console setting reports to the game (THAWMERE_ASPECT), centred in the window. THAWMERE_RES sets the render size:
- * auto (the window's size; default), native, 1x-8x, or 480p-3840p; an unknown value falls back to auto. A screenshot
- * holds the rendered framebuffer, so with a render size other than auto it is not stretched to the aspect ratio.
- * Returns false when Aurora cannot start.
+ * when GXCopyDisp returns, or when a by-name GXCopyDisp already has the address, through gx_aurora_display_copied;
+ * until the first display copy, at each retrace. In by-name mode the pipe bytes reach Aurora through gx_byname_pipe.
+ * The picture keeps the aspect ratio the console setting reports to the game (THAWMERE_ASPECT), centred in the window.
+ * THAWMERE_RES sets the render size: auto (the window's size; default), native, 1x-8x, or 480p-3840p; an unknown value
+ * falls back to auto. A screenshot holds the rendered framebuffer, so with a render size other than auto it is not
+ * stretched to the aspect ratio. Returns false when Aurora cannot start.
  */
 bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir);
+
+/** Counts a display copy and presents the frame; for a GXCopyDisp replaced by name. */
+void gx_aurora_display_copied(void);
 
 /** At a retrace: handles window events, and presents the frame while no display copy has been seen. */
 void gx_aurora_frame(u64 retrace);

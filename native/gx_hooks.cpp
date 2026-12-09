@@ -8,6 +8,8 @@
 #include "gx_shadow.hpp"
 
 extern "C" {
+#include "gx.h"
+#include "gx_aurora.h"
 #include "gxfifo.h"
 #include "hooks.h"
 #include "timers.h"
@@ -60,6 +62,32 @@ u32 g_dump_count = 60;
 u32 g_enter_args[4];
 u32 g_hooked;
 u32 g_table_size;
+const SymMap* g_map;
+
+bool g_vtx_open;
+u32 g_vtx_left;
+u8 g_begin_fmt;
+u16 g_begin_count;
+u32 g_begin_bytes;
+u64 g_begin_closed;
+u64 g_begin_empty;
+u64 g_begin_short;
+u64 g_begin_size_checked;
+u64 g_begin_size_mismatch;
+u64 g_begin_auto;
+bool g_begin_check_pending;
+
+u64 g_trip_hits;
+u32 g_trip_shown;
+
+u32 g_proj_out;
+u32 g_proj_expect[7];
+u64 g_proj_checked;
+u64 g_proj_mismatch;
+
+std::unordered_map<u32, const char*> g_replaced_starts;
+std::map<std::string, u64> g_stores_in_replaced;
+u64 g_stores_checked;
 
 std::vector<u8> g_game;
 gx_shadow::RegFile g_game_file;
@@ -96,6 +124,9 @@ u64 g_tex_rewrites;
 u64 g_list_skipped;
 u64 g_light_skipped;
 u64 g_tex_unresolved;
+u32 g_tlut_default_callback;
+u64 g_tlut_sent;
+u64 g_tlut_unresolved;
 
 float g_vp[6];
 bool g_vp_valid;
@@ -179,12 +210,153 @@ GXColor read_color(u32 addr) {
     return GXColor{static_cast<u8>(v >> 24), static_cast<u8>(v >> 16), static_cast<u8>(v >> 8), static_cast<u8>(v)};
 }
 
-/** Ends an open Aurora GXBegin. */
+/** Ends an open Aurora GXBegin; one whose vertex bytes have not all arrived is counted as short. */
 void close_begin() {
     if (g_in_begin) {
+        if (g_vtx_open)
+            g_begin_short++;
         GXEnd();
         g_in_begin = false;
+        g_vtx_open = false;
     }
+}
+
+/** Returns the byte size of one direct component of a vertex attribute type. */
+u32 component_size(GXCompType type) {
+    switch (type) {
+    case GX_U8:
+    case GX_S8:
+        return 1;
+    case GX_U16:
+    case GX_S16:
+        return 2;
+    case GX_F32:
+        return 4;
+    default:
+        return 0;
+    }
+}
+
+/** Returns the byte size of one direct colour of a vertex colour format. */
+u32 color_size(GXCompType type) {
+    switch (static_cast<u32>(type)) {
+    case GX_RGB565:
+    case GX_RGBA4:
+        return 2;
+    case GX_RGB8:
+    case GX_RGBA6:
+        return 3;
+    case GX_RGBX8:
+    case GX_RGBA8:
+        return 4;
+    default:
+        return 0;
+    }
+}
+
+/**
+ * Returns the byte size of one vertex of format fmt from Aurora's vertex descriptor and attribute formats: one byte per
+ * matrix index, one or two per indexed attribute (three or six for an indexed normal-binormal-tangent triple), and the
+ * component bytes of each direct attribute.
+ */
+u32 vertex_size(u32 fmt) {
+    if (fmt >= GX_MAX_VTXFMT)
+        return 0;
+    const GXVtxFmt vf = static_cast<GXVtxFmt>(fmt);
+    u32 size = 0;
+    for (u32 a = GX_VA_PNMTXIDX; a <= GX_VA_TEX7; a++) {
+        const GXAttr attr = static_cast<GXAttr>(a);
+        GXAttrType type = GX_NONE;
+        GXGetVtxDesc(attr, &type);
+        if (attr == GX_VA_NRM && type == GX_NONE)
+            GXGetVtxDesc(GX_VA_NBT, &type);
+        if (type == GX_NONE)
+            continue;
+        if (a <= GX_VA_TEX7MTXIDX) {
+            size += 1;
+            continue;
+        }
+        GXCompCnt cnt = GX_POS_XYZ;
+        GXCompType comp = GX_F32;
+        u8 shift = 0;
+        GXGetVtxAttrFmt(vf, attr, &cnt, &comp, &shift);
+        const bool triple = attr == GX_VA_NRM && cnt == GX_NRM_NBT3;
+        if (type == GX_INDEX8) {
+            size += triple ? 3 : 1;
+        } else if (type == GX_INDEX16) {
+            size += triple ? 6 : 2;
+        } else if (attr == GX_VA_POS) {
+            size += (cnt == GX_POS_XY ? 2 : 3) * component_size(comp);
+        } else if (attr == GX_VA_NRM) {
+            size += (cnt == GX_NRM_XYZ ? 3 : 9) * component_size(comp);
+        } else if (attr == GX_VA_CLR0 || attr == GX_VA_CLR1) {
+            size += color_size(comp);
+        } else {
+            size += (cnt == GX_TEX_S ? 1 : 2) * component_size(comp);
+        }
+    }
+    return size;
+}
+
+/**
+ * Starts the vertex count of a replaced GXBegin: Aurora's GXEnd follows the last of count vertices of format fmt. With
+ * no vertex bytes to wait for, GXEnd follows at once. A count of 65535 is GX_AUTO to Aurora, which then sends a sized
+ * draw whose byte length GXEnd fills in; closed after 65535 vertices, it carries the same count.
+ */
+void open_vertices(u32 fmt, u16 count) {
+    g_begin_fmt = static_cast<u8>(fmt);
+    g_begin_count = count;
+    g_begin_bytes = static_cast<u32>(count) * vertex_size(fmt);
+    g_begin_check_pending = g_mode == Mode::Check;
+    if (count == GX_AUTO)
+        g_begin_auto++;
+    if (g_begin_bytes) {
+        g_vtx_open = true;
+        g_vtx_left = g_begin_bytes;
+    } else {
+        GXEnd();
+        g_in_begin = false;
+        g_begin_empty++;
+    }
+}
+
+/**
+ * Passes pipe bytes to Aurora's command buffer. While a replaced GXBegin is open, Aurora's GXEnd follows the last byte
+ * of its vertices, splitting a store that runs past it.
+ */
+void to_aurora(const u8* data, u32 size) {
+    if (g_vtx_open) {
+        const u32 n = size < g_vtx_left ? size : g_vtx_left;
+        if (n)
+            aurora::gx::fifo::write_data(data, n);
+        g_vtx_left -= n;
+        data += n;
+        size -= n;
+        if (!g_vtx_left) {
+            GXEnd();
+            g_vtx_open = false;
+            g_in_begin = false;
+            g_begin_closed++;
+        }
+    }
+    if (size)
+        aurora::gx::fifo::write_data(data, size);
+}
+
+/**
+ * Counts a pipe store made from inside a replaced function, found by the symbol map entry holding the program counter.
+ * This relies on the generated code setting the program counter at each instruction, which the O0 build does.
+ */
+void note_store_origin() {
+    if (!g_map || g_replaced_starts.empty())
+        return;
+    g_stores_checked++;
+    u32 offset = 0;
+    if (!sym_map_lookup(g_map, g_cpu->pc, &offset))
+        return;
+    const auto it = g_replaced_starts.find(g_cpu->pc - offset);
+    if (it != g_replaced_starts.end())
+        g_stores_in_replaced[it->second]++;
 }
 
 /**
@@ -204,13 +376,17 @@ int replace_flag(const char* name) {
 }
 
 /**
- * Receives one write-gather pipe store of the game. In the check mode, bytes outside replaced calls also go to Aurora.
+ * Receives one write-gather pipe store of the game. In the check mode its origin is counted, and bytes outside replaced
+ * calls also go to Aurora.
  */
 void on_pipe(void*, const u8* data, u32 size) {
     g_game.insert(g_game.end(), data, data + size);
     g_pipe_bytes[g_call] += size;
-    if (g_mode == Mode::Check && !g_replaced_depth)
-        aurora::gx::fifo::write_data(data, size);
+    if (g_mode != Mode::Check)
+        return;
+    note_store_origin();
+    if (!g_replaced_depth)
+        to_aurora(data, size);
 }
 
 /** Ends a replaced call of the check mode when the game's function returns. */
@@ -256,6 +432,14 @@ void finish_call() {
     gx_shadow::parse(g_game.data(), g_game.size(), g_game_file, g_call, true, resolve, nullptr, &gr);
     gx_shadow::parse(aurora::gx::fifo::get_buffer_data(), aurora::gx::fifo::get_buffer_size(), g_aurora_file, g_call,
                      true, resolve, host_to_phys, &ar);
+    if (g_begin_check_pending) {
+        g_begin_check_pending = false;
+        g_begin_size_checked++;
+        const u32 game = static_cast<u32>(g_begin_count) * g_game_file.vertex_size(g_begin_fmt);
+        if (game != g_begin_bytes && g_begin_size_mismatch++ < 4)
+            std::printf("[gx] vertex bytes differ at compare %" PRIu64 ": format %u, %u vertices, Aurora %u, game %u\n",
+                        g_draws + 1, g_begin_fmt, g_begin_count, g_begin_bytes, game);
+    }
     g_unknown_game += gr.unknown;
     g_unknown_aurora += ar.unknown;
     g_truncated_game += gr.truncated;
@@ -283,11 +467,13 @@ void finish_call() {
  * Starts a GX call and returns whether the handler passes it to Aurora's API. Shadow mode: a call made from inside the
  * GX library runs unchanged and is not passed on, except inside GXInit, where it is mirrored. Check mode: only replaced
  * names are passed on, from anywhere except inside another replaced call; every other call keeps the game's bytes in
- * both streams. By-name mode: every hooked name is replaced, so every call is passed on.
+ * both streams. By-name mode: every call is passed on, after an open GXBegin is closed; every hooked name but GXInit
+ * is replaced.
  */
 bool enter(CPUState* c, const char* name, bool compare) {
     if (g_mode == Mode::ByName) {
         g_cpu = c;
+        close_begin();
         g_call = name;
         g_frame = timers_retraces();
         g_calls[name]++;
@@ -348,6 +534,42 @@ u32 state_block() {
     return mem_read32(g_cpu, g_cpu->gpr[2] + static_cast<u32>(g_layout.state_pointer_r2));
 }
 
+/**
+ * By-name mode: counts the guest dirty-state word or dirty-VAT byte found set where the game's code would send the
+ * dirty state (the first four with the place, caller and last call). With every function that sets them replaced, they
+ * stay zero.
+ */
+void tripwire(CPUState* c, const char* where) {
+    if (g_mode != Mode::ByName || !g_layout.has_dirty_state)
+        return;
+    g_cpu = c;
+    const u32 block = state_block();
+    if (!block)
+        return;
+    const u32 state = mem_read32(c, block + g_layout.dirty_state);
+    const u32 vat = g_layout.has_dirty_vat ? mem_read8(c, block + g_layout.dirty_vat) : 0u;
+    if (!state && !vat)
+        return;
+    if (g_trip_hits++ < 4)
+        std::printf("[gx] tripwire: guest dirty flags %08x %02x at %s (caller %08x, retrace %" PRIu64
+                    ", last call %s)\n",
+                    state, vat, where, c->lr, timers_retraces(), g_call);
+}
+
+/** Compares the seven words the game's GXGetProjectionv wrote with Aurora's projection. */
+void projection_returned(CPUState* c, void*) {
+    g_proj_checked++;
+    for (u32 i = 0; i < 7; i++) {
+        const u32 game = mem_read32(c, g_proj_out + 4 * i);
+        if (game != g_proj_expect[i]) {
+            if (g_proj_mismatch++ < 4)
+                std::printf("[gx] projection read %" PRIu64 " differs at word %u: game %08x, Aurora %08x\n",
+                            g_proj_checked, i, game, g_proj_expect[i]);
+            return;
+        }
+    }
+}
+
 /** Applies the stored viewport and z scale and offset through Aurora's viewport, matching the Wii depth range. */
 void apply_viewport() {
     if (!g_vp_valid)
@@ -391,7 +613,37 @@ u32 texture_identity(u32 phys, u32 image0, u32 format, u32 size, const u8* data,
     return it->second;
 }
 
-/** Repacks a guest GXTexObj into Aurora's and loads it into texture map id. */
+/**
+ * Reads the TLUT register word the game's texture load sends for TLUT name, from the region its default TLUT region
+ * callback returns. Returns false when the layout has no TLUT region keys, the game installed another callback, or
+ * the name is past the region array.
+ */
+bool tlut_register(u32 name, u32* value) {
+    if (!g_layout.has_tlut_regions || !g_tlut_default_callback)
+        return false;
+    const u32 block = state_block();
+    if (!block || mem_read32(g_cpu, block + g_layout.tlut_callback_word) != g_tlut_default_callback ||
+        name >= g_layout.tlut_region_count)
+        return false;
+    *value = mem_read32(g_cpu, block + g_layout.tlut_regions + name * g_layout.tlut_region_size +
+                                   g_layout.tlut_region_register) &
+             0x00FFFFFFu;
+    return true;
+}
+
+/** Writes one BP register write into Aurora's command buffer. */
+void write_bp(u32 reg, u32 value) {
+    const u8 bytes[5] = {0x61, static_cast<u8>(reg), static_cast<u8>(value >> 16), static_cast<u8>(value >> 8),
+                         static_cast<u8>(value)};
+    aurora::gx::fifo::write_data(bytes, sizeof bytes);
+}
+
+/**
+ * Repacks a guest GXTexObj into Aurora's and loads it into texture map id. For a colour-index texture whose TLUT region
+ * is known the TLUT register is the one the game's load sends (TMEM offset and palette format from the game's TLUT
+ * region), written after Aurora's load in place of Aurora's, which would carry the TLUT name; otherwise Aurora's is
+ * sent.
+ */
 void load_texobj(u32 obj, u32 id) {
     GXTexObj_ t{};
     t.mode0 = mem_read32(g_cpu, obj + g_layout.texobj_mode0);
@@ -401,6 +653,14 @@ void load_texobj(u32 obj, u32 id) {
     t.mFormat = mem_read32(g_cpu, obj + g_layout.texobj_format);
     t.tlut = static_cast<GXTlut>(mem_read32(g_cpu, obj + g_layout.texobj_tlut));
     t.flags = mem_read8(g_cpu, obj + g_layout.texobj_flags) & 3u;
+    const bool indexed = (t.flags & 2u) == 0;
+    u32 tlut_value = 0;
+    const bool tlut_known = indexed && tlut_register(static_cast<u32>(t.tlut), &tlut_value);
+    if (tlut_known)
+        t.flags |= 2u;
+    else if (indexed && g_tlut_unresolved++ < 8)
+        std::printf("[gx] colour-index texture obj %08x: no TLUT region for name %u; Aurora's TLUT register sent\n",
+                    obj, static_cast<u32>(t.tlut));
     const u32 phys = (t.image3 & 0x00FFFFFFu) << 5;
     const u32 size = aurora::gx::recomp::texture_byte_size(t);
     const u8* data = size && avail_at(phys) >= size ? host_at(phys, size) : nullptr;
@@ -416,6 +676,10 @@ void load_texobj(u32 obj, u32 id) {
             t.set_no_cache(true);
     }
     GXLoadTexObj(reinterpret_cast<GXTexObj*>(&t), static_cast<GXTexMapID>(id));
+    if (tlut_known && id < 8) {
+        write_bp((id < 4 ? 0x98u : 0xB8u) + (id & 3u), tlut_value);
+        g_tlut_sent++;
+    }
 }
 
 #define H(name) static bool h_##name(CPUState* c)
@@ -431,7 +695,8 @@ bool from_outside(CPUState* c) {
 }
 
 H(GXInit) {
-    if (enter(c, "GXInit", false))
+    const bool pass = enter(c, "GXInit", false);
+    if (pass || (g_mode == Mode::Check && from_outside(c)))
         GXInit(g_aurora_fifo, sizeof g_aurora_fifo);
     if (from_outside(c))
         g_in_init = true;
@@ -440,8 +705,12 @@ H(GXInit) {
 
 H(GXBegin) {
     ENTER(GXBegin, true);
-    GXBegin(static_cast<GXPrimitive>(A(0) & 0xFF), static_cast<GXVtxFmt>(A(1) & 0xFF), static_cast<u16>(A(2)));
+    tripwire(c, "GXBegin");
+    const u16 count = static_cast<u16>(A(2));
+    GXBegin(static_cast<GXPrimitive>(A(0) & 0xFF), static_cast<GXVtxFmt>(A(1) & 0xFF), count);
     g_in_begin = true;
+    if (g_mode != Mode::Shadow)
+        open_vertices(A(1) & 0xFF, count);
     return leave();
 }
 
@@ -543,6 +812,7 @@ H(GXSetMisc) {
 
 H(GXFlush) {
     ENTER(GXFlush, false);
+    tripwire(c, "GXFlush");
     GXFlush();
     return leave();
 }
@@ -613,6 +883,8 @@ H(GXCopyDisp) {
     if (!pass)
         return false;
     GXCopyDisp(host_at(A(0), 1), static_cast<GXBool>(A(1)));
+    if (g_mode == Mode::ByName)
+        gx_aurora_display_copied();
     return leave();
 }
 
@@ -1016,6 +1288,7 @@ H(GXLoadLightObjImm) {
 
 H(GXCallDisplayList) {
     ENTER(GXCallDisplayList, true);
+    tripwire(c, "GXCallDisplayList");
     const u32 size = A(1);
     const u8* list = size && avail_at(A(0)) >= size ? host_at(A(0), size) : nullptr;
     if (list)
@@ -1034,6 +1307,29 @@ H(GXSetViewportJitter) {
     g_vp_valid = true;
     apply_viewport();
     return leave();
+}
+
+/**
+ * Answers GXGetProjectionv from Aurora's projection in by-name mode. The other modes let the game's function run and
+ * compare the seven words it writes with Aurora's.
+ */
+H(GXGetProjectionv) {
+    g_cpu = c;
+    float p[7];
+    GXGetProjectionv(p);
+    std::memcpy(g_proj_expect, p, sizeof g_proj_expect);
+    const u32 out = A(0);
+    if (g_mode == Mode::ByName) {
+        g_calls["GXGetProjectionv"]++;
+        for (u32 i = 0; i < 7; i++)
+            mem_write32(c, out + 4 * i, g_proj_expect[i]);
+        c->pc = c->lr;
+        return true;
+    }
+    g_proj_out = out;
+    if (!hooks_after(c, projection_returned, nullptr))
+        g_trap_failures++;
+    return false;
 }
 
 H(GXSetScissor) {
@@ -1056,20 +1352,12 @@ H(GXSetClipMode) {
 constexpr const char* kInitHook = "GXInit";
 
 /**
- * Names the by-name modes never replace: GXInit starts the library and its FIFO; the pass-only handlers and
- * GXSetZTexture have no Aurora counterpart that sends their registers; GXBegin would need Aurora's GXEnd at the end of
- * the game's vertices; GXCopyDisp is where the Aurora window presents its frame.
+ * Names the by-name modes never replace: GXInit starts the library and its FIFO (Aurora's GXInit runs first instead);
+ * GXSetMisc, GXLoadTlut, GXClearBoundingBox, GXSetScissorBoxOffset and GXSetZTexture have no Aurora counterpart that
+ * sends their registers.
  */
-const char* const kNeverReplaced[] = {"GXInit",
-                                      "GXSetMisc",
-                                      "GXLoadTlut",
-                                      "GXClearBoundingBox",
-                                      "GXSetDispCopyFrame2Field",
-                                      "GXSetCopyClamp",
-                                      "GXSetScissorBoxOffset",
-                                      "GXSetZTexture",
-                                      "GXBegin",
-                                      "GXCopyDisp"};
+const char* const kNeverReplaced[] = {
+    "GXInit", "GXSetMisc", "GXLoadTlut", "GXClearBoundingBox", "GXSetScissorBoxOffset", "GXSetZTexture"};
 
 /**
  * Reads an unsigned number setting. An empty value, leading space, a sign, trailing text or an overflow is reported and
@@ -1186,6 +1474,7 @@ const HookDef kHooks[] = {
     DEF(GXSetIndTexMtx),
     DEF(GXLoadLightObjImm),
     DEF(GXCallDisplayList),
+    DEF(GXGetProjectionv),
     DEF(GXSetScissor),
     DEF(GXSetScissorBoxOffset),
     DEF(GXSetClipMode),
@@ -1254,6 +1543,34 @@ bool register_hook(const SymMap* map, const std::map<std::string, uint32_t>& ver
     return false;
 }
 
+/** Records the default TLUT region callback's address when it is in the verified map at the symbol map's address. */
+void note_tlut_callback(const SymMap* map, const std::map<std::string, uint32_t>& verified) {
+    static const char kName[] = "__GXDefaultTlutRegionCallback";
+    const u32 address = sym_map_address_of(map, kName);
+    const auto known = verified.find(kName);
+    g_tlut_default_callback = address && known != verified.end() && known->second == address ? address : 0;
+    if (g_layout.has_tlut_regions && !g_tlut_default_callback)
+        std::fprintf(stderr,
+                     "[gx] %s is not in the verified map at the symbol map's address; colour-index textures "
+                     "get no TLUT register\n",
+                     kName);
+}
+
+/** Records the start address of every replaced name in the symbol map, for the pipe-store origin count. */
+void note_replaced_starts(const SymMap* map) {
+    g_map = map;
+    g_replaced_starts.clear();
+    for (const HookDef& def : kHooks)
+        if (g_layout.replace.count(def.name))
+            if (const u32 address = sym_map_address_of(map, def.name))
+                g_replaced_starts.emplace(address, def.name);
+}
+
+/** Observes GXSetDrawSync, whose game code sends the dirty state when a dirty-flag word is set. */
+void draw_sync_entered(CPUState* c) {
+    tripwire(c, "GXSetDrawSync");
+}
+
 /** Prints the names that could not be hooked. */
 void report_unhooked() {
     for (const std::string& name : g_refused)
@@ -1266,6 +1583,14 @@ void report_unhooked() {
 }
 
 } // namespace
+
+bool gx_byname_pipe(const u8* data, u32 size) {
+    if (g_mode != Mode::ByName)
+        return false;
+    note_store_origin();
+    to_aurora(data, size);
+    return true;
+}
 
 bool gx_byname_requested(void) {
     const char* text = std::getenv("THAWMERE_GX_BYNAME");
@@ -1284,12 +1609,38 @@ bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
         return false;
     g_mode = Mode::ByName;
     check_replace_list();
-    for (const HookDef& hook : kHooks)
-        if (g_layout.replace.count(hook.name)) {
-            g_table_size++;
-            register_hook(map, verified, hook);
-        }
-    std::printf("[gx] by-name mode, %u of %u listed GX functions replaced\n", g_hooked, g_table_size);
+    if (g_layout.replace.count("GXBegin") && !g_layout.has_dirty_state) {
+        std::fprintf(stderr, "[gx] byname_replace lists GXBegin, which needs the layout key dirty_state\n");
+        return false;
+    }
+    u32 replaced = 0;
+    bool init_hooked = false;
+    for (const HookDef& hook : kHooks) {
+        const bool init = std::strcmp(hook.name, kInitHook) == 0;
+        const bool listed = g_layout.replace.count(hook.name) != 0;
+        if (!listed && !init)
+            continue;
+        g_table_size += listed ? 1u : 0u;
+        const bool hooked = register_hook(map, verified, hook);
+        if (hooked && listed)
+            replaced++;
+        init_hooked = init_hooked || (hooked && init);
+    }
+    if (!init_hooked) {
+        std::fprintf(stderr,
+                     "[gx] %s cannot be hooked (not in the verified map at the mapped address, missing or already "
+                     "hooked); the by-name mode needs it to start Aurora's state\n",
+                     kInitHook);
+        return false;
+    }
+    for (const std::vector<std::string>* unhooked : {&g_refused, &g_missing, &g_clashes})
+        for (const std::string& name : *unhooked)
+            g_layout.replace.erase(name);
+    note_replaced_starts(map);
+    note_tlut_callback(map, verified);
+    gx_set_draw_sync_check(draw_sync_entered);
+    std::printf("[gx] by-name mode, %u of %u listed GX functions replaced, GXInit hooked to start Aurora's GX state\n",
+                replaced, g_table_size);
     report_unhooked();
     return true;
 }
@@ -1341,6 +1692,9 @@ bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
     for (const std::vector<std::string>* unhooked : {&g_omitted, &g_refused, &g_missing, &g_clashes})
         for (const std::string& name : *unhooked)
             g_layout.replace.erase(name);
+    if (g_mode == Mode::Check)
+        note_replaced_starts(map);
+    note_tlut_callback(map, verified);
     g_dump_at = parse_setting("THAWMERE_GX_DUMP_AT", 0, UINT64_MAX);
     g_dump_count = static_cast<u32>(parse_setting("THAWMERE_GX_DUMP_COUNT", 60, 1000000));
     gxfifo_enable(on_pipe, nullptr);
@@ -1358,14 +1712,44 @@ bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
     return true;
 }
 
+namespace {
+
+/** Prints the vertex-count, origin and projection counters of the by-name modes. */
+void report_byname_checks() {
+    std::printf("vertices      : %" PRIu64 " Aurora GXBegin closed at the vertex byte count, %" PRIu64
+                " with no vertex bytes, %" PRIu64 " still open at the next call, %" PRIu64
+                " of 65535 vertices (sent as sized draws)",
+                g_begin_closed, g_begin_empty, g_begin_short, g_begin_auto);
+    if (g_mode == Mode::Check)
+        std::printf("; %" PRIu64 " sizes compared with the game's vertex registers, %" PRIu64 " differ",
+                    g_begin_size_checked, g_begin_size_mismatch);
+    std::printf("\nstore origin  : %" PRIu64 " pipe stores checked, from inside replaced functions:", g_stores_checked);
+    u64 inside = 0;
+    for (const auto& [name, n] : g_stores_in_replaced) {
+        std::printf(" %s=%" PRIu64, name.c_str(), n);
+        inside += n;
+    }
+    std::printf(" (%" PRIu64 " in all)\n", inside);
+}
+
+} // namespace
+
 void gx_shadow_report(void) {
     if (!g_hooked)
         return;
     if (g_mode == Mode::ByName) {
         std::printf("\nGX (by name)  :");
         for (const auto& [name, n] : by_name(g_calls))
-            std::printf(" %s=%" PRIu64, name.c_str(), n);
+            if (name != kInitHook)
+                std::printf(" %s=%" PRIu64, name.c_str(), n);
         std::printf("\n");
+        report_byname_checks();
+        std::printf("TLUT registers: %" PRIu64 " sent from the game's TLUT regions, %" PRIu64
+                    " colour-index loads without one\n",
+                    g_tlut_sent, g_tlut_unresolved);
+        std::printf("tripwire      : %" PRIu64 " times a guest dirty flag was found set (%s)\n", g_trip_hits,
+                    g_layout.has_dirty_state ? "checked at GXBegin, GXFlush, GXCallDisplayList, GXSetDrawSync"
+                                             : "off: no dirty_state in the layout");
         return;
     }
     finish_call();
@@ -1376,6 +1760,7 @@ void gx_shadow_report(void) {
         std::printf("; %" PRIu64 " replaced calls from inside the GX library, %" PRIu64
                     " calls whose return could not be trapped\n",
                     g_inner_replaced, g_trap_failures);
+        report_byname_checks();
     }
     const std::map<std::string, u64> calls_by_name = by_name(g_calls);
     u64 calls = 0;
@@ -1391,6 +1776,13 @@ void gx_shadow_report(void) {
                 g_tex_loads, g_tex_ids.size(), g_tex_hashes, g_tex_rewrites, g_tex_unresolved, g_copy_dests.size());
     std::printf("skipped       : %" PRIu64 " display-list calls (no host memory), %" PRIu64 " light loads (id 0)\n",
                 g_list_skipped, g_light_skipped);
+    std::printf("TLUT registers: %" PRIu64 " sent from the game's TLUT regions, %" PRIu64
+                " colour-index loads without one\n",
+                g_tlut_sent, g_tlut_unresolved);
+    std::printf("projection    : %" PRIu64 " GXGetProjectionv results compared with Aurora's, %" PRIu64 " differ\n",
+                g_proj_checked, g_proj_mismatch);
+    if (g_mode == Mode::Shadow)
+        std::printf("returns       : %" PRIu64 " calls whose return could not be trapped\n", g_trap_failures);
     std::printf("pipe bytes    :");
     for (const auto& [name, n] : by_name(g_pipe_bytes))
         std::printf(" %s=%" PRIu64, name.c_str(), n);

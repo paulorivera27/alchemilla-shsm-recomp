@@ -139,6 +139,48 @@ int main() {
     write_file(path, std::string(kGood) + "bp_sent_not = x\n");
     check(!gx_layout::load(path.c_str(), &layout, &error), "a flag offset that is not a number fails");
 
+    write_file(path, std::string(kGood) + "dirty_state = 0x2a4\ndirty_vat = 0x2a0\n");
+    check(gx_layout::load(path.c_str(), &layout, &error) && layout.has_dirty_state && layout.dirty_state == 0x2a4 &&
+              layout.has_dirty_vat && layout.dirty_vat == 0x2a0,
+          "the dirty-word offsets are read");
+
+    write_file(path, std::string(kGood));
+    check(gx_layout::load(path.c_str(), &layout, &error) && !layout.has_dirty_state && !layout.has_dirty_vat,
+          "the dirty-word offsets are optional and reset on a second load");
+
+    write_file(path, std::string(kGood) + "dirty_vat = 0x10000\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("dirty_vat") != std::string::npos,
+          "a dirty-word offset past 0xffff fails and is named");
+
+    const std::string tlut = "tlut_callback_word = 0x123\ntlut_regions = 0x84\ntlut_region_size = 0x2c\n"
+                             "tlut_region_count = 7\ntlut_region_register = 0x28\n";
+    write_file(path, std::string(kGood) + tlut);
+    check(gx_layout::load(path.c_str(), &layout, &error) && layout.has_tlut_regions &&
+              layout.tlut_callback_word == 0x123 && layout.tlut_regions == 0x84 && layout.tlut_region_size == 0x2c &&
+              layout.tlut_region_count == 7 && layout.tlut_region_register == 0x28,
+          "the TLUT region keys are read");
+
+    write_file(path, std::string(kGood));
+    check(gx_layout::load(path.c_str(), &layout, &error) && !layout.has_tlut_regions,
+          "the TLUT region keys are optional and reset on a second load");
+
+    write_file(path, std::string(kGood) + "tlut_regions = 0x84\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("TLUT region keys") != std::string::npos,
+          "a partial set of TLUT region keys fails");
+
+    write_file(path, std::string(kGood) + "tlut_callback_word = 0x123\ntlut_regions = 0x84\ntlut_region_size = 0\n"
+                                          "tlut_region_count = 7\ntlut_region_register = 0x28\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a TLUT region size of 0 fails");
+
+    write_file(path, std::string(kGood) + "tlut_callback_word = 0x123\ntlut_regions = 0x84\ntlut_region_size = 0x2c\n"
+                                          "tlut_region_count = 7\ntlut_region_register = 0x29\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("TLUT region keys") != std::string::npos,
+          "a TLUT register word that ends past the region fails");
+
+    write_file(path, std::string(kGood) + "dirty_state = -4\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("dirty_state") != std::string::npos,
+          "a negative dirty-word offset fails and is named");
+
     std::filesystem::remove(path);
     check(!gx_layout::load(path.c_str(), &layout, &error), "a missing file fails");
 

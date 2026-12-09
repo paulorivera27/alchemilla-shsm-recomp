@@ -56,9 +56,17 @@ static bool disable_break_point(CPUState* cpu) {
     return false;
 }
 
-/** GXSetDrawSync: records the token, then runs as is. */
+static void (*g_draw_sync_check)(CPUState* cpu);
+
+/** GXSetDrawSync: runs the registered check, records the token, then runs as is. */
 static void set_draw_sync(CPUState* cpu) {
+    if (g_draw_sync_check)
+        g_draw_sync_check(cpu);
     g_draw_sync_token = (u16)hook_arg(cpu, 0);
+}
+
+void gx_set_draw_sync_check(void (*check)(CPUState* cpu)) {
+    g_draw_sync_check = check;
 }
 
 /** GXReadDrawSync: returns the token most recently set, which the command processor has always reached. */

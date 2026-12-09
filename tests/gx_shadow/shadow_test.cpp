@@ -124,11 +124,11 @@ void test_compare() {
     c.compare(fa, fb, 0);
     check(c.compares() == 1 && c.clean() == 1, "compare: identical streams are clean");
     std::vector<uint8_t> d;
-    xf(d, 0x101D, {0x43AB0000u});
+    xf(d, 0x101D, {0x43AA0001u});
     gx_shadow::RegFile fd = fb;
     gx_shadow::parse(d.data(), d.size(), fd, "aurora", false, nullptr, nullptr, nullptr);
     c.compare(fa, fd, 1);
-    check(c.clean() == 2, "compare: viewport origin within two units is equal");
+    check(c.clean() == 2, "compare: viewport origin within float rounding is equal");
     std::vector<uint8_t> e;
     bp(e, 0x41000002u);
     gx_shadow::RegFile fe = fb;
@@ -141,6 +141,12 @@ void test_compare() {
     gx_shadow::parse(o.data(), o.size(), fone, "aurora", false, nullptr, nullptr, nullptr);
     c.compare(fa, fone, 3);
     check(c.clean() == 3, "compare: a register only one side wrote does not spoil the point");
+    std::vector<uint8_t> g;
+    xf(g, 0x101D, {0x43AB0000u});
+    gx_shadow::RegFile fg = fb;
+    gx_shadow::parse(g.data(), g.size(), fg, "aurora", false, nullptr, nullptr, nullptr);
+    c.compare(fa, fg, 4);
+    check(c.clean() == 3, "compare: a viewport origin two units apart is not clean");
 }
 
 /** A display list that calls itself stops at the nesting limit instead of recursing without end. */
@@ -308,6 +314,18 @@ void test_ignored() {
     check(c.clean() == 1, "ignored: copy trigger and CP 20 differences are not reported");
 }
 
+void test_tlut_compared() {
+    std::vector<uint8_t> a, b;
+    bp(a, 0x98000200u);
+    bp(b, 0x98000000u);
+    gx_shadow::RegFile fa, fb;
+    gx_shadow::parse(a.data(), a.size(), fa, "game", false, nullptr, nullptr, nullptr);
+    gx_shadow::parse(b.data(), b.size(), fb, "aurora", false, nullptr, nullptr, nullptr);
+    gx_shadow::Comparator c;
+    c.compare(fa, fb, 0);
+    check(c.clean() == 0, "TLUT register: a different TMEM offset is reported");
+}
+
 /** Reads a whole file, or returns false. */
 bool read_file(const char* path, std::vector<uint8_t>& out) {
     FILE* file = std::fopen(path, "rb");
@@ -359,6 +377,7 @@ int main(int argc, char** argv) {
     test_aurora_sized();
     test_truncated_in_list();
     test_ignored();
+    test_tlut_compared();
     if (g_failures) {
         std::fprintf(stderr, "%d failures\n", g_failures);
         return 1;
