@@ -36,7 +36,9 @@ const char kGood[] = "# comment\n"
                      "texobj_image3 = 0x24\n"
                      "texobj_format = 0x25\n"
                      "texobj_tlut = 0x26\n"
-                     "texobj_flags = 0x27\n";
+                     "texobj_flags = 0x27\n"
+                     "light_color = 0x31\n"
+                     "light_params = 0x32\n";
 
 /** Returns kGood with one line replaced by another, or removed when the replacement is empty. */
 std::string with(const std::string& key, const std::string& replacement) {
@@ -59,6 +61,7 @@ int main() {
     check(layout.lib_lo == 0x1000 && layout.lib_hi == 0x2000, "library range read, trailing comment ignored");
     check(layout.state_pointer_r2 == -0x40, "negative values read");
     check(layout.texobj_flags == 0x27 && layout.texobj_image3 == 0x24, "texture object words read");
+    check(layout.light_color == 0x31 && layout.light_params == 0x32, "light object words read");
 
     write_file(path, with("z_scale_word", ""));
     error.clear();

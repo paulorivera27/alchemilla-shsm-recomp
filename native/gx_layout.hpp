@@ -22,6 +22,8 @@ struct Layout {
     uint32_t texobj_format = 0;
     uint32_t texobj_tlut = 0;
     uint32_t texobj_flags = 0;
+    uint32_t light_color = 0;
+    uint32_t light_params = 0;
 };
 
 /**

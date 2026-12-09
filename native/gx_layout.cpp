@@ -43,7 +43,8 @@ bool load(const char* path, Layout* out, std::string* error) {
     };
     Field fields[] = {{"gx_lib_lo", 0},     {"gx_lib_hi", 0},     {"state_pointer_r2", 0}, {"z_offset_word", 0},
                       {"z_scale_word", 0},  {"texobj_mode0", 0},  {"texobj_mode1", 0},     {"texobj_image0", 0},
-                      {"texobj_image3", 0}, {"texobj_format", 0}, {"texobj_tlut", 0},      {"texobj_flags", 0}};
+                      {"texobj_image3", 0}, {"texobj_format", 0}, {"texobj_tlut", 0},      {"texobj_flags", 0},
+                      {"light_color", 0},   {"light_params", 0}};
     for (Field& field : fields) {
         const auto it = values.find(field.key);
         if (it == values.end() || it->second.empty()) {
@@ -82,6 +83,8 @@ bool load(const char* path, Layout* out, std::string* error) {
     out->texobj_format = static_cast<uint32_t>(fields[9].value);
     out->texobj_tlut = static_cast<uint32_t>(fields[10].value);
     out->texobj_flags = static_cast<uint32_t>(fields[11].value);
+    out->light_color = static_cast<uint32_t>(fields[12].value);
+    out->light_params = static_cast<uint32_t>(fields[13].value);
     return true;
 }
 

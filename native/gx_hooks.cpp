@@ -18,6 +18,8 @@ extern "C" {
 #include "gx/fifo.hpp"
 #include "gx/recomp.hpp"
 
+#include <xxhash.h>
+
 #include <cerrno>
 #include <cinttypes>
 #include <cstdio>
@@ -71,9 +73,18 @@ struct TexKey {
         return std::tie(phys, image0, format, size) < std::tie(o.phys, o.image0, o.format, o.size);
     }
 };
+struct TexVersion {
+    u64 frame = ~0ull;
+    u32 version = 0;
+};
 std::map<TexKey, u32> g_tex_ids;
+std::map<u32, TexVersion> g_tex_versions;
 std::set<u32> g_copy_dests;
 u64 g_tex_loads;
+u64 g_tex_hashes;
+u64 g_tex_rewrites;
+u64 g_list_skipped;
+u64 g_light_skipped;
 u64 g_tex_unresolved;
 
 float g_vp[6];
@@ -269,14 +280,30 @@ void apply_viewport() {
     GXSetViewport(g_vp[0], g_vp[1], g_vp[2], g_vp[3], near_a, far_a);
 }
 
-/** Returns a stable Aurora texture identity for a guest texture, or 0 for EFB copy destinations. */
-u32 texture_identity(u32 phys, u32 image0, u32 format, u32 size) {
+/**
+ * Returns a stable Aurora texture identity for a guest texture, or 0 for EFB copy destinations. The contents are
+ * hashed once per displayed frame and the hash is stored in *version, so a texture rewritten in place is uploaded
+ * again.
+ */
+u32 texture_identity(u32 phys, u32 image0, u32 format, u32 size, const u8* data, u32* version) {
+    *version = 0;
     if (g_copy_dests.count(phys))
         return 0;
     const TexKey key{phys, image0 & 0xFFFFFFu, format, size};
     auto it = g_tex_ids.find(key);
     if (it == g_tex_ids.end())
         it = g_tex_ids.emplace(key, static_cast<u32>(g_tex_ids.size() + 1)).first;
+    TexVersion& v = g_tex_versions[it->second];
+    if (v.frame != g_frame) {
+        const u64 h = XXH3_64bits(data, size);
+        const u32 version = static_cast<u32>(h ^ (h >> 32)) | 1u;
+        if (v.version && v.version != version)
+            g_tex_rewrites++;
+        v.version = version;
+        v.frame = g_frame;
+        g_tex_hashes++;
+    }
+    *version = v.version;
     return it->second;
 }
 
@@ -300,8 +327,7 @@ void load_texobj(u32 obj, u32 id) {
                         t.image3, t.mFormat, size);
     } else {
         t.data = data;
-        t.texObjId = texture_identity(phys, t.image0, t.mFormat, size);
-        t.texDataVersion = 1;
+        t.texObjId = texture_identity(phys, t.image0, t.mFormat, size, data, &t.texDataVersion);
         if (!t.texObjId)
             t.set_no_cache(true);
     }
@@ -852,6 +878,71 @@ H(GXSetViewport) {
     return leave();
 }
 
+H(GXSetIndTexOrder) {
+    ENTER(GXSetIndTexOrder, false);
+    const u32 coord = A(1) == 0xFF ? 0 : A(1) & 7;
+    const u32 map = A(2) == 0xFF ? 0 : A(2) & 7;
+    GXSetIndTexOrder(static_cast<GXIndTexStageID>(A(0)), static_cast<GXTexCoordID>(coord),
+                     static_cast<GXTexMapID>(map));
+    return leave();
+}
+
+H(GXSetIndTexMtx) {
+    ENTER(GXSetIndTexMtx, false);
+    const u32 id = A(0);
+    const u32 index = id >= 1 && id <= 3 ? id - 1 : id >= 5 && id <= 7 ? id - 5 : id >= 9 && id <= 11 ? id - 9 : 0;
+    float m[2][3];
+    read_floats(A(1), &m[0][0], 6);
+    GXSetIndTexMtx(static_cast<GXIndTexMtxID>(GX_ITM_0 + index), m, static_cast<s8>(A(2)));
+    return leave();
+}
+
+H(GXLoadLightObjImm) {
+    ENTER(GXLoadLightObjImm, false);
+    const u32 obj = A(0);
+    const u32 id = A(1);
+    if (!id) {
+        g_light_skipped++;
+        return leave();
+    }
+    const u32 rgba = mem_read32(c, obj + g_layout.light_color);
+    float f[12];
+    for (u32 i = 0; i < 12; i++) {
+        const u32 bits = mem_read32(c, obj + g_layout.light_params + 4 * i);
+        std::memcpy(&f[i], &bits, sizeof bits);
+    }
+    GXLightObj light{};
+    GXInitLightColor(&light, GXColor{static_cast<u8>(rgba >> 24), static_cast<u8>(rgba >> 16),
+                                     static_cast<u8>(rgba >> 8), static_cast<u8>(rgba)});
+    GXInitLightAttn(&light, f[0], f[1], f[2], f[3], f[4], f[5]);
+    GXInitLightPos(&light, f[6], f[7], f[8]);
+    GXInitLightDir(&light, -f[9], -f[10], -f[11]);
+    GXLoadLightObjImm(&light, static_cast<GXLightID>(id));
+    return leave();
+}
+
+H(GXCallDisplayList) {
+    ENTER(GXCallDisplayList, true);
+    const u32 size = A(1);
+    const u8* list = size && avail_at(A(0)) >= size ? host_at(A(0), size) : nullptr;
+    if (list)
+        GXCallDisplayList(list, size);
+    else
+        g_list_skipped++;
+    return leave();
+}
+
+H(GXSetViewportJitter) {
+    ENTER(GXSetViewportJitter, false);
+    for (u32 i = 0; i < 6; i++)
+        g_vp[i] = F(i);
+    if (A(0) == 0)
+        g_vp[1] -= 0.5f;
+    g_vp_valid = true;
+    apply_viewport();
+    return leave();
+}
+
 H(GXSetScissor) {
     ENTER(GXSetScissor, false);
     GXSetScissor(A(0), A(1), A(2), A(3));
@@ -981,6 +1072,11 @@ const HookDef kHooks[] = {
     DEF(GXSetCurrentMtx),
     DEF(GXLoadTexMtxImm),
     DEF(GXSetViewport),
+    DEF(GXSetViewportJitter),
+    DEF(GXSetIndTexOrder),
+    DEF(GXSetIndTexMtx),
+    DEF(GXLoadLightObjImm),
+    DEF(GXCallDisplayList),
     DEF(GXSetScissor),
     DEF(GXSetScissorBoxOffset),
     DEF(GXSetClipMode),
@@ -1077,8 +1173,11 @@ void gx_shadow_report(void) {
     std::printf("parse         : %" PRIu64 " draw header mismatches, %" PRIu64 " unknown game commands, %" PRIu64
                 " unknown Aurora commands, %" PRIu64 "/%" PRIu64 " truncated game/Aurora\n",
                 g_draw_header_mismatch, g_unknown_game, g_unknown_aurora, g_truncated_game, g_truncated_aurora);
-    std::printf("textures      : %" PRIu64 " loads, %zu identities, %" PRIu64 " unresolved, %zu copy destinations\n",
-                g_tex_loads, g_tex_ids.size(), g_tex_unresolved, g_copy_dests.size());
+    std::printf("textures      : %" PRIu64 " loads, %zu identities, %" PRIu64 " hashes, %" PRIu64 " rewritten, %" PRIu64
+                " unresolved, %zu copy destinations\n",
+                g_tex_loads, g_tex_ids.size(), g_tex_hashes, g_tex_rewrites, g_tex_unresolved, g_copy_dests.size());
+    std::printf("skipped       : %" PRIu64 " display-list calls (no host memory), %" PRIu64 " light loads (id 0)\n",
+                g_list_skipped, g_light_skipped);
     std::printf("pipe bytes    :");
     for (const auto& [name, n] : by_name(g_pipe_bytes))
         std::printf(" %s=%" PRIu64, name.c_str(), n);

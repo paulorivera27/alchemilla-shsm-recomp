@@ -22,7 +22,7 @@ files, which were then changed here:
   bounds, nesting limit, two Aurora commands, and display-list writes attributed to the caller added here),
   `native/gx_hooks.{cpp,h}` (the shadow-mode call handlers of chainbound's `native/gx_aurora.cpp` at `7736b91`, its last change before chainbound `081d55b`: argument
   repacking and the compare loop kept; the game constants moved to a private layout file, the hook table limited to
-  names in the verified map, the headless start and the omit switch added here, the dump count switch added here; the per-frame texture-content hashing dropped, so textures are keyed by address and header only), parts of
+  names in the verified map, the headless start and the omit switch added here, the dump count switch added here; the per-frame texture-content hashing (XXH3 of the texture bytes, once per displayed frame) kept as in chainbound), parts of
   `native/runner.c` and `native/system.c`.
 - `scripts/extract-disc.sh`, `scripts/build-linux.sh`, `scripts/apply-patches.sh`, `.clang-format`, `LICENSE`.
 - `tools/` top level and `tools/sdk_symbols`. The reverse-engineering helpers in `tools/re/` came from the same author's
