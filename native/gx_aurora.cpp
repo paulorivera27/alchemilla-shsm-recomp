@@ -4,12 +4,14 @@
 extern "C" {
 #include "gxfifo.h"
 #include "hooks.h"
+#include "system.h"
 #include "timers.h"
 }
 
 #include <aurora/aurora.h>
 #include <aurora/event.h>
 #include <aurora/gfx.h>
+#include <dolphin/vi.h>
 
 #include "gx/fifo.hpp"
 #include "gx/recomp.hpp"
@@ -287,13 +289,15 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
         return false;
     }
     g_open = true;
+    const bool wide = system_aspect_wide();
+    VILockAspectRatio(wide ? 16 : 4, wide ? 9 : 3);
     aurora::gx::recomp::set_guest_address_resolver(resolve, nullptr);
     gxfifo_enable(on_pipe, nullptr);
     if (!hooks_filter(map, "GXCopyDisp", copy_display))
         std::fprintf(stderr, "[gx] GXCopyDisp is not in the map; frames are presented at each retrace\n");
     pump_events();
     begin_frame();
-    std::printf("gx: Aurora started (backend %d)\n", static_cast<int>(info.backend));
+    std::printf("gx: Aurora started (backend %d, picture %s)\n", static_cast<int>(info.backend), wide ? "16:9" : "4:3");
     return true;
 }
 

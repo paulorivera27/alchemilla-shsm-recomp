@@ -23,6 +23,9 @@ void system_hooks_init(const SymMap* map);
  */
 size_t system_format_report(CPUState* cpu, u32 format, char* text, size_t size);
 
+/** Returns true when the console's aspect setting reported to the game is 16:9, false for 4:3. */
+bool system_aspect_wide(void);
+
 /** Prints the system services the game used. */
 void system_report(void);
 

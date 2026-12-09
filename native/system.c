@@ -5,9 +5,11 @@
 
 #include <inttypes.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define SC_STATUS_OK 0u
+#define SC_ASPECT_4_3 0u
 #define SC_ASPECT_16_9 1u
 #define SC_LANGUAGE_ENGLISH 1u
 #define SC_PROGRESSIVE_OFF 0u
@@ -22,6 +24,7 @@
 static u32 g_sc_missed[SC_MISS_MAX];
 static u32 g_sc_missed_count;
 static u64 g_reports;
+static u32 g_sc_aspect = SC_ASPECT_16_9;
 
 static u32 g_stm_ready;
 static u32 g_stm_event_hook_registered;
@@ -59,7 +62,24 @@ static void sc_find_none(CPUState* cpu) {
 }
 
 static void sc_aspect_ratio(CPUState* cpu) {
-    hook_return(cpu, SC_ASPECT_16_9);
+    hook_return(cpu, g_sc_aspect);
+}
+
+/** Reads THAWMERE_ASPECT: 16:9 (the default) or 4:3. Any other value is reported and 16:9 is used. */
+static void parse_aspect(void) {
+    const char* text = getenv("THAWMERE_ASPECT");
+    if (!text || !*text || strcmp(text, "16:9") == 0)
+        g_sc_aspect = SC_ASPECT_16_9;
+    else if (strcmp(text, "4:3") == 0)
+        g_sc_aspect = SC_ASPECT_4_3;
+    else {
+        fprintf(stderr, "[system] THAWMERE_ASPECT \"%s\" is not 16:9 or 4:3; using 16:9\n", text);
+        g_sc_aspect = SC_ASPECT_16_9;
+    }
+}
+
+bool system_aspect_wide(void) {
+    return g_sc_aspect == SC_ASPECT_16_9;
 }
 
 static void sc_language(CPUState* cpu) {
@@ -244,6 +264,7 @@ void system_hooks_init(const SymMap* map) {
     hooks_register(map, "SCCheckStatus", sc_check_status);
     hooks_register(map, "SCFindU8Item", sc_find_none);
     hooks_register(map, "SCFindS8Item", sc_find_none);
+    parse_aspect();
     hooks_register(map, "SCGetAspectRatio", sc_aspect_ratio);
     hooks_register(map, "SCGetLanguage", sc_language);
     hooks_register(map, "SCGetProgressiveMode", sc_progressive_mode);

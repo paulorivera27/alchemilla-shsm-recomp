@@ -74,6 +74,7 @@ report when it stops: stop reason, call stack and every hardware register access
 | `THAWMERE_GX_BACKEND=<name>` | Aurora backend: `auto` (default), `vulkan`, `opengl` or `null`; anything else falls back to `auto` |
 | `THAWMERE_GX_SHOTS=<n,...>` | Saves the frames shown at these retraces as PNG files in `private/shots/` (create the folder first) |
 | `THAWMERE_GX_DUMP=<n>` | Writes the graphics command bytes of the frame shown at retrace `n` to `private/shots/` |
+| `THAWMERE_ASPECT=16:9\|4:3` | The console's aspect setting reported to the game (default `16:9`); with `THAWMERE_GX=aurora` the picture keeps this aspect ratio, centred in the window; any other value is reported and `16:9` is used |
 
 ## License
 
