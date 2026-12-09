@@ -10,6 +10,7 @@
 extern "C" {
 #include "gxfifo.h"
 #include "hooks.h"
+#include "timers.h"
 }
 
 #include <dolphin/gx.h>
@@ -25,6 +26,7 @@ extern "C" {
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <map>
 #include <set>
 #include <string>
@@ -35,8 +37,16 @@ extern "C" {
 namespace {
 
 constexpr float kZMax = 16777215.0f;
+constexpr int kKept = -2;
 
+enum class Mode { Shadow, Check, ByName };
+
+Mode g_mode = Mode::Shadow;
 gx_layout::Layout g_layout;
+std::unordered_map<const char*, int> g_replace_cache;
+u32 g_replaced_depth;
+u64 g_trap_failures;
+u64 g_inner_replaced;
 CPUState* g_cpu;
 const char* g_call = "(boot)";
 bool g_call_compare;
@@ -177,10 +187,47 @@ void close_begin() {
     }
 }
 
-/** Receives one write-gather pipe store of the game. */
+/**
+ * Returns the value a replaced function's game code stores at the layout's bp_sent_not halfword (0 or 1, -1 for none),
+ * or kKept when the by-name modes keep the game's function for this name.
+ */
+int replace_flag(const char* name) {
+    if (g_mode == Mode::Shadow)
+        return kKept;
+    const auto cached = g_replace_cache.find(name);
+    if (cached != g_replace_cache.end())
+        return cached->second;
+    const auto listed = g_layout.replace.find(name);
+    const int flag = listed == g_layout.replace.end() ? kKept : listed->second;
+    g_replace_cache.emplace(name, flag);
+    return flag;
+}
+
+/**
+ * Receives one write-gather pipe store of the game. In the check mode, bytes outside replaced calls also go to Aurora.
+ */
 void on_pipe(void*, const u8* data, u32 size) {
     g_game.insert(g_game.end(), data, data + size);
     g_pipe_bytes[g_call] += size;
+    if (g_mode == Mode::Check && !g_replaced_depth)
+        aurora::gx::fifo::write_data(data, size);
+}
+
+/** Ends a replaced call of the check mode when the game's function returns. */
+void replaced_returned(CPUState*, void*) {
+    if (g_replaced_depth)
+        g_replaced_depth--;
+}
+
+/**
+ * Starts a replaced call of the check mode: until the game's function returns, its pipe bytes go to the game stream
+ * only. A call whose return cannot be trapped is counted and left in both streams.
+ */
+void begin_replaced(CPUState* c) {
+    if (hooks_after(c, replaced_returned, nullptr))
+        g_replaced_depth++;
+    else
+        g_trap_failures++;
 }
 
 /** Prints up to 512 bytes of a stream as hex. */
@@ -233,11 +280,31 @@ void finish_call() {
 }
 
 /**
- * Starts a GX call. Returns false for a call made from inside the GX library, which then runs unchanged; inside GXInit
- * such a call is also mirrored into Aurora.
+ * Starts a GX call and returns whether the handler passes it to Aurora's API. Shadow mode: a call made from inside the
+ * GX library runs unchanged and is not passed on, except inside GXInit, where it is mirrored. Check mode: only replaced
+ * names are passed on, from anywhere except inside another replaced call; every other call keeps the game's bytes in
+ * both streams. By-name mode: every hooked name is replaced, so every call is passed on.
  */
 bool enter(CPUState* c, const char* name, bool compare) {
+    if (g_mode == Mode::ByName) {
+        g_cpu = c;
+        g_call = name;
+        g_frame = timers_retraces();
+        g_calls[name]++;
+        return true;
+    }
+    const bool replaced = replace_flag(name) != kKept;
+    if (replaced && g_replaced_depth)
+        return false;
     if (c->lr >= g_layout.lib_lo && c->lr < g_layout.lib_hi) {
+        if (g_mode == Mode::Check) {
+            if (!replaced)
+                return false;
+            g_cpu = c;
+            g_inner_replaced++;
+            begin_replaced(c);
+            return true;
+        }
         if (!g_in_init)
             return false;
         return true;
@@ -251,12 +318,29 @@ bool enter(CPUState* c, const char* name, bool compare) {
     g_call = name;
     g_call_compare = compare;
     g_calls[name]++;
+    if (g_mode == Mode::Check) {
+        if (!replaced)
+            return false;
+        begin_replaced(c);
+    }
     return true;
 }
 
-/** Ends a hooked call: the game's function always runs in shadow mode. */
+u32 state_block();
+
+/**
+ * Ends a hooked call. The game's function runs, except in by-name mode, where it is replaced: the halfword the game's
+ * function would store at bp_sent_not is stored instead, so the game's later draws send the same bytes, and the call
+ * returns to its caller.
+ */
 bool leave() {
-    return false;
+    if (g_mode != Mode::ByName)
+        return false;
+    const int flag = replace_flag(g_call);
+    if (flag >= 0)
+        mem_write16(g_cpu, state_block() + g_layout.bp_sent_not, static_cast<u16>(flag));
+    g_cpu->pc = g_cpu->lr;
+    return true;
 }
 
 /** Returns the guest GX state block. */
@@ -341,10 +425,16 @@ void load_texobj(u32 obj, u32 id) {
 #define A(n) arg(c, n)
 #define F(n) farg(c, n)
 
+/** Returns whether a hooked function was called from outside the GX library. */
+bool from_outside(CPUState* c) {
+    return c->lr < g_layout.lib_lo || c->lr >= g_layout.lib_hi;
+}
+
 H(GXInit) {
-    ENTER(GXInit, false);
-    GXInit(g_aurora_fifo, sizeof g_aurora_fifo);
-    g_in_init = true;
+    if (enter(c, "GXInit", false))
+        GXInit(g_aurora_fifo, sizeof g_aurora_fifo);
+    if (from_outside(c))
+        g_in_init = true;
     return false;
 }
 
@@ -517,9 +607,12 @@ H(GXSetDispCopyGamma) {
 }
 
 H(GXCopyDisp) {
-    ENTER(GXCopyDisp, true);
+    const bool pass = enter(c, "GXCopyDisp", true);
+    if (from_outside(c))
+        g_frame++;
+    if (!pass)
+        return false;
     GXCopyDisp(host_at(A(0), 1), static_cast<GXBool>(A(1)));
-    g_frame++;
     return leave();
 }
 
@@ -963,6 +1056,22 @@ H(GXSetClipMode) {
 constexpr const char* kInitHook = "GXInit";
 
 /**
+ * Names the by-name modes never replace: GXInit starts the library and its FIFO; the pass-only handlers and
+ * GXSetZTexture have no Aurora counterpart that sends their registers; GXBegin would need Aurora's GXEnd at the end of
+ * the game's vertices; GXCopyDisp is where the Aurora window presents its frame.
+ */
+const char* const kNeverReplaced[] = {"GXInit",
+                                      "GXSetMisc",
+                                      "GXLoadTlut",
+                                      "GXClearBoundingBox",
+                                      "GXSetDispCopyFrame2Field",
+                                      "GXSetCopyClamp",
+                                      "GXSetScissorBoxOffset",
+                                      "GXSetZTexture",
+                                      "GXBegin",
+                                      "GXCopyDisp"};
+
+/**
  * Reads an unsigned number setting. An empty value, leading space, a sign, trailing text or an overflow is reported and
  * gives fallback; a value above max is reported and gives max.
  */
@@ -1090,20 +1199,105 @@ std::map<std::string, u64> by_name(const std::unordered_map<const char*, u64>& c
     return out;
 }
 
-} // namespace
+/**
+ * Drops replace-list entries that are not hooks or that the by-name modes never replace, reporting each. Returns the
+ * number of entries left.
+ */
+size_t check_replace_list() {
+    for (auto it = g_layout.replace.begin(); it != g_layout.replace.end();) {
+        bool hook = false;
+        for (const HookDef& def : kHooks)
+            hook = hook || it->first == def.name;
+        bool never = false;
+        for (const char* name : kNeverReplaced)
+            never = never || it->first == name;
+        if (!hook || never) {
+            std::fprintf(stderr, "[gx] byname_replace names %s, which %s; not replaced\n", it->first.c_str(),
+                         hook ? "the by-name modes never replace" : "is not a hook");
+            it = g_layout.replace.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return g_layout.replace.size();
+}
 
-bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_path, const char* layout_path) {
-    g_cpu = cpu;
+/** Loads the layout and the verified map. Returns false after reporting the problem. */
+bool load_files(const char* verified_map_path, const char* layout_path, std::map<std::string, uint32_t>* verified) {
     std::string error;
     if (!gx_layout::load(layout_path, &g_layout, &error)) {
         std::fprintf(stderr, "[gx] %s\n", error.c_str());
         return false;
     }
-    std::map<std::string, uint32_t> verified;
-    if (!gx_layout::load_addresses(verified_map_path, &verified)) {
+    if (!gx_layout::load_addresses(verified_map_path, verified)) {
         std::fprintf(stderr, "[gx] cannot read the verified map %s\n", verified_map_path);
         return false;
     }
+    return true;
+}
+
+/** Registers one hook, sorting it into the refused, missing or clashing lists when it cannot be. */
+bool register_hook(const SymMap* map, const std::map<std::string, uint32_t>& verified, const HookDef& hook) {
+    const auto known = verified.find(hook.name);
+    const u32 address = sym_map_address_of(map, hook.name);
+    if (known == verified.end() || (address && address != known->second))
+        g_refused.emplace_back(hook.name);
+    else if (!address)
+        g_missing.emplace_back(hook.name);
+    else if (hooks_has_handler(address))
+        g_clashes.emplace_back(hook.name);
+    else if (hooks_filter(map, hook.name, hook.fn)) {
+        g_hooked++;
+        return true;
+    } else
+        g_missing.emplace_back(hook.name);
+    return false;
+}
+
+/** Prints the names that could not be hooked. */
+void report_unhooked() {
+    for (const std::string& name : g_refused)
+        std::fprintf(stderr, "[gx] %s is not in the verified map at the address of the symbol map; not hooked\n",
+                     name.c_str());
+    for (const std::string& name : g_clashes)
+        std::fprintf(stderr, "[gx] %s already has a handler; not hooked\n", name.c_str());
+    for (const std::string& name : g_missing)
+        std::fprintf(stderr, "[gx] %s is not in the symbol map; not hooked\n", name.c_str());
+}
+
+} // namespace
+
+bool gx_byname_requested(void) {
+    const char* text = std::getenv("THAWMERE_GX_BYNAME");
+    if (!text || !*text || std::strcmp(text, "0") == 0)
+        return false;
+    if (std::strcmp(text, "1") == 0)
+        return true;
+    std::fprintf(stderr, "[gx] THAWMERE_GX_BYNAME=%s is not 0 or 1; the by-name mode stays off\n", text);
+    return false;
+}
+
+bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_path, const char* layout_path) {
+    g_cpu = cpu;
+    std::map<std::string, uint32_t> verified;
+    if (!load_files(verified_map_path, layout_path, &verified))
+        return false;
+    g_mode = Mode::ByName;
+    check_replace_list();
+    for (const HookDef& hook : kHooks)
+        if (g_layout.replace.count(hook.name)) {
+            g_table_size++;
+            register_hook(map, verified, hook);
+        }
+    std::printf("[gx] by-name mode, %u of %u listed GX functions replaced\n", g_hooked, g_table_size);
+    report_unhooked();
+    return true;
+}
+
+namespace {
+
+/** Hooks every table entry for the shadow and check modes. Returns false when GXInit cannot be hooked. */
+bool register_shadow_hooks(const SymMap* map, const std::map<std::string, uint32_t>& verified) {
     g_table_size = static_cast<u32>(sizeof kHooks / sizeof kHooks[0]);
     const std::set<std::string> omitted = gx_layout::split_names(std::getenv("THAWMERE_GX_OMIT"));
     for (const std::string& name : omitted) {
@@ -1115,23 +1309,10 @@ bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
     }
     bool init_hooked = false;
     for (const HookDef& hook : kHooks) {
-        if (omitted.count(hook.name)) {
+        if (omitted.count(hook.name))
             g_omitted.emplace_back(hook.name);
-        } else {
-            const auto known = verified.find(hook.name);
-            const u32 address = sym_map_address_of(map, hook.name);
-            if (known == verified.end() || (address && address != known->second))
-                g_refused.emplace_back(hook.name);
-            else if (!address)
-                g_missing.emplace_back(hook.name);
-            else if (hooks_has_handler(address))
-                g_clashes.emplace_back(hook.name);
-            else if (hooks_filter(map, hook.name, hook.fn)) {
-                g_hooked++;
-                init_hooked = init_hooked || std::strcmp(hook.name, kInitHook) == 0;
-            } else
-                g_missing.emplace_back(hook.name);
-        }
+        else if (register_hook(map, verified, hook))
+            init_hooked = init_hooked || std::strcmp(hook.name, kInitHook) == 0;
         if (std::strcmp(hook.name, kInitHook) == 0 && !init_hooked) {
             std::fprintf(stderr,
                          "[gx] %s cannot be hooked (left out, not in the verified map at the mapped address, "
@@ -1140,30 +1321,62 @@ bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
             return false;
         }
     }
+    return true;
+}
+
+} // namespace
+
+bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_path, const char* layout_path) {
+    g_cpu = cpu;
+    std::map<std::string, uint32_t> verified;
+    if (!load_files(verified_map_path, layout_path, &verified))
+        return false;
+    if (gx_byname_requested()) {
+        g_mode = Mode::Check;
+        check_replace_list();
+        aurora::gx::fifo::init();
+    }
+    if (!register_shadow_hooks(map, verified))
+        return false;
+    for (const std::vector<std::string>* unhooked : {&g_omitted, &g_refused, &g_missing, &g_clashes})
+        for (const std::string& name : *unhooked)
+            g_layout.replace.erase(name);
     g_dump_at = parse_setting("THAWMERE_GX_DUMP_AT", 0, UINT64_MAX);
     g_dump_count = static_cast<u32>(parse_setting("THAWMERE_GX_DUMP_COUNT", 60, 1000000));
     gxfifo_enable(on_pipe, nullptr);
-    std::printf("[gx] shadow mode, %u of %u GX functions hooked", g_hooked, g_table_size);
+    std::printf("[gx] %s mode, %u of %u GX functions hooked", g_mode == Mode::Check ? "by-name check" : "shadow",
+                g_hooked, g_table_size);
     if (!g_refused.empty() || !g_clashes.empty() || !g_missing.empty() || !g_omitted.empty())
         std::printf(" (%zu not in the verified map at the mapped address, %zu already hooked elsewhere, %zu not in the "
                     "symbol map, %zu left "
                     "out by THAWMERE_GX_OMIT)",
                     g_refused.size(), g_clashes.size(), g_missing.size(), g_omitted.size());
+    if (g_mode == Mode::Check)
+        std::printf(", %zu replaced by name", g_layout.replace.size());
     std::printf("\n");
-    for (const std::string& name : g_refused)
-        std::fprintf(stderr, "[gx] %s is not in the verified map at the address of the symbol map; not hooked\n",
-                     name.c_str());
-    for (const std::string& name : g_clashes)
-        std::fprintf(stderr, "[gx] %s already has a handler; not hooked\n", name.c_str());
-    for (const std::string& name : g_missing)
-        std::fprintf(stderr, "[gx] %s is not in the symbol map; not hooked\n", name.c_str());
+    report_unhooked();
     return true;
 }
 
 void gx_shadow_report(void) {
     if (!g_hooked)
         return;
+    if (g_mode == Mode::ByName) {
+        std::printf("\nGX (by name)  :");
+        for (const auto& [name, n] : by_name(g_calls))
+            std::printf(" %s=%" PRIu64, name.c_str(), n);
+        std::printf("\n");
+        return;
+    }
     finish_call();
+    if (g_mode == Mode::Check) {
+        std::printf("\nGX (check)    : replaced by name:");
+        for (const auto& [name, flag] : g_layout.replace)
+            std::printf(" %s", name.c_str());
+        std::printf("; %" PRIu64 " replaced calls from inside the GX library, %" PRIu64
+                    " calls whose return could not be trapped\n",
+                    g_inner_replaced, g_trap_failures);
+    }
     const std::map<std::string, u64> calls_by_name = by_name(g_calls);
     u64 calls = 0;
     for (const auto& [name, n] : calls_by_name)

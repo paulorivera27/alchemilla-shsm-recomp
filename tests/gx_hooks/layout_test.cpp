@@ -97,6 +97,48 @@ int main() {
     write_file(path, with("state_pointer_r2", "state_pointer_r2 = 99999999999999999999"));
     check(!gx_layout::load(path.c_str(), &layout, &error), "a value that overflows 64 bits fails");
 
+    write_file(path, kGood);
+    check(gx_layout::load(path.c_str(), &layout, &error) && !layout.has_bp_sent_not && layout.replace.empty(),
+          "the by-name keys are optional");
+
+    write_file(path, std::string(kGood) + "bp_sent_not = 0x16\nbyname_replace = Alpha:0, Beta:1 ,Gamma:-,,\n");
+    check(gx_layout::load(path.c_str(), &layout, &error), "a replace list loads");
+    check(layout.has_bp_sent_not && layout.bp_sent_not == 0x16, "the flag offset is read");
+    check(layout.replace.size() == 3 && layout.replace["Alpha"] == 0 && layout.replace["Beta"] == 1 &&
+              layout.replace["Gamma"] == -1,
+          "replace entries and their flag values are read, blanks skipped");
+
+    write_file(path, std::string(kGood) + "bp_sent_not = 0x16\nbyname_replace = Alpha:0\n");
+    check(gx_layout::load(path.c_str(), &layout, &error), "a second load succeeds");
+    write_file(path, kGood);
+    check(gx_layout::load(path.c_str(), &layout, &error) && layout.replace.empty() && !layout.has_bp_sent_not,
+          "a later load without the keys clears them");
+
+    write_file(path, std::string(kGood) + "bp_sent_not = 0x16\nbyname_replace = Alpha\n");
+    error.clear();
+    check(!gx_layout::load(path.c_str(), &layout, &error), "an entry without a value fails");
+    check(error.find("Alpha") != std::string::npos, "the error names the entry");
+
+    write_file(path, std::string(kGood) + "bp_sent_not = 0x16\nbyname_replace = Alpha:2\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error), "an entry with another value fails");
+
+    write_file(path, std::string(kGood) + "bp_sent_not = 0x16\nbyname_replace = Alpha:0, Alpha:-\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a name listed twice fails");
+
+    write_file(path, std::string(kGood) + "byname_replace = Alpha:-\n");
+    check(gx_layout::load(path.c_str(), &layout, &error), "a '-' entry needs no flag offset");
+
+    write_file(path, std::string(kGood) + "byname_replace = Alpha:1\n");
+    error.clear();
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a 0/1 entry without bp_sent_not fails");
+    check(error.find("bp_sent_not") != std::string::npos, "the error names the missing key");
+
+    write_file(path, std::string(kGood) + "bp_sent_not = 0x10000\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a flag offset past 0xffff fails");
+
+    write_file(path, std::string(kGood) + "bp_sent_not = x\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a flag offset that is not a number fails");
+
     std::filesystem::remove(path);
     check(!gx_layout::load(path.c_str(), &layout, &error), "a missing file fails");
 

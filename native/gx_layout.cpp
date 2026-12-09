@@ -85,6 +85,46 @@ bool load(const char* path, Layout* out, std::string* error) {
     out->texobj_flags = static_cast<uint32_t>(fields[11].value);
     out->light_color = static_cast<uint32_t>(fields[12].value);
     out->light_params = static_cast<uint32_t>(fields[13].value);
+    out->has_bp_sent_not = false;
+    out->bp_sent_not = 0;
+    out->replace.clear();
+    const auto flag = values.find("bp_sent_not");
+    if (flag != values.end()) {
+        char* end = nullptr;
+        errno = 0;
+        const long long value = std::strtoll(flag->second.c_str(), &end, 0);
+        if (flag->second.empty() || *end || errno || value < 0 || value > 0xffff) {
+            *error = std::string("layout key bp_sent_not is not a number from 0 to 0xffff in ") + path;
+            return false;
+        }
+        out->has_bp_sent_not = true;
+        out->bp_sent_not = static_cast<uint32_t>(value);
+    }
+    const auto list = values.find("byname_replace");
+    if (list == values.end())
+        return true;
+    std::istringstream entries(list->second);
+    for (std::string entry; std::getline(entries, entry, ',');) {
+        entry = trim(entry);
+        if (entry.empty())
+            continue;
+        const size_t colon = entry.find(':');
+        const std::string name = trim(entry.substr(0, colon));
+        const std::string value = colon == std::string::npos ? "" : trim(entry.substr(colon + 1));
+        const int stored = value == "0" ? 0 : value == "1" ? 1 : value == "-" ? -1 : -2;
+        if (name.empty() || stored == -2) {
+            *error = "byname_replace entry \"" + entry + "\" is not name:0, name:1 or name:- in " + path;
+            return false;
+        }
+        if (stored >= 0 && !out->has_bp_sent_not) {
+            *error = "byname_replace entry \"" + entry + "\" needs bp_sent_not in " + path;
+            return false;
+        }
+        if (!out->replace.emplace(name, stored).second) {
+            *error = "byname_replace names " + name + " twice in " + path;
+            return false;
+        }
+    }
     return true;
 }
 

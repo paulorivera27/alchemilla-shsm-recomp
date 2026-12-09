@@ -573,8 +573,12 @@ int main(int argc, char** argv) {
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     const char* gx_mode = getenv("THAWMERE_GX");
+    char gx_layout_path[4400];
+    snprintf(gx_layout_path, sizeof(gx_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.gx-layout", boot.disc_id);
     if (gx_mode && strcmp(gx_mode, "aurora") == 0) {
-        if (!gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots")) {
+        if (!gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots") ||
+            (gx_byname_requested() && !gx_byname_init(&cpu, &g_rt.map, verified_arg, gx_layout_path))) {
+            gx_aurora_shutdown();
             audio_sink_finish();
             dvd_shutdown();
             sym_map_free(&g_rt.map);
@@ -585,9 +589,6 @@ int main(int argc, char** argv) {
         }
         timers_set_retrace_observer(gx_aurora_frame);
     } else if (gx_mode && strcmp(gx_mode, "shadow") == 0) {
-        char gx_layout_path[4400];
-        snprintf(gx_layout_path, sizeof(gx_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.gx-layout",
-                 boot.disc_id);
         if (!gx_shadow_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) {
             audio_sink_finish();
             dvd_shutdown();
@@ -597,8 +598,11 @@ int main(int argc, char** argv) {
             cpu_free(&cpu);
             return 1;
         }
-    } else if (gx_mode && *gx_mode) {
-        fprintf(stderr, "THAWMERE_GX=%s is not a mode (use aurora or shadow); running headless\n", gx_mode);
+    } else {
+        if (gx_mode && *gx_mode)
+            fprintf(stderr, "THAWMERE_GX=%s is not a mode (use aurora or shadow); running headless\n", gx_mode);
+        if (gx_byname_requested())
+            fprintf(stderr, "THAWMERE_GX_BYNAME needs THAWMERE_GX=aurora or shadow; ignored\n");
     }
     events_set_runner(guest_call);
     events_set_scheduler(sym_map_address_of(&g_rt.map, "__OSReschedule"),

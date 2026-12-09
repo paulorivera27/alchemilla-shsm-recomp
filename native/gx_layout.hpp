@@ -24,12 +24,19 @@ struct Layout {
     uint32_t texobj_flags = 0;
     uint32_t light_color = 0;
     uint32_t light_params = 0;
+    bool has_bp_sent_not = false;
+    uint32_t bp_sent_not = 0;
+    std::map<std::string, int> replace;
 };
 
 /**
  * Reads a layout file of key = value lines ('#' starts a comment). Returns false and describes the first problem in
  * error when the file cannot be read, a key is missing, not a number or out of range (state pointer: -0x8000 to 0x7fff;
- * words and offsets: 0 to 0xffff), or the library range is empty or past 32 bits.
+ * words and offsets: 0 to 0xffff), or the library range is empty or past 32 bits. Two keys are optional: bp_sent_not
+ * (a halfword offset in the state block, 0 to 0xffff) and byname_replace, a comma-separated list of name:value entries
+ * naming the functions the by-name mode replaces, where value is the halfword the game's function stores at
+ * bp_sent_not (0 or 1) or '-' when it stores none. An entry without ':value', with another value, listed twice, or a
+ * 0/1 value without bp_sent_not fails.
  */
 bool load(const char* path, Layout* out, std::string* error);
 
