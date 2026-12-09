@@ -34,6 +34,9 @@ namespace {
 constexpr u32 kMem2Base = 0x10000000u;
 constexpr u32 kLogShown = 20u;
 constexpr auto kReadbackWait = std::chrono::seconds(5);
+constexpr unsigned long kMaxScale = 8ul;
+constexpr unsigned long kNativeLines = 480ul;
+constexpr unsigned long kMaxLines = kNativeLines * kMaxScale;
 
 CPUState* g_cpu;
 bool g_open;
@@ -192,6 +195,27 @@ AuroraBackend backend_from_env() {
     return BACKEND_AUTO;
 }
 
+/**
+ * Reads THAWMERE_RES: auto (render at the window's size; the default), native (the game's own framebuffer size), Nx for
+ * N times native (1-8) or Np for N lines (480-3840). Returns the scale over native, 0 for auto; any other value is
+ * reported and auto is used.
+ */
+float render_scale_from_env() {
+    const char* text = std::getenv("THAWMERE_RES");
+    if (!text || !*text || std::strcmp(text, "auto") == 0)
+        return 0.f;
+    if (std::strcmp(text, "native") == 0)
+        return 1.f;
+    char* end = nullptr;
+    const unsigned long value = *text >= '0' && *text <= '9' ? std::strtoul(text, &end, 10) : 0ul;
+    if (end && end[0] == 'x' && end[1] == 0 && value >= 1 && value <= kMaxScale)
+        return static_cast<float>(value);
+    if (end && end[0] == 'p' && end[1] == 0 && value >= kNativeLines && value <= kMaxLines)
+        return static_cast<float>(value) / static_cast<float>(kNativeLines);
+    std::fprintf(stderr, "[gx] THAWMERE_RES \"%s\" is not auto, native, 1x-8x or 480p-3840p; using auto\n", text);
+    return 0.f;
+}
+
 /** Handles pending window events. Closing the window stops the run the way an interrupt does. */
 void pump_events() {
     for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++) {
@@ -291,13 +315,20 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     g_open = true;
     const bool wide = system_aspect_wide();
     VILockAspectRatio(wide ? 16 : 4, wide ? 9 : 3);
+    const float scale = render_scale_from_env();
+    VISetFrameBufferScale(scale);
     aurora::gx::recomp::set_guest_address_resolver(resolve, nullptr);
     gxfifo_enable(on_pipe, nullptr);
     if (!hooks_filter(map, "GXCopyDisp", copy_display))
         std::fprintf(stderr, "[gx] GXCopyDisp is not in the map; frames are presented at each retrace\n");
     pump_events();
     begin_frame();
-    std::printf("gx: Aurora started (backend %d, picture %s)\n", static_cast<int>(info.backend), wide ? "16:9" : "4:3");
+    if (scale > 0.f)
+        std::printf("gx: Aurora started (backend %d, picture %s, render scale %.3g)\n", static_cast<int>(info.backend),
+                    wide ? "16:9" : "4:3", static_cast<double>(scale));
+    else
+        std::printf("gx: Aurora started (backend %d, picture %s, render size of the window)\n",
+                    static_cast<int>(info.backend), wide ? "16:9" : "4:3");
     return true;
 }
 

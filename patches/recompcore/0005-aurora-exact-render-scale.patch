@@ -1,0 +1,80 @@
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+index 37fb564..5a875a9 100644
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+@@ -331,16 +331,17 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
+     return {};
+   }
+ 
++  const float lock = window::frame_buffer_aspect_lock();
++  const double aspect = lock > 0.f ? static_cast<double>(lock)
++                                   : static_cast<double>(content_width) / static_cast<double>(content_height);
+   uint32_t viewport_width = surface_width;
+   uint32_t viewport_height = std::min<uint32_t>(
+-      surface_height, std::max<uint32_t>(1u, static_cast<uint32_t>(std::lround(static_cast<double>(viewport_width) *
+-                                                                               static_cast<double>(content_height) /
+-                                                                               static_cast<double>(content_width)))));
++      surface_height,
++      std::max<uint32_t>(1u, static_cast<uint32_t>(std::lround(static_cast<double>(viewport_width) / aspect))));
+   if (viewport_height == surface_height) {
+     viewport_width = std::min<uint32_t>(
+-        surface_width, std::max<uint32_t>(1u, static_cast<uint32_t>(std::lround(static_cast<double>(viewport_height) *
+-                                                                                static_cast<double>(content_width) /
+-                                                                                static_cast<double>(content_height)))));
++        surface_width,
++        std::max<uint32_t>(1u, static_cast<uint32_t>(std::lround(static_cast<double>(viewport_height) * aspect))));
+   }
+ 
+   return {
+diff --git a/GXRuntime/graphics/aurora/lib/window.cpp b/GXRuntime/graphics/aurora/lib/window.cpp
+index 6b98f35..4f5c6e6 100644
+--- a/GXRuntime/graphics/aurora/lib/window.cpp
++++ b/GXRuntime/graphics/aurora/lib/window.cpp
+@@ -393,7 +393,11 @@ AuroraWindowSize get_window_size() {
+ 
+   int fb_w = native_fb_w;
+   int fb_h = native_fb_h;
+-  if (g_frameBufferScale > 0.f) {
++  if (g_frameBufferScale > 0.f && g_frameBufferAspectLock > 0.f) {
++    const auto [baseW, baseH] = vi::configured_fb_size();
++    fb_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(baseW) * g_frameBufferScale)));
++    fb_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(baseH) * g_frameBufferScale)));
++  } else if (g_frameBufferScale > 0.f) {
+     const auto [baseW, baseH] = vi::configured_fb_size();
+     const auto [scaledW, scaledH] =
+         scale_frame_buffer_to_aspect(static_cast<int>(baseW), static_cast<int>(baseH), g_frameBufferScale,
+@@ -401,8 +405,12 @@ AuroraWindowSize get_window_size() {
+     fb_w = scaledW;
+     fb_h = scaledH;
+   }
+-  float aspect = g_frameBufferAspectLock;
+-  if (aspect <= 0.f && g_frameBufferAspectFit) {
++  float aspect = 0.f;
++  if (g_frameBufferAspectLock > 0.f) {
++    if (g_frameBufferScale <= 0.f) {
++      aspect = g_frameBufferAspectLock;
++    }
++  } else if (g_frameBufferAspectFit) {
+     const auto [baseW, baseH] = vi::configured_fb_size();
+     if (baseW > 0 && baseH > 0) {
+       aspect = static_cast<float>(baseW) / static_cast<float>(baseH);
+@@ -536,6 +544,8 @@ void set_frame_buffer_aspect_lock(int width, int height) {
+   request_frame_buffer_resize();
+ }
+ 
++float frame_buffer_aspect_lock() { return g_frameBufferAspectLock; }
++
+ void set_background_input(bool value) { SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, value ? "1" : "0"); }
+ 
+ } // namespace aurora::window
+diff --git a/GXRuntime/graphics/aurora/lib/window.hpp b/GXRuntime/graphics/aurora/lib/window.hpp
+index 4ada0b2..da2f0bd 100644
+--- a/GXRuntime/graphics/aurora/lib/window.hpp
++++ b/GXRuntime/graphics/aurora/lib/window.hpp
+@@ -51,5 +51,6 @@ void request_frame_buffer_resize();
+ void set_frame_buffer_scale(float scale);
+ void set_frame_buffer_aspect_fit(bool fit);
+ void set_frame_buffer_aspect_lock(int width, int height);
++float frame_buffer_aspect_lock();
+ void set_background_input(bool value);
+ }; // namespace aurora::window

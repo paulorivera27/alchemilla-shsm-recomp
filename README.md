@@ -5,8 +5,9 @@ that C is compiled to a native x86-64 library on your own machine. A native runn
 functions that would reach hardware or the IOS coprocessor.
 
 Status: early. The headless runner starts the recompiled game, reads the disc files, runs the retrace and audio
-clocks and plays the opening movies. Graphics through Aurora are opt-in and unfinished (`THAWMERE_GX=aurora`); there is
-no save or input support yet. Audio has two paths: a silent
+clocks and plays the opening movies. Graphics through Aurora are opt-in and unfinished (`THAWMERE_GX=aurora`): the
+title screen and, with a scripted button press (`THAWMERE_PAD`), the first menu render, at the console's aspect ratio
+and a chosen render size. There is no save support and no real controller input yet. Audio has two paths: a silent
 stand-in, and an opt-in native audio library (`THAWMERE_RVLAX=1`) that needs a private layout descriptor and produces
 samples for a host sink or a WAV file.
 
@@ -70,11 +71,13 @@ report when it stops: stop reason, call stack and every hardware register access
 | `THAWMERE_AUDIO_SINK_FILE=<file>` | Writes the library's output as a 32 kHz 16-bit stereo WAV; the file must lie inside `private/` |
 | `THAWMERE_AXTRACE=<file>` | Records calls into the audio library by name with their arguments, for measuring; the runner refuses to start when the native audio library is active and this is set (see `native/axtrace.h` for the `THAWMERE_AXTRACE_*` settings) |
 | `THAWMERE_AXPROBE=<file>` | Measures the audio voice setters: calls them many times on scratch memory with made-up arguments and writes what changed (and the coefficient helper over all inputs); the file must lie inside `private/`; takes arena memory, so not for baseline runs; skipped, with a message, when `THAWMERE_AXTRACE` is set |
+| `THAWMERE_PAD=<retrace:mask,...>` | Scripted controller for testing: controller 1 connects when the game registers its connect callback (needs the KPAD names in the private map) and, from each listed retrace (decimal, strictly increasing, at most 64 steps), holds the buttons of the hexadecimal mask (no `0x`); an invalid script is reported and no controller is connected |
 | `THAWMERE_GX=aurora` | Opens a window and renders the game's graphics commands with Aurora; a frame is shown at each display copy; closing the window stops the run; Aurora keeps its shader and pipeline caches in `~/.local/share/Thawmere/`; any other value is reported and the run stays headless |
 | `THAWMERE_GX_BACKEND=<name>` | Aurora backend: `auto` (default), `vulkan`, `opengl` or `null`; anything else falls back to `auto` |
-| `THAWMERE_GX_SHOTS=<n,...>` | Saves the frames shown at these retraces as PNG files in `private/shots/` (create the folder first) |
+| `THAWMERE_GX_SHOTS=<n,...>` | Saves the frames shown at these retraces as PNG files in `private/shots/` (create the folder first); a file holds the rendered picture at its render size, so with `THAWMERE_RES` other than `auto` it is not stretched to the aspect ratio |
 | `THAWMERE_GX_DUMP=<n>` | Writes the graphics command bytes of the frame shown at retrace `n` to `private/shots/` |
 | `THAWMERE_ASPECT=16:9\|4:3` | The console's aspect setting reported to the game (default `16:9`); with `THAWMERE_GX=aurora` the picture keeps this aspect ratio, centred in the window; any other value is reported and `16:9` is used |
+| `THAWMERE_RES=<size>` | Render size with `THAWMERE_GX=aurora`: `auto` (the window's size; default), `native` (the game's own 640x480), `2x` to `8x` (multiples of native; `1x` is native) or `480p` to `3840p` (a line count, such as `1080p`); the picture is then scaled to the window; any other value is reported and `auto` is used |
 
 ## License
 
