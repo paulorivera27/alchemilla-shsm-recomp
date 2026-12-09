@@ -158,6 +158,12 @@ if(THAWMERE_LIBM)
   target_link_libraries(thawmere-report-test PRIVATE ${THAWMERE_LIBM})
 endif()
 
+add_executable(thawmere-gx-shadow-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/gx_shadow/shadow_test.cpp"
+  gx_shadow.cpp)
+target_compile_features(thawmere-gx-shadow-test PRIVATE cxx_std_17)
+target_include_directories(thawmere-gx-shadow-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
 add_executable(thawmere-gxfifo-test EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tests/gxfifo/gxfifo_test.c"
   gxfifo.c

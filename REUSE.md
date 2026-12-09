@@ -18,11 +18,13 @@ The author's earlier project (chainbound, GPL-3.0-or-later, same sole author) su
 files, which were then changed here:
 
 - `native/sym_map.[ch]`, `native/hooks.[ch]`, `native/events.[ch]`, `native/threads.[ch]`, `native/dvd.[ch]`,
-  `native/timers.c` (retrace part), `native/locked_cache.[ch]`, `native/gxfifo.[ch]`, parts of `native/runner.c` and
-  `native/system.c`.
+  `native/timers.c` (retrace part), `native/locked_cache.[ch]`, `native/gxfifo.[ch]`, `native/gx_shadow.[ch]pp` (parser
+  bounds, nesting limit, two Aurora commands, and display-list writes attributed to the caller added here), parts of
+  `native/runner.c` and `native/system.c`.
 - `scripts/extract-disc.sh`, `scripts/build-linux.sh`, `scripts/apply-patches.sh`, `.clang-format`, `LICENSE`.
 - `tools/` top level and `tools/sdk_symbols`. The reverse-engineering helpers in `tools/re/` came from the same author's
-  untracked notes of that project, and `tools/re/fsum.py` and `tools/re/game_refs.py` were written here.
+  untracked notes of that project, and `tools/re/fsum.py`, `tools/re/game_refs.py` and `tools/re/gxsum.py` were
+  written here.
 - `tools/rvz.py` is a reader for the WIA/RVZ disc image format from the author's earlier project, where no record of
   how it was written survives. A comparison with Dolphin's reader and format description found no copied code: what
   they share is set by the file format (inference from that comparison).
