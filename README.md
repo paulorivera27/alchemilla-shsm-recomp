@@ -52,14 +52,16 @@ build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*
   [--map FILE] [--verified-map FILE] [--ax-layout FILE] [--limit N]
 ```
 
-The build makes two game modules (`MODULES="0 3"` in `scripts/build-linux.sh`): level 0 in `build/linux-x86_64/modules`
-and level 3 in `build/linux-x86_64/modules-o3`. Level 3 runs several times faster. The runner takes level 3 by
-default and level 0 for `THAWMERE_GX=shadow` (the comparison baselines were made with it); it prints the level the
-module's build manifest records, and warns when the shadow mode runs on a module not known to be level 0. `--module`
-overrides the choice. A checkout built before the split has its level 3 module in `modules`: run the build once more.
+The build makes the level 3 game module in `build/linux-x86_64/modules-o3` (`MODULES=3` in `scripts/build-linux.sh`);
+`MODULES="0 3"` also makes the level 0 module in `build/linux-x86_64/modules`, and `MODULES=0` only that one, for a
+faster first build. Level 3 runs several times faster and gives the same results in every mode, the shadow comparison
+included. The runner takes level 3, or level 0 with a note when no level 3 module was built, and prints the level the
+module's build manifest records. A level 3 module recorded by an earlier build is still taken after a later `MODULES=0`
+build. `--module` overrides the choice. A checkout built before the split has its level 3 module in `modules`: run the
+build once more.
 
-Without options the runner takes the game extracted under `private/extracted/`, the module the build recorded (level 3;
-level 0 with `THAWMERE_GX=shadow`, or with a note when no level 3 module was built) and the
+Without options the runner takes the game extracted under `private/extracted/`, the module the build recorded (level 3, or
+level 0 with a note when no level 3 module was built) and the
 symbol maps `private/maps/<disc ID>.map` and `private/maps/<disc ID>.verified.map` (`address size name` per line,
 built on your machine with `tools/sdk_symbols`; the second one overrides the first) and the audio layout descriptor
 `private/maps/<disc ID>.ax-layout` (required: when it is missing, a check of the native audio library fails or the

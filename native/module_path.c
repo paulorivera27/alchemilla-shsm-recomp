@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "module_path.h"
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
-
-bool module_needs_unoptimised(const char* gx_mode) {
-    return gx_mode && strcmp(gx_mode, "shadow") == 0;
-}
 
 /** Reads the first line of path into line without its line end and trailing blanks; false when absent or too long. */
 static bool read_first_line(const char* path, char* line, size_t size) {
@@ -39,11 +36,8 @@ static bool read_recorded(const char* build_dir, const char* source_dir, const c
     return length >= 0 && (size_t)length < size;
 }
 
-ModuleChoice module_default_path(const char* build_dir, const char* source_dir, const char* disc_id,
-                                 bool needs_unoptimised, char* out, size_t size) {
-    if (needs_unoptimised)
-        return read_recorded(build_dir, source_dir, "modules", disc_id, out, size) ? MODULE_UNOPTIMISED_REQUIRED
-                                                                                   : MODULE_NONE;
+ModuleChoice module_default_path(const char* build_dir, const char* source_dir, const char* disc_id, char* out,
+                                 size_t size) {
     if (read_recorded(build_dir, source_dir, "modules-o3", disc_id, out, size))
         return MODULE_OPTIMISED;
     return read_recorded(build_dir, source_dir, "modules", disc_id, out, size) ? MODULE_UNOPTIMISED_FALLBACK

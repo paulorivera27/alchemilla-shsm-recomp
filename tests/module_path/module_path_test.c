@@ -2,6 +2,7 @@
 #define _DEFAULT_SOURCE
 #include "module_path.h"
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,47 +59,35 @@ int main(void) {
     char out[4096];
     char path[2048];
 
-    check(module_needs_unoptimised("shadow"), "N1 shadow (and the check, which is shadow by name) takes level 0");
-    check(!module_needs_unoptimised(NULL), "N2 headless does not");
-    check(!module_needs_unoptimised("aurora"), "N3 the window does not");
-    check(!module_needs_unoptimised("shadowx"), "N4 only the exact mode name counts");
-
-    check(module_default_path(build, "/src", "ABCD01", false, out, sizeof(out)) == MODULE_NONE,
+    check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_NONE,
           "M1 nothing recorded: no module");
-    check(module_default_path(build, "/src", "ABCD01", true, out, sizeof(out)) == MODULE_NONE,
-          "M2 nothing recorded, shadow: no module");
 
     record(build, "modules", "build/m0/g.so\n");
-    check(module_default_path(build, "/src", "ABCD01", false, out, sizeof(out)) == MODULE_UNOPTIMISED_FALLBACK &&
+    check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_UNOPTIMISED_FALLBACK &&
               strcmp(out, "/src/build/m0/g.so") == 0,
-          "M3 only level 0 recorded: it is the fallback, relative to the source tree");
+          "M2 only level 0 recorded: it is the fallback, relative to the source tree");
 
     record(build, "modules-o3", "/abs/m3/g.so\n");
-    check(module_default_path(build, "/src", "ABCD01", false, out, sizeof(out)) == MODULE_OPTIMISED &&
+    check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_OPTIMISED &&
               strcmp(out, "/abs/m3/g.so") == 0,
-          "M4 both recorded: level 3 by default, an absolute path kept");
-    check(module_default_path(build, "/src", "ABCD01", true, out, sizeof(out)) == MODULE_UNOPTIMISED_REQUIRED &&
-              strcmp(out, "/src/build/m0/g.so") == 0,
-          "M5 both recorded, shadow: level 0");
+          "M3 both recorded: level 3 by default, an absolute path kept");
 
     forget(build, "modules");
-    check(module_default_path(build, "/src", "ABCD01", true, out, sizeof(out)) == MODULE_NONE,
-          "M6 only level 3 recorded, shadow: no module, never level 3");
-    check(module_default_path(build, "/src", "ABCD01", false, out, sizeof(out)) == MODULE_OPTIMISED,
-          "M7 only level 3 recorded: level 3");
+    check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_OPTIMISED,
+          "M4 only level 3 recorded: level 3");
 
     record(build, "modules-o3", "\n");
     record(build, "modules", "build/m0/g.so");
-    check(module_default_path(build, "/src", "ABCD01", false, out, sizeof(out)) == MODULE_UNOPTIMISED_FALLBACK &&
+    check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_UNOPTIMISED_FALLBACK &&
               strcmp(out, "/src/build/m0/g.so") == 0,
-          "M8 an empty level 3 record falls back; a record without a newline is read");
-    check(module_default_path(build, "/src", "XYZW01", false, out, sizeof(out)) == MODULE_NONE,
-          "M9 another disc ID has no module");
+          "M5 an empty level 3 record falls back; a record without a newline is read");
+    check(module_default_path(build, "/src", "XYZW01", out, sizeof(out)) == MODULE_NONE,
+          "M6 another disc ID has no module");
 
     record(build, "modules-o3", "/abs/m3/g.so \t\r\n");
-    check(module_default_path(build, "/src", "ABCD01", false, out, sizeof(out)) == MODULE_OPTIMISED &&
+    check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_OPTIMISED &&
               strcmp(out, "/abs/m3/g.so") == 0,
-          "M10 a CRLF line end and trailing blanks are dropped");
+          "M7 a CRLF line end and trailing blanks are dropped");
 
     char* long_record = malloc(5001);
     memset(long_record, 'a', 5000);
@@ -106,16 +95,15 @@ int main(void) {
     record(build, "modules-o3", long_record);
     free(long_record);
     char wide[8192];
-    check(module_default_path(build, "/src", "ABCD01", false, wide, sizeof(wide)) == MODULE_UNOPTIMISED_FALLBACK,
-          "M11 a record longer than the reader's buffer counts as none, never a cut path");
+    check(module_default_path(build, "/src", "ABCD01", wide, sizeof(wide)) == MODULE_UNOPTIMISED_FALLBACK,
+          "M8 a record longer than the reader's buffer counts as none, never a cut path");
 
     char small[20];
     record(build, "modules-o3", "/abs/very/long/m3/g.so\n");
-    check(module_default_path(build, "/src", "ABCD01", false, small, sizeof(small)) == MODULE_UNOPTIMISED_FALLBACK &&
+    check(module_default_path(build, "/src", "ABCD01", small, sizeof(small)) == MODULE_UNOPTIMISED_FALLBACK &&
               strcmp(small, "/src/build/m0/g.so") == 0,
-          "M12 a level 3 path that does not fit in out counts as none");
-    check(module_default_path(build, "/src", "ABCD01", false, small, 2) == MODULE_NONE,
-          "M13 neither path fits: no module");
+          "M9 a level 3 path that does not fit in out counts as none");
+    check(module_default_path(build, "/src", "ABCD01", small, 2) == MODULE_NONE, "M10 neither path fits: no module");
 
     snprintf(path, sizeof(path), "%s/modules/ABCD01/manifest.txt", build);
     write_file(path, "disc_id=ABCD01\nflags=compile:-O0 -flto=thin -fno-fast-math link:-flto=thin\n");

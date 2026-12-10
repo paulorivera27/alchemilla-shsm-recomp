@@ -529,32 +529,26 @@ int main(int argc, char** argv) {
         printf("applied the verified symbols from %s (%u symbols in all)\n", verified_arg, g_rt.map.count);
 
     char module_path[4400];
-    const bool shadow_mode = module_needs_unoptimised(getenv("THAWMERE_GX"));
     if (module_arg) {
         snprintf(module_path, sizeof(module_path), "%s", module_arg);
     } else {
         const ModuleChoice choice = module_default_path(THAWMERE_BUILD_DIR, THAWMERE_SOURCE_DIR, boot.disc_id,
-                                                        shadow_mode, module_path, sizeof(module_path));
+                                                        module_path, sizeof(module_path));
         if (choice == MODULE_NONE) {
-            fprintf(stderr, "error: no built module for %s%s; run scripts/build-linux.sh or pass --module\n",
-                    boot.disc_id, shadow_mode ? " at level 0 (THAWMERE_GX=shadow takes that one)" : "");
+            fprintf(stderr, "error: no built module for %s; run scripts/build-linux.sh or pass --module\n",
+                    boot.disc_id);
             return stop_before_run(&cpu, NULL, 2);
         }
         if (choice == MODULE_UNOPTIMISED_FALLBACK)
             fprintf(stderr, "no optimised module for %s; using the level 0 module (slower)\n", boot.disc_id);
-        printf("default module: %s\n", choice == MODULE_OPTIMISED              ? "optimised (level 3)"
-                                       : choice == MODULE_UNOPTIMISED_REQUIRED ? "level 0 (THAWMERE_GX=shadow)"
-                                                                               : "level 0 (no optimised module built)");
+        printf("default module: %s\n",
+               choice == MODULE_OPTIMISED ? "optimised (level 3)" : "level 0 (no optimised module built)");
     }
     const int module_level = module_manifest_level(module_path);
     if (module_level < 0)
         printf("module level: unknown (no level in the module's manifest)\n");
     else
         printf("module level: %d\n", module_level);
-    if (shadow_mode && module_level != 0)
-        fprintf(stderr,
-                "THAWMERE_GX=shadow runs on a module that is not known to be level 0; the baselines use level 0 "
-                "(scripts/build-linux.sh builds it)\n");
     void* handle = NULL;
     g_rt.module = load_module(&handle, module_path);
     if (!g_rt.module)

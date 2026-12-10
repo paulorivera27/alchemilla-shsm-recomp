@@ -8,9 +8,9 @@
 # downloads only Aurora's prebuilt Dawn package, imgui and Tracy into the build tree.
 # Tuning (environment):
 #   MARCH=native        CPU target for the game module
-#   MODULES="0 3"       game modules to build: 0 (unoptimised, build/.../modules; the runner takes it for
-#                       THAWMERE_GX=shadow) and 3 (optimised, build/.../modules-o3; the runner's default for every
-#                       other run, falling back to 0 when it is missing); "0" alone for a faster first build
+#   MODULES=3           game modules to build: 3 (optimised, build/.../modules-o3; the runner's default) and, on
+#                       request, 0 (unoptimised, build/.../modules; the runner falls back to it when no level 3 module
+#                       is recorded); "0" alone for a faster first build, "0 3" for both
 #   TOOLCHAIN=clang     compiler for the game module; clang adds link-time optimisation, gcc does not
 #   TARGETS=...         cmake targets to build (default: moderngekko-port thawmere-native)
 set -e
@@ -25,7 +25,7 @@ if [ -n "$OPT_LEVEL" ]; then
   exit 1
 fi
 set -f
-for LEVEL in ${MODULES:-0 3}; do
+for LEVEL in ${MODULES:-3}; do
   case "$LEVEL" in
     0 | 3) ;;
     *) echo "error: MODULES takes 0 and 3, not '$LEVEL'" >&2; exit 1 ;;
@@ -59,7 +59,7 @@ cmake -S . -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DG
 cmake --build "$OUT" --target ${TARGETS:-moderngekko-port thawmere-native}
 
 set -f
-for LEVEL in ${MODULES:-0 3}; do
+for LEVEL in ${MODULES:-3}; do
   DIR=modules
   [ "$LEVEL" = 3 ] && DIR=modules-o3
   DOLRECOMP_CALLSITE_HOOKS=1 CFLAGS="-march=$MARCH" \
