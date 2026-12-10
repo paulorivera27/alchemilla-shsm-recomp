@@ -16,8 +16,8 @@ extern "C" {
  * range between the two names the descriptor gives: a call into it that is neither replaced nor listed as pure is
  * reported once per target. A function listed as pure runs as game code under a guard: the voice array is copied at
  * entry and compared at return, and a changed byte outside the voice passed as argument 0 is reported. The library
- * stays off unless every function of the table that is in the map is listed as verified, and the AI DMA callback slot
- * is in the map. THAWMERE_RVLAX_POISON (links, internal or all) makes init write invalid values into the
+ * stays off unless every function of the table that is in the map is listed as verified, and the four AI DMA functions
+ * it calls are in the map. THAWMERE_RVLAX_POISON (links, internal or all) makes init write invalid values into the
  * library-internal words instead of zero. The functions the descriptor's native_setters lists are replaced too, and
  * then need to be listed as verified like the table's; they are not guarded even when listed as pure. One whose entry
  * is bad (see rvlax_layout_setter_problem, or not in the map) is reported and left as game code, as is one whose map

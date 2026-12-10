@@ -12,6 +12,7 @@ extern "C" {
 #define TIMERS_NO_DEADLINE 0xFFFFFFFFFFFFFFFFull
 #define TIMERS_TIMEBASE_HZ 60750000ull
 #define TIMERS_CYCLES_PER_TICK 12ull
+#define TIMERS_TICK_BEHIND_MAX 8ull
 
 /**
  * The timebase of the next retrace or decrementer expiry, TIMERS_NO_DEADLINE when neither is set, or 0 after a held
@@ -64,6 +65,26 @@ void timers_audio_stop(CPUState* cpu);
 
 /** Returns the number of ticks queued and the number dropped when the emulation fell behind. */
 void timers_audio_counts(u64* queued, u64* dropped);
+
+/** Called at a due period of the native tick; returns the length of the next period in timebase ticks, 0 to stop. */
+typedef u64 (*TimersTickFn)(CPUState* cpu);
+
+/**
+ * Starts a native periodic tick whose first period of period_ticks timebase ticks begins now; every later period has
+ * the length the previous call of fn returned. One period is handled per poll, so the work of fn and the callbacks it
+ * queues run before the next due period is handled. When the emulation is more than TIMERS_TICK_BEHIND_MAX periods
+ * behind, the oldest are skipped and counted. Does nothing when the tick is running or period_ticks is 0.
+ */
+void timers_tick_start(CPUState* cpu, u64 period_ticks, TimersTickFn fn);
+
+/** Stops the native tick. */
+void timers_tick_stop(void);
+
+/** Returns true while the native tick runs, with the timebase of its next deadline and the current period length. */
+bool timers_tick_phase(u64* next, u64* period);
+
+/** Returns the number of native tick periods handled and skipped. */
+void timers_tick_counts(u64* handled, u64* skipped);
 
 /** Returns the decrementer value at the current timebase. */
 u32 timers_dec_read(CPUState* cpu);

@@ -65,6 +65,13 @@ static u32 g_audio_posted_count;
 static u64 g_audio_queued;
 static u64 g_audio_dropped;
 
+static bool g_tick_running;
+static u64 g_tick_next;
+static u64 g_tick_period;
+static TimersTickFn g_tick_fn;
+static u64 g_tick_handled;
+static u64 g_tick_skipped;
+
 u64 g_timers_due = TIMERS_NO_DEADLINE;
 
 /** Sets g_timers_due to the earliest of the next retrace, the decrementer expiry and the audio tick, or to 0 after a
@@ -82,6 +89,8 @@ static void refresh_due(void) {
     }
     if (g_audio_running && g_audio_next < next)
         next = g_audio_next;
+    if (g_tick_running && g_tick_next < next)
+        next = g_tick_next;
     g_timers_due = next;
 }
 
@@ -137,6 +146,10 @@ void timers_hooks_init(const SymMap* map) {
     g_audio_posted_count = 0;
     g_audio_queued = 0;
     g_audio_dropped = 0;
+    g_tick_running = false;
+    g_tick_fn = NULL;
+    g_tick_handled = 0;
+    g_tick_skipped = 0;
     g_wakeup_thread = sym_map_address_of(map, "OSWakeupThread");
     g_retrace_count = sym_map_address_of(map, "vi_retrace_count");
     g_retrace_queue = sym_map_address_of(map, "vi_retrace_queue");
@@ -198,6 +211,54 @@ void timers_audio_stop(CPUState* cpu) {
 void timers_audio_counts(u64* queued, u64* dropped) {
     *queued = g_audio_queued;
     *dropped = g_audio_dropped;
+}
+
+void timers_tick_start(CPUState* cpu, u64 period_ticks, TimersTickFn fn) {
+    if (g_tick_running || !period_ticks || !fn)
+        return;
+    g_tick_running = true;
+    g_tick_fn = fn;
+    g_tick_period = period_ticks;
+    g_tick_next = cpu->timebase + period_ticks;
+    refresh_due();
+}
+
+void timers_tick_stop(void) {
+    g_tick_running = false;
+    refresh_due();
+}
+
+bool timers_tick_phase(u64* next, u64* period) {
+    if (!g_tick_running)
+        return false;
+    *next = g_tick_next;
+    *period = g_tick_period;
+    return true;
+}
+
+void timers_tick_counts(u64* handled, u64* skipped) {
+    *handled = g_tick_handled;
+    *skipped = g_tick_skipped;
+}
+
+/** Handles the one due period of the native tick, after skipping those beyond the bound of periods behind. */
+static void signal_tick(CPUState* cpu) {
+    const u64 behind = (cpu->timebase - g_tick_next) / g_tick_period;
+    if (behind >= TIMERS_TICK_BEHIND_MAX) {
+        const u64 skip = behind - (TIMERS_TICK_BEHIND_MAX - 1u);
+        g_tick_skipped += skip;
+        g_tick_next += skip * g_tick_period;
+    }
+    g_tick_handled++;
+    const u64 period = g_tick_fn(cpu);
+    if (!g_tick_running)
+        return;
+    if (!period) {
+        g_tick_running = false;
+        return;
+    }
+    g_tick_period = period;
+    g_tick_next += period;
 }
 
 u32 timers_dec_read(CPUState* cpu) {
@@ -290,6 +351,8 @@ void timers_poll(CPUState* cpu) {
     }
     if (g_audio_running && cpu->timebase >= g_audio_next)
         signal_audio(cpu);
+    if (g_tick_running && cpu->timebase >= g_tick_next)
+        signal_tick(cpu);
     if (g_dec_armed && cpu->timebase - g_dec_loaded_at > (u64)g_dec_value) {
         g_dec_armed = false;
         g_dec_exceptions++;

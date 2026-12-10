@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #define _POSIX_C_SOURCE 200809L
+#include "ai.h"
 #include "audio.h"
 #include "events.h"
 #include "hooks.h"
@@ -18,7 +19,6 @@
 #define OUT_BASE 0x80410000u
 #define STACK 0x80480000u
 #define CALLER 0x80100400u
-#define SLOT 0x80200108u
 #define START_TB 5000ull
 #define PERIOD 182250ull
 #define CALLS_MAX 64u
@@ -39,6 +39,10 @@
 #define FN_AI_INIT 0x80100210u
 #define FN_AI_START 0x80100220u
 #define FN_AI_STOP 0x80100230u
+#define FN_AI_AIINIT 0x80100240u
+#define FN_AI_CHECK 0x80100250u
+#define FN_AI_LENGTH 0x80100260u
+#define FN_AI_LEFT 0x80100270u
 #define FN_CALLBACK 0x80300000u
 
 static int g_failures;
@@ -90,9 +94,12 @@ static SymMap make_map(int skip) {
                    {FN_AI_INIT, "AIInitDMA"},
                    {FN_AI_START, "AIStartDMA"},
                    {FN_AI_STOP, "AIStopDMA"},
-                   {SLOT, "ax_dma_callback"},
+                   {FN_AI_AIINIT, "AIInit"},
                    {FN_RESUME, "__AXDSPResumeCallback"},
-                   {FN_GET_ADDR, "AIGetDMAStartAddr"}};
+                   {FN_GET_ADDR, "AIGetDMAStartAddr"},
+                   {FN_AI_CHECK, "AICheckInit"},
+                   {FN_AI_LENGTH, "AIGetDMALength"},
+                   {FN_AI_LEFT, "AIGetDMABytesLeft"}};
     for (int i = 0; i < (int)(sizeof(entries) / sizeof(entries[0])); i++)
         if (i != skip)
             add(&map, entries[i].address, 0x10, entries[i].name);
@@ -164,14 +171,22 @@ static u32 count_calls(u32 fn) {
     return n;
 }
 
-/** Tries to start the library with the given map and layout and returns whether it came on. */
+/**
+ * Moves the timebase to the next deadline and polls the timers with external interrupts on; returns how many frame
+ * callbacks the period queued, after dropping them (the test calls the frame function itself).
+ */
+static u32 next_period(CPUState* cpu) {
+    cpu->timebase = g_timers_due;
+    cpu->msr |= PPC_MSR_EE;
+    timers_poll(cpu);
+    return events_cancel_owned(EVENTS_OWNER_AI);
+}
+
+/** Tries to start the library and the native AI library with the given map and layout; true when both came on. */
 static bool start(CPUState* cpu, SymMap* map, const char* layout_path) {
     hooks_init(map);
     timers_hooks_init(map);
-    const bool on = rvlax_hooks_init_at(cpu, map, layout_path, OUT_BASE);
-    if (on)
-        audio_hooks_init_native(map);
-    return on;
+    return rvlax_hooks_init_at(cpu, map, layout_path, OUT_BASE) && ai_hooks_init(map);
 }
 
 #define FN_SETTER_BASE 0x80101200u
@@ -609,21 +624,20 @@ int main(void) {
         free(partial.entries);
     }
     {
-        SymMap no_slot = make_map(14);
-        check(!start(&cpu, &no_slot, write_layout(FULL, "AXInit", "")),
-              "G13 off when the AI DMA callback slot is not in the map");
-        check(!call(&cpu, FN_AXINIT, 0, 0, 0), "G14 and nothing is hooked");
-        free(no_slot.entries);
+        SymMap no_ai_init = make_map(14);
+        hooks_init(&no_ai_init);
+        check(!ai_hooks_init(&no_ai_init), "G13 the native AI library is off when one of its names is not in the map");
+        check(!call(&cpu, FN_AI_START, 0, 0, 0) && !call(&cpu, FN_AI_CHECK, 0, 0, 0),
+              "G14 and it hooks none of its names");
+        free(no_ai_init.entries);
     }
     {
-        SymMap no_slot_clock = make_map(14);
-        hooks_init(&no_slot_clock);
-        audio_hooks_init_native(&no_slot_clock);
-        cpu.timebase = START_TB;
-        call(&cpu, FN_AI_INIT, OUT_BASE, 0x180, 0);
-        call(&cpu, FN_AI_START, 0, 0, 0);
-        check(g_timers_due == TIMERS_NO_DEADLINE, "G14a without the slot name the native audio clock does not run");
-        free(no_slot_clock.entries);
+        SymMap taken_ai = make_map(-1);
+        hooks_init(&taken_ai);
+        hooks_filter_at(FN_AI_LEFT, "someone else", NULL);
+        check(!ai_hooks_init(&taken_ai) && !call(&cpu, FN_AI_START, 0, 0, 0),
+              "G14a a name that already has a handler keeps the native AI library off, with nothing hooked");
+        free(taken_ai.entries);
     }
     {
         SymMap taken = make_map(-1);
@@ -687,7 +701,6 @@ int main(void) {
     check(call(&cpu, FN_ISINIT, 0, 0, 0), "G16 a verified name in the map is hooked");
     check(!call(&cpu, FN_OUTSIDE, 0, 0, 0), "G17 a function outside the list is not hooked");
 
-    mem_write32(&cpu, SLOT, FN_FRAME);
     char capture[64];
     snprintf(capture, sizeof(capture), "rvlax_glue_capture.%d.tmp.wav", (int)getpid());
     check(audio_sink_to_wav(".", capture), "G17b the capture opens inside the allowed directory");
@@ -698,7 +711,7 @@ int main(void) {
               count_calls(FN_AI_START) == 1,
           "G19 init registers the frame function, arms one buffer and starts the DMA through the AI functions");
     check(g_called_arg0[1] == OUT_BASE && g_called_arg1[1] == 0x180u, "G20 the first buffer is the reserved block");
-    check(g_timers_due == START_TB + PERIOD, "G21 the AI observers saw the calls: the audio clock runs at 3 ms");
+    check(g_timers_due == START_TB + PERIOD, "G21 the native AI library took the calls: a period lasts 3 ms");
 
     check(call(&cpu, FN_ACQUIRE, 5, FN_CALLBACK, 0x1234) && cpu.gpr[3] == ARRAY_BASE,
           "G22 AXAcquireVoice returns the first voice");
@@ -714,21 +727,22 @@ int main(void) {
               g_called_arg1[0] == 0x180u,
           "G27 a frame arms the next buffer through AIInitDMA");
 
-    check(call(&cpu, FN_RESUME, 0, 0, 0) && cpu.pc == CALLER,
-          "G27b the DSP resume callback is replaced and starts a period");
-    check(wav_bytes(capture) == 44 + 384, "G27c the buffer armed last (the frame's, not init's) reaches the sink once");
-    call(&cpu, FN_RESUME, 0, 0, 0);
-    check(wav_bytes(capture) == 44 + 384, "G27d a period with no new buffer sends nothing");
+    check(call(&cpu, FN_RESUME, 0, 0, 0) && cpu.pc == CALLER && !events_pending(),
+          "G27b the DSP resume callback is replaced and starts no period");
+    check(next_period(&cpu) == 1u, "G27c a due period queues the registered frame function once");
+    check(wav_bytes(capture) == 44 + 384, "G27d the buffer armed last (the frame's, not init's) reaches the sink once");
+    next_period(&cpu);
+    check(wav_bytes(capture) == 44 + 384, "G27e a period with no new buffer sends nothing");
     call(&cpu, FN_FRAME, 0, 0, 0);
-    call(&cpu, FN_RESUME, 0, 0, 0);
-    check(wav_bytes(capture) == 44 + 2 * 384, "G27e the next frame's buffer is the next period's");
+    next_period(&cpu);
+    check(wav_bytes(capture) == 44 + 2 * 384, "G27f the next frame's buffer is the next period's");
 
     call(&cpu, FN_FRAME, 0, 0, 0);
-    check(call(&cpu, FN_GET_ADDR, 0, 0, 0) && cpu.gpr[3] == (OUT_BASE & 0x03FFFFE0u),
-          "G27f AIGetDMAStartAddr returns the physical address of the buffer armed last, not the one playing");
-    call(&cpu, FN_RESUME, 0, 0, 0);
-    check(call(&cpu, FN_GET_ADDR, 0, 0, 0) && cpu.gpr[3] == (OUT_BASE & 0x03FFFFE0u),
-          "G27g and it stays after a period consumed that buffer");
+    check(call(&cpu, FN_GET_ADDR, 0, 0, 0) && cpu.gpr[3] == (OUT_BASE & 0x3FFFFFE0u),
+          "G27g AIGetDMAStartAddr returns the physical address of the buffer armed last, not the one playing");
+    next_period(&cpu);
+    check(call(&cpu, FN_GET_ADDR, 0, 0, 0) && cpu.gpr[3] == (OUT_BASE & 0x3FFFFFE0u),
+          "G27h and it stays after a period consumed that buffer");
 
     const u64 trips = rvlax_hooks_tripwire_count();
     u64 guard_calls = 0;
@@ -856,6 +870,8 @@ int main(void) {
     check(call(&cpu, FN_ACQUIRE, 5, 0, 0) && cpu.gpr[3] == 0, "G38 acquire returns 0 after quit");
 
     call(&cpu, FN_RESUME, 0, 0, 0);
+    cpu.timebase += 4u * PERIOD;
+    timers_poll(&cpu);
     audio_sink_finish();
     check(wav_bytes(capture) == 44 + 3 * 384, "G39 after quit nothing more is sent, and the capture is closed");
     unlink(capture);

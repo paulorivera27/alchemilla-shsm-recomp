@@ -4,6 +4,7 @@ set(STATICRECOMP_ABI_DIR "${CMAKE_SOURCE_DIR}/lib/ModernGekko/vendor/dolphin/Sou
 set_source_files_properties(rvlax.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
 add_executable(thawmere-native
+  ai.c
   audio.c
   audio_sink.c
   axprobe.c
@@ -55,6 +56,7 @@ if(THAWMERE_LIBM)
 endif()
 
 set(THAWMERE_RUNNER_CORE
+  ai.c
   audio.c
   audio_sink.c
   bluetooth.c
@@ -121,6 +123,18 @@ target_include_directories(thawmere-vi-test PRIVATE
   "${STATICRECOMP_ABI_DIR}")
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-vi-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-ai-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/ai/ai_test.c"
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-ai-test PRIVATE c_std_11)
+target_include_directories(thawmere-ai-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-ai-test PRIVATE ${THAWMERE_LIBM})
 endif()
 
 add_executable(thawmere-audio-test EXCLUDE_FROM_ALL

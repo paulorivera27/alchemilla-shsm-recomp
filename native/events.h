@@ -11,6 +11,7 @@ extern "C" {
 #define EVENT_ARG_MAX 4u
 #define EVENTS_RESCHEDULE_RETURN 0xFFFFFFE0u
 #define EVENTS_GUEST_RETURN 0xFFFFFFF0u
+#define EVENTS_OWNER_AI 1u
 
 /** Runs guest function fn with args until it returns; returns false if it did not return in time. */
 typedef bool (*GuestCallFn)(CPUState* cpu, u32 fn, const u32* args, u32 argc);
@@ -38,6 +39,16 @@ u32 events_cancel(u32 fn);
 
 /** As events_post, for a callback a timer raised; events_timer_delivered counts these separately. */
 void events_post_timer(u32 fn, const u32* args, u32 argc);
+
+/**
+ * As events_post_timer, marking the callback with owner (not 0) so that events_cancel_owned can remove it without
+ * touching callbacks of the same function that others queued. Returns false when nothing was queued (fn 0 or the queue
+ * full).
+ */
+bool events_post_owned(u32 fn, const u32* args, u32 argc, u32 owner);
+
+/** Removes every queued callback marked with owner, in order of the rest, and returns how many were removed. */
+u32 events_cancel_owned(u32 owner);
 
 /**
  * Runs guest function fn with args until it returns, keeping the current stack pointer and restoring

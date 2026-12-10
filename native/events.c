@@ -29,6 +29,7 @@ typedef struct Event {
     u32 args[EVENT_ARG_MAX];
     u32 argc;
     bool timer;
+    u32 owner;
 } Event;
 
 typedef struct SavedState {
@@ -93,13 +94,16 @@ void events_set_runner(GuestCallFn runner) {
     g_runner = runner;
 }
 
-/** Queues a callback, marking whether a timer raised it. */
-static void post(u32 fn, const u32* args, u32 argc, bool timer) {
+/**
+ * Queues a callback, marking whether a timer raised it and which owner, if any, may cancel it. Returns false when fn is
+ * 0 or the queue is full.
+ */
+static bool post(u32 fn, const u32* args, u32 argc, bool timer, u32 owner) {
     if (!fn)
-        return;
+        return false;
     if (g_count >= EVENT_QUEUE_MAX) {
         fprintf(stderr, "[events] queue full, dropping callback %08x\n", fn);
-        return;
+        return false;
     }
     Event* e = &g_queue[(g_head + g_count) % EVENT_QUEUE_MAX];
     e->fn = fn;
@@ -108,27 +112,42 @@ static void post(u32 fn, const u32* args, u32 argc, bool timer) {
     if (args)
         memcpy(e->args, args, e->argc * sizeof(u32));
     e->timer = timer;
+    e->owner = owner;
     g_count++;
+    return true;
 }
 
 void events_post(u32 fn, const u32* args, u32 argc) {
-    post(fn, args, argc, false);
+    post(fn, args, argc, false, 0);
 }
 
 void events_post_timer(u32 fn, const u32* args, u32 argc) {
-    post(fn, args, argc, true);
+    post(fn, args, argc, true, 0);
 }
 
-u32 events_cancel(u32 fn) {
+bool events_post_owned(u32 fn, const u32* args, u32 argc, u32 owner) {
+    return post(fn, args, argc, true, owner);
+}
+
+/** Removes every queued callback whose function (by_owner false) or owner (by_owner true) is key. */
+static u32 cancel_where(u32 key, bool by_owner) {
     u32 kept = 0;
     for (u32 i = 0; i < g_count; i++) {
         const Event e = g_queue[(g_head + i) % EVENT_QUEUE_MAX];
-        if (e.fn != fn)
+        if ((by_owner ? e.owner : e.fn) != key)
             g_queue[(g_head + kept++) % EVENT_QUEUE_MAX] = e;
     }
     const u32 removed = g_count - kept;
     g_count = kept;
     return removed;
+}
+
+u32 events_cancel(u32 fn) {
+    return cancel_where(fn, false);
+}
+
+u32 events_cancel_owned(u32 owner) {
+    return owner ? cancel_where(owner, true) : 0;
 }
 
 bool events_pending(void) {

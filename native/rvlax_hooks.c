@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rvlax_hooks.h"
 
-#include "audio.h"
 #include "boot.h"
 #include "events.h"
 #include "hooks.h"
@@ -232,11 +231,6 @@ static void h_noop(CPUState* cpu) {
     hook_return(cpu, 0);
 }
 
-static void h_period(CPUState* cpu) {
-    audio_period(cpu);
-    hook_return(cpu, 0);
-}
-
 static void h_set_voice_state(CPUState* cpu) {
     rvlax_set_voice_state(&g_rx, hook_arg(cpu, 0), hook_arg(cpu, 1));
     hook_return(cpu, 0);
@@ -366,7 +360,7 @@ static const Binding g_bindings[] = {
     {"AXRmtGetSamplesLeft", h_remote_left},
     {"__AXOutAiCallback", h_frame},
     {"__AXDSPInitCallback", h_noop},
-    {"__AXDSPResumeCallback", h_period},
+    {"__AXDSPResumeCallback", h_noop},
     {"__AXDSPDoneCallback", h_noop},
     {"__AXDSPRequestCallback", h_noop},
 };
@@ -787,10 +781,6 @@ static bool init_with(CPUState* cpu, const SymMap* map, const char* layout_path,
     }
     if (!choose_setters(map, &layout))
         return false;
-    if (!sym_map_address_of(map, "ax_dma_callback")) {
-        fprintf(stderr, "[rvlax] the AI DMA callback slot is not in the map, native audio library off\n");
-        return false;
-    }
     const u32 ai_register = sym_map_address_of(map, "AIRegisterDMACallback");
     const u32 ai_init = sym_map_address_of(map, "AIInitDMA");
     const u32 ai_start = sym_map_address_of(map, "AIStartDMA");

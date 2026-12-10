@@ -4,6 +4,7 @@
 
 #include "StaticRecompABI.h"
 
+#include "ai.h"
 #include "audio.h"
 #include "axprobe.h"
 #include "axtrace.h"
@@ -555,7 +556,10 @@ int main(int argc, char** argv) {
             fprintf(stderr, "error: THAWMERE_AXTRACE cannot be combined with THAWMERE_RVLAX: both hook the AX names\n");
             return 2;
         }
-        audio_hooks_init_native(&g_rt.map);
+        if (!ai_hooks_init(&g_rt.map)) {
+            fprintf(stderr, "error: the native AI library could not be set up with the native audio library on\n");
+            return 2;
+        }
         const char* capture = getenv("THAWMERE_AUDIO_SINK_FILE");
         if (capture)
             audio_sink_to_wav(THAWMERE_SOURCE_DIR "/private", capture);
@@ -638,6 +642,7 @@ int main(int argc, char** argv) {
     pad_report();
     audio_sink_finish();
     rvlax_hooks_report();
+    ai_report();
     audio_report();
     dvd_report(&g_rt.map);
     threads_report(&cpu, &g_rt.map);
