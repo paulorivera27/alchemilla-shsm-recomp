@@ -13,6 +13,7 @@ add_executable(thawmere-native
   dvd.c
   events.c
   gx.c
+  gx_sync.c
   gxfifo.c
   hooks.c
   interp.c
@@ -130,6 +131,20 @@ target_include_directories(thawmere-gx-test PRIVATE
   "${STATICRECOMP_ABI_DIR}")
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-gx-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-gx-sync-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/gx/sync_test.c"
+  gx_sync.c
+  gxfifo.c
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-gx-sync-test PRIVATE c_std_11)
+target_include_directories(thawmere-gx-sync-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-gx-sync-test PRIVATE ${THAWMERE_LIBM})
 endif()
 
 add_executable(thawmere-locked-cache-test EXCLUDE_FROM_ALL

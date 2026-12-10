@@ -36,10 +36,13 @@ bool gx_byname_requested(void);
  * A replaced GXBegin is closed with Aurora's GXEnd after the last byte of its vertices (count times the vertex size the
  * CP vertex registers decoded from the bytes sent to Aurora give, or Aurora's API state while that decode is held or
  * stopped). A replaced GXGetProjectionv answers from Aurora's projection. The layout's
- * dirty_state word and dirty_vat byte are checked at GXBegin, GXFlush, GXCallDisplayList and GXSetDrawSync and counted
- * when set. GXInit, GXSetMisc, GXLoadTlut, GXClearBoundingBox, GXSetScissorBoxOffset and GXSetZTexture are never
- * replaced. Returns false when a file cannot be read, a layout key is wrong, GXBegin is listed without dirty_state, or
- * GXInit cannot be hooked.
+ * dirty_state word and dirty_vat byte are checked at GXBegin, GXFlush, GXCallDisplayList, GXSetDrawSync, GXDrawDone and
+ * GXAbortFrame and counted when set. GXInit, GXSetMisc, GXLoadTlut, GXClearBoundingBox, GXSetScissorBoxOffset and
+ * GXSetZTexture are never replaced. The synchronisation and FIFO functions are replaced by the native ones of gx_sync.h
+ * (the runner then registers none of the gx.h stand-ins), and the write-gather pipe only feeds Aurora
+ * (gxfifo_sink_only). Returns false when a file cannot be read, a layout key is wrong, GXBegin is listed without
+ * dirty_state, GXInit cannot be hooked, the layout has no FIFO object keys, GXBegin or GXCallDisplayList ends up not
+ * replaced, or a native synchronisation or FIFO function cannot be hooked.
  */
 bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_path, const char* layout_path);
 

@@ -36,6 +36,13 @@ struct Layout {
     uint32_t tlut_region_size = 0;
     uint32_t tlut_region_count = 0;
     uint32_t tlut_region_register = 0;
+    bool has_fifo = false;
+    uint32_t fifo_object_size = 0;
+    uint32_t fifo_base = 0;
+    uint32_t fifo_size = 0;
+    uint32_t fifo_read = 0;
+    uint32_t fifo_write = 0;
+    uint32_t fifo_count = 0;
     std::map<std::string, int> replace;
 };
 
@@ -47,7 +54,10 @@ struct Layout {
  * the dirty-VAT byte), the five TLUT region keys, all or none (tlut_callback_word: the state word holding the TLUT
  * region callback; tlut_regions: the offset of the default callback's region array; tlut_region_size and
  * tlut_region_count: its record size and record count; tlut_region_register: the offset in a record of the TLUT
- * register word, which must end inside the record), 0 to 0xffff each, and byname_replace, a comma-separated list of
+ * register word, which must end inside the record), the six FIFO object keys, all or none (fifo_object_size: the
+ * size of the game's FIFO object, a multiple of 4 from 4 to 64; fifo_base, fifo_size, fifo_read, fifo_write and
+ * fifo_count: the offsets of its base address, size, read pointer, write pointer and count words, each inside the
+ * object), 0 to 0xffff each, and byname_replace, a comma-separated list of
  * name:value entries naming the functions the by-name mode replaces, where value is the halfword the game's function
  * stores at bp_sent_not (0 or 1) or '-' when it stores none. An entry without ':value', with another value, listed
  * twice, or a 0/1 value without bp_sent_not fails.

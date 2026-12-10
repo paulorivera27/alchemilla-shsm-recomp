@@ -16,9 +16,6 @@ extern "C" {
  */
 void gx_hooks_init(const SymMap* map);
 
-/** Sets a function called with the CPU at each GXSetDrawSync entry, before the game's function runs; NULL for none. */
-void gx_set_draw_sync_check(void (*check)(CPUState* cpu));
-
 #ifdef __cplusplus
 }
 #endif

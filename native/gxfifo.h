@@ -20,6 +20,13 @@ typedef void (*GxFifoSink)(void* user, const u8* data, u32 size);
  */
 void gxfifo_enable(GxFifoSink sink, void* user);
 
+/**
+ * Leaves the PI FIFO registers alone from now on (their accesses stay unknown device accesses) and writes no burst to
+ * memory; pipe stores still reach the sink and are counted. For the by-name mode, whose native FIFO functions own the
+ * FIFO state.
+ */
+void gxfifo_sink_only(void);
+
 /** Handles a write to the write-gather pipe or the PI FIFO registers. Returns false for other addresses or when off. */
 bool gxfifo_write(CPUState* cpu, u32 ea, u64 value, u8 size);
 

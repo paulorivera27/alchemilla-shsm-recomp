@@ -10,6 +10,7 @@
 extern "C" {
 #include "gx.h"
 #include "gx_aurora.h"
+#include "gx_sync.h"
 #include "gxfifo.h"
 #include "hooks.h"
 #include "timers.h"
@@ -1750,9 +1751,58 @@ void note_replaced_starts(const SymMap* map) {
                 g_replaced_starts.emplace(address, def.name);
 }
 
-/** Observes GXSetDrawSync, whose game code sends the dirty state when a dirty-flag word is set. */
-void draw_sync_entered(CPUState* c) {
-    tripwire(c, "GXSetDrawSync");
+/**
+ * Runs at each native GXSetDrawSync and GXDrawDone, whose game code would send the dirty state when a dirty-flag word
+ * is set, and GXAbortFrame, whose game code clears it.
+ */
+void sync_entered(CPUState* c, const char* name) {
+    tripwire(c, name);
+}
+
+/**
+ * Registers the native synchronisation and FIFO replacements through the verified map. Returns false, after reporting
+ * the problem, when the layout has no FIFO object keys, when GXBegin or GXCallDisplayList is not replaced (the native
+ * functions store no BP-sent flag, which only those two read once replaced), or unless every name could be hooked.
+ */
+bool register_sync_hooks(const SymMap* map, const std::map<std::string, uint32_t>& verified) {
+    if (!g_layout.has_fifo) {
+        std::fprintf(stderr, "[gx] the layout has no FIFO object keys; the by-name mode needs them\n");
+        return false;
+    }
+    for (const char* name : {"GXBegin", "GXCallDisplayList"})
+        if (!g_layout.replace.count(name)) {
+            std::fprintf(stderr,
+                         "[gx] %s is not replaced; the native draw sync and draw done store no BP-sent flag, which its "
+                         "game code reads\n",
+                         name);
+            return false;
+        }
+    const GxSyncFifoLayout fifo = {g_layout.fifo_object_size, g_layout.fifo_base,  g_layout.fifo_size,
+                                   g_layout.fifo_read,        g_layout.fifo_write, g_layout.fifo_count};
+    if (!gx_sync_init(map, &fifo))
+        return false;
+    u32 count = 0;
+    const GxSyncHook* hooks = gx_sync_hooks(&count);
+    bool all = true;
+    for (u32 i = 0; i < count; i++) {
+        const auto known = verified.find(hooks[i].name);
+        const u32 address = sym_map_address_of(map, hooks[i].name);
+        const char* problem = nullptr;
+        if (known == verified.end() || (address && address != known->second))
+            problem = "is not in the verified map at the address of the symbol map";
+        else if (!address)
+            problem = "is not in the symbol map";
+        else if (hooks_has_handler(address))
+            problem = "already has a handler";
+        else if (!hooks_filter(map, hooks[i].name, hooks[i].fn))
+            problem = "could not be hooked";
+        if (problem) {
+            std::fprintf(stderr, "[gx] %s %s; the by-name mode needs it\n", hooks[i].name, problem);
+            all = false;
+        }
+    }
+    gx_sync_set_check(sync_entered);
+    return all;
 }
 
 /** Prints the names that could not be hooked. */
@@ -1838,7 +1888,9 @@ bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
             g_layout.replace.erase(name);
     note_replaced_starts(map);
     note_tlut_callback(map, verified);
-    gx_set_draw_sync_check(draw_sync_entered);
+    if (!register_sync_hooks(map, verified))
+        return false;
+    gxfifo_sink_only();
     std::printf("[gx] by-name mode, %u of %u listed GX functions replaced, GXInit hooked to start Aurora's GX state\n",
                 replaced, g_table_size);
     report_unhooked();
@@ -1949,6 +2001,7 @@ void gx_shadow_report(void) {
                 std::printf(" %s=%" PRIu64, name.c_str(), n);
         std::printf("\n");
         report_byname_checks();
+        gx_sync_report();
         std::printf("TLUT registers: %" PRIu64 " sent from the game's TLUT regions, %" PRIu64
                     " colour-index loads without one\n",
                     g_tlut_sent, g_tlut_unresolved);
@@ -1956,8 +2009,9 @@ void gx_shadow_report(void) {
                     " with a declared width other than the written one\n",
                     g_copy_resized, g_copy_width_differs);
         std::printf("tripwire      : %" PRIu64 " times a guest dirty flag was found set (%s)\n", g_trip_hits,
-                    g_layout.has_dirty_state ? "checked at GXBegin, GXFlush, GXCallDisplayList, GXSetDrawSync"
-                                             : "off: no dirty_state in the layout");
+                    g_layout.has_dirty_state
+                        ? "checked at GXBegin, GXFlush, GXCallDisplayList, GXSetDrawSync, GXDrawDone, GXAbortFrame"
+                        : "off: no dirty_state in the layout");
         return;
     }
     finish_call();

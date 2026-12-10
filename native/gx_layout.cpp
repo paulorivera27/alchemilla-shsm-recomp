@@ -100,8 +100,16 @@ bool load(const char* path, Layout* out, std::string* error) {
                              {"tlut_region_size", &tlut_present[2], &out->tlut_region_size},
                              {"tlut_region_count", &tlut_present[3], &out->tlut_region_count},
                              {"tlut_region_register", &tlut_present[4], &out->tlut_region_register}};
+    bool fifo_present[6] = {};
+    const Optional fifo[] = {{"fifo_object_size", &fifo_present[0], &out->fifo_object_size},
+                             {"fifo_base", &fifo_present[1], &out->fifo_base},
+                             {"fifo_size", &fifo_present[2], &out->fifo_size},
+                             {"fifo_read", &fifo_present[3], &out->fifo_read},
+                             {"fifo_write", &fifo_present[4], &out->fifo_write},
+                             {"fifo_count", &fifo_present[5], &out->fifo_count}};
     std::vector<Optional> fields_optional(std::begin(optional), std::end(optional));
     fields_optional.insert(fields_optional.end(), std::begin(tlut), std::end(tlut));
+    fields_optional.insert(fields_optional.end(), std::begin(fifo), std::end(fifo));
     for (const Optional& field : fields_optional) {
         *field.has = false;
         *field.value = 0;
@@ -125,6 +133,20 @@ bool load(const char* path, Layout* out, std::string* error) {
         return false;
     }
     out->has_tlut_regions = tlut_keys == 5;
+    int fifo_keys = 0;
+    for (const bool present : fifo_present)
+        fifo_keys += present;
+    const uint32_t object = out->fifo_object_size;
+    bool fifo_ok = fifo_keys == 6 && object >= 4 && object <= 64 && object % 4 == 0;
+    for (size_t i = 1; fifo_ok && i < 6; i++)
+        fifo_ok = *fifo[i].value % 4 == 0 && *fifo[i].value + 4u <= object;
+    if (fifo_keys != 0 && !fifo_ok) {
+        *error = std::string("the FIFO object keys in ") + path +
+                 " must all be present, with an object size of 4 to 64 bytes in steps of 4 and every word aligned "
+                 "inside it, or all be absent";
+        return false;
+    }
+    out->has_fifo = fifo_keys == 6;
     out->replace.clear();
     const auto list = values.find("byname_replace");
     if (list == values.end())

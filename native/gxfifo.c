@@ -15,6 +15,7 @@
 #define BURST 32u
 
 static bool g_on;
+static bool g_sink_only;
 static GxFifoSink g_sink;
 static void* g_user;
 static u32 g_base;
@@ -58,12 +59,18 @@ static void push(CPUState* cpu, u64 value, u8 size) {
         bytes[i] = (u8)(value >> ((size - 1u - i) * 8u));
     if (g_sink)
         g_sink(g_user, bytes, size);
+    g_bytes += size;
+    if (g_sink_only)
+        return;
     for (u32 i = 0; i < size; i++) {
         g_burst[g_burst_fill++] = bytes[i];
         if (g_burst_fill == BURST)
             flush_burst(cpu);
     }
-    g_bytes += size;
+}
+
+void gxfifo_sink_only(void) {
+    g_sink_only = true;
 }
 
 bool gxfifo_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
@@ -73,6 +80,8 @@ bool gxfifo_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
         push(cpu, value, size);
         return true;
     }
+    if (g_sink_only)
+        return false;
     switch (ea) {
     case PI_FIFO_BASE:
         if (g_base_set && g_base != ((u32)value & FIFO_ADDRESS_MASK))
@@ -97,7 +106,7 @@ bool gxfifo_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
 
 bool gxfifo_read(u32 ea, u8 size, u64* out) {
     (void)size;
-    if (!g_on)
+    if (!g_on || g_sink_only)
         return false;
     switch (ea) {
     case PI_FIFO_BASE:

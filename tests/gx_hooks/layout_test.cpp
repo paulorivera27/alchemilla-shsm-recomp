@@ -177,6 +177,35 @@ int main() {
     check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("TLUT region keys") != std::string::npos,
           "a TLUT register word that ends past the region fails");
 
+    const std::string fifo = "fifo_object_size = 0x30\nfifo_base = 4\nfifo_size = 0xc\nfifo_read = 0x20\n"
+                             "fifo_write = 0x24\nfifo_count = 0x28\n";
+    write_file(path, std::string(kGood) + fifo);
+    check(gx_layout::load(path.c_str(), &layout, &error) && layout.has_fifo && layout.fifo_object_size == 0x30 &&
+              layout.fifo_base == 4 && layout.fifo_size == 0xc && layout.fifo_read == 0x20 &&
+              layout.fifo_write == 0x24 && layout.fifo_count == 0x28,
+          "the FIFO object keys are read");
+
+    write_file(path, std::string(kGood));
+    check(gx_layout::load(path.c_str(), &layout, &error) && !layout.has_fifo,
+          "the FIFO object keys are optional and reset on a second load");
+
+    write_file(path, std::string(kGood) + "fifo_read = 0x20\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("FIFO object keys") != std::string::npos,
+          "a partial set of FIFO object keys fails");
+
+    write_file(path, std::string(kGood) + "fifo_object_size = 0x30\nfifo_base = 4\nfifo_size = 0xc\nfifo_read = 0x20\n"
+                                          "fifo_write = 0x24\nfifo_count = 0x2d\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("FIFO object keys") != std::string::npos,
+          "a FIFO word that ends past the object fails");
+
+    write_file(path, std::string(kGood) + "fifo_object_size = 0x30\nfifo_base = 4\nfifo_size = 0xc\nfifo_read = 0x21\n"
+                                          "fifo_write = 0x24\nfifo_count = 0x28\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error), "an unaligned FIFO word fails");
+
+    write_file(path, std::string(kGood) + "fifo_object_size = 0x44\nfifo_base = 4\nfifo_size = 0xc\nfifo_read = 0x20\n"
+                                          "fifo_write = 0x24\nfifo_count = 0x28\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error), "a FIFO object above 64 bytes fails");
+
     write_file(path, std::string(kGood) + "dirty_state = -4\n");
     check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("dirty_state") != std::string::npos,
           "a negative dirty-word offset fails and is named");
