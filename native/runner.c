@@ -572,6 +572,8 @@ int main(int argc, char** argv) {
     bluetooth_hooks_init(&g_rt.map);
     pad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"));
     timers_hooks_init(&g_rt.map);
+    if (!gx_byname)
+        timers_watch_vi_init(&g_rt.map);
     axtrace_init(&g_rt.map);
     axprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
     signal(SIGINT, on_signal);

@@ -44,6 +44,7 @@ static u32 g_retrace_count;
 static u32 g_retrace_queue;
 static u32 g_pre_callback;
 static u32 g_post_callback;
+static bool g_retrace_mapped;
 static RetraceState g_retrace_state;
 static u64 g_retrace_start;
 static u64 g_next_slot;
@@ -143,15 +144,28 @@ void timers_hooks_init(const SymMap* map) {
     g_post_callback = sym_map_address_of(map, "vi_post_retrace_callback");
     g_retrace_state = RETRACE_UNMAPPED;
     refresh_due();
-    if (!g_wakeup_thread || !g_retrace_count || !g_retrace_queue || !g_pre_callback || !g_post_callback) {
+    g_retrace_mapped = g_wakeup_thread && g_retrace_count && g_retrace_queue && g_pre_callback && g_post_callback;
+    if (!g_retrace_mapped)
         fprintf(stderr, "[timers] retrace state not in the map; no retrace tick\n");
-        return;
-    }
-    if (!sym_map_address_of(map, "VIInit"))
-        return;
+}
+
+bool timers_watch_vi_init(const SymMap* map) {
+    if (!g_retrace_mapped || !sym_map_address_of(map, "VIInit"))
+        return false;
     g_retrace_state = hooks_filter(map, "VIInit", vi_init) ? RETRACE_WAITING : RETRACE_UNHOOKED;
     if (!hooks_filter(map, "__OSUnmaskInterrupts", unmask_interrupts))
         fprintf(stderr, "[timers] __OSUnmaskInterrupts not hooked; a held retrace waits for the next timer poll\n");
+    return g_retrace_state == RETRACE_WAITING;
+}
+
+bool timers_retrace_phase(u64 timebase, u64* periods, u64* into, u64* length) {
+    if (g_retrace_state != RETRACE_RUNNING || timebase < g_retrace_start)
+        return false;
+    const u64 n = ((timebase - g_retrace_start) * 2u + 1u) / RETRACE_TICKS_PER_TWO;
+    *periods = n;
+    *into = timebase - retrace_time(n);
+    *length = retrace_time(n + 1u) - retrace_time(n);
+    return true;
 }
 
 void timers_audio_set(CPUState* cpu, u64 period_ticks, u32 first, u32 slot) {

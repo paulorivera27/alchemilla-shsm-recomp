@@ -40,9 +40,12 @@ bool gx_byname_requested(void);
  * GXAbortFrame and counted when set. GXInit, GXSetMisc, GXLoadTlut, GXClearBoundingBox, GXSetScissorBoxOffset and
  * GXSetZTexture are never replaced. The synchronisation and FIFO functions are replaced by the native ones of gx_sync.h
  * (the runner then registers none of the gx.h stand-ins), and the write-gather pipe only feeds Aurora
- * (gxfifo_sink_only). Returns false when a file cannot be read, a layout key is wrong, GXBegin is listed without
- * dirty_state, GXInit cannot be hooked, the layout has no FIFO object keys, GXBegin or GXCallDisplayList ends up not
- * replaced, or a native synchronisation or FIFO function cannot be hooked.
+ * (gxfifo_sink_only). The video hooks of vi.h are registered, with the render mode offsets of the layout, and pass each
+ * configured mode to Aurora; the retrace tick is watched from here, so the runner does not watch it. Returns false when
+ * a file cannot be read, a layout key is wrong, GXBegin is listed without dirty_state, GXInit cannot be hooked, the
+ * layout has no FIFO object keys, GXBegin or GXCallDisplayList ends up not replaced, a native synchronisation or FIFO
+ * function cannot be hooked, the layout has no render mode keys, the map lacks the retrace state the tick needs, or
+ * VIInit or a video hook cannot be hooked.
  */
 bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_path, const char* layout_path);
 

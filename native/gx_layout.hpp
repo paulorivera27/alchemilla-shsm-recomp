@@ -43,6 +43,10 @@ struct Layout {
     uint32_t fifo_read = 0;
     uint32_t fifo_write = 0;
     uint32_t fifo_count = 0;
+    bool has_render_mode = false;
+    uint32_t rm_tv_mode = 0;
+    uint32_t rm_fb_width = 0;
+    uint32_t rm_efb_height = 0;
     std::map<std::string, int> replace;
 };
 
@@ -57,7 +61,9 @@ struct Layout {
  * register word, which must end inside the record), the six FIFO object keys, all or none (fifo_object_size: the
  * size of the game's FIFO object, a multiple of 4 from 4 to 64; fifo_base, fifo_size, fifo_read, fifo_write and
  * fifo_count: the offsets of its base address, size, read pointer, write pointer and count words, each inside the
- * object), 0 to 0xffff each, and byname_replace, a comma-separated list of
+ * object), the three render mode keys, all or none (rm_tv_mode: the offset of the TV mode word in the game's render
+ * mode object, a multiple of 4; rm_fb_width and rm_efb_height: the offsets of the embedded frame buffer width and
+ * height halfwords, even), 0 to 0xffff each, and byname_replace, a comma-separated list of
  * name:value entries naming the functions the by-name mode replaces, where value is the halfword the game's function
  * stores at bp_sent_not (0 or 1) or '-' when it stores none. An entry without ':value', with another value, listed
  * twice, or a 0/1 value without bp_sent_not fails.

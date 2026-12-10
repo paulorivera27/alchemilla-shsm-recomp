@@ -206,6 +206,29 @@ int main() {
                                           "fifo_write = 0x24\nfifo_count = 0x28\n");
     check(!gx_layout::load(path.c_str(), &layout, &error), "a FIFO object above 64 bytes fails");
 
+    const std::string mode = "rm_tv_mode = 0x10\nrm_fb_width = 0x22\nrm_efb_height = 0x30\n";
+    write_file(path, std::string(kGood) + mode);
+    check(gx_layout::load(path.c_str(), &layout, &error) && layout.has_render_mode && layout.rm_tv_mode == 0x10 &&
+              layout.rm_fb_width == 0x22 && layout.rm_efb_height == 0x30,
+          "the render mode keys are read");
+
+    write_file(path, std::string(kGood));
+    check(gx_layout::load(path.c_str(), &layout, &error) && !layout.has_render_mode,
+          "the render mode keys are optional and reset on a second load");
+
+    write_file(path, std::string(kGood) + "rm_fb_width = 0x22\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("render mode keys") != std::string::npos,
+          "a partial set of render mode keys fails");
+
+    write_file(path, std::string(kGood) + "rm_tv_mode = 0x12\nrm_fb_width = 0x22\nrm_efb_height = 0x30\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error), "an unaligned TV mode word fails");
+
+    write_file(path, std::string(kGood) + "rm_tv_mode = 0x10\nrm_fb_width = 0x23\nrm_efb_height = 0x30\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error), "an odd width offset fails");
+
+    write_file(path, std::string(kGood) + "rm_tv_mode = 0x10\nrm_fb_width = 0x22\nrm_efb_height = 0x31\n");
+    check(!gx_layout::load(path.c_str(), &layout, &error), "an odd height offset fails");
+
     write_file(path, std::string(kGood) + "dirty_state = -4\n");
     check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("dirty_state") != std::string::npos,
           "a negative dirty-word offset fails and is named");

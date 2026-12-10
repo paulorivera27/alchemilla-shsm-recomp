@@ -20,11 +20,23 @@ extern "C" {
 extern u64 g_timers_due;
 
 /**
- * Starts a retrace tick of 60000/1001 Hz when VIInit returns. Needs OSWakeupThread and the video library's
- * retrace count, retrace queue and pre- and post-retrace callback slots in the map; without them there is no tick.
- * Also watches __OSUnmaskInterrupts to deliver a retrace held while the video interrupt was masked.
+ * Resets the audio tick and resolves what a retrace tick needs from the map: OSWakeupThread and the video library's
+ * retrace count, retrace queue and pre- and post-retrace callback slots. Hooks nothing.
  */
 void timers_hooks_init(const SymMap* map);
+
+/**
+ * Hooks VIInit so that a retrace tick of 60000/1001 Hz starts when it returns, and __OSUnmaskInterrupts to deliver a
+ * retrace held while the video interrupt was masked. Call after timers_hooks_init, once. Returns false, with no tick,
+ * when the retrace state or VIInit is not in the map or VIInit cannot be hooked.
+ */
+bool timers_watch_vi_init(const SymMap* map);
+
+/**
+ * For a running retrace tick, fills the number of whole retrace periods between its start and timebase, the ticks of
+ * the current period already gone and that period's length, and returns true; otherwise leaves them and returns false.
+ */
+bool timers_retrace_phase(u64 timebase, u64* periods, u64* into, u64* length);
 
 /**
  * When external interrupts are enabled: signals a due retrace (count, callbacks and waking the retrace queue, run

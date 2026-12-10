@@ -339,6 +339,16 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     return true;
 }
 
+void gx_aurora_configure(u32 tv_mode, u32 fb_width, u32 efb_height) {
+    if (!g_open)
+        return;
+    GXRenderModeObj mode{};
+    mode.viTVmode = static_cast<decltype(mode.viTVmode)>(tv_mode);
+    mode.fbWidth = static_cast<decltype(mode.fbWidth)>(fb_width);
+    mode.efbHeight = static_cast<decltype(mode.efbHeight)>(efb_height);
+    VIConfigure(&mode);
+}
+
 void gx_aurora_display_copied(void) {
     if (g_open)
         display_copied(nullptr, nullptr);

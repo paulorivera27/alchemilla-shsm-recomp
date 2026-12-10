@@ -23,6 +23,12 @@ extern "C" {
  */
 bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir);
 
+/**
+ * Gives Aurora the TV mode and embedded frame buffer size of the render mode the game configures; does nothing while
+ * Aurora is not running.
+ */
+void gx_aurora_configure(u32 tv_mode, u32 fb_width, u32 efb_height);
+
 /** Counts a display copy and presents the frame; for a GXCopyDisp replaced by name. */
 void gx_aurora_display_copied(void);
 

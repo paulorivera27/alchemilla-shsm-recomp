@@ -107,9 +107,14 @@ bool load(const char* path, Layout* out, std::string* error) {
                              {"fifo_read", &fifo_present[3], &out->fifo_read},
                              {"fifo_write", &fifo_present[4], &out->fifo_write},
                              {"fifo_count", &fifo_present[5], &out->fifo_count}};
+    bool mode_present[3] = {};
+    const Optional mode[] = {{"rm_tv_mode", &mode_present[0], &out->rm_tv_mode},
+                             {"rm_fb_width", &mode_present[1], &out->rm_fb_width},
+                             {"rm_efb_height", &mode_present[2], &out->rm_efb_height}};
     std::vector<Optional> fields_optional(std::begin(optional), std::end(optional));
     fields_optional.insert(fields_optional.end(), std::begin(tlut), std::end(tlut));
     fields_optional.insert(fields_optional.end(), std::begin(fifo), std::end(fifo));
+    fields_optional.insert(fields_optional.end(), std::begin(mode), std::end(mode));
     for (const Optional& field : fields_optional) {
         *field.has = false;
         *field.value = 0;
@@ -147,6 +152,14 @@ bool load(const char* path, Layout* out, std::string* error) {
         return false;
     }
     out->has_fifo = fifo_keys == 6;
+    const int mode_keys = mode_present[0] + mode_present[1] + mode_present[2];
+    if (mode_keys != 0 &&
+        (mode_keys != 3 || out->rm_tv_mode % 4 != 0 || out->rm_fb_width % 2 != 0 || out->rm_efb_height % 2 != 0)) {
+        *error = std::string("the render mode keys in ") + path +
+                 " must all be present, with rm_tv_mode a multiple of 4 and the others even, or all be absent";
+        return false;
+    }
+    out->has_render_mode = mode_keys == 3;
     out->replace.clear();
     const auto list = values.find("byname_replace");
     if (list == values.end())

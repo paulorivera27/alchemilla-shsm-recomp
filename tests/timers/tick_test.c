@@ -123,6 +123,7 @@ int main(void) {
     add(&map, FAKE_POST_SLOT, "vi_post_retrace_callback");
     hooks_init(&map);
     timers_hooks_init(&map);
+    check(timers_watch_vi_init(&map), "VIInit is watched");
     events_set_runner(record_call);
     timers_set_retrace_observer(observe);
     mem_write32(&cpu, FAKE_COUNT, 0);

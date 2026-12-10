@@ -30,6 +30,7 @@ add_executable(thawmere-native
   system.c
   threads.c
   timers.c
+  vi.c
   "${GXR}/src/core/cpu.c"
   "${GXR}/src/core/cpu_exception.c"
   "${GXR}/src/core/cpu_interpreter.c"
@@ -107,6 +108,19 @@ target_include_directories(thawmere-timers-test PRIVATE
   "${STATICRECOMP_ABI_DIR}")
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-timers-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-vi-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/vi/vi_test.c"
+  vi.c
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-vi-test PRIVATE c_std_11)
+target_include_directories(thawmere-vi-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-vi-test PRIVATE ${THAWMERE_LIBM})
 endif()
 
 add_executable(thawmere-audio-test EXCLUDE_FROM_ALL
