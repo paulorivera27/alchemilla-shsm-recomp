@@ -6,6 +6,7 @@
 
 #include "ai.h"
 #include "audio.h"
+#include "axframeprobe.h"
 #include "axprobe.h"
 #include "axtrace.h"
 #include "bluetooth.h"
@@ -580,6 +581,7 @@ int main(int argc, char** argv) {
         timers_watch_vi_init(&g_rt.map);
     axtrace_init(&g_rt.map);
     axprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
+    axframeprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private", ax_layout_arg);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     char gx_layout_path[4400];

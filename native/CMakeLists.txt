@@ -7,6 +7,7 @@ add_executable(thawmere-native
   ai.c
   audio.c
   audio_sink.c
+  axframeprobe.c
   axprobe.c
   axtrace.c
   bluetooth.c
