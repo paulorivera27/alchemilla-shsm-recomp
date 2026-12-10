@@ -447,13 +447,11 @@ static void test_native_setters(CPUState* cpu) {
     check(strstr(report_text(), "rvlax depop   : main and aux"), "G40f THAWMERE_RVLAX_DUMP=1 appends the state dump");
     unsetenv("THAWMERE_RVLAX_DUMP");
 
-    unsetenv("THAWMERE_RVLAX");
-    check(!start(cpu, &map, setter_layout(true, -1, "")), "G41 off with the library off");
+    check(!start(cpu, &map, "no-such-layout-file"), "G41 a missing descriptor keeps the setters from starting");
     bool hooked = false;
     for (u32 i = 0; i < RVLAX_SETTER_COUNT; i++)
         hooked = hooked || hooks_has_handler(setter_fn(i));
     check(!hooked, "G41b and no setter is hooked");
-    setenv("THAWMERE_RVLAX", "1", 1);
 
     char pure_address[64];
     snprintf(pure_address, sizeof(pure_address), "pure_addresses = 0x%x\n", setter_fn(3));
@@ -497,7 +495,7 @@ static void test_native_setters(CPUState* cpu) {
           "G51 without a stop-pending word only the state setter stays game code");
 
     check(!start(cpu, &map, setter_layout(true, RVLAX_SETTER_RMT_ON, "")),
-          "G52 off when a function to be replaced is not listed as verified");
+          "G52 does not start when a function to be replaced is not listed as verified");
     check(!hooks_has_handler(setter_fn(0)) && !hooks_has_handler(FN_AXINIT), "G52b with nothing hooked");
     check(start(cpu, &map, setter_layout(true, RVLAX_SETTER_RMT_ON, "setter_flag.AXSetVoiceRmtOn = 0\n")) &&
               replaced_mask(cpu) == (all & ~(1u << RVLAX_SETTER_RMT_ON)),
@@ -512,7 +510,7 @@ static void test_native_setters(CPUState* cpu) {
           "G53b nor does a listed function that is verified and not in the map");
     check(strstr(report_text(), "rvlax setters : 14 functions native"), "G53c and the others are replaced");
     check(!start(cpu, &partial, setter_layout(false, -1, "")),
-          "G53d off when a verified name that is not in native_setters is not in the map");
+          "G53d does not start when a verified name that is not in native_setters is not in the map");
     free(partial.entries);
 
     SymMap shared = make_setter_map(-1);
@@ -576,7 +574,7 @@ static void test_native_setters(CPUState* cpu) {
     hooks_init(&map);
     hooks_filter_at(setter_fn(RVLAX_SETTER_LPF), "someone else", NULL);
     check(!rvlax_hooks_init_at(cpu, &map, setter_layout(true, -1, ""), OUT_BASE),
-          "G54 off when a function to be replaced already has a handler");
+          "G54 does not start when a function to be replaced already has a handler");
     free(map.entries);
 }
 
@@ -589,53 +587,55 @@ int main(void) {
     cpu.gpr[1] = STACK;
 
     SymMap map = make_map(-1);
-    unsetenv("THAWMERE_RVLAX");
-    check(!start(&cpu, &map, write_layout(FULL, "AXInit", "")), "G1 off unless THAWMERE_RVLAX is 1");
-    check(!call(&cpu, FN_AXINIT, 0, 0, 0) && !rvlax_active(), "G2 nothing is hooked when off");
+    check(start(&cpu, &map, write_layout(FULL, "AXInit", "")) && rvlax_active(), "G1 starts with no switch set");
     setenv("THAWMERE_RVLAX", "0", 1);
-    check(!start(&cpu, &map, write_layout(FULL, "AXInit", "")), "G3 THAWMERE_RVLAX=0 is off");
-    setenv("THAWMERE_RVLAX", "1", 1);
+    check(start(&cpu, &map, write_layout(FULL, "AXInit", "")) && rvlax_active(),
+          "G3 a leftover THAWMERE_RVLAX=0 does not keep it from starting");
+    unsetenv("THAWMERE_RVLAX");
 
-    check(!start(&cpu, &map, "no-such-layout-file"), "G4 a missing descriptor leaves it off");
+    check(!start(&cpu, &map, "no-such-layout-file"), "G4 a missing descriptor keeps it from starting");
+    check(!call(&cpu, FN_AXINIT, 0, 0, 0) && !rvlax_active(), "G4b nothing is hooked when it cannot start");
     check(!start(&cpu, &map, write_layout(FULL, "AXInit", "voice_count = nope\n")),
-          "G5 a bad descriptor leaves it off");
+          "G5 a bad descriptor keeps it from starting");
     check(!start(&cpu, &map,
                  write_layout("AXInit AXQuit AXAcquireVoice AXFreeVoice __AXOutAiCallback __AXDSPResumeCallback",
                               "AXInit", "")),
-          "G6 off when a table name that is in the map is not listed as verified");
+          "G6 does not start when a table name that is in the map is not listed as verified");
     check(!start(&cpu, &map,
                  write_layout("AXInit AXQuit AXAcquireVoice AXIsInit __AXOutAiCallback __AXDSPResumeCallback", "AXInit",
                               "")),
-          "G6b off when the minimum set is not listed");
+          "G6b does not start when the minimum set is not listed");
     check(
         !start(
             &cpu, &map,
             write_layout(
                 "AXInit AXQuit AXAcquireVoice AXFreeVoice AXIsInit __AXOutAiCallback __AXDSPResumeCallback AXNotInMap",
                 "AXInit", "")),
-        "G7 off when a verified name is not in the map");
-    check(!start(&cpu, &map, write_layout(FULL, "NoSuchName", "")), "G8 off when a range name is not in the map");
+        "G7 does not start when a verified name is not in the map");
+    check(!start(&cpu, &map, write_layout(FULL, "NoSuchName", "")),
+          "G8 does not start when a range name is not in the map");
     check(!start(&cpu, &map, write_layout(FULL, "AXLastFunction", "range_last = AXInit\n")),
-          "G9 off when the range names are in the wrong order");
+          "G9 does not start when the range names are in the wrong order");
     {
         SymMap no_free = make_map(3);
         check(!start(&cpu, &no_free,
                      write_layout("AXInit AXQuit AXAcquireVoice AXIsInit __AXOutAiCallback __AXDSPResumeCallback",
                                   "AXInit", "")),
-              "G6c off when a function of the minimum set is not in the map");
+              "G6c does not start when a function of the minimum set is not in the map");
         free(no_free.entries);
     }
     check(!call(&cpu, FN_AXINIT, 0, 0, 0), "G10 a refused start hooks nothing");
     for (int skipped = 10; skipped < 14; skipped++) {
         SymMap partial = make_map(skipped);
         check(!start(&cpu, &partial, write_layout(FULL, "AXInit", "")),
-              "G11 off when an AI DMA function is not in the map");
+              "G11 does not start when an AI DMA function is not in the map");
         free(partial.entries);
     }
     {
         SymMap no_ai_init = make_map(14);
         hooks_init(&no_ai_init);
-        check(!ai_hooks_init(&no_ai_init), "G13 the native AI library is off when one of its names is not in the map");
+        check(!ai_hooks_init(&no_ai_init),
+              "G13 the native AI library does not start when one of its names is not in the map");
         check(!call(&cpu, FN_AI_START, 0, 0, 0) && !call(&cpu, FN_AI_CHECK, 0, 0, 0),
               "G14 and it hooks none of its names");
         free(no_ai_init.entries);
@@ -653,7 +653,7 @@ int main(void) {
         hooks_init(&taken);
         hooks_filter_at(FN_AXINIT, "someone else", NULL);
         const bool on = rvlax_hooks_init_at(&cpu, &taken, write_layout(FULL, "AXInit", ""), OUT_BASE);
-        check(!on, "G14b off when a name already has a handler");
+        check(!on, "G14b does not start when a name already has a handler");
         free(taken.entries);
     }
 
@@ -666,7 +666,7 @@ int main(void) {
             hooks_init(&cut);
             const bool on = rvlax_hooks_init_at(&cpu, &cut, write_layout(FULL, "AXInit", ""), OUT_BASE);
             check(!on && !hooks_has_handler(FN_AXINIT),
-                  "G14e off when the voice array does not lie wholly in one mapping of guest RAM");
+                  "G14e does not start when the voice array does not lie wholly in one mapping of guest RAM");
             free(cut.entries);
         }
         cpu.ram_size = saved_size;

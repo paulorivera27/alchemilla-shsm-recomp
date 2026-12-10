@@ -7,9 +7,7 @@ add_executable(thawmere-native
   ai.c
   audio.c
   audio_sink.c
-  axframeprobe.c
   axprobe.c
-  axtrace.c
   bluetooth.c
   boot.c
   dvd.c
@@ -138,18 +136,6 @@ if(THAWMERE_LIBM)
   target_link_libraries(thawmere-ai-test PRIVATE ${THAWMERE_LIBM})
 endif()
 
-add_executable(thawmere-audio-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/audio/stand_in_test.c"
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-audio-test PRIVATE c_std_11)
-target_include_directories(thawmere-audio-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-audio-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
 add_executable(thawmere-gx-test EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tests/gx/gx_test.c"
   ${THAWMERE_RUNNER_CORE})
@@ -225,19 +211,6 @@ target_include_directories(thawmere-gxfifo-test PRIVATE
   "${STATICRECOMP_ABI_DIR}")
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-gxfifo-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-axtrace-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/axtrace/axtrace_test.c"
-  axtrace.c
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-axtrace-test PRIVATE c_std_11)
-target_include_directories(thawmere-axtrace-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-axtrace-test PRIVATE ${THAWMERE_LIBM})
 endif()
 
 add_executable(thawmere-rvlax-test EXCLUDE_FROM_ALL

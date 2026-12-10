@@ -172,11 +172,12 @@ bool ai_hooks_init(const SymMap* map) {
     for (size_t i = 0; i < AI_BINDING_COUNT; i++) {
         const u32 address = sym_map_address_of(map, g_ai_bindings[i].name);
         if (!address) {
-            fprintf(stderr, "[ai] %s is not in the map, native AI library off\n", g_ai_bindings[i].name);
+            fprintf(stderr, "[ai] %s is not in the map, the native AI library cannot start\n", g_ai_bindings[i].name);
             return false;
         }
         if (hooks_has_handler(address)) {
-            fprintf(stderr, "[ai] %s already has a handler, native AI library off\n", g_ai_bindings[i].name);
+            fprintf(stderr, "[ai] %s already has a handler, the native AI library cannot start\n",
+                    g_ai_bindings[i].name);
             return false;
         }
     }

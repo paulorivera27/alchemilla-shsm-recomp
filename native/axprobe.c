@@ -430,11 +430,6 @@ void axprobe_init(CPUState* cpu, const SymMap* map, const char* private_dir) {
     const char* path = getenv("THAWMERE_AXPROBE");
     if (!path || !*path)
         return;
-    const char* trace = getenv("THAWMERE_AXTRACE");
-    if (trace && *trace) {
-        fprintf(stderr, "[axprobe] THAWMERE_AXTRACE is set and would record the probe's calls, not probing\n");
-        return;
-    }
     if (!audio_sink_path_allowed(private_dir, path)) {
         fprintf(stderr, "[axprobe] %s is not inside the private directory, not probing\n", path);
         return;

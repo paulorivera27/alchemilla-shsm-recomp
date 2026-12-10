@@ -81,6 +81,15 @@ static bool call_is(u32 i, u32 fn, u32 arg) {
     return i < g_call_count && i < CALLS_MAX && g_calls[i].fn == fn && g_calls[i].arg == arg;
 }
 
+static u64 g_tick_period;
+
+/** Native tick function: queues FAKE_OTHER and keeps the period. */
+static u64 queue_other(CPUState* cpu) {
+    (void)cpu;
+    events_post_timer(FAKE_OTHER, NULL, 0);
+    return g_tick_period;
+}
+
 /** Returns the timebase n retrace periods after START_TB. */
 static u64 retrace_at(u64 n) {
     return START_TB + n * TIMERS_TIMEBASE_HZ * 1001ull / 60000ull;
@@ -207,30 +216,29 @@ int main(void) {
 
     {
         const u64 quarter = (retrace_at(1) - retrace_at(0)) / 4u;
+        g_tick_period = quarter;
         const u64 exceptions = timers_dec_exceptions();
         const u64 retraces = timers_retraces();
         cpu.timebase = retrace_at(14) + 1u;
         timers_dec_write(&cpu, (u32)(retrace_at(30) - cpu.timebase));
-        timers_audio_set(&cpu, quarter, FAKE_OTHER, 0);
+        timers_tick_start(&cpu, quarter, queue_other);
         const u64 first = retrace_at(14) + 1u + quarter;
-        check(g_timers_due == first, "an audio tick between retrace slots is the next deadline");
+        check(g_timers_due == first, "a native tick between retrace slots is the next deadline");
         poll_at(&cpu, first, true);
         check(timers_retraces() == retraces && timers_dec_exceptions() == exceptions,
-              "an audio tick fires neither a retrace nor the decrementer");
-        check(deliver(&cpu) == 1 && call_is(0, FAKE_OTHER, 0), "only the audio callback runs on an audio tick");
-        check(g_timers_due == first + quarter, "the next audio tick follows one period later");
+              "a native tick fires neither a retrace nor the decrementer");
+        check(deliver(&cpu) == 1 && call_is(0, FAKE_OTHER, 0), "only the tick's callback runs on a native tick");
+        check(g_timers_due == first + quarter, "the next native tick follows one period later");
         check(timers_dec_read(&cpu) > 0 && timers_dec_read(&cpu) < (u32)(retrace_at(30) - retrace_at(14)),
-              "the decrementer is armed and has not expired during the audio ticks");
-        const u64 behind = first + quarter;
-        const u64 ticks_due = (retrace_at(15) - behind) / quarter + 1u;
-        const u64 audio_next = behind + ticks_due * quarter;
+              "the decrementer is armed and has not expired during the native ticks");
         poll_at(&cpu, retrace_at(15), true);
-        check(timers_retraces() == retraces + 1u, "a retrace slot still signals its retrace with the clock running");
-        check(deliver(&cpu) == 2u + ticks_due, "the retrace callbacks and the due audio ticks both run");
-        check(g_timers_due == (audio_next < retrace_at(16) ? audio_next : retrace_at(16)),
-              "the next deadline is the earlier of the next audio tick and the next retrace");
-        timers_audio_stop(&cpu);
-        check(g_timers_due == retrace_at(16), "stopping the clock leaves only the retrace deadline");
+        check(timers_retraces() == retraces + 1u,
+              "a retrace slot still signals its retrace with the native tick running");
+        check(deliver(&cpu) == 3u && call_is(2, FAKE_OTHER, 0),
+              "the retrace callbacks and one period of the late native tick run");
+        check(g_timers_due == first + 2u * quarter, "the late native tick handles one period per poll");
+        timers_tick_stop();
+        check(g_timers_due == retrace_at(16), "stopping the native tick leaves only the retrace deadline");
     }
 
     check(g_observations == timers_retraces() && g_observed == timers_retraces(),

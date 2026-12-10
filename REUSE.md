@@ -34,7 +34,7 @@ files, which were then changed here:
 
 ## Written from behaviour and public specifications
 
-- `native/gx_layout.[ch]pp`, `native/gx.c`, `native/audio.c`, `native/axtrace.c`, `native/audio_sink.[ch]` and `native/rvlax*.[ch]` are new code
+- `native/gx_layout.[ch]pp`, `native/gx.c`, `native/audio.c`, `native/ai.[ch]`, `native/audio_sink.[ch]` and `native/rvlax*.[ch]` are new code
   written to the observed behaviour of the functions they replace. The audio library was written under a clean-room
   process with separate specification and implementation roles; its sources and open questions are kept in the
   author's private notes and not in the tree.

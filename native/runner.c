@@ -6,9 +6,7 @@
 
 #include "ai.h"
 #include "audio.h"
-#include "axframeprobe.h"
 #include "axprobe.h"
-#include "axtrace.h"
 #include "bluetooth.h"
 #include "boot.h"
 #include "dvd.h"
@@ -551,22 +549,19 @@ int main(int argc, char** argv) {
         snprintf(layout_path, sizeof(layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.ax-layout", boot.disc_id);
         ax_layout_arg = layout_path;
     }
-    if (rvlax_hooks_init(&cpu, &g_rt.map, ax_layout_arg)) {
-        const char* axtrace = getenv("THAWMERE_AXTRACE");
-        if (axtrace && *axtrace) {
-            fprintf(stderr, "error: THAWMERE_AXTRACE cannot be combined with THAWMERE_RVLAX: both hook the AX names\n");
-            return 2;
-        }
-        if (!ai_hooks_init(&g_rt.map)) {
-            fprintf(stderr, "error: the native AI library could not be set up with the native audio library on\n");
-            return 2;
-        }
-        const char* capture = getenv("THAWMERE_AUDIO_SINK_FILE");
-        if (capture)
-            audio_sink_to_wav(THAWMERE_SOURCE_DIR "/private", capture);
-    } else {
-        audio_hooks_init(&g_rt.map);
+    if (getenv("THAWMERE_RVLAX"))
+        fprintf(stderr, "THAWMERE_RVLAX is no longer a setting (the native audio library is always on); ignored\n");
+    if (!rvlax_hooks_init(&cpu, &g_rt.map, ax_layout_arg)) {
+        fprintf(stderr, "error: the native audio library cannot start (reason above); stopping\n");
+        return 2;
     }
+    if (!ai_hooks_init(&g_rt.map)) {
+        fprintf(stderr, "error: the native AI library cannot start (reason above); stopping\n");
+        return 2;
+    }
+    const char* capture = getenv("THAWMERE_AUDIO_SINK_FILE");
+    if (capture)
+        audio_sink_to_wav(THAWMERE_SOURCE_DIR "/private", capture);
     const char* gx_mode = getenv("THAWMERE_GX");
     const bool gx_aurora = gx_mode && strcmp(gx_mode, "aurora") == 0;
     const bool gx_byname = gx_aurora && gx_byname_requested();
@@ -579,9 +574,7 @@ int main(int argc, char** argv) {
     timers_hooks_init(&g_rt.map);
     if (!gx_byname)
         timers_watch_vi_init(&g_rt.map);
-    axtrace_init(&g_rt.map);
     axprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
-    axframeprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private", ax_layout_arg);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     char gx_layout_path[4400];

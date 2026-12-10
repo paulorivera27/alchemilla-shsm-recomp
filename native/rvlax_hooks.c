@@ -606,11 +606,13 @@ static bool choose_setters(const SymMap* map, const RvlaxLayout* layout) {
             continue;
         }
         if (!is_verified(layout, name)) {
-            fprintf(stderr, "[rvlax] %s is in the map but not listed as verified, native audio library off\n", name);
+            fprintf(stderr,
+                    "[rvlax] %s is in the map but not listed as verified, the native audio library cannot start\n",
+                    name);
             return false;
         }
         if (hooks_has_handler(entry->address)) {
-            fprintf(stderr, "[rvlax] %s already has a handler, native audio library off\n", name);
+            fprintf(stderr, "[rvlax] %s already has a handler, the native audio library cannot start\n", name);
             return false;
         }
         g_setter_address[i] = entry->address;
@@ -736,12 +738,10 @@ static u32 poison_from_env(void) {
 /** Does the work of rvlax_hooks_init; output_base 0 asks boot_reserve for the guest memory. */
 static bool init_with(CPUState* cpu, const SymMap* map, const char* layout_path, u32 output_base) {
     g_active = false;
-    const char* enable = getenv("THAWMERE_RVLAX");
-    if (!enable || strcmp(enable, "1") != 0)
-        return false;
     char* text = read_text(layout_path);
     if (!text) {
-        fprintf(stderr, "[rvlax] cannot read the layout descriptor %s, native audio library off\n", layout_path);
+        fprintf(stderr, "[rvlax] cannot read the layout descriptor %s, the native audio library cannot start\n",
+                layout_path);
         return false;
     }
     RvlaxLayout layout;
@@ -749,18 +749,18 @@ static bool init_with(CPUState* cpu, const SymMap* map, const char* layout_path,
     const bool parsed = rvlax_layout_parse(text, &layout, error, sizeof(error));
     free(text);
     if (!parsed) {
-        fprintf(stderr, "[rvlax] %s: %s, native audio library off\n", layout_path, error);
+        fprintf(stderr, "[rvlax] %s: %s, the native audio library cannot start\n", layout_path, error);
         return false;
     }
     for (size_t i = 0; i < sizeof(g_required) / sizeof(g_required[0]); i++) {
         if (!find_entry(map, g_required[i])) {
-            fprintf(stderr, "[rvlax] %s is not in the map, native audio library off\n", g_required[i]);
+            fprintf(stderr, "[rvlax] %s is not in the map, the native audio library cannot start\n", g_required[i]);
             return false;
         }
     }
     for (u32 i = 0; i < layout.verified_count; i++) {
         if (!find_entry(map, layout.verified_names[i]) && !is_listed_setter(&layout, layout.verified_names[i])) {
-            fprintf(stderr, "[rvlax] verified name %s is not in the map, native audio library off\n",
+            fprintf(stderr, "[rvlax] verified name %s is not in the map, the native audio library cannot start\n",
                     layout.verified_names[i]);
             return false;
         }
@@ -770,12 +770,14 @@ static bool init_with(CPUState* cpu, const SymMap* map, const char* layout_path,
         if (!entry)
             continue;
         if (!is_verified(&layout, g_bindings[i].name)) {
-            fprintf(stderr, "[rvlax] %s is in the map but not listed as verified, native audio library off\n",
+            fprintf(stderr,
+                    "[rvlax] %s is in the map but not listed as verified, the native audio library cannot start\n",
                     g_bindings[i].name);
             return false;
         }
         if (hooks_has_handler(entry->address)) {
-            fprintf(stderr, "[rvlax] %s already has a handler, native audio library off\n", g_bindings[i].name);
+            fprintf(stderr, "[rvlax] %s already has a handler, the native audio library cannot start\n",
+                    g_bindings[i].name);
             return false;
         }
     }
@@ -786,28 +788,31 @@ static bool init_with(CPUState* cpu, const SymMap* map, const char* layout_path,
     const u32 ai_start = sym_map_address_of(map, "AIStartDMA");
     const u32 ai_stop = sym_map_address_of(map, "AIStopDMA");
     if (!ai_register || !ai_init || !ai_start || !ai_stop) {
-        fprintf(stderr, "[rvlax] an AI DMA function is not in the map, native audio library off\n");
+        fprintf(stderr, "[rvlax] an AI DMA function is not in the map, the native audio library cannot start\n");
         return false;
     }
     const SymMapEntry* first = find_entry(map, layout.range_first);
     const SymMapEntry* last = find_entry(map, layout.range_last);
     if (!first || !last || first->address > last->address) {
         fprintf(stderr,
-                "[rvlax] the range names %s and %s do not bound a code range in the map, native audio library off\n",
+                "[rvlax] the range names %s and %s do not bound a code range in the map, the native audio library "
+                "cannot start\n",
                 layout.range_first, layout.range_last);
         return false;
     }
     if (!array_in_ram(cpu, &layout)) {
-        fprintf(stderr, "[rvlax] the voice array is not in guest RAM, native audio library off\n");
+        fprintf(stderr, "[rvlax] the voice array is not in guest RAM, the native audio library cannot start\n");
         return false;
     }
     const u32 reserved = output_base ? output_base : boot_reserve(cpu, RESERVE_BYTES);
     if (!reserved) {
-        fprintf(stderr, "[rvlax] no room in the MEM1 arena for the output buffers, native audio library off\n");
+        fprintf(stderr,
+                "[rvlax] no room in the MEM1 arena for the output buffers, the native audio library cannot start\n");
         return false;
     }
     if (!reservation_in_mem1(reserved)) {
-        fprintf(stderr, "[rvlax] the output buffers at %08x are not in MEM1, native audio library off\n", reserved);
+        fprintf(stderr, "[rvlax] the output buffers at %08x are not in MEM1, the native audio library cannot start\n",
+                reserved);
         return false;
     }
     const RvlaxGuest guest = {cpu,          guest_invoke, guest_store16,      guest_store32,

@@ -10,28 +10,27 @@ extern "C" {
 #endif
 
 /**
- * Replaces the audio library's entry points by name with the native library of rvlax.h. Off unless the environment
- * variable THAWMERE_RVLAX is 1. Reads the layout descriptor at layout_path (see rvlax_layout.h). Hooks only the names
- * the descriptor lists as verified, reserves guest memory for the output buffers, and watches the library's code
- * range between the two names the descriptor gives: a call into it that is neither replaced nor listed as pure is
- * reported once per target. A function listed as pure runs as game code under a guard: the voice array is copied at
- * entry and compared at return, and a changed byte outside the voice passed as argument 0 is reported. The library
- * stays off unless every function of the table that is in the map is listed as verified, and the four AI DMA functions
- * it calls are in the map. THAWMERE_RVLAX_POISON (links, internal or all) makes init write invalid values into the
- * library-internal words instead of zero. The functions the descriptor's native_setters lists are replaced too, and
- * then need to be listed as verified like the table's; they are not guarded even when listed as pure. One whose entry
- * is bad (see rvlax_layout_setter_problem, or not in the map) is reported and left as game code, as is one whose map
- * address is that of a function already replaced (calls there reach that replacement). A pure entry at the address of a
- * function of the table, or of anything hooked before the library, is reported and not guarded: that hook stays. A
- * repeated pure entry is guarded once. A verified name that is not in the map turns the library off unless
- * native_setters lists it. The replaced setters and AXGetLpfCoefs accept a voice, source or output pointer only when
- * the whole range they need lies in one virtual mapping of MEM1 (cached 0x80000000, uncached 0xC0000000) or MEM2
- * (cached 0x90000000, uncached 0xD0000000); any other pointer, physical addresses and the locked-cache window included,
- * makes the call store nothing and is counted as refused in the report. Call after boot_setup and before the game runs.
- * Returns false, with one message on stderr, when it stays off for any reason found by the checks, among them output
- * buffers that do not lie in MEM1 (the cached 0x80000000 and uncached 0xC0000000 windows): the old stand-in path then
- * applies. If the hooks cannot be set up after the checks passed it prints an error and exits, since a half-hooked
- * library is worse than none.
+ * Replaces the audio library's entry points by name with the native library of rvlax.h. Reads the layout descriptor at
+ * layout_path (see rvlax_layout.h). Hooks only the names the descriptor lists as verified, reserves guest memory for
+ * the output buffers, and watches the library's code range between the two names the descriptor gives: a call into it
+ * that is neither replaced nor listed as pure is reported once per target. A function listed as pure runs as game code
+ * under a guard: the voice array is copied at entry and compared at return, and a changed byte outside the voice passed
+ * as argument 0 is reported. The library does not start unless every function of the table that is in the map is listed
+ * as verified, and the four AI DMA functions it calls are in the map. THAWMERE_RVLAX_POISON (links, internal or all)
+ * makes init write invalid values into the library-internal words instead of zero. The functions the descriptor's
+ * native_setters lists are replaced too, and then need to be listed as verified like the table's; they are not guarded
+ * even when listed as pure. One whose entry is bad (see rvlax_layout_setter_problem, or not in the map) is reported and
+ * left as game code, as is one whose map address is that of a function already replaced (calls there reach that
+ * replacement). A pure entry at the address of a function of the table, or of anything hooked before the library, is
+ * reported and not guarded: that hook stays. A repeated pure entry is guarded once. A verified name that is not in the
+ * map keeps the library from starting unless native_setters lists it. The replaced setters and AXGetLpfCoefs accept a
+ * voice, source or output pointer only when the whole range they need lies in one virtual mapping of MEM1 (cached
+ * 0x80000000, uncached 0xC0000000) or MEM2 (cached 0x90000000, uncached 0xD0000000); any other pointer, physical
+ * addresses and the locked-cache window included, makes the call store nothing and is counted as refused in the report.
+ * Call after boot_setup and before the game runs. Returns false, with one message on stderr giving the reason, when it
+ * cannot start for any reason found by the checks, among them output buffers that do not lie in MEM1 (the cached
+ * 0x80000000 and uncached 0xC0000000 windows); nothing is hooked then. If the hooks cannot be set up after the checks
+ * passed it prints an error and exits, since a half-hooked library is worse than none.
  */
 bool rvlax_hooks_init(CPUState* cpu, const SymMap* map, const char* layout_path);
 

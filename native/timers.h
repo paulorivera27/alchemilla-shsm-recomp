@@ -21,7 +21,7 @@ extern "C" {
 extern u64 g_timers_due;
 
 /**
- * Resets the audio tick and resolves what a retrace tick needs from the map: OSWakeupThread and the video library's
+ * Resets the native tick and resolves what a retrace tick needs from the map: OSWakeupThread and the video library's
  * retrace count, retrace queue and pre- and post-retrace callback slots. Hooks nothing.
  */
 void timers_hooks_init(const SymMap* map);
@@ -46,25 +46,6 @@ bool timers_retrace_phase(u64 timebase, u64* periods, u64* into, u64* length);
  * __OSUnmaskInterrupts, every poll is due until one runs with external interrupts enabled.
  */
 void timers_poll(CPUState* cpu);
-
-/**
- * Sets a periodic tick of period_ticks timebase ticks that queues, as timer callbacks, the guest function first and
- * then the function held in the guest word at slot (either may be 0 and is then skipped). A tick that is not running
- * starts one period from the current timebase; a running tick keeps its next deadline and uses the new period from
- * the tick after it. A period of 0 stops the tick. If the emulation falls behind, at most 8 ticks are queued at once
- * and the rest are counted as dropped.
- */
-void timers_audio_set(CPUState* cpu, u64 period_ticks, u32 first, u32 slot);
-
-/**
- * Stops the periodic tick and drops the tick callbacks that are queued but have not run. Every queued callback with
- * the same function is dropped, whoever queued it; the clock's functions are not shared with other timers today. The
- * slot function is tracked for its last four distinct values; callbacks queued under an older value are not dropped.
- */
-void timers_audio_stop(CPUState* cpu);
-
-/** Returns the number of ticks queued and the number dropped when the emulation fell behind. */
-void timers_audio_counts(u64* queued, u64* dropped);
 
 /** Called at a due period of the native tick; returns the length of the next period in timebase ticks, 0 to stop. */
 typedef u64 (*TimersTickFn)(CPUState* cpu);
