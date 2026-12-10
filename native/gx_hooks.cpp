@@ -394,7 +394,7 @@ void to_aurora(const u8* data, u32 size) {
 
 /**
  * Counts a pipe store made from inside a replaced function, found by the symbol map entry holding the program counter.
- * This relies on the generated code setting the program counter at each instruction, which the O0 build does.
+ * This relies on the generated code setting the program counter before each load and store, at every level.
  */
 void note_store_origin() {
     if (!g_map || g_replaced_starts.empty())

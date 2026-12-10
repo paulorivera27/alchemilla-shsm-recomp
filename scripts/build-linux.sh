@@ -8,7 +8,9 @@
 # downloads only Aurora's prebuilt Dawn package, imgui and Tracy into the build tree.
 # Tuning (environment):
 #   MARCH=native        CPU target for the game module
-#   OPT_LEVEL=3         optimisation level for the game module (0-3); use 0 for a fast first build
+#   MODULES="0 3"       game modules to build: 0 (unoptimised, build/.../modules; the runner takes it for
+#                       THAWMERE_GX=shadow) and 3 (optimised, build/.../modules-o3; the runner's default for every
+#                       other run, falling back to 0 when it is missing); "0" alone for a faster first build
 #   TOOLCHAIN=clang     compiler for the game module; clang adds link-time optimisation, gcc does not
 #   TARGETS=...         cmake targets to build (default: moderngekko-port thawmere-native)
 set -e
@@ -18,6 +20,18 @@ OUT=build/linux-$(uname -m)
 MARCH=${MARCH:-native}
 TOOLCHAIN=${TOOLCHAIN:-clang}
 export CC=${CC:-clang} CXX=${CXX:-clang++}
+if [ -n "$OPT_LEVEL" ]; then
+  echo "error: OPT_LEVEL is no longer a setting; use MODULES (MODULES=0 for a faster first build)" >&2
+  exit 1
+fi
+set -f
+for LEVEL in ${MODULES:-0 3}; do
+  case "$LEVEL" in
+    0 | 3) ;;
+    *) echo "error: MODULES takes 0 and 3, not '$LEVEL'" >&2; exit 1 ;;
+  esac
+done
+set +f
 
 GAME=
 for d in private/extracted/*/; do
@@ -44,6 +58,12 @@ cmake -S . -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DG
   -DCMAKE_C_FLAGS="-march=$MARCH" -DCMAKE_CXX_FLAGS="-march=$MARCH"
 cmake --build "$OUT" --target ${TARGETS:-moderngekko-port thawmere-native}
 
-DOLRECOMP_CALLSITE_HOOKS=1 CFLAGS="-march=$MARCH" \
-  "$OUT/lib/ModernGekko/moderngekko-port" build "$GAME" --backend c --toolchain "$TOOLCHAIN" \
-  --opt-level "${OPT_LEVEL:-3}" --output "$OUT/modules"
+set -f
+for LEVEL in ${MODULES:-0 3}; do
+  DIR=modules
+  [ "$LEVEL" = 3 ] && DIR=modules-o3
+  DOLRECOMP_CALLSITE_HOOKS=1 CFLAGS="-march=$MARCH" \
+    "$OUT/lib/ModernGekko/moderngekko-port" build "$GAME" --backend c --toolchain "$TOOLCHAIN" \
+    --opt-level "$LEVEL" --output "$OUT/$DIR"
+done
+set +f

@@ -18,6 +18,7 @@
 #include "hooks.h"
 #include "interp.h"
 #include "locked_cache.h"
+#include "module_path.h"
 #include "os.h"
 #include "pad.h"
 #include "realtime.h"
@@ -446,23 +447,6 @@ static int stop_before_run(CPUState* cpu, void* handle, int code) {
     return code;
 }
 
-/** Reads the module path the build recorded for disc_id. Returns false when there is none. */
-static bool default_module(const char* disc_id, char* out, size_t size) {
-    char path[4096];
-    char line[4096];
-    snprintf(path, sizeof(path), THAWMERE_BUILD_DIR "/modules/%s/active-module.txt", disc_id);
-    FILE* file = fopen(path, "r");
-    if (!file)
-        return false;
-    const bool ok = fgets(line, sizeof(line), file) != NULL;
-    fclose(file);
-    if (!ok)
-        return false;
-    line[strcspn(line, "\r\n")] = 0;
-    snprintf(out, size, "%s%s%s", line[0] == '/' ? "" : THAWMERE_SOURCE_DIR, line[0] == '/' ? "" : "/", line);
-    return true;
-}
-
 int main(int argc, char** argv) {
     const char* game_arg = NULL;
     const char* module_arg = NULL;
@@ -545,12 +529,32 @@ int main(int argc, char** argv) {
         printf("applied the verified symbols from %s (%u symbols in all)\n", verified_arg, g_rt.map.count);
 
     char module_path[4400];
+    const bool shadow_mode = module_needs_unoptimised(getenv("THAWMERE_GX"));
     if (module_arg) {
         snprintf(module_path, sizeof(module_path), "%s", module_arg);
-    } else if (!default_module(boot.disc_id, module_path, sizeof(module_path))) {
-        fprintf(stderr, "error: no built module for %s; run scripts/build-linux.sh or pass --module\n", boot.disc_id);
-        return stop_before_run(&cpu, NULL, 2);
+    } else {
+        const ModuleChoice choice = module_default_path(THAWMERE_BUILD_DIR, THAWMERE_SOURCE_DIR, boot.disc_id,
+                                                        shadow_mode, module_path, sizeof(module_path));
+        if (choice == MODULE_NONE) {
+            fprintf(stderr, "error: no built module for %s%s; run scripts/build-linux.sh or pass --module\n",
+                    boot.disc_id, shadow_mode ? " at level 0 (THAWMERE_GX=shadow takes that one)" : "");
+            return stop_before_run(&cpu, NULL, 2);
+        }
+        if (choice == MODULE_UNOPTIMISED_FALLBACK)
+            fprintf(stderr, "no optimised module for %s; using the level 0 module (slower)\n", boot.disc_id);
+        printf("default module: %s\n", choice == MODULE_OPTIMISED              ? "optimised (level 3)"
+                                       : choice == MODULE_UNOPTIMISED_REQUIRED ? "level 0 (THAWMERE_GX=shadow)"
+                                                                               : "level 0 (no optimised module built)");
     }
+    const int module_level = module_manifest_level(module_path);
+    if (module_level < 0)
+        printf("module level: unknown (no level in the module's manifest)\n");
+    else
+        printf("module level: %d\n", module_level);
+    if (shadow_mode && module_level != 0)
+        fprintf(stderr,
+                "THAWMERE_GX=shadow runs on a module that is not known to be level 0; the baselines use level 0 "
+                "(scripts/build-linux.sh builds it)\n");
     void* handle = NULL;
     g_rt.module = load_module(&handle, module_path);
     if (!g_rt.module)

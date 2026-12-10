@@ -19,6 +19,7 @@ add_executable(thawmere-native
   interp.c
   ios_info.c
   locked_cache.c
+  module_path.c
   os.c
   pace.c
   pad.c
@@ -273,6 +274,12 @@ target_include_directories(thawmere-fanout-test PRIVATE
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-fanout-test PRIVATE ${THAWMERE_LIBM})
 endif()
+
+add_executable(thawmere-module-path-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/module_path/module_path_test.c"
+  module_path.c)
+target_compile_features(thawmere-module-path-test PRIVATE c_std_11)
+target_include_directories(thawmere-module-path-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_executable(thawmere-pace-test EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tests/pace/pace_test.c"
