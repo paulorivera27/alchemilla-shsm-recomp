@@ -431,6 +431,21 @@ static bool default_game(char* out, size_t size) {
     return ok;
 }
 
+/**
+ * Stops the start-up after cpu_init succeeded: closes any capture, releases the disc files, the symbol map, the
+ * module (when handle is set), MEM2 and the CPU, whichever exist so far, and returns code.
+ */
+static int stop_before_run(CPUState* cpu, void* handle, int code) {
+    audio_sink_finish();
+    dvd_shutdown();
+    sym_map_free(&g_rt.map);
+    if (handle)
+        dlclose(handle);
+    free(cpu->exram);
+    cpu_free(cpu);
+    return code;
+}
+
 /** Reads the module path the build recorded for disc_id. Returns false when there is none. */
 static bool default_module(const char* disc_id, char* out, size_t size) {
     char path[4096];
@@ -493,7 +508,7 @@ int main(int argc, char** argv) {
     cpu.exram = (u8*)calloc(1, BOOT_MEM2_SIZE);
     if (!cpu.exram) {
         fprintf(stderr, "error: cannot allocate MEM2\n");
-        return 1;
+        return stop_before_run(&cpu, NULL, 1);
     }
     cpu.exram_size = BOOT_MEM2_SIZE;
 
@@ -503,10 +518,10 @@ int main(int argc, char** argv) {
     BootInfo boot;
     if (!dol_load_into_ram(&cpu, dol_path, &layout) || !boot_setup(&cpu, game_dir, &layout, &boot) ||
         !dvd_init(game_dir))
-        return 1;
+        return stop_before_run(&cpu, NULL, 1);
     if (!events_init(&cpu)) {
         fprintf(stderr, "error: no room in the MEM1 arena for the interrupt context\n");
-        return 1;
+        return stop_before_run(&cpu, NULL, 1);
     }
     printf("game %s: IOS%u, entry %08x, FST %08x (%u bytes)\n", boot.disc_id, boot.ios, layout.entry_point,
            boot.fst_address, boot.fst_size);
@@ -534,16 +549,16 @@ int main(int argc, char** argv) {
         snprintf(module_path, sizeof(module_path), "%s", module_arg);
     } else if (!default_module(boot.disc_id, module_path, sizeof(module_path))) {
         fprintf(stderr, "error: no built module for %s; run scripts/build-linux.sh or pass --module\n", boot.disc_id);
-        return 2;
+        return stop_before_run(&cpu, NULL, 2);
     }
     void* handle = NULL;
     g_rt.module = load_module(&handle, module_path);
     if (!g_rt.module)
-        return 1;
+        return stop_before_run(&cpu, NULL, 1);
     if (strncmp(g_rt.module->game_id, boot.disc_id, 6) != 0) {
         fprintf(stderr, "error: module %s was built for %.6s, the game is %s\n", module_path, g_rt.module->game_id,
                 boot.disc_id);
-        return 1;
+        return stop_before_run(&cpu, handle, 1);
     }
     printf("loaded module %s (%u code ranges)\n", module_path, g_rt.module->num_code_ranges);
 
@@ -560,11 +575,11 @@ int main(int argc, char** argv) {
         fprintf(stderr, "THAWMERE_RVLAX is no longer a setting (the native audio library is always on); ignored\n");
     if (!rvlax_hooks_init(&cpu, &g_rt.map, ax_layout_arg)) {
         fprintf(stderr, "error: the native audio library cannot start (reason above); stopping\n");
-        return 2;
+        return stop_before_run(&cpu, handle, 2);
     }
     if (!ai_hooks_init(&g_rt.map)) {
         fprintf(stderr, "error: the native AI library cannot start (reason above); stopping\n");
-        return 2;
+        return stop_before_run(&cpu, handle, 2);
     }
     const char* capture = getenv("THAWMERE_AUDIO_SINK_FILE");
     if (capture)
@@ -593,26 +608,13 @@ int main(int argc, char** argv) {
         if ((gx_byname && !gx_byname_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) ||
             !gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots")) {
             gx_aurora_shutdown();
-            audio_sink_finish();
-            dvd_shutdown();
-            sym_map_free(&g_rt.map);
-            dlclose(handle);
-            free(cpu.exram);
-            cpu_free(&cpu);
-            return 1;
+            return stop_before_run(&cpu, handle, 1);
         }
         realtime_start();
         timers_set_retrace_observer(window_retrace);
     } else if (gx_mode && strcmp(gx_mode, "shadow") == 0) {
-        if (!gx_shadow_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) {
-            audio_sink_finish();
-            dvd_shutdown();
-            sym_map_free(&g_rt.map);
-            dlclose(handle);
-            free(cpu.exram);
-            cpu_free(&cpu);
-            return 1;
-        }
+        if (!gx_shadow_init(&cpu, &g_rt.map, verified_arg, gx_layout_path))
+            return stop_before_run(&cpu, handle, 1);
     } else {
         if (gx_mode && *gx_mode)
             fprintf(stderr, "THAWMERE_GX=%s is not a mode (use aurora or shadow); running headless\n", gx_mode);

@@ -4,8 +4,8 @@ A personal, private static recompilation of a Wii game. DolRecomp translates the
 that C is compiled to a native x86-64 library on your own machine. A native runner replaces the Wii SDK
 functions that would reach hardware or the IOS coprocessor.
 
-Status: early. The headless runner starts the recompiled game, reads the disc files, runs the retrace and audio
-clocks and plays the opening movies. Graphics through Aurora are opt-in and unfinished (`THAWMERE_GX=aurora`): the
+Status: early. The headless runner starts the recompiled game, reads the disc files, runs the retrace clock and the
+audio period and plays the opening movies. Graphics through Aurora are opt-in and unfinished (`THAWMERE_GX=aurora`): the
 title screen and, with a scripted button press (`THAWMERE_PAD`), the first menu render, at the console's aspect ratio
 and a chosen render size. There is no save support and no real controller input yet. Audio runs through a native audio
 library that needs a private layout descriptor; its samples go to a WAV file on request and, in the window mode, to the
@@ -55,8 +55,8 @@ build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*
 Without options the runner takes the game extracted under `private/extracted/`, the module the build recorded and the
 symbol maps `private/maps/<disc ID>.map` and `private/maps/<disc ID>.verified.map` (`address size name` per line,
 built on your machine with `tools/sdk_symbols`; the second one overrides the first) and the audio layout descriptor
-`private/maps/<disc ID>.ax-layout` (required: when it is missing or a check of the native audio library fails, the
-runner stops with exit code 2 and the reason) and the graphics layout descriptor
+`private/maps/<disc ID>.ax-layout` (required: when it is missing, a check of the native audio library fails or the
+native AI library cannot start, the runner stops with exit code 2 and the reason) and the graphics layout descriptor
 `private/maps/<disc ID>.gx-layout` (used with `THAWMERE_GX=shadow`, and with `THAWMERE_GX=aurora` when `THAWMERE_GX_BYNAME=1`). It is headless unless `THAWMERE_GX=aurora` is set, and prints a
 report when it stops: stop reason, call stack and every hardware register access by device.
 
