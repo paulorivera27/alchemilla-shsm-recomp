@@ -72,6 +72,8 @@ bool gx_byname_draw_open(void);
  * GXGetProjectionv result with Aurora's projection and parses each call's game stream after its first draw header too,
  * counting the game bytes parsed there; the check also parses Aurora's stream there and compares the texture copies
  * found, while the plain shadow mode, whose Aurora stream has no vertex bytes, only counts the game's copies there.
+ * The shadow and check modes also list the calls per hooked name made from outside the GX library code range and the
+ * hooked names with none; the check does not count a call made while a replaced call is still open.
  */
 void gx_shadow_report(void);
 

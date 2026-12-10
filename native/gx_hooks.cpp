@@ -63,6 +63,7 @@ u32 g_dump_left;
 u32 g_dump_count = 60;
 u32 g_enter_args[4];
 u32 g_hooked;
+std::set<std::string> g_hooked_names;
 u32 g_table_size;
 const SymMap* g_map;
 
@@ -1490,8 +1491,8 @@ H(GXSetViewportJitter) {
 }
 
 /**
- * Answers GXGetProjectionv from Aurora's projection in by-name mode. The other modes let the game's function run and
- * compare the seven words it writes with Aurora's.
+ * Answers GXGetProjectionv from Aurora's projection in by-name mode. The other modes let the game's function run,
+ * compare the seven words it writes with Aurora's and count the call as enter does.
  */
 H(GXGetProjectionv) {
     g_cpu = c;
@@ -1506,6 +1507,8 @@ H(GXGetProjectionv) {
         c->pc = c->lr;
         return true;
     }
+    if (from_outside(c) && !(replace_flag("GXGetProjectionv") != kKept && g_replaced_depth))
+        g_calls["GXGetProjectionv"]++;
     g_proj_out = out;
     if (!hooks_after(c, projection_returned, nullptr))
         g_trap_failures++;
@@ -1717,6 +1720,7 @@ bool register_hook(const SymMap* map, const std::map<std::string, uint32_t>& ver
         g_clashes.emplace_back(hook.name);
     else if (hooks_filter(map, hook.name, hook.fn)) {
         g_hooked++;
+        g_hooked_names.emplace(hook.name);
         return true;
     } else
         g_missing.emplace_back(hook.name);
@@ -1972,6 +1976,14 @@ void gx_shadow_report(void) {
         calls += n;
     std::printf("\nGX (shadow)   : %" PRIu64 " top-level calls to %zu functions, %" PRIu64 " display copies\n", calls,
                 calls_by_name.size(), g_frame);
+    std::printf("calls         :");
+    for (const auto& [name, n] : calls_by_name)
+        std::printf(" %s=%" PRIu64, name.c_str(), n);
+    std::printf("\nhooked, not called from outside the GX library:");
+    for (const HookDef& def : kHooks)
+        if (g_hooked_names.count(def.name) && !calls_by_name.count(def.name))
+            std::printf(" %s", def.name);
+    std::printf("\n");
     std::printf("parse         : %" PRIu64 " draw header mismatches, %" PRIu64 " unknown game commands, %" PRIu64
                 " unknown Aurora commands, %" PRIu64 "/%" PRIu64 " truncated game/Aurora\n",
                 g_draw_header_mismatch, g_unknown_game, g_unknown_aurora, g_truncated_game, g_truncated_aurora);
