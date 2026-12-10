@@ -9,7 +9,8 @@ clocks and plays the opening movies. Graphics through Aurora are opt-in and unfi
 title screen and, with a scripted button press (`THAWMERE_PAD`), the first menu render, at the console's aspect ratio
 and a chosen render size. There is no save support and no real controller input yet. Audio runs through a native audio
 library that needs a private layout descriptor and produces samples for a host sink or a WAV file; there is no host
-playback yet.
+playback yet. There is no audio DSP: the OS start-up that would boot it is replaced by a native function that does
+nothing.
 
 ## Legal
 

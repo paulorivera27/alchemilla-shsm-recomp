@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-/** Registers the replacement for the OS audio-system start-up, which only drives absent hardware. */
+/** Registers the native replacement for the OS audio-system start-up (no DSP to boot). */
 void os_hooks_init(const SymMap* map);
 
 #ifdef __cplusplus
