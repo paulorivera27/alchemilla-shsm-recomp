@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#define _POSIX_C_SOURCE 200809L
 #include "rvlax.h"
 #include "rvlax_dsp.h"
 #include "rvlax_layout.h"
@@ -7,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define IMAGE_BASE 0x80000000u
 #define IMAGE_SIZE 0x40000u
@@ -408,6 +410,42 @@ static void test_hv8_block_path(void) {
     g_use_block = false;
 }
 
+/** Returns true when each bit of unmapped was seen in one voice-frame, each of taken in one take-all, none else. */
+static bool unmapped_tally(uint32_t unmapped, uint32_t taken) {
+    bool ok = true;
+    for (uint32_t bit = 0; bit < RVLAX_FLAG_BITS; bit++)
+        ok = ok && g_rx.counters.unmapped_bit_voice_frames[bit] == ((unmapped >> bit) & 1u) &&
+             g_rx.counters.take_all_bit_events[bit] == ((taken >> bit) & 1u);
+    return ok;
+}
+
+/** Runs rvlax_report or rvlax_dump with stdout sent to a temporary file and returns its text. */
+static const char* printed_text(void (*print)(const Rvlax*)) {
+    static char text[65536];
+    fflush(stdout);
+    const int saved = dup(1);
+    FILE* file = tmpfile();
+    if (saved < 0 || !file) {
+        fprintf(stderr, "FAIL: no temporary file for the printed text\n");
+        exit(2);
+    }
+    dup2(fileno(file), 1);
+    print(&g_rx);
+    fflush(stdout);
+    dup2(saved, 1);
+    close(saved);
+    rewind(file);
+    const size_t n = fread(text, 1, sizeof(text) - 1u, file);
+    text[n] = '\0';
+    fclose(file);
+    return text;
+}
+
+/** Returns the text of rvlax_report. */
+static const char* report_text(void) {
+    return printed_text(rvlax_report);
+}
+
 static void test_hv10_to_hv12(void) {
     fresh();
     uint32_t v = setup_v8();
@@ -442,6 +480,7 @@ static void test_hv10_to_hv12(void) {
     check(g_rx.counters.unmapped_bit_events == 1 && g_rx.counters.take_all_events == 0,
           "HV12b one unmapped-bit event and no take-all");
     check(r32(v + 0x30) == 0, "HV12c the flag word is cleared");
+    check(unmapped_tally(0x100, 0), "HV12j the running voice's unmapped bit is tallied, with no take-all");
 }
 
 /** Sets up the restart vector: linear conversion at ratio 1, data 100 j, unity levels. */
@@ -454,6 +493,27 @@ static uint32_t setup_restart(void) {
     set_addresses(v, 0x100, 0x100 + 199, 0);
     set_flag(v, 1);
     return v;
+}
+
+/** Checks the dump of one owned voice: depop rows, its record's rows and nothing for the free voices. */
+static void test_dump(void) {
+    fresh();
+    const uint32_t v = setup_restart();
+    frame();
+    const char* text = printed_text(rvlax_dump);
+    char row[64];
+    snprintf(row, sizeof(row), "rvlax device  : voice %u +0x000 ", (unsigned)((v - ARRAY_BASE) / STRIDE));
+    check(strstr(text, "rvlax depop   : main and aux 0 0 0 0 0 0 0 0 0 0 0 0\n") &&
+              strstr(text, "rvlax depop   : Remote 0 0 0 0 0 0 0 0\n"),
+          "D1 the dump starts with the depop values");
+    check(strstr(text, row) != NULL, "D2 and holds the owned voice's record");
+    uint32_t lines = 0;
+    for (const char* p = text; (p = strstr(p, "rvlax device  : ")) != NULL; p++)
+        lines++;
+    check(lines == (RVLAX_DEVICE_WORDS + 15u) / 16u, "D3 one row per sixteen words, for the owned voice only");
+    char last[64];
+    snprintf(last, sizeof(last), "+0x%03x", 2u * 16u * (lines - 1u));
+    check(strstr(text, last) != NULL, "D4 the last row is labelled with its offset");
 }
 
 static void test_hv12_restart(void) {
@@ -470,6 +530,34 @@ static void test_hv12_restart(void) {
     frame();
     check(g_rx.counters.take_all_events == 1, "HV12e starting with an unmapped bit takes every field (counted)");
     check(out_l(0) == 0, "HV12f the guest's history words are used, not the device's stale ones");
+    check(unmapped_tally(0x100, 0x100), "HV12k the take-all is tallied against the unmapped bit that was set");
+
+    fresh();
+    v = setup_restart();
+    frame();
+    w16(pa(v, P_RUNNING), 0);
+    set_flag(v, 1);
+    frame();
+    w16(pa(v, P_RUNNING), 1);
+    set_flag(v, 0x80000301u);
+    frame();
+    check(unmapped_tally(0x80000300u, 0x80000300u), "HV12l each unmapped bit is tallied, the mapped one is not");
+    set_flag(v, 0x200);
+    frame();
+    check(g_rx.counters.unmapped_bit_voice_frames[9] == 2 && g_rx.counters.take_all_bit_events[9] == 1 &&
+              g_rx.counters.unmapped_bit_voice_frames[8] == 1,
+          "HV12m tallies add up over frames");
+    char expected[256];
+    snprintf(expected, sizeof(expected),
+             "rvlax unmapped: 0x00000100 1 voice-frames (1 take-all), 0x00000200 2 voice-frames (1 take-all), "
+             "0x%08x 1 voice-frames (1 take-all)\n",
+             1u << 31);
+    check(strstr(report_text(), expected), "HV12n the report names each unmapped bit");
+
+    fresh();
+    v = setup_restart();
+    frame();
+    check(strstr(report_text(), "rvlax unmapped: none\n"), "HV12o with mapped bits only the report says none");
 
     fresh();
     v = setup_restart();
@@ -3066,6 +3154,7 @@ int main(void) {
     test_remote_post_filter_wrap_and_set();
     test_remote_negative_depop_and_init();
     test_remote_guest_writes();
+    test_dump();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

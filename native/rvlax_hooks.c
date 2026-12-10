@@ -890,4 +890,11 @@ void rvlax_hooks_report(void) {
             printf(" %s", g_unhooked[i]);
         printf("\n");
     }
+    const char* dump = getenv("THAWMERE_RVLAX_DUMP");
+    if (!dump || !*dump || strcmp(dump, "0") == 0)
+        return;
+    if (strcmp(dump, "1") == 0)
+        rvlax_dump(&g_rx);
+    else
+        fprintf(stderr, "[rvlax] THAWMERE_RVLAX_DUMP=%s ignored (0 or 1)\n", dump);
 }

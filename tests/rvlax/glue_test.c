@@ -374,27 +374,29 @@ static void check_handlers(CPUState* cpu) {
           "G47 AXGetLpfCoefs is replaced, takes the low half of the frequency and touches no voice");
 }
 
-/** Runs the end-of-run report with stdout sent to a file and returns its text. */
-static const char* report_text(void) {
+/** Runs the end-of-run report with one of its output streams sent to a file and returns that text. */
+static const char* report_stream(int fd) {
     static char text[8192];
-    char path[64];
-    snprintf(path, sizeof(path), "rvlax_glue_report.%d.tmp", (int)getpid());
-    fflush(stdout);
-    const int saved = dup(1);
-    FILE* file = fopen(path, "w+");
+    fflush(NULL);
+    const int saved = dup(fd);
+    FILE* file = tmpfile();
     if (saved < 0 || !file)
         exit(2);
-    dup2(fileno(file), 1);
+    dup2(fileno(file), fd);
     rvlax_hooks_report();
-    fflush(stdout);
-    dup2(saved, 1);
+    fflush(NULL);
+    dup2(saved, fd);
     close(saved);
     rewind(file);
     const size_t n = fread(text, 1, sizeof(text) - 1u, file);
     text[n] = '\0';
     fclose(file);
-    unlink(path);
     return text;
+}
+
+/** Returns what the end-of-run report prints to stdout. */
+static const char* report_text(void) {
+    return report_stream(1);
 }
 
 /** Returns a mask of the setters the dispatcher treats as replaced when called on the test voice. */
@@ -437,6 +439,13 @@ static void test_native_setters(CPUState* cpu) {
     check(none == 0 && calls == calls_before + RVLAX_SETTER_COUNT && voice_holds(cpu, 0, NULL, 0, 0),
           "G40b without the key every function stays guarded game code");
     check(!strstr(report_text(), "rvlax setters"), "G40c and the report has no setter line");
+    check(!strstr(report_text(), "rvlax depop"), "G40d without THAWMERE_RVLAX_DUMP the report has no state dump");
+    setenv("THAWMERE_RVLAX_DUMP", "yes", 1);
+    check(!strstr(report_text(), "rvlax depop"), "G40e an unknown THAWMERE_RVLAX_DUMP value dumps nothing");
+    check(strstr(report_stream(2), "[rvlax] THAWMERE_RVLAX_DUMP=yes ignored (0 or 1)\n"), "G40g and is reported");
+    setenv("THAWMERE_RVLAX_DUMP", "1", 1);
+    check(strstr(report_text(), "rvlax depop   : main and aux"), "G40f THAWMERE_RVLAX_DUMP=1 appends the state dump");
+    unsetenv("THAWMERE_RVLAX_DUMP");
 
     unsetenv("THAWMERE_RVLAX");
     check(!start(cpu, &map, setter_layout(true, -1, "")), "G41 off with the library off");

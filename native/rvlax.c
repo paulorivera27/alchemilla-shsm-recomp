@@ -551,6 +551,13 @@ static void mark_flagged(const RvlaxLayout* layout, uint32_t flag, bool flagged[
     }
 }
 
+/** Adds one to the counter of every bit set in bits. */
+static void count_bits(uint64_t counts[RVLAX_FLAG_BITS], uint32_t bits) {
+    for (uint32_t bit = 0; bits; bit++, bits >>= 1)
+        if (bits & 1u)
+            counts[bit]++;
+}
+
 /** Takes the words of the guest parameter area of an owned voice that the client changed, as the frame function does.
  */
 static void apply_voice(Rvlax* rx, uint32_t index) {
@@ -561,13 +568,17 @@ static void apply_voice(Rvlax* rx, uint32_t index) {
     uint32_t mapped = 0;
     for (uint32_t i = 0; i < rx->layout.change_count; i++)
         mapped |= rx->layout.change_mask[i];
-    const bool unmapped = (flag & ~mapped) != 0;
+    const uint32_t unmapped_bits = flag & ~mapped;
+    const bool unmapped = unmapped_bits != 0;
     if (unmapped)
         rx->counters.unmapped_bit_events++;
+    count_bits(rx->counters.unmapped_bit_voice_frames, unmapped_bits);
     const bool was_running = rvlax_device_get16(&v->device, RVLAX_PARAM_RUNNING) == 1u;
     const bool take_all = unmapped && !was_running && guest[RVLAX_PARAM_RUNNING / 2u] == 1u;
-    if (take_all)
+    if (take_all) {
         rx->counters.take_all_events++;
+        count_bits(rx->counters.take_all_bit_events, unmapped_bits);
+    }
     uint16_t last_outputs[RVLAX_ACCUMULATORS];
     uint16_t remote_last_outputs[RVLAX_REMOTE_ACCUMULATORS];
     read_last_outputs(&v->device, last_outputs, remote_last_outputs);
@@ -951,6 +962,44 @@ int32_t rvlax_depop_value(const Rvlax* rx, uint32_t slot) {
     return slot < RVLAX_ACCUMULATORS ? rx->depop[slot] : 0;
 }
 
+/** Prints the unmapped line of the report: mask, voice-frames and take-all events of every bit seen, or none. */
+static void report_unmapped(const RvlaxCounters* c) {
+    printf("rvlax unmapped:");
+    bool any = false;
+    for (uint32_t bit = 0; bit < RVLAX_FLAG_BITS; bit++) {
+        if (!c->unmapped_bit_voice_frames[bit])
+            continue;
+        printf("%s 0x%08x %" PRIu64 " voice-frames (%" PRIu64 " take-all)", any ? "," : "", 1u << bit,
+               c->unmapped_bit_voice_frames[bit], c->take_all_bit_events[bit]);
+        any = true;
+    }
+    printf("%s\n", any ? "" : " none");
+}
+
+/** Prints one labelled row of signed values. */
+static void dump_values(const char* label, const int32_t* values, uint32_t count) {
+    printf("rvlax depop   : %s", label);
+    for (uint32_t i = 0; i < count; i++)
+        printf(" %" PRId32, values[i]);
+    printf("\n");
+}
+
+void rvlax_dump(const Rvlax* rx) {
+    dump_values("main and aux", rx->depop, RVLAX_ACCUMULATORS);
+    dump_values("Remote", rx->remote_depop, RVLAX_REMOTE_ACCUMULATORS);
+    for (uint32_t i = 0; i < rx->layout.count; i++) {
+        if (rx->voices[i].state != RVLAX_VOICE_OWNED)
+            continue;
+        for (uint32_t w = 0; w < RVLAX_DEVICE_WORDS; w++) {
+            if (w % 16u == 0u)
+                printf("rvlax device  : voice %u +0x%03x", i, 2u * w);
+            printf(" %04x", rx->voices[i].device.w[w]);
+            if (w % 16u == 15u || w == RVLAX_DEVICE_WORDS - 1u)
+                printf("\n");
+        }
+    }
+}
+
 void rvlax_report(const Rvlax* rx) {
     const RvlaxCounters* c = &rx->counters;
     printf("rvlax         : %" PRIu64 " frames, %" PRIu64 " voices dropped, %" PRIu64 " acquires refused, %" PRIu64
@@ -968,6 +1017,7 @@ void rvlax_report(const Rvlax* rx) {
     printf("rvlax frames  : %" PRIu64 " voice-frames processed, %" PRIu64 " client stops, %" PRIu64
            " unmapped-bit events, %" PRIu64 " take-all events, %" PRIu64 " PCM gain zero\n",
            c->dsp.voices, c->client_stops, c->unmapped_bit_events, c->take_all_events, c->dsp.pcm_gain_zero);
+    report_unmapped(c);
     printf("rvlax gaps    : %" PRIu64 " bad sample addresses, %" PRIu64 " unsupported formats, %" PRIu64
            " unknown converters, %" PRIu64 " clamped ratios, %" PRIu64 " unknown coefficient sets, %" PRIu64
            " initial-delay, %" PRIu64 " Remote voices processed (low-pass %" PRIu64 ", biquad %" PRIu64 ")\n",

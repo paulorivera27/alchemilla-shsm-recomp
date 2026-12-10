@@ -62,7 +62,10 @@ u32 rvlax_hooks_guard_last_function(void);
 /** Returns true when rvlax_hooks_init turned the native library on. */
 bool rvlax_active(void);
 
-/** Prints the library's counters, the names left unhooked and the tripwire reports; does nothing when off. */
+/**
+ * Prints the library's counters, the names left unhooked and the tripwire reports, then, with THAWMERE_RVLAX_DUMP=1,
+ * the host-side state (rvlax_dump); does nothing when off.
+ */
 void rvlax_hooks_report(void);
 
 #ifdef __cplusplus

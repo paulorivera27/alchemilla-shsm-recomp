@@ -29,6 +29,7 @@ extern "C" {
 #define RVLAX_DEPOP_SLOPE 32
 #define RVLAX_REMOTE_DEPOP_SLOPE 171
 #define RVLAX_FIRST_COMPARED_WORD 4u
+#define RVLAX_FLAG_BITS 32u
 
 #define RVLAX_POISON_NONE 0u
 #define RVLAX_POISON_LINKS 1u
@@ -68,6 +69,8 @@ typedef struct RvlaxCounters {
     uint64_t calls_while_idle;
     uint64_t unmapped_bit_events;
     uint64_t take_all_events;
+    uint64_t unmapped_bit_voice_frames[RVLAX_FLAG_BITS];
+    uint64_t take_all_bit_events[RVLAX_FLAG_BITS];
     uint64_t client_stops;
     uint64_t voices_acquired;
     uint64_t voices_freed;
@@ -317,8 +320,17 @@ uint32_t rvlax_voice_address(const Rvlax* rx, uint32_t index);
  */
 bool rvlax_index_of_voice_address(const Rvlax* rx, uint32_t address, uint32_t* index);
 
-/** Prints the counters to stdout. */
+/**
+ * Prints the counters to stdout. The unmapped line gives, for each flag-word bit outside the change map that an owned
+ * voice carried, its mask, the voice-frames it was set in and how many take-all events it was part of.
+ */
 void rvlax_report(const Rvlax* rx);
+
+/**
+ * Prints the host-side state guest memory does not hold: the depop values, then the device record of every owned
+ * voice as 16-bit words, sixteen to a line, each line labelled with the voice and the byte offset of its first word.
+ */
+void rvlax_dump(const Rvlax* rx);
 
 #ifdef __cplusplus
 }
