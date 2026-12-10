@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#define _POSIX_C_SOURCE 200809L
+#include "pace.h"
+
+#include <errno.h>
+#include <time.h>
+
+#define RETRACE_HZ_NUM 60000ull
+#define RETRACE_NS_PER_NUM 1001000000000ull
+
+void pace_init(Pace* pace) {
+    *pace = (Pace){0};
+}
+
+uint64_t pace_retrace_offset_ns(uint64_t retraces) {
+    return (retraces / RETRACE_HZ_NUM) * RETRACE_NS_PER_NUM +
+           (retraces % RETRACE_HZ_NUM) * RETRACE_NS_PER_NUM / RETRACE_HZ_NUM;
+}
+
+uint64_t pace_retrace(Pace* pace, uint64_t retrace, uint64_t now_ns) {
+    if (!pace->started || retrace < pace->base_retrace) {
+        pace->started = true;
+        pace->base_retrace = retrace;
+        pace->base_ns = now_ns;
+        return 0;
+    }
+    const uint64_t target = pace->base_ns + pace_retrace_offset_ns(retrace - pace->base_retrace);
+    if (now_ns > target && now_ns - target > PACE_LATE_NS) {
+        pace->base_retrace = retrace;
+        pace->base_ns = now_ns;
+        pace->rebases++;
+        return 0;
+    }
+    if (now_ns >= target)
+        return 0;
+    pace->waits++;
+    return target - now_ns;
+}
+
+PaceQueueAction pace_queue_action(bool paced, uint64_t queued_ns) {
+    if (paced)
+        return queued_ns > PACE_QUEUE_HIGH_NS ? PACE_QUEUE_WAIT : PACE_QUEUE_PUT;
+    return queued_ns > PACE_QUEUE_CAP_NS ? PACE_QUEUE_DROP : PACE_QUEUE_PUT;
+}
+
+uint64_t pace_now_ns(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
+}
+
+void pace_sleep_ns(uint64_t ns) {
+    if (!ns)
+        return;
+    struct timespec left = {(time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull)};
+    while (nanosleep(&left, &left) != 0 && errno == EINTR) {}
+}

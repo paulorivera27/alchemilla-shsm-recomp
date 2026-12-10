@@ -8,9 +8,9 @@ Status: early. The headless runner starts the recompiled game, reads the disc fi
 clocks and plays the opening movies. Graphics through Aurora are opt-in and unfinished (`THAWMERE_GX=aurora`): the
 title screen and, with a scripted button press (`THAWMERE_PAD`), the first menu render, at the console's aspect ratio
 and a chosen render size. There is no save support and no real controller input yet. Audio runs through a native audio
-library that needs a private layout descriptor and produces samples for a host sink or a WAV file; there is no host
-playback yet. There is no audio DSP: the OS start-up that would boot it is replaced by a native function that does
-nothing.
+library that needs a private layout descriptor; its samples go to a WAV file on request and, in the window mode, to the
+default playback device through SDL. Headless runs are silent. There is no audio DSP: the OS start-up that would boot
+it is replaced by a native function that does nothing.
 
 ## Legal
 
@@ -83,6 +83,7 @@ report when it stops: stop reason, call stack and every hardware register access
 | `THAWMERE_GX_SHOTS=<n,...>` | Saves the frames shown at these retraces as PNG files in `private/shots/` (create the folder first); a file holds the rendered picture at its render size, so with `THAWMERE_RES` other than `auto` it is not stretched to the aspect ratio |
 | `THAWMERE_GX_DUMP=<n>` | Writes the graphics command bytes of the frame shown at retrace `n` to `private/shots/` |
 | `THAWMERE_ASPECT=16:9\|4:3` | The console's aspect setting reported to the game (default `16:9`); with `THAWMERE_GX=aurora` the picture keeps this aspect ratio, centred in the window; any other value is reported and `16:9` is used |
+| `THAWMERE_PACE=0\|1` | With `THAWMERE_GX=aurora`: `1` (default; also when unset or empty) keeps each retrace from running ahead of the wall clock (60000/1001 Hz), so sound and picture are never faster than the console; a run that falls more than 250 ms behind carries on from where it is instead of hurrying; while more than 200 ms of live sound is queued, each new block waits for the queue for at most 50 ms and is then queued anyway. `0` runs as fast as it can and drops sound blocks while more than 500 ms is queued. Any other value is reported and `1` is used; without `THAWMERE_GX=aurora` the variable is reported and ignored. The run's report counts the waits, the restarts and what the live sound dropped or found empty. Use `SDL_AUDIO_DRIVER=dummy` for a silent window run |
 | `THAWMERE_RES=<size>` | Render size with `THAWMERE_GX=aurora`: `auto` (the window's size; default), `native` (the game's own 640x480), `2x` to `8x` (multiples of native; `1x` is native) or `480p` to `3840p` (a line count, such as `1080p`); the picture is then scaled to the window; any other value is reported and `auto` is used |
 
 ## License

@@ -20,6 +20,7 @@
 #include "locked_cache.h"
 #include "os.h"
 #include "pad.h"
+#include "realtime.h"
 #include "rvlax_hooks.h"
 #include "sym_map.h"
 #include "system.h"
@@ -277,6 +278,12 @@ static bool guest_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
 /** Returns a number that changes on a hardware access, a replaced call or a non-timer callback. */
 static u64 activity(void) {
     return g_rt.mmio_total + events_delivered() - events_timer_delivered() + hooks_handled();
+}
+
+/** Retrace observer of the window mode: keeps the retrace in step with the wall clock, then shows the frame. */
+static void window_retrace(u64 retrace) {
+    realtime_retrace(retrace);
+    gx_aurora_frame(retrace);
 }
 
 static RunStop run(CPUState* cpu) {
@@ -565,6 +572,9 @@ int main(int argc, char** argv) {
     const char* gx_mode = getenv("THAWMERE_GX");
     const bool gx_aurora = gx_mode && strcmp(gx_mode, "aurora") == 0;
     const bool gx_byname = gx_aurora && gx_byname_requested();
+    const char* pace = getenv("THAWMERE_PACE");
+    if (!gx_aurora && pace && *pace)
+        fprintf(stderr, "THAWMERE_PACE needs THAWMERE_GX=aurora; ignored\n");
     if (!gx_byname)
         gx_hooks_init(&g_rt.map);
     system_hooks_init(&g_rt.map);
@@ -591,7 +601,8 @@ int main(int argc, char** argv) {
             cpu_free(&cpu);
             return 1;
         }
-        timers_set_retrace_observer(gx_aurora_frame);
+        realtime_start();
+        timers_set_retrace_observer(window_retrace);
     } else if (gx_mode && strcmp(gx_mode, "shadow") == 0) {
         if (!gx_shadow_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) {
             audio_sink_finish();
@@ -639,12 +650,14 @@ int main(int argc, char** argv) {
     rvlax_hooks_report();
     ai_report();
     audio_report();
+    realtime_report();
     dvd_report(&g_rt.map);
     threads_report(&cpu, &g_rt.map);
     hooks_report(&g_rt.map);
     hooks_report_tail(&g_rt.map);
     gx_aurora_report();
     gx_shadow_report();
+    realtime_stop();
     gx_aurora_shutdown();
     peek(&cpu, getenv("THAWMERE_PEEK"));
 

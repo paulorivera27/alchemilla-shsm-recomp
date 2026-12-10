@@ -20,6 +20,7 @@ add_executable(thawmere-native
   ios_info.c
   locked_cache.c
   os.c
+  pace.c
   pad.c
   runner.c
   rvlax.c
@@ -261,6 +262,24 @@ add_executable(thawmere-sink-test EXCLUDE_FROM_ALL
 target_compile_features(thawmere-sink-test PRIVATE c_std_11)
 target_include_directories(thawmere-sink-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
+add_executable(thawmere-fanout-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/audio/fanout_test.c"
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-fanout-test PRIVATE c_std_11)
+target_include_directories(thawmere-fanout-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-fanout-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-pace-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/pace/pace_test.c"
+  pace.c)
+target_compile_features(thawmere-pace-test PRIVATE c_std_11)
+target_include_directories(thawmere-pace-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
 find_package(PkgConfig REQUIRED)
 if(NOT TARGET xxhash)
   pkg_check_modules(THAWMERE_XXHASH REQUIRED IMPORTED_TARGET libxxhash)
@@ -287,7 +306,7 @@ set(AURORA_ENABLE_CARD OFF CACHE BOOL "" FORCE)
 set(AURORA_ENABLE_DVD OFF CACHE BOOL "" FORCE)
 set(AURORA_ENABLE_RMLUI OFF CACHE BOOL "" FORCE)
 add_subdirectory("${GXR}/graphics/aurora" aurora EXCLUDE_FROM_ALL)
-target_sources(thawmere-native PRIVATE gx_aurora.cpp gx_hooks.cpp gx_layout.cpp gx_shadow.cpp)
+target_sources(thawmere-native PRIVATE gx_aurora.cpp gx_hooks.cpp gx_layout.cpp gx_shadow.cpp realtime.c)
 target_compile_features(thawmere-native PRIVATE cxx_std_20)
 target_include_directories(thawmere-native PRIVATE "${GXR}/graphics/aurora/lib")
-target_link_libraries(thawmere-native PRIVATE aurora::core aurora::gx aurora::vi PNG::PNG xxhash)
+target_link_libraries(thawmere-native PRIVATE aurora::core aurora::gx aurora::vi PNG::PNG xxhash ${AURORA_SDL3_TARGET})

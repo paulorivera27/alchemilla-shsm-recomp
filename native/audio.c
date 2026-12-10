@@ -9,6 +9,8 @@
 static AudioSink g_sink;
 static bool g_sink_ready;
 static FILE* g_sink_file;
+static AudioSinkOutput g_live;
+static void* g_live_ctx;
 
 #define PHYSICAL_MEM1_SIZE 0x01800000u
 #define PHYSICAL_MEM2_BASE 0x10000000u
@@ -20,6 +22,24 @@ static uint16_t sink_load16(void* ctx, uint32_t address) {
                                      : physical < PHYSICAL_MEM1_SIZE ? 0x80000000u + physical
                                                                      : address;
     return mem_read16((CPUState*)ctx, virtual_address);
+}
+
+/** Sends a block to the WAV capture and to the live output, whichever are set. */
+static void fan_out(void* ctx, const int16_t* samples, uint32_t frames) {
+    (void)ctx;
+    if (g_sink_file)
+        audio_sink_write_wav(g_sink_file, samples, frames);
+    if (g_live)
+        g_live(g_live_ctx, samples, frames);
+}
+
+/** Points the sink at the fan-out while either output is set, and at nothing otherwise. */
+static void update_output(void) {
+    if (!g_sink_ready) {
+        audio_sink_init(&g_sink, sink_load16);
+        g_sink_ready = true;
+    }
+    audio_sink_set_output(&g_sink, g_sink_file || g_live ? fan_out : NULL, NULL);
 }
 
 AudioSink* audio_sink_for(CPUState* cpu) {
@@ -41,12 +61,14 @@ bool audio_sink_to_wav(const char* private_dir, const char* path) {
         fprintf(stderr, "[audio] cannot open %s, no capture\n", path);
         return false;
     }
-    if (!g_sink_ready) {
-        audio_sink_init(&g_sink, sink_load16);
-        g_sink_ready = true;
-    }
-    audio_sink_set_output(&g_sink, audio_sink_write_wav, g_sink_file);
+    update_output();
     return true;
+}
+
+void audio_set_live(AudioSinkOutput output, void* ctx) {
+    g_live = output;
+    g_live_ctx = output ? ctx : NULL;
+    update_output();
 }
 
 void audio_sink_finish(void) {
@@ -54,7 +76,7 @@ void audio_sink_finish(void) {
         fprintf(stderr, "[audio] writing the capture failed, it is incomplete\n");
     g_sink_file = NULL;
     if (g_sink_ready)
-        audio_sink_set_output(&g_sink, NULL, NULL);
+        update_output();
 }
 
 void audio_report(void) {

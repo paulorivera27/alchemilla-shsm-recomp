@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef THAWMERE_REALTIME_H
+#define THAWMERE_REALTIME_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * Starts real-time output for the window mode: reads THAWMERE_PACE (unset, empty or 1 paces retraces to the wall clock,
+ * 0 runs unpaced, anything else is reported and paced) and opens the default playback device through SDL for the
+ * sink's samples. A device that cannot open is reported and the run goes on silent. Call after the window exists.
+ */
+void realtime_start(void);
+
+/** Waits, when paced, until retrace's place on the wall clock. For the retrace observer. */
+void realtime_retrace(uint64_t retrace);
+
+/** Removes the live output and closes the device; safe to call when nothing was started. Call before SDL shuts down. */
+void realtime_stop(void);
+
+/** Prints the pacing and live output counts; prints nothing when realtime_start was not called. */
+void realtime_report(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
