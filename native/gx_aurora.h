@@ -26,7 +26,10 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir);
 /** Counts a display copy and presents the frame; for a GXCopyDisp replaced by name. */
 void gx_aurora_display_copied(void);
 
-/** At a retrace: handles window events, and presents the frame while no display copy has been seen. */
+/**
+ * At a retrace: handles window events, and presents the frame while no display copy has been seen and no by-name draw
+ * is receiving vertex bytes.
+ */
 void gx_aurora_frame(u64 retrace);
 
 /** Prints the bytes, frames and Aurora log counts. */

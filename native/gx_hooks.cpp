@@ -23,7 +23,9 @@ extern "C" {
 
 #include <xxhash.h>
 
+#include <algorithm>
 #include <cerrno>
+#include <iterator>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -76,6 +78,15 @@ u64 g_begin_size_checked;
 u64 g_begin_size_mismatch;
 u64 g_begin_auto;
 bool g_begin_check_pending;
+u64 g_begin_decoded;
+u64 g_begin_api_differs;
+u64 g_begin_decode_stalled;
+gx_shadow::RegFile g_sent_file;
+size_t g_sent_cursor;
+u64 g_sent_unknown;
+u64 g_sent_truncated;
+bool g_sent_held;
+u64 g_sent_holds;
 
 u64 g_trip_hits;
 u32 g_trip_shown;
@@ -90,6 +101,11 @@ std::map<std::string, u64> g_stores_in_replaced;
 u64 g_stores_checked;
 
 std::vector<u8> g_game;
+std::vector<std::pair<size_t, u32>> g_game_stores;
+u64 g_vtxfmt_library;
+u64 g_vtxfmt_outside;
+u64 g_vtxfmt_lists;
+std::set<u32> g_vtxfmt_outside_pcs;
 gx_shadow::RegFile g_game_file;
 gx_shadow::RegFile g_aurora_file;
 gx_shadow::Comparator g_cmp;
@@ -98,6 +114,8 @@ u64 g_unknown_game;
 u64 g_unknown_aurora;
 u64 g_truncated_game;
 u64 g_truncated_aurora;
+u64 g_after_draw_bytes;
+u64 g_after_draw_copies_unchecked;
 std::unordered_map<const char*, u64> g_calls;
 std::unordered_map<const char*, u64> g_pipe_bytes;
 std::vector<std::string> g_refused;
@@ -127,6 +145,16 @@ u64 g_tex_unresolved;
 u32 g_tlut_default_callback;
 u64 g_tlut_sent;
 u64 g_tlut_unresolved;
+
+u32 g_copy_src_width;
+u32 g_copy_src_height;
+bool g_copy_src_valid;
+u32 g_copy_format;
+bool g_copy_box;
+bool g_copy_dst_valid;
+u32 g_copy_dst_width;
+u64 g_copy_resized;
+u64 g_copy_width_differs;
 
 float g_vp[6];
 bool g_vp_valid;
@@ -298,15 +326,33 @@ u32 vertex_size(u32 fmt) {
     return size;
 }
 
+u32 decoded_vertex_size(u32 fmt, bool* known);
+
 /**
- * Starts the vertex count of a replaced GXBegin: Aurora's GXEnd follows the last of count vertices of format fmt. With
- * no vertex bytes to wait for, GXEnd follows at once. A count of 65535 is GX_AUTO to Aurora, which then sends a sized
- * draw whose byte length GXEnd fills in; closed after 65535 vertices, it carries the same count.
+ * Starts the vertex count of a replaced GXBegin: Aurora's GXEnd follows the last of count vertices of format fmt, sized
+ * from the CP vertex registers decoded from the bytes sent to Aurora, or from Aurora's API state when that decode is
+ * stalled. With no vertex bytes to wait for, GXEnd follows at once. A count of 65535 is GX_AUTO to Aurora, which then
+ * sends a sized draw whose byte length GXEnd fills in; closed after 65535 vertices, it carries the same count.
  */
 void open_vertices(u32 fmt, u16 count) {
     g_begin_fmt = static_cast<u8>(fmt);
     g_begin_count = count;
-    g_begin_bytes = static_cast<u32>(count) * vertex_size(fmt);
+    const u32 api = vertex_size(fmt);
+    bool known = false;
+    const u32 decoded = decoded_vertex_size(fmt, &known);
+    u32 size = api;
+    if (known) {
+        g_begin_decoded++;
+        size = decoded;
+        if (decoded != api && g_begin_api_differs++ < 4)
+            std::printf(
+                "[gx] vertex size of format %u: %u from the CP registers sent to Aurora, %u from its API state; "
+                "the CP size is used\n",
+                fmt, decoded, api);
+    } else {
+        g_begin_decode_stalled++;
+    }
+    g_begin_bytes = static_cast<u32>(count) * size;
     g_begin_check_pending = g_mode == Mode::Check;
     if (count == GX_AUTO)
         g_begin_auto++;
@@ -380,6 +426,8 @@ int replace_flag(const char* name) {
  * calls also go to Aurora.
  */
 void on_pipe(void*, const u8* data, u32 size) {
+    if (g_game_stores.empty() || g_game_stores.back().second != g_cpu->pc)
+        g_game_stores.emplace_back(g_game.size(), g_cpu->pc);
     g_game.insert(g_game.end(), data, data + size);
     g_pipe_bytes[g_call] += size;
     if (g_mode != Mode::Check)
@@ -387,6 +435,49 @@ void on_pipe(void*, const u8* data, u32 size) {
     note_store_origin();
     if (!g_replaced_depth)
         to_aurora(data, size);
+}
+
+/**
+ * By-name mode: decodes the bytes added to Aurora's command buffer since the last call into the register file of the
+ * bytes sent, up to the first command that is cut off or cannot be sized, and moves the cursor past them. Called with
+ * no by-name draw open, so a draw's vertex bytes are complete. Does nothing once the decode is held.
+ */
+void decode_sent() {
+    if (g_sent_held)
+        return;
+    const size_t size = aurora::gx::fifo::get_buffer_size();
+    if (g_sent_cursor > size)
+        g_sent_cursor = 0;
+    gx_shadow::ParseResult r;
+    g_sent_cursor += gx_shadow::parse(aurora::gx::fifo::get_buffer_data() + g_sent_cursor, size - g_sent_cursor,
+                                      g_sent_file, g_call, false, shadow_resolve, host_to_phys, &r);
+    if (r.unknown && ++g_sent_unknown <= 4)
+        std::printf("[gx] by-name decode stopped at an unknown command %02x/%04x\n", r.unknown_opcode, r.unknown_sub);
+    if (r.truncated && ++g_sent_truncated <= 4)
+        std::printf("[gx] by-name decode stopped at a cut-off command %02x\n", r.truncated_opcode);
+}
+
+/**
+ * Returns the vertex size of format fmt under the CP vertex registers of the bytes sent to Aurora, after Aurora's
+ * GXBegin has written its state flush and draw header. The bytes from the decoded point to that header are applied to
+ * the register file without moving past them (the next decode applies the same absolute writes again and skips the
+ * vertices). Sets *known to true only when that decode stops at a draw header ending the buffer, the one Aurora's
+ * GXBegin just wrote; false once the by-name decode is held, or at a command it cannot size or that is cut off.
+ */
+u32 decoded_vertex_size(u32 fmt, bool* known) {
+    gx_shadow::ParseResult r;
+    const u8* data = aurora::gx::fifo::get_buffer_data();
+    const size_t size = aurora::gx::fifo::get_buffer_size();
+    gx_shadow::RegFile& file = g_mode == Mode::Check ? g_aurora_file : g_sent_file;
+    if (g_mode == Mode::ByName && g_sent_held) {
+        *known = false;
+        return 0;
+    }
+    const size_t from = g_mode == Mode::Check ? 0 : (g_sent_cursor <= size ? g_sent_cursor : size);
+    const size_t used =
+        gx_shadow::parse(data + from, size - from, file, g_call, true, shadow_resolve, host_to_phys, &r);
+    *known = r.draw && r.unknown == 0 && from + used == size;
+    return *known ? file.vertex_size(static_cast<u8>(fmt)) : 0u;
 }
 
 /** Ends a replaced call of the check mode when the game's function returns. */
@@ -414,7 +505,62 @@ void dump_bytes(const char* label, const u8* p, size_t n) {
     std::printf("\n");
 }
 
-/** Parses the previous top-level call's game and Aurora streams and compares them at draws and display-list calls. */
+/**
+ * Sorts the game stream's vertex descriptor and VAT writes by the program counter of the pipe store that wrote their
+ * command byte: inside the GX library, outside it, or inside a called display list. The parse started at offset base
+ * of the game stream.
+ */
+void note_vertex_format_writes(const gx_shadow::ParseResult& gr, size_t base) {
+    g_vtxfmt_lists += gr.vertex_format_in_lists;
+    for (const size_t offset : gr.vertex_format_at) {
+        const size_t at = base + offset;
+        auto it = std::upper_bound(g_game_stores.begin(), g_game_stores.end(), at,
+                                   [](size_t offset, const std::pair<size_t, u32>& s) { return offset < s.first; });
+        if (it == g_game_stores.begin())
+            continue;
+        const u32 pc = std::prev(it)->second;
+        if (pc >= g_layout.lib_lo && pc < g_layout.lib_hi) {
+            g_vtxfmt_library++;
+        } else {
+            g_vtxfmt_outside++;
+            g_vtxfmt_outside_pcs.insert(pc);
+        }
+    }
+}
+
+/**
+ * Parses the rest of the game and Aurora streams after the first draw header each holds into their files, skipping the
+ * vertices, compares the texture copies found there, adds unknown and cut-off commands to the counts, and counts the
+ * game bytes parsed there. In the plain shadow mode the Aurora stream gets no vertex bytes, so only the game stream is
+ * parsed there and its copies are counted, not compared.
+ */
+void parse_after_draw(const gx_shadow::ParseResult& gr, const gx_shadow::ParseResult& ar) {
+    gx_shadow::ParseResult g2, a2;
+    if (gr.draw) {
+        const size_t from = gr.draw_at;
+        g_after_draw_bytes += gx_shadow::parse(g_game.data() + from, g_game.size() - from, g_game_file, g_call, false,
+                                               shadow_resolve, nullptr, &g2);
+        note_vertex_format_writes(g2, from);
+        g_unknown_game += g2.unknown;
+        g_truncated_game += g2.truncated;
+    }
+    if (ar.draw && g_mode == Mode::Check) {
+        const size_t from = ar.draw_at;
+        gx_shadow::parse(aurora::gx::fifo::get_buffer_data() + from, aurora::gx::fifo::get_buffer_size() - from,
+                         g_aurora_file, g_call, false, shadow_resolve, host_to_phys, &a2);
+        g_unknown_aurora += a2.unknown;
+        g_truncated_aurora += a2.truncated;
+    }
+    if (g_mode == Mode::Check && g_call_compare && (!g2.copy_list.empty() || !a2.copy_list.empty()))
+        g_cmp.compare_copies(g2.copy_list, a2.copy_list, g_draws);
+    else
+        g_after_draw_copies_unchecked += g2.copy_list.size();
+}
+
+/**
+ * Parses the previous top-level call's game and Aurora streams, compares them at the first draw or display-list call,
+ * then parses the rest of both streams.
+ */
 void finish_call() {
     if (g_dump_at && g_draws + 3 >= g_dump_at) {
         g_dump_at = 0;
@@ -440,6 +586,7 @@ void finish_call() {
             std::printf("[gx] vertex bytes differ at compare %" PRIu64 ": format %u, %u vertices, Aurora %u, game %u\n",
                         g_draws + 1, g_begin_fmt, g_begin_count, g_begin_bytes, game);
     }
+    note_vertex_format_writes(gr, 0);
     g_unknown_game += gr.unknown;
     g_unknown_aurora += ar.unknown;
     g_truncated_game += gr.truncated;
@@ -452,6 +599,8 @@ void finish_call() {
                         ar.draw_count);
         g_draw_header_mismatch++;
     }
+    if (g_call_compare && (!gr.copy_list.empty() || !ar.copy_list.empty()))
+        g_cmp.compare_copies(gr.copy_list, ar.copy_list, g_draws + 1);
     if (g_call_compare && (gr.draw || ar.draw || gr.display_lists || ar.display_lists)) {
         g_draws++;
         const u64 clean_before = g_cmp.clean();
@@ -459,7 +608,9 @@ void finish_call() {
         if (g_dump_left && g_cmp.clean() == clean_before)
             std::printf("[gx-dump] compare %" PRIu64 " differs (after %s)\n", g_draws, g_call);
     }
+    parse_after_draw(gr, ar);
     g_game.clear();
+    g_game_stores.clear();
     aurora::gx::fifo::clear_buffer();
 }
 
@@ -706,6 +857,8 @@ H(GXInit) {
 H(GXBegin) {
     ENTER(GXBegin, true);
     tripwire(c, "GXBegin");
+    if (g_mode == Mode::ByName)
+        decode_sent();
     const u16 count = static_cast<u16>(A(2));
     GXBegin(static_cast<GXPrimitive>(A(0) & 0xFF), static_cast<GXVtxFmt>(A(1) & 0xFF), count);
     g_in_begin = true;
@@ -831,6 +984,9 @@ H(GXSetDispCopySrc) {
 
 H(GXSetTexCopySrc) {
     ENTER(GXSetTexCopySrc, false);
+    g_copy_src_width = static_cast<u16>(A(2));
+    g_copy_src_height = static_cast<u16>(A(3));
+    g_copy_src_valid = true;
     GXSetTexCopySrc(static_cast<u16>(A(0)), static_cast<u16>(A(1)), static_cast<u16>(A(2)), static_cast<u16>(A(3)));
     return leave();
 }
@@ -843,6 +999,10 @@ H(GXSetDispCopyDst) {
 
 H(GXSetTexCopyDst) {
     ENTER(GXSetTexCopyDst, false);
+    g_copy_dst_width = static_cast<u16>(A(0));
+    g_copy_format = A(2);
+    g_copy_box = A(3) != 0;
+    g_copy_dst_valid = true;
     GXSetTexCopyDst(static_cast<u16>(A(0)), static_cast<u16>(A(1)), static_cast<GXTexFmt>(A(2)),
                     static_cast<GXBool>(A(3)));
     return leave();
@@ -888,9 +1048,29 @@ H(GXCopyDisp) {
     return leave();
 }
 
+/**
+ * Sends Aurora a copy destination of the size the copy writes: the copy source, halved and rounded up with the box
+ * filter, as Aurora's raw command decoder derives it. The hardware has no destination height and takes only the row
+ * stride from the destination width, so a destination declared larger than the source
+ * would otherwise give Aurora a texture larger than the one the copy fills. Counts copies whose declared width differs
+ * from the written width.
+ */
+void size_copy_destination() {
+    if (!g_copy_src_valid || !g_copy_dst_valid)
+        return;
+    const u32 width = g_copy_box ? (g_copy_src_width + 1u) / 2u : g_copy_src_width;
+    const u32 height = g_copy_box ? (g_copy_src_height + 1u) / 2u : g_copy_src_height;
+    if (width != g_copy_dst_width)
+        g_copy_width_differs++;
+    GXSetTexCopyDst(static_cast<u16>(width), static_cast<u16>(height), static_cast<GXTexFmt>(g_copy_format),
+                    g_copy_box ? GX_TRUE : GX_FALSE);
+    g_copy_resized++;
+}
+
 H(GXCopyTex) {
     ENTER(GXCopyTex, true);
     g_copy_dests.insert(to_physical(A(0)));
+    size_copy_destination();
     GXCopyTex(host_at(A(0), 1), static_cast<GXBool>(A(1)));
     return leave();
 }
@@ -1592,6 +1772,22 @@ bool gx_byname_pipe(const u8* data, u32 size) {
     return true;
 }
 
+void gx_byname_buffer_consumed(void) {
+    if (g_mode != Mode::ByName)
+        return;
+    if (g_vtx_open) {
+        g_sent_held = true;
+        g_sent_holds++;
+    } else {
+        decode_sent();
+    }
+    g_sent_cursor = 0;
+}
+
+bool gx_byname_draw_open(void) {
+    return g_mode == Mode::ByName && g_vtx_open;
+}
+
 bool gx_byname_requested(void) {
     const char* text = std::getenv("THAWMERE_GX_BYNAME");
     if (!text || !*text || std::strcmp(text, "0") == 0)
@@ -1718,8 +1914,13 @@ namespace {
 void report_byname_checks() {
     std::printf("vertices      : %" PRIu64 " Aurora GXBegin closed at the vertex byte count, %" PRIu64
                 " with no vertex bytes, %" PRIu64 " still open at the next call, %" PRIu64
-                " of 65535 vertices (sent as sized draws)",
-                g_begin_closed, g_begin_empty, g_begin_short, g_begin_auto);
+                " of 65535 vertices (sent as sized draws); %" PRIu64
+                " sized from the CP registers sent to Aurora, %" PRIu64 " where Aurora's API state differs, %" PRIu64
+                " from the API state (decode held or stopped; %" PRIu64
+                " buffer drains inside a draw, after which the API state sizes every draw, %" PRIu64
+                " decodes stopped at an unknown command, %" PRIu64 " at a cut-off command)",
+                g_begin_closed, g_begin_empty, g_begin_short, g_begin_auto, g_begin_decoded, g_begin_api_differs,
+                g_begin_decode_stalled, g_sent_holds, g_sent_unknown, g_sent_truncated);
     if (g_mode == Mode::Check)
         std::printf("; %" PRIu64 " sizes compared with the game's vertex registers, %" PRIu64 " differ",
                     g_begin_size_checked, g_begin_size_mismatch);
@@ -1747,6 +1948,9 @@ void gx_shadow_report(void) {
         std::printf("TLUT registers: %" PRIu64 " sent from the game's TLUT regions, %" PRIu64
                     " colour-index loads without one\n",
                     g_tlut_sent, g_tlut_unresolved);
+        std::printf("copies        : %" PRIu64 " texture copies sized from their source, %" PRIu64
+                    " with a declared width other than the written one\n",
+                    g_copy_resized, g_copy_width_differs);
         std::printf("tripwire      : %" PRIu64 " times a guest dirty flag was found set (%s)\n", g_trip_hits,
                     g_layout.has_dirty_state ? "checked at GXBegin, GXFlush, GXCallDisplayList, GXSetDrawSync"
                                              : "off: no dirty_state in the layout");
@@ -1772,8 +1976,10 @@ void gx_shadow_report(void) {
                 " unknown Aurora commands, %" PRIu64 "/%" PRIu64 " truncated game/Aurora\n",
                 g_draw_header_mismatch, g_unknown_game, g_unknown_aurora, g_truncated_game, g_truncated_aurora);
     std::printf("textures      : %" PRIu64 " loads, %zu identities, %" PRIu64 " hashes, %" PRIu64 " rewritten, %" PRIu64
-                " unresolved, %zu copy destinations\n",
-                g_tex_loads, g_tex_ids.size(), g_tex_hashes, g_tex_rewrites, g_tex_unresolved, g_copy_dests.size());
+                " unresolved, %zu copy destinations, %" PRIu64 " copies sized from their source (%" PRIu64
+                " with a declared width other than the written one)\n",
+                g_tex_loads, g_tex_ids.size(), g_tex_hashes, g_tex_rewrites, g_tex_unresolved, g_copy_dests.size(),
+                g_copy_resized, g_copy_width_differs);
     std::printf("skipped       : %" PRIu64 " display-list calls (no host memory), %" PRIu64 " light loads (id 0)\n",
                 g_list_skipped, g_light_skipped);
     std::printf("TLUT registers: %" PRIu64 " sent from the game's TLUT regions, %" PRIu64
@@ -1781,6 +1987,14 @@ void gx_shadow_report(void) {
                 g_tlut_sent, g_tlut_unresolved);
     std::printf("projection    : %" PRIu64 " GXGetProjectionv results compared with Aurora's, %" PRIu64 " differ\n",
                 g_proj_checked, g_proj_mismatch);
+    std::printf("vertex format : %" PRIu64
+                " CP vertex descriptor/VAT writes stored from inside the GX library, %" PRIu64
+                " from outside it, %" PRIu64 " inside display lists; %" PRIu64
+                " game bytes parsed after a call's first draw header, %" PRIu64 " copies there not compared",
+                g_vtxfmt_library, g_vtxfmt_outside, g_vtxfmt_lists, g_after_draw_bytes, g_after_draw_copies_unchecked);
+    for (const u32 pc : g_vtxfmt_outside_pcs)
+        std::printf(" %08x", pc);
+    std::printf("\n");
     if (g_mode == Mode::Shadow)
         std::printf("returns       : %" PRIu64 " calls whose return could not be trapped\n", g_trap_failures);
     std::printf("pipe bytes    :");

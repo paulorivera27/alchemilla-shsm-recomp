@@ -103,8 +103,11 @@ long aurora_payload(uint16_t sub, const uint8_t* p, size_t avail) {
 }
 
 /**
- * True for BP registers that are commands, copy sources, cache masks or texture TMEM placement rather than draw state.
- * The TLUT registers (0x98-0x9B, 0xB8-0xBB) are compared: their TMEM offset picks the palette a load placed there.
+ * True for BP registers that are commands, copy set-up, cache masks or texture TMEM placement rather than draw state.
+ * The copy set-up (BP 49/4A source, 4B destination, 4D stride, 4E display y scale, 52 trigger) is compared as copies
+ * by compare_copies. The stride (BP 4D) comes from the declared destination width, which Aurora does not use: its copy
+ * texture takes the size the copy writes; the by-name hooks count declared widths that differ from it. The TLUT
+ * registers (0x98-0x9B, 0xB8-0xBB) are compared: their TMEM offset picks the palette a load placed there.
  */
 bool bp_ignored(uint32_t reg) {
     if (reg >= 0x8C && reg <= 0x93)
@@ -112,7 +115,6 @@ bool bp_ignored(uint32_t reg) {
     if (reg >= 0xAC && reg <= 0xB3)
         return true;
     switch (reg) {
-    case 0x0F:
     case 0x49:
     case 0x4A:
     case 0x45:
@@ -126,7 +128,6 @@ bool bp_ignored(uint32_t reg) {
     case 0x64:
     case 0x65:
     case 0x66:
-    case 0x67:
     case 0xFE:
         return true;
     default:
@@ -138,6 +139,13 @@ bool bp_ignored(uint32_t reg) {
 bool cp_compared(uint32_t reg) {
     return reg == 0x30 || reg == 0x40 || reg == 0x50 || reg == 0x60 || (reg >= 0x70 && reg <= 0x77) ||
            (reg >= 0x80 && reg <= 0x87) || (reg >= 0x90 && reg <= 0x97) || (reg >= 0xA0 && reg <= 0xBF);
+}
+
+/** True for the CP registers that set the vertex size: the vertex descriptor (50, 60) and the VAT (70-77, 80-87,
+ * 90-97). */
+bool vertex_format_reg(uint32_t reg) {
+    return reg == 0x50 || reg == 0x60 || (reg >= 0x70 && reg <= 0x77) || (reg >= 0x80 && reg <= 0x87) ||
+           (reg >= 0x90 && reg <= 0x97);
 }
 
 /** Interprets the bits of v as a float. */
@@ -193,6 +201,39 @@ void RegFile::xf_write(uint32_t addr, uint32_t value, const char* who) {
     xf[addr] = value;
     xf_valid[addr] = true;
     xf_by[addr] = who;
+}
+
+uint32_t copy_format_of(uint32_t tex_format) {
+    const uint32_t real = tex_format & 0xFu;
+    const bool depth = (tex_format & 0x10u) != 0;
+    const bool intensity = (tex_format & 0x30u) == 0 && real <= 3u;
+    return real | (intensity ? 0x10u : 0u) | (depth ? 0x20u : 0u);
+}
+
+Copy RegFile::copy_at(uint32_t trigger) const {
+    Copy c;
+    c.display = bits(trigger, 14, 1) != 0;
+    c.clear = bits(trigger, 11, 1) != 0;
+    c.source = bp[0x49] & 0xFFFFFu;
+    c.source_size = bp[0x4A] & 0xFFFFFu;
+    c.dest = ext_copy_dest ? ext_dest : (bp[0x4B] & 0xFFFFFFu) << 5;
+    if (ext_copy_dst) {
+        c.format = copy_format_of(ext_dst_format);
+        c.dest_size = ext_dst_height << 16 | ext_dst_width;
+        return c;
+    }
+    const uint32_t target = bits(trigger, 3, 4);
+    const uint32_t real = target >> 1 | (target & 1u) << 3;
+    const bool depth = bp_valid[0x43] && bits(bp[0x43], 0, 3) == 3u;
+    c.format = real | bits(trigger, 15, 1) << 4 | (depth ? 0x20u : 0u);
+    uint32_t width = bits(bp[0x4A], 0, 10) + 1u;
+    uint32_t height = bits(bp[0x4A], 10, 10) + 1u;
+    if (bits(trigger, 9, 1)) {
+        width = (width + 1u) / 2u;
+        height = (height + 1u) / 2u;
+    }
+    c.dest_size = height << 16 | width;
+    return c;
 }
 
 uint32_t RegFile::vertex_size(uint8_t fmt) const {
@@ -261,6 +302,12 @@ size_t parse_at(const uint8_t* data, size_t size, RegFile& file, const char* who
             if (left < 6)
                 return truncated(pos, cmd, out);
             file.cp_write(data[pos + 1], be32(data + pos + 2), who);
+            if (out && vertex_format_reg(data[pos + 1])) {
+                if (depth)
+                    out->vertex_format_in_lists++;
+                else
+                    out->vertex_format_at.push_back(pos);
+            }
             pos += 6;
             continue;
         }
@@ -287,9 +334,11 @@ size_t parse_at(const uint8_t* data, size_t size, RegFile& file, const char* who
             if (left < 5)
                 return truncated(pos, cmd, out);
             const uint32_t raw = be32(data + pos + 1);
-            if ((raw >> 24) == 0x52 && out)
-                out->copies++;
             file.bp_write(raw, who);
+            if ((raw >> 24) == 0x52 && out) {
+                out->copies++;
+                out->copy_list.push_back(file.copy_at(file.bp[0x52]));
+            }
             pos += 5;
             continue;
         }
@@ -318,7 +367,18 @@ size_t parse_at(const uint8_t* data, size_t size, RegFile& file, const char* who
             const uint8_t* p = data + pos + 3;
             const size_t avail = left - 3;
             if (sub == 0x40) {
-                if (avail < 5 || avail - 5 < be32(p + 1))
+                if (avail < 5)
+                    return truncated(pos, cmd, out);
+                if (stop_at_draw) {
+                    if (out) {
+                        out->draw = true;
+                        out->draw_cmd = p[0];
+                        out->draw_count = 0xFFFF;
+                        out->draw_at = pos;
+                    }
+                    return pos + 8;
+                }
+                if (avail - 5 < be32(p + 1))
                     return truncated(pos, cmd, out);
                 pos += 3 + 5 + be32(p + 1);
                 continue;
@@ -341,6 +401,14 @@ size_t parse_at(const uint8_t* data, size_t size, RegFile& file, const char* who
             if (sub >= 0x10 && sub <= 0x1F && to_phys) {
                 const void* host = reinterpret_cast<const void*>(static_cast<uintptr_t>(be64(p)));
                 file.cp_write(static_cast<uint8_t>(0xA0 | (sub & 0xF)), to_phys(host), who);
+            } else if (sub == 0x36) {
+                file.ext_copy_dst = true;
+                file.ext_dst_width = be32(p);
+                file.ext_dst_height = be32(p + 4);
+                file.ext_dst_format = be32(p + 8);
+            } else if (sub == 0x37 && to_phys) {
+                file.ext_copy_dest = true;
+                file.ext_dest = to_phys(reinterpret_cast<const void*>(static_cast<uintptr_t>(be64(p))));
             } else if (sub == 0x35) {
                 const uint32_t left_px = be32(p), top = be32(p + 4), wd = be32(p + 8), ht = be32(p + 12);
                 file.bp_write(0x49u << 24 | (top & 0x3FF) << 10 | (left_px & 0x3FF), who);
@@ -358,6 +426,7 @@ size_t parse_at(const uint8_t* data, size_t size, RegFile& file, const char* who
                     out->draw = true;
                     out->draw_cmd = cmd;
                     out->draw_count = count;
+                    out->draw_at = pos;
                 }
                 return pos + 3;
             }
@@ -435,11 +504,55 @@ void Comparator::compare(const RegFile& game, const RegFile& aurora, uint64_t dr
         clean_++;
 }
 
+void Comparator::compare_copies(const std::vector<Copy>& game, const std::vector<Copy>& aurora, uint64_t draw_index) {
+    std::vector<const Copy*> g, a;
+    for (const Copy& c : game) {
+        if (c.display) {
+            display_copies_++;
+            display_clears_ += c.clear ? 1u : 0u;
+        } else {
+            g.push_back(&c);
+        }
+    }
+    for (const Copy& c : aurora)
+        if (!c.display)
+            a.push_back(&c);
+    if (g.size() != a.size())
+        note("copy count", static_cast<uint32_t>(g.size()), true, "the copy trigger", static_cast<uint32_t>(a.size()),
+             true, "the copy trigger", draw_index);
+    for (size_t i = 0; i < g.size() && i < a.size(); i++) {
+        const Copy& x = *g[i];
+        const Copy& y = *a[i];
+        copies_++;
+        const std::pair<const char*, std::pair<uint32_t, uint32_t>> fields[] = {
+            {"copy source", {x.source, y.source}},
+            {"copy source size", {x.source_size, y.source_size}},
+            {"copy dest", {x.dest, y.dest}},
+            {"copy format", {x.format, y.format}},
+            {"copy dest size", {x.dest_size, y.dest_size}},
+            {"copy clear", {x.clear, y.clear}},
+        };
+        bool same = true;
+        for (const auto& [key, values] : fields) {
+            if (values.first == values.second)
+                continue;
+            same = false;
+            note(key, values.first, true, "the copy trigger", values.second, true, "the copy trigger", draw_index);
+        }
+        if (same)
+            copies_clean_++;
+    }
+}
+
 void Comparator::report() const {
     std::printf("GX shadow    : %llu compare points, %llu with every register both sides wrote identical, %zu "
                 "registers differed\n",
                 static_cast<unsigned long long>(compares_), static_cast<unsigned long long>(clean_),
                 mismatches_.size());
+    std::printf("copies       : %llu texture copies compared, %llu with every field identical; %llu display copies "
+                "(%llu clearing) only counted\n",
+                static_cast<unsigned long long>(copies_), static_cast<unsigned long long>(copies_clean_),
+                static_cast<unsigned long long>(display_copies_), static_cast<unsigned long long>(display_clears_));
     std::vector<std::pair<std::string, Mismatch>> rows(mismatches_.begin(), mismatches_.end());
     std::stable_sort(rows.begin(), rows.end(), [](const auto& x, const auto& y) {
         const bool xo = x.first.find("one side") != std::string::npos;

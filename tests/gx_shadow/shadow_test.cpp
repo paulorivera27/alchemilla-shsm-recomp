@@ -326,6 +326,149 @@ void test_tlut_compared() {
     check(c.clean() == 0, "TLUT register: a different TMEM offset is reported");
 }
 
+/** Appends an Aurora extension command header. */
+void ext(std::vector<uint8_t>& s, uint16_t sub) {
+    s.push_back(0x50);
+    s.push_back(static_cast<uint8_t>(sub >> 8));
+    s.push_back(static_cast<uint8_t>(sub));
+}
+
+/** Appends a big-endian u64. */
+void put64(std::vector<uint8_t>& s, uint64_t v) {
+    put32(s, static_cast<uint32_t>(v >> 32));
+    put32(s, static_cast<uint32_t>(v));
+}
+
+/** Returns a made-up physical address for any host pointer. */
+uint32_t fake_phys(const void*) {
+    return 0x00345600u;
+}
+
+/**
+ * Builds a register-level texture copy (source 16,8 size 64x48, destination 0x00345600, box filter, clear, target
+ * format code target with the intensity flag) and Aurora's command-level form of it (format fmt, size 32x24).
+ */
+void copy_streams(std::vector<uint8_t>& game, std::vector<uint8_t>& aurora, uint32_t target, bool intensity,
+                  uint32_t fmt, bool depth) {
+    if (depth)
+        bp(game, 0x43000003u);
+    bp(game, 0x49000000u | 8u << 10 | 16u);
+    bp(game, 0x4A000000u | 47u << 10 | 63u);
+    bp(game, 0x4B000000u | 0x00345600u >> 5);
+    bp(game, 0x52000000u | (intensity ? 1u << 15 : 0u) | 1u << 11 | 1u << 9 | target << 3);
+    ext(aurora, 0x35);
+    put32(aurora, 16);
+    put32(aurora, 8);
+    put32(aurora, 64);
+    put32(aurora, 48);
+    ext(aurora, 0x36);
+    put32(aurora, 32);
+    put32(aurora, 24);
+    put32(aurora, fmt);
+    aurora.push_back(1);
+    ext(aurora, 0x37);
+    put64(aurora, 0x7F0000001000ull);
+    bp(aurora, 0x52000000u | 1u << 11);
+}
+
+/** Compares one copy pair and returns whether every field was identical. */
+bool copies_equal(uint32_t target, bool intensity, uint32_t fmt, bool depth) {
+    std::vector<uint8_t> a, b;
+    copy_streams(a, b, target, intensity, fmt, depth);
+    gx_shadow::RegFile fa, fb;
+    gx_shadow::ParseResult ra, rb;
+    gx_shadow::parse(a.data(), a.size(), fa, "game", false, nullptr, nullptr, &ra);
+    gx_shadow::parse(b.data(), b.size(), fb, "aurora", false, nullptr, fake_phys, &rb);
+    gx_shadow::Comparator c;
+    c.compare_copies(ra.copy_list, rb.copy_list, 1);
+    return ra.copy_list.size() == 1 && rb.copy_list.size() == 1 && c.copies() == 1 && c.copies_clean() == 1;
+}
+
+/**
+ * Texture copies: the register form and Aurora's command form of the same copy agree (RGB565; RA8 as target code 6;
+ * I8 with the intensity flag at target code 2; a Z24X8 depth copy); a different format, a missing box filter, another
+ * destination or a different clear are reported; display copies are only counted.
+ */
+void test_copies() {
+    check(copies_equal(8, false, 0x4, false), "copy: RGB565 equal");
+    check(copies_equal(6, false, 0x23, false), "copy: RA8 equal");
+    check(copies_equal(2, true, 0x1, false), "copy: I8 equal");
+    check(copies_equal(12, false, 0x16, true), "copy: Z24X8 equal");
+    check(!copies_equal(8, false, 0x5, false), "copy: RGB5A3 against RGB565 reported");
+    check(!copies_equal(12, false, 0x16, false), "copy: colour copy against a depth format reported");
+    check(!copies_equal(2, false, 0x1, false), "copy: missing intensity flag reported");
+    std::vector<uint8_t> a, b;
+    copy_streams(a, b, 8, false, 0x4, false);
+    a[a.size() - 2] &= static_cast<uint8_t>(~0x02u);
+    gx_shadow::RegFile fa, fb;
+    gx_shadow::ParseResult ra, rb;
+    gx_shadow::parse(a.data(), a.size(), fa, "game", false, nullptr, nullptr, &ra);
+    gx_shadow::parse(b.data(), b.size(), fb, "aurora", false, nullptr, fake_phys, &rb);
+    gx_shadow::Comparator c;
+    c.compare_copies(ra.copy_list, rb.copy_list, 1);
+    check(c.copies() == 1 && c.copies_clean() == 0, "copy: missing box filter reported as a destination size");
+    gx_shadow::RegFile fd;
+    gx_shadow::ParseResult rd;
+    std::vector<uint8_t> d;
+    bp(d, 0x52000000u | 1u << 14 | 1u << 11);
+    gx_shadow::parse(d.data(), d.size(), fd, "game", false, nullptr, nullptr, &rd);
+    gx_shadow::Comparator cd;
+    cd.compare_copies(rd.copy_list, {}, 1);
+    check(rd.copy_list.size() == 1 && rd.copy_list[0].display && cd.copies() == 0 && cd.clean() == 0,
+          "copy: a display copy is counted, not compared");
+    std::vector<uint8_t> e;
+    bp(e, 0x52000000u);
+    gx_shadow::RegFile fe;
+    gx_shadow::ParseResult re;
+    gx_shadow::parse(e.data(), e.size(), fe, "game", false, nullptr, nullptr, &re);
+    gx_shadow::Comparator ce;
+    ce.compare_copies(re.copy_list, {}, 1);
+    check(ce.copies() == 0 && ce.mismatches("copy count") == 1,
+          "copy: a texture copy with no counterpart is a count mismatch, not a field compare");
+}
+
+/** With stop_at_draw, a draw command and Aurora's sized draw both end the parse with their header offset recorded. */
+void test_stop_at_draw() {
+    std::vector<uint8_t> s;
+    bp(s, 0x47000001u);
+    s.push_back(0x90);
+    s.push_back(0x00);
+    s.push_back(0x02);
+    gx_shadow::RegFile f;
+    gx_shadow::ParseResult r;
+    size_t used = gx_shadow::parse(s.data(), s.size(), f, "t", true, nullptr, nullptr, &r);
+    check(r.draw && r.draw_at == 5 && r.draw_count == 2 && used == s.size(), "stop: draw header offset");
+    std::vector<uint8_t> a;
+    bp(a, 0x47000001u);
+    ext(a, 0x40);
+    a.push_back(0x98);
+    put32(a, 0);
+    gx_shadow::ParseResult ra;
+    used = gx_shadow::parse(a.data(), a.size(), f, "t", true, nullptr, nullptr, &ra);
+    check(ra.draw && ra.draw_at == 5 && ra.draw_cmd == 0x98 && ra.draw_count == 0xFFFF && used == a.size(),
+          "stop: Aurora sized draw is a draw");
+}
+
+/** Vertex descriptor and VAT writes are located at top level and counted inside display lists; others are not. */
+void test_vertex_format_writes() {
+    g_list.clear();
+    cp(g_list, 0x70, 1u);
+    std::vector<uint8_t> s;
+    cp(s, 0x30, 1u);
+    cp(s, 0x50, 1u);
+    s.push_back(0x40);
+    put32(s, kListAddress);
+    put32(s, static_cast<uint32_t>(g_list.size()));
+    cp(s, 0x97, 1u);
+    cp(s, 0xA0, 1u);
+    gx_shadow::RegFile f;
+    gx_shadow::ParseResult r;
+    gx_shadow::parse(s.data(), s.size(), f, "game", false, resolve, nullptr, &r);
+    check(r.vertex_format_at.size() == 2 && r.vertex_format_at[0] == 6 && r.vertex_format_at[1] == 21 &&
+              r.vertex_format_in_lists == 1,
+          "vertex format: CP 50 and 97 located, CP 70 in the list counted, CP 30 and A0 not");
+}
+
 /** Reads a whole file, or returns false. */
 bool read_file(const char* path, std::vector<uint8_t>& out) {
     FILE* file = std::fopen(path, "rb");
@@ -377,6 +520,9 @@ int main(int argc, char** argv) {
     test_aurora_sized();
     test_truncated_in_list();
     test_ignored();
+    test_copies();
+    test_vertex_format_writes();
+    test_stop_at_draw();
     test_tlut_compared();
     if (g_failures) {
         std::fprintf(stderr, "%d failures\n", g_failures);

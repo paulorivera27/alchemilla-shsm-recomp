@@ -253,6 +253,7 @@ void present(u64 retrace) {
             else
                 std::fprintf(stderr, "[gx] cannot write %s\n", path.c_str());
         }
+        gx_byname_buffer_consumed();
         aurora::gx::fifo::drain();
         bool shot = false;
         while (g_shot_next < g_shot_retraces.size() && g_shot_retraces[g_shot_next] <= retrace) {
@@ -271,6 +272,7 @@ void present(u64 retrace) {
         if (shot)
             write_shot(retrace);
     } else {
+        gx_byname_buffer_consumed();
         aurora::gx::fifo::clear_buffer();
     }
     pump_events();
@@ -345,7 +347,7 @@ void gx_aurora_display_copied(void) {
 void gx_aurora_frame(u64 retrace) {
     if (!g_open)
         return;
-    if (g_copies == 0)
+    if (g_copies == 0 && !gx_byname_draw_open())
         present(retrace);
     else
         pump_events();
