@@ -20,6 +20,7 @@ add_executable(thawmere-native
   ios_info.c
   locked_cache.c
   module_path.c
+  nand.c
   os.c
   pace.c
   pad.c
@@ -86,6 +87,20 @@ target_include_directories(thawmere-dvd-test PRIVATE
   "${STATICRECOMP_ABI_DIR}")
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-dvd-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-nand-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/nand/nand_test.c"
+  nand.c
+  system.c
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-nand-test PRIVATE c_std_11)
+target_include_directories(thawmere-nand-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-nand-test PRIVATE ${THAWMERE_LIBM})
 endif()
 
 add_executable(thawmere-pad-test EXCLUDE_FROM_ALL
@@ -180,6 +195,7 @@ endif()
 add_executable(thawmere-report-test EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tests/system/report_test.c"
   system.c
+  nand.c
   ${THAWMERE_RUNNER_CORE})
 target_compile_features(thawmere-report-test PRIVATE c_std_11)
 target_include_directories(thawmere-report-test PRIVATE

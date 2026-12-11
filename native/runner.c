@@ -19,6 +19,7 @@
 #include "interp.h"
 #include "locked_cache.h"
 #include "module_path.h"
+#include "nand.h"
 #include "os.h"
 #include "pad.h"
 #include "realtime.h"
@@ -439,6 +440,7 @@ static bool default_game(char* out, size_t size) {
 static int stop_before_run(CPUState* cpu, void* handle, int code) {
     audio_sink_finish();
     dvd_shutdown();
+    nand_shutdown();
     sym_map_free(&g_rt.map);
     if (handle)
         dlclose(handle);
@@ -454,6 +456,7 @@ int main(int argc, char** argv) {
     const char* verified_arg = NULL;
     const char* ax_layout_arg = NULL;
     u64 dispatch_limit = 200000000ull;
+    bool limit_given = false;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--game") == 0 && i + 1 < argc)
@@ -466,9 +469,10 @@ int main(int argc, char** argv) {
             verified_arg = argv[++i];
         else if (strcmp(argv[i], "--ax-layout") == 0 && i + 1 < argc)
             ax_layout_arg = argv[++i];
-        else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc)
+        else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc) {
             dispatch_limit = strtoull(argv[++i], NULL, 0);
-        else {
+            limit_given = true;
+        } else {
             fprintf(stderr,
                     "usage: %s [--game <extracted dir>] [--module <g*_recomp.so>] [--map FILE] "
                     "[--verified-map FILE] [--ax-layout FILE] [--limit N]\n",
@@ -585,6 +589,7 @@ int main(int argc, char** argv) {
     const char* gx_mode = getenv("THAWMERE_GX");
     const bool gx_aurora = gx_mode && strcmp(gx_mode, "aurora") == 0;
     const bool gx_byname = gx_aurora && gx_byname_requested();
+    nand_setup(boot.disc_id, nand_play_session(gx_aurora, limit_given));
     const char* pace = getenv("THAWMERE_PACE");
     if (!gx_aurora && pace && *pace)
         fprintf(stderr, "THAWMERE_PACE needs THAWMERE_GX=aurora; ignored\n");
@@ -592,6 +597,7 @@ int main(int argc, char** argv) {
         gx_hooks_init(&g_rt.map);
     system_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
+    nand_hooks_init(&g_rt.map);
     bluetooth_hooks_init(&g_rt.map);
     pad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"));
     timers_hooks_init(&g_rt.map);
@@ -652,6 +658,7 @@ int main(int argc, char** argv) {
     audio_report();
     realtime_report();
     dvd_report(&g_rt.map);
+    nand_report();
     threads_report(&cpu, &g_rt.map);
     hooks_report(&g_rt.map);
     hooks_report_tail(&g_rt.map);
@@ -662,6 +669,7 @@ int main(int argc, char** argv) {
     peek(&cpu, getenv("THAWMERE_PEEK"));
 
     dvd_shutdown();
+    nand_shutdown();
     sym_map_free(&g_rt.map);
     dlclose(handle);
     free(cpu.exram);

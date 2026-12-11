@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef THAWMERE_NAND_H
+#define THAWMERE_NAND_H
+
+#include "core/cpu.h"
+#include "sym_map.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define NAND_FREE_BLOCKS_CEILING 0x00010000u
+#define NAND_FREE_INODES_CEILING 0x00010000u
+
+/** Free room on the host store, as the usage checks see it. */
+typedef struct NandHostSpace {
+    u64 free_bytes;
+    u64 free_inodes;
+    bool inode_limit;
+} NandHostSpace;
+
+/** Fills space with the host's free room; returns 0, or an error number when it cannot be read (space then unused). */
+typedef int (*NandSpaceFn)(int root_fd, NandHostSpace* space);
+
+/**
+ * Chooses the host root from THAWMERE_NAND, or in a play session from the default data directory, opens its
+ * directory descriptor and prints the start line. disc_id gives the home directory (its first four characters).
+ * An unusable setting leaves the root invalid: the run goes on and every call but NANDInit fails. After the first
+ * init it is reported and ignored.
+ */
+void nand_setup(const char* disc_id, bool play_session);
+
+/**
+ * Returns true for a play session, the only run that may use the default root: window mode, no --limit argument and
+ * THAWMERE_PAD not set at all.
+ */
+bool nand_play_session(bool window_mode, bool limit_given);
+
+/** Returns the start line's root text: where the root came from, or why it is invalid. */
+const char* nand_root_status(void);
+
+/** Returns true while the root is usable. */
+bool nand_root_valid(void);
+
+/**
+ * Initialises the library exactly as a NANDInit call does, for the OS start-up stand-ins; counted as "init (start-up)".
+ * Before nand_setup the root becomes invalid ("not set up") for the rest of the run. Returns OK.
+ */
+s32 nand_init_startup(void);
+
+/** Registers the native NAND library; a name missing from the map is reported once and left to game code. */
+void nand_hooks_init(const SymMap* map);
+
+/** Replaces the host free-room query (tests only); NULL restores the file system query. */
+void nand_set_space_query(NandSpaceFn fn);
+
+/** Prints the count of each call and result. */
+void nand_report(void);
+
+/** Closes every handle and the root descriptor and forgets all state, so a new set-up and first init can follow. */
+void nand_shutdown(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

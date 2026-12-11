@@ -2,6 +2,7 @@
 #include "system.h"
 
 #include "hooks.h"
+#include "nand.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -15,7 +16,6 @@
 #define SC_PROGRESSIVE_OFF 0u
 #define SC_PRODUCT_AREA_USA 1u
 #define SC_GAME_REGION_USA 1u
-#define NAND_RESULT_OK 0u
 
 #define REPORT_TEXT_MAX 1024u
 #define SPEC_DIGITS_MAX 3u
@@ -34,6 +34,16 @@ static u32 g_default_power_callback;
 static u32 g_default_reset_callback;
 
 static void return_zero(CPUState* cpu) {
+    hook_return(cpu, 0);
+}
+
+/**
+ * SCInit: there is no settings file to load, so it returns 0. It also initialises the native NAND library, as the
+ * console's start-up does before the game runs; a native settings library that replaces this stand-in must keep
+ * doing so.
+ */
+static void sc_init(CPUState* cpu) {
+    nand_init_startup();
     hook_return(cpu, 0);
 }
 
@@ -100,10 +110,6 @@ static void sc_product_area(CPUState* cpu) {
 
 static void sc_game_region(CPUState* cpu) {
     hook_return(cpu, SC_GAME_REGION_USA);
-}
-
-static void nand_init(CPUState* cpu) {
-    hook_return(cpu, NAND_RESULT_OK);
 }
 
 /** Reads the next variadic integer argument of a guest call, from r4-r10 and then the caller's stack area. */
@@ -256,11 +262,10 @@ void system_hooks_init(const SymMap* map) {
         fprintf(stderr, "[system] STM state symbols missing from the map, __OSInitSTM not hooked\n");
 
     hooks_register(map, "OSReport", os_report);
-    hooks_register(map, "NANDInit", nand_init);
     hooks_register(map, "__OSInitNet", return_zero);
     hooks_register(map, "__OSInitPlayTime", return_zero);
     hooks_register(map, "__OSStartPlayRecord", return_zero);
-    hooks_register(map, "SCInit", return_zero);
+    hooks_register(map, "SCInit", sc_init);
     hooks_register(map, "SCCheckStatus", sc_check_status);
     hooks_register(map, "SCFindU8Item", sc_find_none);
     hooks_register(map, "SCFindS8Item", sc_find_none);

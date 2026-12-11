@@ -1,0 +1,1156 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE
+
+#include "boot.h"
+#include "events.h"
+#include "hooks.h"
+#include "nand.h"
+#include "sym_map.h"
+#include "system.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define FN_BASE 0x80100000u
+#define CALLER 0x80180000u
+#define CALLBACK_FN 0x80190000u
+#define STACK 0x80300000u
+#define STRINGS 0x80400000u
+#define STRING_SLOTS 64u
+#define STRING_SLOT 0x100u
+#define INFOS 0x80500000u
+#define INFO_STRIDE 0x100u
+#define BLOCK 0x80600000u
+#define BUFFER 0x80700000u
+#define OUT 0x80710000u
+#define MEM2_BUFFER 0x90001000u
+#define CALLS_MAX 64u
+
+#define OK 0
+#define ACCESS (-1)
+#define BUSY (-3)
+#define CORRUPT (-4)
+#define EXISTS (-6)
+#define INVALID (-8)
+#define MAXFD (-10)
+#define NOEXISTS (-12)
+#define OPENFD (-14)
+#define MAXDEPTH (-16)
+#define FATAL (-128)
+
+#define A_READ 1u
+#define A_WRITE 2u
+#define A_RW 3u
+
+enum {
+    F_INIT,
+    F_OPEN,
+    F_PRIVATE_OPEN,
+    F_OPEN_ASYNC,
+    F_PRIVATE_OPEN_ASYNC,
+    F_CLOSE,
+    F_CLOSE_ASYNC,
+    F_READ,
+    F_WRITE,
+    F_READ_ASYNC,
+    F_WRITE_ASYNC,
+    F_SEEK_ASYNC,
+    F_PRIVATE_CREATE,
+    F_CREATE_ASYNC,
+    F_PRIVATE_CREATE_ASYNC,
+    F_CREATE_DIR_ASYNC,
+    F_PRIVATE_CREATE_DIR_ASYNC,
+    F_DELETE,
+    F_PRIVATE_DELETE,
+    F_DELETE_ASYNC,
+    F_PRIVATE_DELETE_ASYNC,
+    F_PRIVATE_STATUS,
+    F_PRIVATE_STATUS_ASYNC,
+    F_PRIVATE_TYPE_ASYNC,
+    F_SAFE_OPEN_ASYNC,
+    F_SAFE_CLOSE,
+    F_SAFE_CLOSE_ASYNC,
+    F_CHECK_ASYNC,
+    F_FREE_AREA,
+    F_COUNT
+};
+
+static const char* const g_names[F_COUNT] = {
+    "NANDInit",
+    "NANDOpen",
+    "NANDPrivateOpen",
+    "NANDOpenAsync",
+    "NANDPrivateOpenAsync",
+    "NANDClose",
+    "NANDCloseAsync",
+    "NANDRead",
+    "NANDWrite",
+    "NANDReadAsync",
+    "NANDWriteAsync",
+    "NANDSeekAsync",
+    "NANDPrivateCreate",
+    "NANDCreateAsync",
+    "NANDPrivateCreateAsync",
+    "NANDCreateDirAsync",
+    "NANDPrivateCreateDirAsync",
+    "NANDDelete",
+    "NANDPrivateDelete",
+    "NANDDeleteAsync",
+    "NANDPrivateDeleteAsync",
+    "NANDPrivateGetStatus",
+    "NANDPrivateGetStatusAsync",
+    "NANDPrivateGetTypeAsync",
+    "NANDSafeOpenAsync",
+    "NANDSafeClose",
+    "NANDSafeCloseAsync",
+    "NANDCheckAsync",
+    "nand_get_free_area",
+};
+
+static CPUState g_cpu;
+static SymMap g_map;
+static int g_failures;
+static u32 g_string_next;
+static s32 g_results[CALLS_MAX];
+static u32 g_blocks[CALLS_MAX];
+static u32 g_call_count;
+static char g_base[64];
+static char g_log_path[128];
+static char g_home[64];
+static char g_home_host[512];
+static NandHostSpace g_fake_space;
+static int g_fake_error;
+static bool g_own_mem2;
+
+static void check(bool condition, const char* what) {
+    if (!condition) {
+        printf("FAIL: %s\n", what);
+        g_failures++;
+    }
+}
+
+/** Records each delivered callback's result and block instead of running guest code. */
+static bool record_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
+    (void)cpu;
+    (void)fn;
+    if (g_call_count < CALLS_MAX) {
+        g_results[g_call_count] = argc > 0 ? (s32)args[0] : 0;
+        g_blocks[g_call_count] = argc > 1 ? args[1] : 0;
+    }
+    g_call_count++;
+    return true;
+}
+
+/** Test space query: the fixed figures, or a failure with g_fake_error (errno set to an unrelated value). */
+static int fake_space(int root_fd, NandHostSpace* space) {
+    (void)root_fd;
+    if (g_fake_error) {
+        errno = ENOENT;
+        return g_fake_error;
+    }
+    *space = g_fake_space;
+    return 0;
+}
+
+static u8* ram(u32 address, u32 size) {
+    return guest_range(&g_cpu, address, size);
+}
+
+static u32 rd32(u32 address) {
+    const u8* p = ram(address, 4);
+    return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3];
+}
+
+/** Writes a string into the next guest scratch slot and returns its address. */
+static u32 str(const char* text) {
+    const u32 address = STRINGS + (g_string_next++ % STRING_SLOTS) * STRING_SLOT;
+    const size_t n = strlen(text) + 1u;
+    memcpy(ram(address, (u32)n), text, n);
+    return address;
+}
+
+static u32 info(u32 n) {
+    return INFOS + n * INFO_STRIDE;
+}
+
+/** Calls the named NAND function as guest code would; returns r3, or 0x7FFFFFFF when nothing replaced it. */
+static s32 call(int id, u32 a0, u32 a1, u32 a2, u32 a3, u32 a4, u32 a5, u32 a6) {
+    const u32 address = FN_BASE + (u32)id * 0x10u;
+    g_cpu.lr = CALLER;
+    g_cpu.pc = address;
+    g_cpu.gpr[1] = STACK;
+    const u32 a[7] = {a0, a1, a2, a3, a4, a5, a6};
+    for (u32 i = 0; i < 7u; i++)
+        g_cpu.gpr[3u + i] = a[i];
+    if (!hooks_dispatch(&g_cpu, address) || g_cpu.pc != CALLER)
+        return 0x7FFFFFFF;
+    return (s32)g_cpu.gpr[3];
+}
+
+/** Runs the queued callbacks and returns how many ran. */
+static u32 deliver(void) {
+    g_call_count = 0;
+    g_cpu.msr |= PPC_MSR_EE;
+    g_cpu.gpr[1] = STACK;
+    events_deliver(&g_cpu);
+    return g_call_count;
+}
+
+/** Makes an async call and returns its callback result; INT32_MIN when the call or delivery went wrong. */
+static s32 acall(int id, u32 a0, u32 a1, u32 a2, u32 a3, u32 a4, u32 a5, u32 a6) {
+    const s32 sync = call(id, a0, a1, a2, a3, a4, a5, a6);
+    if (sync != OK || deliver() != 1u)
+        return (s32)0x80000001;
+    return g_results[0];
+}
+
+static s32 open_(const char* path, u32 n, u32 access) {
+    return call(F_OPEN, str(path), info(n), access, 0, 0, 0, 0);
+}
+
+static s32 popen_(const char* path, u32 n, u32 access) {
+    return call(F_PRIVATE_OPEN, str(path), info(n), access, 0, 0, 0, 0);
+}
+
+static s32 create(const char* path) {
+    return call(F_PRIVATE_CREATE, str(path), 0x30, 0, 0, 0, 0, 0);
+}
+
+static s32 mkdir_(const char* path) {
+    return acall(F_PRIVATE_CREATE_DIR_ASYNC, str(path), 0x30, 0, CALLBACK_FN, BLOCK, 0, 0);
+}
+
+static s32 close_(u32 n) {
+    return call(F_CLOSE, info(n), 0, 0, 0, 0, 0, 0);
+}
+
+static s32 read_(u32 n, u32 buf, u32 len) {
+    return call(F_READ, info(n), buf, len, 0, 0, 0, 0);
+}
+
+static s32 write_(u32 n, const char* text) {
+    const u32 len = (u32)strlen(text);
+    memcpy(ram(BUFFER, len), text, len);
+    return call(F_WRITE, info(n), BUFFER, len, 0, 0, 0, 0);
+}
+
+static s32 write_n(u32 n, u32 buf, u32 len) {
+    return call(F_WRITE, info(n), buf, len, 0, 0, 0, 0);
+}
+
+static s32 seek(u32 n, s32 offset, u32 whence) {
+    return acall(F_SEEK_ASYNC, info(n), (u32)offset, whence, CALLBACK_FN, BLOCK, 0, 0);
+}
+
+static s32 status(const char* path) {
+    return call(F_PRIVATE_STATUS, str(path), OUT, 0, 0, 0, 0, 0);
+}
+
+static s32 type(const char* path, u8* out) {
+    *ram(OUT, 1) = 0xFF;
+    const s32 r = acall(F_PRIVATE_TYPE_ASYNC, str(path), OUT, CALLBACK_FN, BLOCK, 0, 0, 0);
+    *out = *ram(OUT, 1);
+    return r;
+}
+
+static s32 safe_open(const char* path, u32 n, u32 access) {
+    return acall(F_SAFE_OPEN_ASYNC, str(path), info(n), access, BUFFER + 0x1000u, 0x4000u, CALLBACK_FN, BLOCK);
+}
+
+static s32 safe_close(u32 n) {
+    return call(F_SAFE_CLOSE, info(n), 0, 0, 0, 0, 0, 0);
+}
+
+static s32 del(const char* path) {
+    return call(F_PRIVATE_DELETE, str(path), 0, 0, 0, 0, 0, 0);
+}
+
+/** Formats a host path under the test's base directory. */
+static const char* host(const char* fmt, ...) {
+    static char out[4][1024];
+    static u32 next;
+    char* p = out[next++ % 4u];
+    const int n = snprintf(p, 1024, "%s/", g_base);
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(p + n, 1024 - (size_t)n, fmt, args);
+    va_end(args);
+    return p;
+}
+
+static bool exists(const char* path) {
+    struct stat st;
+    return lstat(path, &st) == 0;
+}
+
+static bool is_dir(const char* path) {
+    struct stat st;
+    return lstat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static void put_file(const char* path, const char* text) {
+    FILE* f = fopen(path, "wb");
+    if (!f) {
+        printf("cannot write %s\n", path);
+        exit(2);
+    }
+    fputs(text, f);
+    fclose(f);
+}
+
+/** Returns the host file's text, or "<missing>". */
+static const char* file_text(const char* path) {
+    static char text[256];
+    FILE* f = fopen(path, "rb");
+    if (!f)
+        return "<missing>";
+    const size_t n = fread(text, 1, sizeof(text) - 1u, f);
+    text[n] = 0;
+    fclose(f);
+    return text;
+}
+
+/** Returns the size of the captured standard error so far, to search only what comes after. */
+static long log_mark(void) {
+    fflush(stderr);
+    struct stat st;
+    return stat(g_log_path, &st) == 0 ? (long)st.st_size : 0;
+}
+
+/** Returns true when the captured standard error after mark contains needle. */
+static bool logged_since(long mark, const char* needle) {
+    fflush(stderr);
+    FILE* f = fopen(g_log_path, "rb");
+    if (!f)
+        return false;
+    fseek(f, mark, SEEK_SET);
+    static char text[1 << 20];
+    const size_t n = fread(text, 1, sizeof(text) - 1u, f);
+    text[n] = 0;
+    fclose(f);
+    return strstr(text, needle) != NULL;
+}
+
+/** Points the library at a fresh root directory (created empty unless it exists) and registers the hooks. */
+static void start_root(const char* name, const char* id, bool init) {
+    const char* root = host("%s", name);
+    mkdir(root, 0700);
+    nand_shutdown();
+    setenv("THAWMERE_NAND", root, 1);
+    nand_setup(id, false);
+    hooks_init(&g_map);
+    nand_hooks_init(&g_map);
+    nand_set_space_query(NULL);
+    if (init)
+        check(call(F_INIT, 0, 0, 0, 0, 0, 0, 0) == OK, "N1e NANDInit returns OK");
+    snprintf(g_home_host, sizeof(g_home_host), "%s%s", root, g_home);
+}
+
+static const char* in_home(const char* rel) {
+    static char out[4][1024];
+    static u32 next;
+    char* p = out[next++ % 4u];
+    snprintf(p, 1024, "%s/%s", g_home_host, rel);
+    return p;
+}
+
+static const char* nand_home(const char* rel) {
+    static char out[4][128];
+    static u32 next;
+    char* p = out[next++ % 4u];
+    snprintf(p, 128, "%s/%s", g_home, rel);
+    return p;
+}
+
+static void make_map(SymMap* map, int skip) {
+    map->capacity = F_COUNT + 1;
+    map->count = 0;
+    map->entries = (SymMapEntry*)calloc(map->capacity, sizeof(SymMapEntry));
+    for (int i = 0; i <= F_COUNT; i++) {
+        if (i == skip)
+            continue;
+        SymMapEntry* e = &map->entries[map->count++];
+        e->address = FN_BASE + (u32)i * 0x10u;
+        e->size = 0x10;
+        snprintf(e->name, sizeof(e->name), "%s", i == F_COUNT ? "SCInit" : g_names[i]);
+    }
+}
+
+static void test_root_settings(void) {
+    long mark = log_mark();
+    setenv("THAWMERE_NAND", "", 1);
+    nand_setup("ZZZZ01", true);
+    check(!nand_root_valid() && strcmp(nand_root_status(), "invalid (empty)") == 0,
+          "N34a a set but empty THAWMERE_NAND is invalid, no fallback");
+    check(logged_since(mark, "[nand] root: invalid (empty)"), "N34b the start line gives the reason class");
+    put_file(host("plainfile"), "x");
+    setenv("THAWMERE_NAND", host("plainfile"), 1);
+    nand_setup("ZZZZ01", true);
+    check(!nand_root_valid() && strcmp(nand_root_status(), "invalid (not a directory)") == 0,
+          "N34c a THAWMERE_NAND that is not a directory is invalid");
+    setenv("THAWMERE_NAND", host("missing-dir"), 1);
+    nand_setup("ZZZZ01", true);
+    check(!nand_root_valid() && !exists(host("missing-dir")), "N34d a missing THAWMERE_NAND is invalid, not created");
+    unsetenv("THAWMERE_NAND");
+
+    mkdir(host("xdg"), 0700);
+    mkdir(host("home"), 0700);
+    setenv("HOME", host("home"), 1);
+    setenv("XDG_DATA_HOME", host("xdg"), 1);
+    nand_setup("ZZZZ01", false);
+    check(!nand_root_valid() && strcmp(nand_root_status(), "invalid (unset outside a play session)") == 0 &&
+              !exists(host("xdg/Thawmere")),
+          "N34e unset outside a play session is invalid and creates nothing");
+    unsetenv("THAWMERE_PAD");
+    check(!nand_play_session(false, false), "N34f no play session outside window mode");
+    check(!nand_play_session(true, true), "N34g no play session with --limit");
+    setenv("THAWMERE_PAD", "", 1);
+    check(!nand_play_session(true, false), "N34h no play session with THAWMERE_PAD set but empty");
+    setenv("THAWMERE_PAD", "1:0", 1);
+    check(!nand_play_session(true, false), "N34i no play session with THAWMERE_PAD set");
+    unsetenv("THAWMERE_PAD");
+    check(nand_play_session(true, false), "N34j a play session: window, no --limit, no THAWMERE_PAD");
+
+    mkdir(host("xdg/Thawmere"), 0755);
+    nand_setup("ZZZZ01", true);
+    struct stat st;
+    check(nand_root_valid() && strcmp(nand_root_status(), "XDG_DATA_HOME default") == 0 &&
+              is_dir(host("xdg/Thawmere/nand")),
+          "N34k the default comes from an absolute XDG_DATA_HOME");
+    check(stat(host("xdg/Thawmere/nand"), &st) == 0 && (st.st_mode & 0777) == 0700,
+          "N34l a missing default directory is made with mode 0700");
+    check(stat(host("xdg/Thawmere"), &st) == 0 && (st.st_mode & 0777) == 0755,
+          "N34m an existing parent of the default is left as it is");
+    setenv("XDG_DATA_HOME", "relative/xdg", 1);
+    nand_setup("ZZZZ01", true);
+    check(nand_root_valid() && strcmp(nand_root_status(), "HOME default") == 0 &&
+              is_dir(host("home/.local/share/Thawmere/nand")) && !exists("relative"),
+          "N34n a relative XDG_DATA_HOME is ignored and HOME gives the default");
+    unsetenv("XDG_DATA_HOME");
+    unsetenv("HOME");
+    nand_setup("ZZZZ01", true);
+    check(!nand_root_valid() && strcmp(nand_root_status(), "invalid (no home variable)") == 0,
+          "N29a HOME unset gives an invalid default root");
+    setenv("HOME", "", 1);
+    nand_setup("ZZZZ01", true);
+    check(!nand_root_valid() && strcmp(nand_root_status(), "invalid (no home variable)") == 0,
+          "N29b HOME empty gives an invalid default root");
+    setenv("HOME", "relative-home", 1);
+    nand_setup("ZZZZ01", true);
+    check(!nand_root_valid() && !exists("relative-home"), "N29c HOME relative gives an invalid default root");
+    unsetenv("HOME");
+
+    mkdir(host("rel"), 0700);
+    char cwd[1024];
+    if (!getcwd(cwd, sizeof(cwd)) || chdir(g_base) != 0) {
+        printf("cannot change directory\n");
+        exit(2);
+    }
+    setenv("THAWMERE_NAND", "rel", 1);
+    nand_setup("ZZZZ01", false);
+    if (chdir(cwd) != 0)
+        exit(2);
+    hooks_init(&g_map);
+    nand_hooks_init(&g_map);
+    check(nand_root_valid() && strcmp(nand_root_status(), "THAWMERE_NAND") == 0,
+          "N26a a relative THAWMERE_NAND is a valid root");
+    check(call(F_INIT, 0, 0, 0, 0, 0, 0, 0) == OK && is_dir(host("rel%s", g_home)),
+          "N26b a relative root is resolved against the start directory, once");
+    nand_shutdown();
+}
+
+static void test_invalid_root(void) {
+    unsetenv("THAWMERE_NAND");
+    nand_setup("ZZZZ01", false);
+    hooks_init(&g_map);
+    nand_hooks_init(&g_map);
+    check(call(F_INIT, 0, 0, 0, 0, 0, 0, 0) == OK, "N35a NANDInit returns OK with an invalid root");
+    check(create("a") == FATAL, "N35b a call with an invalid root gives FATAL_ERROR");
+    check(acall(F_DELETE_ASYNC, str("a"), CALLBACK_FN, BLOCK, 0, 0, 0, 0) == FATAL,
+          "N35c an async call with an invalid root gives FATAL_ERROR through the callback");
+
+    long mark = log_mark();
+    put_file(host("r-file"), "");
+    mkdir(host("rootf"), 0700);
+    put_file(host("rootf/title"), "x");
+    start_root("rootf", "ZZZZ01", true);
+    check(!nand_root_valid() && strcmp(nand_root_status(), "invalid (cannot create home)") == 0,
+          "N27a a file at the first home-chain component makes the root invalid");
+    check(logged_since(mark, "cannot create home"), "N27b the NANDInit line says cannot create home");
+    check(create("a") == FATAL, "N27c later calls give FATAL_ERROR");
+    mkdir(host("rootl"), 0700);
+    mkdir(host("elsewhere"), 0700);
+    if (symlink(host("elsewhere"), host("rootl/title")) != 0)
+        exit(2);
+    start_root("rootl", "ZZZZ01", true);
+    check(!nand_root_valid() && !exists(host("elsewhere/00010000")),
+          "N27d a symbolic link at the first home-chain component makes the root invalid, never followed");
+    nand_shutdown();
+}
+
+static void test_init_order(void) {
+    start_root("r-init", "ZZZZ01", false);
+    long mark = log_mark();
+    check(call(F_OPEN_ASYNC, str("x"), info(0), A_READ, 0, BLOCK, 0, 0) == INVALID && deliver() == 0,
+          "N30 a null callback before init gives INVALID at once and posts nothing");
+    check(create("x") == FATAL, "N33a a sync call before NANDInit gives FATAL_ERROR");
+    check(acall(F_CREATE_ASYNC, str("x"), 0x30, 0, CALLBACK_FN, BLOCK, 0, 0) == FATAL,
+          "N33b an async call before NANDInit gives FATAL_ERROR through the callback");
+    check(logged_since(mark, "not initialised"), "N33c a call before NANDInit is reported");
+    check(call(F_INIT, 0, 0, 0, 0, 0, 0, 0) == OK, "N1a NANDInit returns OK");
+    check(is_dir(g_home_host), "N1b NANDInit creates the home directory chain on an empty root");
+    check(create("first") == OK && exists(in_home("first")), "N1c a create in home succeeds after NANDInit");
+    struct stat st;
+    check(stat(g_home_host, &st) == 0 && (st.st_mode & 0777) == 0700, "N1d the home chain is made with mode 0700");
+    nand_shutdown();
+}
+
+static void test_paths(void) {
+    start_root("r-path", "ZZZZ01", true);
+    check(create("rel") == OK && exists(in_home("rel")), "N2a a relative path resolves against home");
+    check(open_(nand_home("rel"), 0, A_READ) == OK && close_(0) == OK, "N2b the absolute form names the same file");
+    check(mkdir_("abcdefghijkl") == OK && mkdir_("abcdefghijkl/abcdefghijkl") == OK,
+          "N3a 12-character components are accepted");
+    check(create("abcdefghijkl/abcdefghijkl/abcdefg") == OK, "N3b a 63-character path (64 with the NUL) is accepted");
+    check(create("abcdefghijkl/abcdefghijkl/abcdefgh") == INVALID, "N3c a 64-character path is INVALID");
+    check(create("abcdefghijklm") == INVALID, "N3d a 13-character component is INVALID");
+    check(mkdir_("b") == OK && mkdir_("b/c") == OK && mkdir_("b/c/d") == OK && create("b/c/d/e") == OK,
+          "N3e eight components are accepted");
+    check(create("b/c/d/e2/f") == MAXDEPTH, "N3f nine components give MAXDEPTH");
+    check(create("./x") == INVALID && create("b/./x") == INVALID, "N3g a . component is INVALID");
+    check(create("b//x") == INVALID && create("b/") == INVALID && create("") == INVALID,
+          "N3h an empty component is INVALID");
+    check(create("x\001y") == INVALID && create("x\177") == INVALID, "N3i a non-printable character is INVALID");
+    check(create("/aaaa/bbbb/cccc/dddd/eeee/ffff/gggg/hhhh/iiii/jjjj/kkkk/llll/mmmm") == INVALID,
+          "N28 a path over 64 bytes and deeper than 8 components is INVALID");
+    check(create("../x") == INVALID && create("b/../../x") == INVALID && !exists(host("r-path/title/00010000/x")),
+          "N4a .. components are refused, never resolved");
+    check(create("/title/../x") == INVALID, "N4b /../ is refused");
+    char outside[128];
+    snprintf(outside, sizeof(outside), "%s/escape", g_base);
+    check(create(outside) == INVALID && !exists(outside), "N4c an absolute host path with long names is INVALID");
+    const bool tmp_free = !exists("/tmp/nandesc");
+    check(tmp_free && create("/tmp/nandesc") == ACCESS && !exists("/tmp/nandesc"),
+          "N4d an absolute host path is refused by the write rule, nothing made on the host");
+    check(status("/tmp") == NOEXISTS, "N4e an absolute host path reads as missing");
+    nand_shutdown();
+}
+
+static void test_rules(void) {
+    start_root("r-rule", "ZZZZ01", true);
+    mkdir(host("outside"), 0700);
+    long mark = log_mark();
+    if (symlink(host("outside"), in_home("ln")) != 0)
+        exit(2);
+    check(create("ln/x") == ACCESS && !exists(host("outside/x")), "N4e a symbolic link in home is refused, ACCESS");
+    check(logged_since(mark, "symbolic link"), "N24a the link is reported");
+    check(mkdir_("sub") == OK, "N4f a subdirectory is made");
+    put_file(host("outside/target"), "secret");
+    if (symlink(host("outside/target"), in_home("sub/ln2")) != 0)
+        exit(2);
+    check(popen_("sub/ln2", 0, A_READ) == ACCESS, "N24b a link met as the last component of an open gives ACCESS");
+    u8 t = 0;
+    check(type("sub/ln2", &t) == ACCESS && status("sub/ln2") == ACCESS, "N24c status and type of a link give ACCESS");
+    check(del("sub/ln2") == ACCESS && exists(host("outside/target")) && exists(in_home("sub/ln2")),
+          "N24d deleting a link gives ACCESS and touches neither link nor target");
+    if (symlink(host("outside"), host("r-rule/title/00010000/up")) != 0)
+        exit(2);
+    check(call(F_PRIVATE_STATUS, str("/title/00010000/up"), OUT, 0, 0, 0, 0, 0) == NOEXISTS,
+          "N4g a link planted in the root outside home is never reached");
+
+    char sibling[64];
+    snprintf(sibling, sizeof(sibling), "%s2", g_home);
+    mkdir(host("r-rule%s2", g_home), 0700);
+    char sibling_file[80];
+    snprintf(sibling_file, sizeof(sibling_file), "%s/x", sibling);
+    mark = log_mark();
+    check(create(sibling_file) == ACCESS && !exists(host("r-rule%s2/x", g_home)),
+          "N5a a sibling whose name starts with the home name is outside home");
+    check(logged_since(mark, "write outside the home directory"), "N5b the refusal is reported");
+    check(create("/title/00010000/x") == ACCESS, "N5c a write above home is refused");
+    check(mkdir_(g_home) == ACCESS, "N5e a create on home itself is refused");
+    check(del(g_home) == ACCESS, "N5f a delete of home itself is refused");
+    check(is_dir(g_home_host), "N5d home survives a refused delete");
+    check(status("/title") == NOEXISTS, "N6a a status outside home is NOEXISTS though the host has /title");
+    check(type("/title", &t) == NOEXISTS && t == 0, "N6b a type query outside home writes NONE, NOEXISTS");
+    put_file(host("r-rule/title/00010000/plain"), "p");
+    check(open_("/title/00010000/plain", 0, A_READ) == NOEXISTS &&
+              popen_("/title/00010000/plain", 0, A_READ) == NOEXISTS,
+          "N6c a read-only open outside home is NOEXISTS");
+    check(status(g_home) == OK && type(g_home, &t) == OK && t == 2, "N6d home itself counts as inside for reads");
+
+    check(open_("/shared2/x", 0, 0) == INVALID, "N7a NANDOpen of /shared2/x with access 0 is INVALID (step 3)");
+    check(open_("/shared2/x", 0, A_READ) == ACCESS, "N7b a read-only public open of /shared2 is ACCESS");
+    check(open_("/shared2", 0, A_READ) == ACCESS, "N7c the public refusal covers /shared2 itself");
+    check(popen_("/shared2/x", 0, A_READ) == NOEXISTS, "N7d NANDPrivateOpen of /shared2/x is NOEXISTS");
+    check(create("/shared2/x") == ACCESS, "N7e NANDPrivateCreate of /shared2/x is ACCESS (write rule)");
+    check(call(F_DELETE, str("/shared2/x"), 0, 0, 0, 0, 0, 0) == ACCESS, "N7f NANDDelete on /shared2 is ACCESS");
+    check(acall(F_DELETE_ASYNC, str("/shared2/x"), CALLBACK_FN, BLOCK, 0, 0, 0, 0) == ACCESS,
+          "N7g NANDDeleteAsync on /shared2 is ACCESS");
+    check(status("/shared2/x") == NOEXISTS, "N7h NANDPrivateGetStatus on /shared2 is NOEXISTS");
+    check(type("/shared2/x", &t) == NOEXISTS && t == 0, "N7i NANDPrivateGetTypeAsync on /shared2 writes NONE");
+    check(acall(F_CREATE_ASYNC, str("/shared2/x"), 0x30, 0, CALLBACK_FN, BLOCK, 0, 0) == ACCESS,
+          "N7j a public create on /shared2 is ACCESS");
+    nand_shutdown();
+}
+
+static void test_files(void) {
+    start_root("r-file2", "ZZZZ01", true);
+    check(create("f") == OK && open_("f", 0, A_RW) == OK, "N8a create a file and open it read-write");
+    check(write_(0, "hello") == 5, "N8c a write returns the bytes written");
+    check(seek(0, 0, 0) == 0, "N8d seek to the start returns 0");
+    memset(ram(BUFFER, 16), 0, 16);
+    check(read_(0, BUFFER, 16) == 5 && memcmp(ram(BUFFER, 5), "hello", 5) == 0, "N8e a read returns the bytes read");
+    check(read_(0, BUFFER, 16) == 0, "N8f a read at the end returns 0");
+    check(seek(0, -2, 2) == 3 && read_(0, BUFFER, 16) == 2 && memcmp(ram(BUFFER, 2), "lo", 2) == 0,
+          "N8g seek from the end then read");
+    check(seek(0, -1, 1) == 4, "N8h seek from the current position");
+    check(seek(0, 0, 2) == 5 && write_(0, "!") == 1, "N8i a write at the end extends the file");
+    check(close_(0) == OK && strcmp(file_text(in_home("f")), "hello!") == 0, "N8j close keeps the bytes on the host");
+    check(close_(0) == INVALID, "N8k a close with no open handle is INVALID");
+    check(read_(0, BUFFER, 4) == INVALID, "N8l a read with no open handle is INVALID");
+    check(acall(F_READ_ASYNC, info(0), BUFFER, 4, CALLBACK_FN, BLOCK, 0, 0) == INVALID,
+          "N8m an async read with no handle is INVALID through the callback");
+    check(open_("f", 1, A_READ) == OK && acall(F_READ_ASYNC, info(1), BUFFER, 3, CALLBACK_FN, BLOCK, 0, 0) == 3 &&
+              acall(F_CLOSE_ASYNC, info(1), CALLBACK_FN, BLOCK, 0, 0, 0, 0) == OK,
+          "N8n async read and close");
+    check(open_("f", 2, A_WRITE) == OK, "N21a open write-only");
+    check(read_(2, BUFFER, 4) == ACCESS, "N21b a read on a write-only handle is ACCESS");
+    check(close_(2) == OK && open_("f", 2, A_READ) == OK && write_(2, "x") == ACCESS,
+          "N21c a write on a read-only handle is ACCESS");
+    check(seek(2, -1, 0) == INVALID, "N22a a seek below 0 is INVALID");
+    check(seek(2, 7, 0) == INVALID, "N22b a seek past the end is INVALID");
+    check(seek(2, 6, 0) == 6, "N22c a seek to the end is accepted");
+    check(seek(2, 0, 3) == INVALID, "N22d whence 3 is INVALID");
+    close_(2);
+    check(open_("missing", 3, A_READ) == NOEXISTS, "N8o opening a missing file is NOEXISTS and creates nothing");
+    check(!exists(in_home("missing")), "N8p opening never creates");
+    check(mkdir_("d") == OK && open_("d", 3, A_READ) == INVALID, "N8q opening a directory is INVALID");
+    check(open_("f", 3, 4) == INVALID, "N8r access 4 is INVALID");
+    check(acall(F_OPEN_ASYNC, str("f"), info(3), A_READ, CALLBACK_FN, BLOCK, 0, 0) == OK && close_(3) == OK,
+          "N8s NANDOpenAsync opens");
+
+    for (u32 i = 0; i < 16u; i++)
+        check(open_("f", 10u + i, A_READ) == OK, "N9a sixteen handles open");
+    check(open_("f", 40, A_READ) == MAXFD, "N9b a seventeenth is MAXFD");
+    for (u32 i = 0; i < 16u; i++)
+        close_(10u + i);
+    check(open_("f", 40, A_READ) == OK && close_(40) == OK, "N9c a closed handle frees its slot");
+
+    check(create("f") == EXISTS, "N10a creating an existing file is EXISTS");
+    check(mkdir_("d") == EXISTS && create("d") == EXISTS, "N10b creating over a directory is EXISTS");
+    check(create("nodir/f") == NOEXISTS, "N10c a missing parent is NOEXISTS");
+    check(acall(F_CREATE_DIR_ASYNC, str("e"), 0x30, 0, CALLBACK_FN, BLOCK, 0, 0) == OK && is_dir(in_home("e")),
+          "N10d NANDCreateDirAsync makes a directory");
+    check(acall(F_CREATE_ASYNC, str("e/g"), 0x30, 0, CALLBACK_FN, BLOCK, 0, 0) == OK && exists(in_home("e/g")) &&
+              strcmp(file_text(in_home("e/g")), "") == 0,
+          "N10e NANDCreateAsync makes an empty file");
+
+    check(del("e/g") == OK && !exists(in_home("e/g")), "N11a delete a file");
+    check(create("d/x") == OK && mkdir_("d/y") == OK && create("d/y/z") == OK, "N11b fill a directory");
+    check(del("d") == OK && !exists(in_home("d")), "N11c delete a non-empty directory with its contents");
+    check(open_("f", 0, A_READ) == OK, "N11d open a file");
+    check(del("f") == OPENFD && exists(in_home("f")), "N11e deleting an open file is OPENFD");
+    check(mkdir_("h") == OK && create("h/i") == OK && open_("h/i", 1, A_READ) == OK, "N11f open a file in a dir");
+    check(del("h") == OPENFD && exists(in_home("h/i")), "N11g deleting a dir holding an open file is OPENFD");
+    check(close_(0) == OK && close_(1) == OK && del("f") == OK && del("h") == OK, "N11h after close both delete");
+    check(del("f") == NOEXISTS, "N11i deleting a missing file is NOEXISTS");
+    check(acall(F_DELETE_ASYNC, str("e"), CALLBACK_FN, BLOCK, 0, 0, 0, 0) == OK && !exists(in_home("e")),
+          "N11j NANDDeleteAsync deletes");
+    check(acall(F_PRIVATE_DELETE_ASYNC, str("e"), CALLBACK_FN, BLOCK, 0, 0, 0, 0) == NOEXISTS,
+          "N11k NANDPrivateDeleteAsync of a missing path is NOEXISTS");
+
+    check(call(F_PRIVATE_CREATE, str("s"), 0x3F, 0x05, 0, 0, 0, 0) == OK, "N12a create with perm and attr");
+    memset(ram(OUT, 8), 0xEE, 8);
+    check(status("s") == OK && rd32(OUT) == 0 && ram(OUT, 8)[4] == 0 && ram(OUT, 8)[5] == 0 && ram(OUT, 8)[6] == 5 &&
+              ram(OUT, 8)[7] == 0x3F,
+          "N12b status gives owner 0, group 0 and the attr and perm given at create");
+    put_file(in_home("planted"), "p");
+    memset(ram(OUT, 8), 0xEE, 8);
+    check(acall(F_PRIVATE_STATUS_ASYNC, str("planted"), OUT, CALLBACK_FN, BLOCK, 0, 0, 0) == OK &&
+              ram(OUT, 8)[6] == 0 && ram(OUT, 8)[7] == 0x30,
+          "N12c a file the run did not create reports perm 0x30, attr 0");
+    check(status("nothing") == NOEXISTS, "N12d status of a missing path is NOEXISTS");
+    u8 t = 0;
+    check(type("s", &t) == OK && t == 1, "N12e type of a file is FILE");
+    check(mkdir_("dd") == OK && type("dd", &t) == OK && t == 2, "N12f type of a directory is DIR");
+    check(type("nothing", &t) == NOEXISTS && t == 0, "N12g type of a missing path writes NONE, NOEXISTS");
+    check(type("nodir/x", &t) == NOEXISTS && t == 0, "N12h type under a missing parent writes NONE, NOEXISTS");
+
+    u32 a = info(5);
+    memset(ram(a - 8u, 0x110), 0xAA, 0x110);
+    check(open_("s", 5, A_RW) == OK, "N23a open for the info check");
+    const u8* p = ram(a, 0x100);
+    const char* abs = nand_home("s");
+    const size_t n = strlen(abs) + 1u;
+    bool rest = true;
+    for (u32 i = 0x89u; i < INFO_STRIDE; i++)
+        rest = rest && p[i] == 0xAA;
+    check(rd32(a) > 0 && rd32(a) < 0x80000000u, "N23b a positive handle number at 0x0");
+    check(p[4] == 0xAA && p[5] == 0xAA && p[6] == 0xAA && p[7] == 0xAA, "N23c nothing written at 0x4");
+    check(memcmp(p + 8, abs, n) == 0 && p[8 + n] == 0xAA, "N23d the absolute path and its NUL at 0x8, no more");
+    bool middle = true;
+    for (u32 i = 0x48; i < 0x88; i++)
+        middle = middle && p[i] == 0xAA;
+    check(middle, "N23e nothing written at 0x48 to 0x87");
+    check(p[0x88] == A_RW && p[0x89] == 0xAA && rest, "N23f the access byte at 0x88 and nothing past it");
+    check(ram(a - 8u, 8)[0] == 0xAA && ram(a - 8u, 8)[7] == 0xAA, "N23g nothing before the info");
+
+    check(open_("s", 5, 0) == INVALID && read_(5, BUFFER, 1) == 0, "N25a a re-open failing in step 3 keeps the handle");
+    check(open_("absent", 5, A_READ) == NOEXISTS && read_(5, BUFFER, 1) == INVALID,
+          "N25b a re-open failing in step 5 leaves the info closed");
+    check(open_("s", 5, A_READ) == OK && open_("s", 5, A_READ) == OK && close_(5) == OK && close_(5) == INVALID,
+          "N25c a successful re-open replaces the handle");
+    nand_shutdown();
+}
+
+static void test_safe(void) {
+    start_root("r-safe", "ZZZZ01", true);
+    check(safe_open("nofile", 0, A_RW) == NOEXISTS, "N13a a safe open of a missing file is NOEXISTS (callback)");
+    check(safe_close(0) == INVALID, "N15a a safe close after a failed safe open is INVALID");
+    check(acall(F_SAFE_CLOSE_ASYNC, info(0), CALLBACK_FN, BLOCK, 0, 0, 0, 0) == INVALID,
+          "N15b the async safe close after a failed safe open is INVALID");
+    check(!exists(in_home("nofile")), "N15c no host change after a failed safe open");
+
+    put_file(in_home("save"), "old-data");
+    memset(ram(BUFFER + 0x1000u, 0x4000u), 0x5C, 0x4000u);
+    check(safe_open("save", 0, A_RW) == OK, "N13b a safe open for read-write");
+    check(read_(0, BUFFER, 3) == 3 && memcmp(ram(BUFFER, 3), "old", 3) == 0, "N13c the working copy holds the data");
+    check(seek(0, 0, 0) == 0 && write_(0, "NEW") == 3, "N13d writes go to the working copy");
+    check(strcmp(file_text(in_home("save")), "old-data") == 0, "N13e the original is unchanged before the close");
+    check(ram(BUFFER + 0x1000u, 1)[0] == 0x5C && ram(BUFFER + 0x4FFFu, 1)[0] == 0x5C,
+          "N13f the safe-open buffer is never written");
+    check(safe_close(0) == OK && strcmp(file_text(in_home("save")), "NEW-data") == 0,
+          "N13g the safe close commits the working copy");
+    check(!exists(in_home(".thawmere-work.save")), "N13h no working file is left after the commit");
+    check(safe_open("save", 1, A_READ) == OK && read_(1, BUFFER, 3) == 3 &&
+              acall(F_SAFE_CLOSE_ASYNC, info(1), CALLBACK_FN, BLOCK, 0, 0, 0, 0) == OK,
+          "N13i a read-only safe open is a plain open and closes");
+    check(open_("save", 1, A_READ) == OK && safe_close(1) == INVALID && close_(1) == OK,
+          "N13j a safe close of a plain handle is INVALID");
+
+    check(safe_open("save", 2, A_WRITE) == OK && write_(2, "PLAIN") == 5 && close_(2) == OK,
+          "N16a a plain close of a safe-open write handle is OK");
+    check(strcmp(file_text(in_home("save")), "NEW-data") == 0 && !exists(in_home(".thawmere-work.save")),
+          "N16b it discards the working copy and leaves the original");
+
+    check(safe_open("save", 3, A_RW) == OK && write_(3, "LOST") == 4, "N14a a safe open left without a close");
+    check(strcmp(file_text(in_home("save")), "NEW-data") == 0, "N14b the original stays unchanged");
+    put_file(in_home(".keepme"), "k");
+    put_file(in_home(".thawmere-work.zz"), "left over");
+    if (mkdir(in_home("sub"), 0700) != 0)
+        exit(2);
+    put_file(in_home("sub/.thawmere-work.q"), "left over");
+    if (mkdir(in_home(".thawmere-work.dd"), 0700) != 0)
+        exit(2);
+    nand_shutdown();
+    check(exists(in_home(".thawmere-work.zz")), "P1 a planted working file is in place before the next NANDInit");
+    start_root("r-safe", "ZZZZ01", true);
+    check(!exists(in_home(".thawmere-work.zz")) && !exists(in_home("sub/.thawmere-work.q")) &&
+              !exists(in_home(".thawmere-work.save")),
+          "N14d NANDInit removes leftover working files in the home tree");
+    check(exists(in_home(".keepme")) && strcmp(file_text(in_home("save")), "NEW-data") == 0,
+          "N14e it leaves a non-matching dot-file and the originals alone");
+    check(is_dir(in_home(".thawmere-work.dd")), "N45a cleanup leaves a matching directory in place");
+    check(logged_since(0, "[nand] cleanup: \".thawmere-work.dd\" is not a regular file; left in place"),
+          "N45b the matching directory left in place is reported");
+
+    check(acall(F_SAFE_OPEN_ASYNC, str("nofile"), info(4), A_RW, 0, 0x100, CALLBACK_FN, BLOCK) == INVALID,
+          "N31a a safe open of a missing file with a null buffer is INVALID (step 3)");
+    check(acall(F_SAFE_OPEN_ASYNC, str("save"), info(4), A_RW, BUFFER, 0, CALLBACK_FN, BLOCK) == INVALID,
+          "N31b a safe open with size 0 is INVALID");
+    check(safe_open("/shared2/x", 4, A_READ) == ACCESS, "N31c a public safe open on /shared2 is ACCESS");
+    nand_shutdown();
+}
+
+static void test_usage(void) {
+    start_root("r-use", "ZZZZ01", true);
+    nand_set_space_query(fake_space);
+    const u64 block = 131072u;
+    g_fake_space.free_bytes = 10u * block;
+    g_fake_space.free_inodes = 5;
+    g_fake_space.inode_limit = true;
+    const u32 answer = OUT;
+    memset(ram(answer, 4), 0xEE, 4);
+    check(acall(F_CHECK_ASYNC, 10, 5, answer, CALLBACK_FN, BLOCK, 0, 0) == OK && rd32(answer) == 0,
+          "N17a enough room gives answer 0 and OK");
+    check(acall(F_CHECK_ASYNC, 11, 1, answer, CALLBACK_FN, BLOCK, 0, 0) == OK && rd32(answer) == 4u,
+          "N17b space short only sets bit 2");
+    check(acall(F_CHECK_ASYNC, 1, 6, answer, CALLBACK_FN, BLOCK, 0, 0) == OK && rd32(answer) == 8u,
+          "N17c inodes short only sets bit 3");
+    check(acall(F_CHECK_ASYNC, 0x8000u, 6, answer, CALLBACK_FN, BLOCK, 0, 0) == OK && rd32(answer) == 12u,
+          "N17d both short set bits 2 and 3, in 64 bits");
+    g_fake_space.inode_limit = false;
+    check(acall(F_CHECK_ASYNC, 1, 0xFFFFFFFFu, answer, CALLBACK_FN, BLOCK, 0, 0) == OK && rd32(answer) == 0,
+          "N17e with no inode limit bit 3 is never set");
+    check(call(F_FREE_AREA, OUT, OUT + 4u, 0, 0, 0, 0, 0) == OK && rd32(OUT) == 10u &&
+              rd32(OUT + 4u) == NAND_FREE_INODES_CEILING,
+          "N18a free blocks from the host; with no inode limit free inodes is the ceiling");
+    g_fake_space.inode_limit = true;
+    g_fake_space.free_bytes = 11u * block - 1u;
+    check(call(F_FREE_AREA, OUT, OUT + 4u, 0, 0, 0, 0, 0) == OK && rd32(OUT) == 10u && rd32(OUT + 4u) == 5u,
+          "N18b free blocks round down; free inodes from the host");
+    g_fake_space.free_bytes = 0xFFFFFFFFFFFFull;
+    g_fake_space.free_inodes = 0xFFFFFFFFFFull;
+    check(call(F_FREE_AREA, OUT, OUT + 4u, 0, 0, 0, 0, 0) == OK && rd32(OUT) == NAND_FREE_BLOCKS_CEILING &&
+              rd32(OUT + 4u) == NAND_FREE_INODES_CEILING,
+          "N18c each figure is capped at its ceiling");
+    check(acall(F_CHECK_ASYNC, 1, 1, 0, CALLBACK_FN, BLOCK, 0, 0) == INVALID, "N17f a null answer is INVALID");
+    nand_set_space_query(NULL);
+    check(call(F_FREE_AREA, OUT, OUT + 4u, 0, 0, 0, 0, 0) == OK && rd32(OUT) > 0,
+          "N18d the host query reports room on the test's file system");
+    nand_shutdown();
+}
+
+static void test_misc(void) {
+    start_root("r-misc", "ZZZZ01", true);
+    check(create("keep") == OK && open_("keep", 0, A_RW) == OK && write_(0, "abc") == 3, "N19a state before");
+    check(create("keep2") == OK && safe_open("keep2", 1, A_RW) == OK && write_(1, "xyz") == 3,
+          "N19b a safe-open write handle before");
+    check(call(F_INIT, 0, 0, 0, 0, 0, 0, 0) == OK, "N19c a second NANDInit returns OK");
+    check(seek(0, 0, 0) == 0 && read_(0, BUFFER, 3) == 3 && exists(in_home("keep")),
+          "N19d a second NANDInit leaves open handles and files alone");
+    check(safe_close(1) == OK && strcmp(file_text(in_home("keep2")), "xyz") == 0,
+          "N19e a second NANDInit leaves a working copy in use alone");
+    close_(0);
+
+    const u32 end = 0x80000000u + g_cpu.ram_size;
+    check(ram(end - 4u, 4) != NULL && ram(end - 4u, 8) == NULL,
+          "P2 guest memory ends where the test expects (black-box check)");
+    check(open_("keep", 0, A_READ) == OK, "N20b open");
+    check(read_(0, end - 4u, 8) == INVALID, "N20c a read buffer past guest memory is INVALID");
+    check(call(F_OPEN, str("keep"), end - 0x40u, A_READ, 0, 0, 0, 0) == INVALID,
+          "N20d an info past guest memory is INVALID");
+    check(call(F_PRIVATE_STATUS, str("keep"), end - 4u, 0, 0, 0, 0, 0) == INVALID,
+          "N20e a status past guest memory is INVALID");
+    memcpy(ram(end - 3u, 3), "kee", 3);
+    check(call(F_PRIVATE_CREATE, end - 3u, 0x30, 0, 0, 0, 0, 0) == INVALID && !exists(in_home("kee")),
+          "N20f a path running past guest memory is INVALID");
+    check(acall(F_READ_ASYNC, info(0), BUFFER, 3, CALLBACK_FN, end - 4u, 0, 0) == INVALID,
+          "N20g a command block past guest memory is INVALID");
+    check(call(F_FREE_AREA, OUT, end - 2u, 0, 0, 0, 0, 0) == INVALID, "N20h an output past guest memory is INVALID");
+    close_(0);
+
+    check(call(F_OPEN_ASYNC, str("keep"), info(1), A_READ, 0, BLOCK, 0, 0) == INVALID && deliver() == 0,
+          "N30b a null callback after init gives INVALID at once");
+    check(call(F_OPEN_ASYNC, str("missing"), info(1), A_READ, CALLBACK_FN, BLOCK + 0x100u, 0, 0) == OK &&
+              call(F_CREATE_ASYNC, str("keep"), 0x30, 0, CALLBACK_FN, BLOCK + 0x200u, 0, 0) == OK &&
+              call(F_CREATE_ASYNC, str("new"), 0x30, 0, CALLBACK_FN, BLOCK + 0x300u, 0, 0) == OK &&
+              call(F_OPEN_ASYNC, str("/shared2/x"), info(1), A_READ, CALLBACK_FN, BLOCK + 0x400u, 0, 0) == OK,
+          "N32a async calls return OK at once, errors included");
+    check(deliver() == 4u && g_results[0] == NOEXISTS && g_results[1] == EXISTS && g_results[2] == OK &&
+              g_results[3] == ACCESS,
+          "N32b their results reach the callbacks");
+    check(g_blocks[0] == BLOCK + 0x100u && g_blocks[1] == BLOCK + 0x200u && g_blocks[2] == BLOCK + 0x300u &&
+              g_blocks[3] == BLOCK + 0x400u,
+          "N32c in call order, each with its command block");
+    nand_shutdown();
+
+    SymMap partial = {0};
+    make_map(&partial, F_SEEK_ASYNC);
+    long mark = log_mark();
+    hooks_init(&partial);
+    nand_hooks_init(&partial);
+    check(logged_since(mark, "NANDSeekAsync is not in the map"), "N37 a name missing from the map is reported");
+    free(partial.entries);
+}
+
+static void test_r13_transfer(void) {
+    start_root("r-r13t", "ZZZZ01", true);
+    check(create("t") == OK && open_("t", 0, A_RW) == OK && write_(0, "abcdef") == 6 && seek(0, 0, 0) == 0,
+          "R13a a file to transfer with");
+    check(ram(0x80000000u, 4) != NULL && ram(0x90000000u, 4) != NULL && ram(MEM2_BUFFER, 16) != NULL,
+          "P3 MEM1 and MEM2 are both mapped (black-box check)");
+    const u32 mem1 = g_cpu.ram_size;
+    const u32 mem2 = g_cpu.exram_size;
+    long mark = log_mark();
+    check(read_(0, BUFFER, mem1 + 0x100u) == INVALID && write_n(0, BUFFER, mem1 + 0x100u) == INVALID,
+          "N48a a read and a write longer than MEM1 from a MEM1 buffer are INVALID");
+    check(read_(0, MEM2_BUFFER, mem2 + 0x100u) == INVALID && write_n(0, MEM2_BUFFER, mem2 + 0x100u) == INVALID,
+          "N48b a read and a write longer than MEM2 from a MEM2 buffer are INVALID");
+    check(logged_since(mark, "buffer outside guest memory"), "N48c the oversize buffer is reported as such");
+    check(seek(0, 0, 1) == 0, "N48d the refused transfers moved nothing");
+    memcpy(ram(MEM2_BUFFER, 3), "xyz", 3);
+    check(write_n(0, MEM2_BUFFER, 3) == 3 && seek(0, 0, 0) == 0 && read_(0, MEM2_BUFFER + 8u, 3) == 3 &&
+              memcmp(ram(MEM2_BUFFER + 8u, 3), "xyz", 3) == 0,
+          "N48e a MEM2 buffer inside MEM2 transfers");
+    mark = log_mark();
+    check(read_(0, BUFFER, 0x80000000u) == INVALID && write_n(0, BUFFER, 0xFFFFFFFFu) == INVALID,
+          "N48f a negative length is INVALID");
+    check(logged_since(mark, "length above 0x7FFFFFFF"), "N48g a negative length is refused for its length first");
+    check(close_(0) == OK && open_("t", 1, A_READ) == OK && open_("t", 2, A_WRITE) == OK, "R13b one-way handles");
+    mark = log_mark();
+    check(write_n(1, BUFFER, 0x80000000u) == INVALID && read_(2, BUFFER, 0x80000000u) == INVALID,
+          "N48h a negative length is INVALID before ACCESS on a wrong-direction handle");
+    check(logged_since(mark, "length above 0x7FFFFFFF"), "N48i and is reported for its length");
+    check(read_(1, 0, 0) == 0 && write_n(2, 0, 0) == 0,
+          "N44a a read and a write of length 0 with a null buffer give 0");
+    check(read_(1, 0xFFFFFFF0u, 0) == 0, "N44b a length-0 read with an unmapped buffer gives 0");
+    check(read_(2, 0, 0) == ACCESS && write_n(1, 0, 0) == ACCESS,
+          "N44c length 0 on a wrong-direction handle is ACCESS");
+    check(read_(9, 0, 0) == INVALID && write_n(9, 0, 0) == INVALID,
+          "N44d length 0 on an info with no open handle is INVALID");
+    check(acall(F_READ_ASYNC, info(9), 0, 0, CALLBACK_FN, BLOCK, 0, 0) == INVALID,
+          "N44e an async length-0 read with no handle is INVALID through the callback");
+
+    char line[160];
+    mark = log_mark();
+    check(read_(9, BUFFER, 4) == INVALID, "N47a a read with no handle");
+    snprintf(line, sizeof(line), "[nand] NANDRead info=%08x -> INVALID (", info(9));
+    check(logged_since(mark, line), "N47b the line of a refused handle call has info= and no handle");
+    const u32 number = rd32(info(1));
+    mark = log_mark();
+    check(write_(1, "q") == ACCESS, "N47c a write on a read-only handle");
+    snprintf(line, sizeof(line), "[nand] NANDWrite info=%08x handle=%u -> ACCESS (", info(1), number);
+    check(logged_since(mark, line), "N47d the line of a refused open handle has info= and handle=");
+    mark = log_mark();
+    check(call(F_SEEK_ASYNC, info(1), 0, 0, 0, BLOCK, 0, 0) == INVALID && deliver() == 0, "N47e a null callback");
+    snprintf(line, sizeof(line), "[nand] NANDSeekAsync info=%08x handle=%u -> INVALID (null callback)", info(1),
+             number);
+    check(logged_since(mark, line), "N47f the null-callback line of a handle call has info= and handle=");
+    mark = log_mark();
+    check(create("/shared2/x") == ACCESS, "N47g a refused path call");
+    check(logged_since(mark, "[nand] NANDPrivateCreate path=\"/shared2/x\" -> ACCESS ("),
+          "N47h the line of a refused path call has path=");
+    close_(1);
+    close_(2);
+
+    check(safe_open("t", 3, A_RW) == OK, "R13c a safe open for the oversize-buffer check");
+    check(acall(F_SAFE_OPEN_ASYNC, str("t"), info(4), A_RW, BUFFER, mem1 + 1u, CALLBACK_FN, BLOCK) == INVALID,
+          "N48j a safe-open buffer size larger than its region is INVALID");
+    close_(3);
+    nand_shutdown();
+}
+
+static void test_r13_safe(void) {
+    start_root("r-r13s", "ZZZZ01", true);
+    put_file(in_home("b1"), "one");
+    put_file(in_home("b2"), "two");
+    check(safe_open("b1", 0, A_RW) == OK && write_(0, "ONE") == 3, "R13d a write safe open of b1 on info 0");
+    long mark = log_mark();
+    check(safe_open("b1", 1, A_WRITE) == BUSY, "N42a a second write safe open of b1 on another info is BUSY");
+    check(logged_since(mark, "-> BUSY ("), "N42b the BUSY refusal is reported");
+    check(safe_open(nand_home("b1"), 1, A_RW) == BUSY, "N42c the same file by its absolute path is BUSY");
+    check(safe_open("b1", 1, A_READ) == OK && close_(1) == OK, "N42d a read-only safe open of b1 is not a conflict");
+    check(safe_close(0) == OK && strcmp(file_text(in_home("b1")), "ONE") == 0,
+          "N42e the first handle commits normally after the refusals");
+    check(safe_open("b2", 2, A_RW) == OK && write_(2, "TWO") == 3, "R13e a write safe open of b2 on info 2");
+    check(safe_open(nand_home("b1"), 3, A_RW) == OK, "R13f a write safe open of b1 on info 3");
+    check(safe_open("b1", 2, A_RW) == BUSY, "N42f a BUSY refusal on an info that holds another write safe open");
+    check(exists(in_home(".thawmere-work.b2")) && safe_close(2) == OK && strcmp(file_text(in_home("b2")), "TWO") == 0,
+          "N42g that info's handle and its working copy survive and commit");
+    check(safe_open("b1", 3, A_RW) == OK && safe_close(3) == OK,
+          "N42h a write safe open on the same info is no conflict");
+
+    put_file(in_home("rg"), "orig");
+    put_file(in_home(".thawmere-work.rg"), "stale-data");
+    check(safe_open("rg", 4, A_RW) == OK && read_(4, BUFFER, 16) == 4 && memcmp(ram(BUFFER, 4), "orig", 4) == 0,
+          "N43a a leftover regular file at the working-copy name is replaced by a fresh copy");
+    check(safe_close(4) == OK && strcmp(file_text(in_home("rg")), "orig") == 0 && !exists(in_home(".thawmere-work.rg")),
+          "N43b the replaced copy commits");
+    put_file(in_home("lo"), "lo-data");
+    if (mkdir(in_home(".thawmere-work.lo"), 0700) != 0)
+        exit(2);
+    mark = log_mark();
+    check(safe_open("lo", 5, A_RW) == ACCESS, "N43c a leftover directory at the working-copy name gives ACCESS");
+    check(logged_since(mark, "[nand] NANDSafeOpenAsync path=\"lo\" -> ACCESS ("), "N43d the refusal is reported");
+    check(is_dir(in_home(".thawmere-work.lo")) && strcmp(file_text(in_home("lo")), "lo-data") == 0,
+          "N43e the leftover entry and the original are left as they are");
+    if (mkdir(in_home(".thawmere-work.nf"), 0700) != 0)
+        exit(2);
+    check(safe_open("nf", 5, A_RW) == NOEXISTS && is_dir(in_home(".thawmere-work.nf")),
+          "N43f a missing original with a leftover directory is NOEXISTS");
+    put_file(in_home("other"), "other-data");
+    check(safe_open("other", 6, A_RW) == OK && write_(6, "CHANGED") == 7 && exists(in_home(".thawmere-work.other")),
+          "R13g a write safe open of another file on info 6");
+    check(safe_open("lo", 6, A_RW) == ACCESS, "N43g the same ACCESS on an info that held a write safe open");
+    check(read_(6, BUFFER, 1) == INVALID && !exists(in_home(".thawmere-work.other")) &&
+              strcmp(file_text(in_home("other")), "other-data") == 0,
+          "N43h that handle was closed and its working copy discarded, the original unchanged");
+    check(is_dir(in_home(".thawmere-work.lo")), "N43i the leftover entry is kept");
+    nand_shutdown();
+}
+
+static void test_r13_usage(void) {
+    start_root("r-r13u", "ZZZZ01", true);
+    nand_set_space_query(fake_space);
+    g_fake_error = EIO;
+    memset(ram(OUT, 8), 0xEE, 8);
+    long mark = log_mark();
+    check(call(F_FREE_AREA, OUT, OUT + 4u, 0, 0, 0, 0, 0) == CORRUPT,
+          "N46a nand_get_free_area with a failing space query gives the mapped result (EIO: CORRUPT)");
+    check(rd32(OUT) == 0xEEEEEEEEu && rd32(OUT + 4u) == 0xEEEEEEEEu, "N46b its outputs are untouched");
+    check(logged_since(mark, "[nand] nand_get_free_area -> CORRUPT (host error"),
+          "N46c the failure is reported with no argument");
+    check(acall(F_CHECK_ASYNC, 1, 1, OUT, CALLBACK_FN, BLOCK, 0, 0) == CORRUPT,
+          "N46d NANDCheckAsync with a failing query gives the mapped result through the callback");
+    check(rd32(OUT) == 0xEEEEEEEEu, "N46e *answer is untouched");
+    g_fake_error = 0;
+    nand_set_space_query(NULL);
+    nand_shutdown();
+}
+
+/** Returns true when the log after mark has the report line for label with result text. */
+static bool counted(long mark, const char* label, const char* result) {
+    char line[96];
+    snprintf(line, sizeof(line), "  %-26s %s\n", label, result);
+    return logged_since(mark, line);
+}
+
+static void test_startup(void) {
+    start_root("r-st1", "ZZZZ01", false);
+    long mark = log_mark();
+    check(nand_init_startup() == OK && nand_root_valid() && is_dir(g_home_host),
+          "N38a the start-up export is a first init: it makes the home chain");
+    check(create("a") == OK && open_("a", 0, A_RW) == OK && write_(0, "q") == 1,
+          "N38b calls work after the start-up init alone");
+    put_file(in_home(".thawmere-work.zz"), "x");
+    check(call(F_INIT, 0, 0, 0, 0, 0, 0, 0) == OK, "N38c a NANDInit after the export returns OK");
+    check(exists(in_home(".thawmere-work.zz")) && seek(0, 0, 0) == 0 && read_(0, BUFFER, 1) == 1,
+          "N38d a NANDInit after the export changes nothing");
+    close_(0);
+    nand_report();
+    check(counted(mark, "init (start-up)", "OK 1") && counted(mark, "NANDInit", "OK 1"),
+          "N38e the export is counted as init (start-up), the hook as NANDInit");
+
+    start_root("r-st2", "ZZZZ01", true);
+    mark = log_mark();
+    put_file(in_home(".thawmere-work.yy"), "x");
+    check(open_("a", 0, A_READ) == NOEXISTS && create("a") == OK && open_("a", 0, A_RW) == OK,
+          "N39a state after a NANDInit");
+    check(nand_init_startup() == OK && nand_root_valid() && exists(in_home(".thawmere-work.yy")) &&
+              write_(0, "r") == 1 && close_(0) == OK,
+          "N39b the export after a NANDInit returns OK and changes nothing");
+    nand_report();
+    check(counted(mark, "init (start-up)", "OK 1") && counted(mark, "NANDInit", "OK 1"),
+          "N39c each is counted under its own label in either order");
+
+    nand_shutdown();
+    mark = log_mark();
+    check(nand_init_startup() == OK && !nand_root_valid() && strcmp(nand_root_status(), "invalid (not set up)") == 0,
+          "N40a the export before the root set-up gives an invalid root");
+    check(logged_since(mark, "[nand] root: invalid (not set up)"), "N40b the first-init line says not set up");
+    mkdir(host("r-st3"), 0700);
+    setenv("THAWMERE_NAND", host("r-st3"), 1);
+    nand_setup("ZZZZ01", false);
+    hooks_init(&g_map);
+    nand_hooks_init(&g_map);
+    check(!nand_root_valid() && strcmp(nand_root_status(), "invalid (not set up)") == 0,
+          "N40c a later root set-up leaves the initialised library invalid");
+    check(create("a") == FATAL && call(F_INIT, 0, 0, 0, 0, 0, 0, 0) == OK && create("a") == FATAL &&
+              !exists(host("r-st3/title")),
+          "N40d calls give FATAL_ERROR and nothing is made on the host");
+
+    nand_shutdown();
+    mkdir(host("r-st4"), 0700);
+    setenv("THAWMERE_NAND", host("r-st4"), 1);
+    nand_setup("ZZZZ01", false);
+    hooks_init(&g_map);
+    system_hooks_init(&g_map);
+    nand_hooks_init(&g_map);
+    mark = log_mark();
+    check(create("a") == FATAL, "N41a a call before the SCInit stand-in gives FATAL_ERROR");
+    check(call(F_COUNT, 0, 0, 0, 0, 0, 0, 0) == 0, "N41b the SCInit stand-in returns 0");
+    snprintf(g_home_host, sizeof(g_home_host), "%s%s", host("r-st4"), g_home);
+    check(create("a") == OK && exists(in_home("a")), "N41c after the SCInit stand-in calls work");
+    nand_report();
+    check(counted(mark, "init (start-up)", "OK 1") && !logged_since(mark, "  NANDInit "),
+          "N41d the stand-in's init is counted as init (start-up)");
+    nand_shutdown();
+}
+
+static void test_log(void) {
+    long mark = log_mark();
+    const char* roots[] = {"r-", "rel", "xdg/", "home/", "rootf", "rootl", "plainfile", "missing-dir"};
+    bool clean = true;
+    for (u32 i = 0; i < sizeof(roots) / sizeof(roots[0]); i++)
+        clean = clean && !logged_since(0, host("%s", roots[i]));
+    check(clean, "N36a without THAWMERE_NAND_LOG no host root path reaches the log");
+    setenv("THAWMERE_NAND_LOG", "1", 1);
+    start_root("r-log", "ZZZZ01", true);
+    check(create("x") == OK && logged_since(mark, "[nand] call NANDPrivateCreate("),
+          "N36b THAWMERE_NAND_LOG=1 adds one line per call");
+    nand_report();
+    check(counted(mark, "NANDPrivateCreate", "OK 1"), "N36c the report counts calls");
+    start_root("r-log2", "ZZZZ01", false);
+    check(nand_init_startup() == OK && logged_since(mark, "[nand] call init (start-up)() -> 0 OK"),
+          "N38f THAWMERE_NAND_LOG=1 logs the start-up init under its label");
+    unsetenv("THAWMERE_NAND_LOG");
+    nand_shutdown();
+}
+
+int main(void) {
+    snprintf(g_base, sizeof(g_base), "/tmp/thawmere-nand-test-XXXXXX");
+    if (!mkdtemp(g_base)) {
+        perror("mkdtemp");
+        return 2;
+    }
+    snprintf(g_log_path, sizeof(g_log_path), "%s/stderr.log", g_base);
+    fflush(stderr);
+    const int saved_stderr = dup(2);
+    const int log_fd = open(g_log_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (log_fd < 0 || dup2(log_fd, 2) < 0)
+        return 2;
+    close(log_fd);
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
+    if (!cpu_init(&g_cpu))
+        return 2;
+    if (!g_cpu.exram) {
+        g_cpu.exram = (u8*)calloc(1, BOOT_MEM2_SIZE);
+        if (!g_cpu.exram)
+            return 2;
+        g_cpu.exram_size = BOOT_MEM2_SIZE;
+        g_own_mem2 = true;
+    }
+    events_set_runner(record_call);
+    make_map(&g_map, -1);
+    snprintf(g_home, sizeof(g_home), "/title/00010000/%02x%02x%02x%02x/data", 'Z', 'Z', 'Z', 'Z');
+    unsetenv("THAWMERE_NAND_LOG");
+    unsetenv("THAWMERE_PAD");
+    unsetenv("XDG_DATA_HOME");
+    setenv("HOME", g_base, 1);
+
+    test_root_settings();
+    test_invalid_root();
+    test_init_order();
+    test_paths();
+    test_rules();
+    test_files();
+    test_safe();
+    test_usage();
+    test_misc();
+    test_r13_transfer();
+    test_r13_safe();
+    test_r13_usage();
+    test_startup();
+    test_log();
+
+    fflush(stderr);
+    dup2(saved_stderr, 2);
+    close(saved_stderr);
+    if (g_failures)
+        printf("stderr of the run: %s (kept)\n", g_log_path);
+    free(g_map.entries);
+    if (g_own_mem2) {
+        free(g_cpu.exram);
+        g_cpu.exram = NULL;
+        g_cpu.exram_size = 0;
+    }
+    cpu_free(&g_cpu);
+    if (!g_failures) {
+        char command[256];
+        snprintf(command, sizeof(command), "rm -rf '%s'", g_base);
+        if (system(command) != 0)
+            printf("could not remove %s\n", g_base);
+    }
+    printf("nand test: %s\n", g_failures ? "FAILED" : "passed");
+    return g_failures ? 1 : 0;
+}
