@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #define _POSIX_C_SOURCE 200809L
 
+#include "boot.h"
 #include "dvd.h"
+#include "hooks.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -111,7 +113,41 @@ static void make_disc(const char* root) {
     write_file(root, "files/d.bin", data, STRADDLE_SIZE);
 }
 
+/** Checks the guest range helper the read hook uses, against a CPU with both RAM regions. */
+static void test_guest_range(void) {
+    CPUState cpu;
+    if (!cpu_init(&cpu)) {
+        fprintf(stderr, "cpu_init failed\n");
+        exit(2);
+    }
+    cpu.exram = (u8*)calloc(1, BOOT_MEM2_SIZE);
+    if (!cpu.exram) {
+        fprintf(stderr, "cannot allocate MEM2\n");
+        exit(2);
+    }
+    cpu.exram_size = BOOT_MEM2_SIZE;
+    const u32 mem1 = cpu.ram_size;
+    const u32 mem2 = cpu.exram_size;
+    check(guest_range(&cpu, 0x80000000u, mem1) == cpu.ram, "all of MEM1 is one range");
+    check(!guest_range(&cpu, 0x80000000u, mem1 + 1u), "one byte past MEM1 is refused");
+    check(!guest_range(&cpu, 0x80000000u + mem1 - 4u, 8u), "a range running off the end of MEM1 is refused");
+    check(!guest_range(&cpu, 0x80000000u, mem1 + 0x00800000u), "a size above MEM1 is refused");
+    check(guest_range(&cpu, 0xC0000010u, 0x10u) == cpu.ram + 0x10u, "the uncached mirror maps to MEM1");
+    check(guest_range(&cpu, 0x90000000u, mem2) == cpu.exram, "all of MEM2 is one range");
+    check(!guest_range(&cpu, 0x90000000u, mem2 + 1u), "one byte past MEM2 is refused");
+    check(!guest_range(&cpu, 0x90000000u + mem2 - 4u, 8u), "a range running off the end of MEM2 is refused");
+    check(!guest_range(&cpu, 0x90000000u, 0x7FFFFFFFu), "a size above MEM2 is refused");
+    check(guest_range(&cpu, 0xD0000020u, 0x10u) == cpu.exram + 0x20u, "the uncached mirror maps to MEM2");
+    check(!guest_range(&cpu, 0x70000000u, 4u), "an unmapped address is refused");
+    check(guest_range(&cpu, 0x80001000u, 0) == cpu.ram + 0x1000u, "a size of 0 needs only a mapped address");
+    check(!guest_range(&cpu, 0x80000000u + mem1, 0), "the address just past MEM1 is refused, even for size 0");
+    check(!guest_range(&cpu, 0x90000000u + mem2, 0), "the address just past MEM2 is refused, even for size 0");
+    free(cpu.exram);
+    cpu_free(&cpu);
+}
+
 int main(void) {
+    test_guest_range();
     char root[] = "/tmp/thawmere-dvd-test-XXXXXX";
     if (!mkdtemp(root)) {
         perror("mkdtemp");

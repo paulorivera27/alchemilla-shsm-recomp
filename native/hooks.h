@@ -104,6 +104,13 @@ u32 hook_arg(CPUState* cpu, u32 n);
 /** Sets the integer return value and returns to the caller. */
 void hook_return(CPUState* cpu, u32 value);
 
+/**
+ * Returns host memory for size bytes at a guest address (MEM1 or MEM2, cached or uncached), or NULL unless the
+ * whole range lies in one region. Unlike get_ram_ptr, a size larger than the region is refused instead of wrapping
+ * the bound check. A size of 0 needs only the address to be mapped.
+ */
+u8* guest_range(CPUState* cpu, u32 addr, u32 size);
+
 #ifdef __cplusplus
 }
 #endif

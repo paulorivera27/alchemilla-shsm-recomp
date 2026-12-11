@@ -61,6 +61,19 @@ void hook_return(CPUState* cpu, u32 value) {
     cpu->pc = cpu->lr;
 }
 
+u8* guest_range(CPUState* cpu, u32 addr, u32 size) {
+    const u32 masked = addr & ~0x40000000u;
+    if (cpu->exram && masked - 0x90000000u < cpu->exram_size) {
+        const u32 offset = masked - 0x90000000u;
+        return size <= cpu->exram_size - offset ? cpu->exram + offset : NULL;
+    }
+    if (masked - 0x80000000u < cpu->ram_size) {
+        const u32 offset = masked - 0x80000000u;
+        return size <= cpu->ram_size - offset ? cpu->ram + offset : NULL;
+    }
+    return NULL;
+}
+
 /** Returns the filter bit of address; set for every hooked address and a few others. */
 static u32 filter_bit(u32 address) {
     return (address >> 2) & (FILTER_BITS - 1u);

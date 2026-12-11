@@ -326,7 +326,7 @@ static void dvd_read_abs_async_prio(CPUState* cpu) {
     const u32 offset = hook_arg(cpu, 3);
 
     bool ok = false;
-    u8* dst = get_ram_ptr(cpu, addr, length, NULL);
+    u8* dst = guest_range(cpu, addr, length);
     if (dst)
         ok = dvd_read((u64)offset << 2, dst, length);
     else
