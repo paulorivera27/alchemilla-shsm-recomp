@@ -18,6 +18,8 @@
 #define PAD_HOLD 0x00u
 #define PAD_TRIGGER 0x04u
 #define PAD_RELEASE 0x08u
+#define PAD_DEV_TYPE 0x5Cu
+#define PAD_DEV_FREESTYLE 1u
 #define PAD_NO_RETRACE UINT64_MAX
 
 static PadScript g_script;
@@ -101,8 +103,8 @@ static bool set_connect_callback(CPUState* cpu) {
 
 /**
  * KPADRead(channel, samples, length): one sample with the scripted buttons on channel 0 once it is connected,
- * other fields zero; no samples on any other channel, before the connect, or into an empty, negative-length or
- * unmapped buffer.
+ * reporting a Wii Remote with a Nunchuk attached, other fields zero; no samples on any other channel, before the
+ * connect, or into an empty, negative-length or unmapped buffer.
  */
 static void read_pad(CPUState* cpu) {
     const u32 channel = hook_arg(cpu, 0);
@@ -124,6 +126,7 @@ static void read_pad(CPUState* cpu) {
     mem_write32(cpu, samples + PAD_HOLD, g_sample.hold);
     mem_write32(cpu, samples + PAD_TRIGGER, g_sample.trigger);
     mem_write32(cpu, samples + PAD_RELEASE, g_sample.release);
+    mem_write8(cpu, samples + PAD_DEV_TYPE, PAD_DEV_FREESTYLE);
     g_samples++;
     hook_return(cpu, 1);
 }

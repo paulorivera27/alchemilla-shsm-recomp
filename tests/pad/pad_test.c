@@ -163,9 +163,11 @@ static void test_hooks(CPUState* cpu) {
     check(mem_read32(cpu, FAKE_SAMPLES) == 0x800 && mem_read32(cpu, FAKE_SAMPLES + 4u) == 0x800 &&
               mem_read32(cpu, FAKE_SAMPLES + 8u) == 0,
           "hold, trigger and release of retrace 0");
+    check(mem_read32(cpu, FAKE_SAMPLES + 0x5Cu) == 0x01000000u,
+          "a Nunchuk is reported, error, pointer-valid and data format bytes zero");
     bool zero = true;
     for (u32 i = 12; i < SAMPLE_SIZE; i += 4u)
-        zero = zero && mem_read32(cpu, FAKE_SAMPLES + i) == 0;
+        zero = zero && (i == 0x5Cu || mem_read32(cpu, FAKE_SAMPLES + i) == 0);
     check(zero, "the rest of the sample is zero");
     check(mem_read32(cpu, FAKE_SAMPLES + SAMPLE_SIZE) == 0xDEADBEEFu, "only one sample is written");
     check(read_pad(cpu, 1, FAKE_SAMPLES, 16) == 0, "no sample on another channel");
