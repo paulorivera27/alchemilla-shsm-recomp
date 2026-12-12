@@ -1,0 +1,1211 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "wpad.h"
+
+#include "events.h"
+#include "hooks.h"
+#include "timers.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define WPAD_SCRIPT_CHANNEL 0u
+#define WPAD_RATE_DEFAULT 100u
+#define WPAD_RATE_MIN 60u
+#define WPAD_RATE_MAX 400u
+#define WPAD_FORMAT_MAX 8u
+#define WPAD_GRAVITY_UNIT 100
+#define WPAD_STATUS_IDLE 0u
+#define WPAD_STATUS_RUNNING_DEFAULT 3u
+#define WPAD_REPLIES_MAX 64u
+#define WPAD_LOG_PER_NAME 64u
+#define WPAD_INFO_SIZE 0x18u
+#define WPAD_BATTERY_FULL 4u
+#define WPAD_RADIO_GOOD 100u
+#define WPAD_DPD_SENSITIVITY 2u
+#define WPAD_SENSOR_BAR_BELOW 0u
+#define WPAD_SPEAKER_VOLUME 89u
+#define WPAD_STREAM_MAX 20u
+#define WPAD_SPEAKER_RATE 6000u
+#define WPAD_STREAM_BURST 4u
+#define WPAD_RESULT_DISCONNECTED 0xFFFFFFFFu
+#define WPAD_NO_CHANNEL WPAD_CHANNELS
+#define WPAD_SYNC_FINISHED 1u
+#define WPAD_SYNC_FOUND_NONE 0u
+#define WPAD_NUMBER_DIGITS_MAX 9u
+#define WPAD_REST_LIMIT 512u
+
+/** What a request does when it completes at the next retrace. */
+typedef enum ReplyKind { REPLY_PLAIN, REPLY_DPD, REPLY_SPEAKER } ReplyKind;
+
+typedef struct Reply {
+    ReplyKind kind;
+    u32 channel;
+    u32 value;
+    u32 fn;
+    u32 args[2];
+} Reply;
+
+typedef struct Channel {
+    bool connected;
+    u32 device_type;
+    u32 format;
+    u32 dpd_command;
+    bool speaker_on;
+    bool speaker_pending;
+    bool motor;
+    u32 sampling_cb;
+    u32 connect_cb;
+    u32 extension_cb;
+    WpadRaw script_raw;
+    WpadRaw override;
+    bool overridden;
+    u8 sample[WPAD_RAW_MAX];
+    u32 sample_format;
+    u32 sample_device;
+    s8 sample_error;
+    u64 stream_credit;
+    u64 connected_samples;
+    u64 samples;
+    u64 reads;
+    u64 presses;
+    u64 motor_samples;
+    u64 pointer_samples;
+    u64 packets_accepted;
+    u64 packets_refused;
+    u64 speaker_commands;
+    u64 callbacks_cancelled;
+    u16 last_buttons;
+    bool waiting_press;
+} Channel;
+
+typedef struct NameCount {
+    const char* name;
+    u64 calls;
+} NameCount;
+
+static Channel g_ch[WPAD_CHANNELS];
+static bool g_active;
+static bool g_started;
+static bool g_motor_enabled;
+static bool g_by_kpad;
+static u32 g_sync_cb;
+static u32 g_alloc;
+static u32 g_free;
+static u32 g_volume;
+static u32 g_sleep_minutes;
+static u32 g_rate;
+static u32 g_status_running;
+static u32 g_script_device;
+static bool g_log;
+static PadScript g_script;
+static bool g_script_valid;
+static bool g_script_connected;
+static u64 g_script_connect_retrace;
+static Reply g_replies[WPAD_REPLIES_MAX];
+static u32 g_reply_count;
+static u32 g_copy_size;
+static u32 g_error_copy_size;
+static u64 g_refused_pointers;
+static u64 g_blc_calls;
+static u64 g_wbc_calls[6];
+static u64 g_reply_overflow;
+static u64 g_sampling_lost;
+static u64 g_reply_callbacks_lost;
+static u64 g_sync_starts;
+static NameCount g_counts[64];
+static u32 g_count_n;
+
+static const char* const g_wbc_names[6] = {"WBCSetupCalibration", "WBCGetCalibrationStatus",
+                                           "WBCGetBatteryLevel",  "WBCRead",
+                                           "WBCSetZEROPoint",     "WBCGetTGCWeight"};
+
+/** Returns the call counter of name, adding it when new. */
+static NameCount* counter(const char* name) {
+    for (u32 i = 0; i < g_count_n; i++)
+        if (g_counts[i].name == name)
+            return &g_counts[i];
+    if (g_count_n == sizeof(g_counts) / sizeof(g_counts[0]))
+        return NULL;
+    g_counts[g_count_n].name = name;
+    g_counts[g_count_n].calls = 0;
+    return &g_counts[g_count_n++];
+}
+
+/** Counts a call and, with THAWMERE_WPAD_LOG=1, prints its first calls with arguments and result. */
+static void note(const char* name, u32 argc, u32 a0, u32 a1, u32 a2, s64 result) {
+    NameCount* c = counter(name);
+    const u64 n = c ? ++c->calls : 0;
+    if (!g_log || n > WPAD_LOG_PER_NAME)
+        return;
+    fprintf(stderr, "[wpad] r%" PRIu64 " %s(", timers_retraces(), name);
+    const u32 args[3] = {a0, a1, a2};
+    for (u32 i = 0; i < argc && i < 3u; i++)
+        fprintf(stderr, i ? ", %08x" : "%08x", args[i]);
+    fprintf(stderr, ") = %" PRId64 "\n", result);
+}
+
+static bool valid_channel(u32 channel) {
+    return channel < WPAD_CHANNELS;
+}
+
+/** Returns the event owner of channel's sampling and request callbacks. */
+static u32 channel_owner(u32 channel) {
+    return EVENTS_OWNER_WPAD(channel);
+}
+
+/** Returns the public record size of a data format. */
+static u32 format_size(u32 format) {
+    if (format >= 6u && format <= 8u)
+        return WPAD_CLASSIC_SIZE;
+    if (format >= 3u && format <= 5u)
+        return WPAD_NUNCHUK_SIZE;
+    return WPAD_CORE_SIZE;
+}
+
+static void put16(u8* p, u16 v) {
+    p[0] = (u8)(v >> 8);
+    p[1] = (u8)v;
+}
+
+u32 wpad_encode(const WpadRaw* raw, u32 device_type, u32 format, u8* out) {
+    memset(out, 0, WPAD_RAW_MAX);
+    put16(out + 0x00, raw->buttons);
+    for (u32 i = 0; i < 3u; i++)
+        put16(out + 0x02 + i * 2u, (u16)raw->acc[i]);
+    for (u32 i = 0; i < WPAD_OBJECTS; i++) {
+        u8* o = out + 0x08 + i * 8u;
+        put16(o + 0, (u16)raw->objects[i].x);
+        put16(o + 2, (u16)raw->objects[i].y);
+        put16(o + 4, raw->objects[i].size);
+        o[6] = raw->objects[i].id;
+    }
+    out[0x28] = (u8)device_type;
+    out[0x29] = (u8)raw->error;
+    const u32 size = format_size(format);
+    if (size == WPAD_NUNCHUK_SIZE) {
+        for (u32 i = 0; i < 3u; i++)
+            put16(out + 0x2A + i * 2u, (u16)raw->ext_acc[i]);
+        out[0x30] = (u8)raw->stick[0];
+        out[0x31] = (u8)raw->stick[1];
+    } else if (size == WPAD_CLASSIC_SIZE) {
+        put16(out + 0x2A, raw->classic_buttons);
+        put16(out + 0x2C, (u16)raw->classic_left[0]);
+        put16(out + 0x2E, (u16)raw->classic_left[1]);
+        put16(out + 0x30, (u16)raw->classic_right[0]);
+        put16(out + 0x32, (u16)raw->classic_right[1]);
+        out[0x34] = raw->classic_trigger[0];
+        out[0x35] = raw->classic_trigger[1];
+    }
+    return size;
+}
+
+/** Queues a guest callback with (channel, result), when fn is set. */
+static void post2(u32 fn, u32 channel, u32 result) {
+    if (!fn)
+        return;
+    const u32 args[2] = {channel, result};
+    events_post(fn, args, 2);
+}
+
+/** Returns true when one more request fits in the queue; counts a lost request otherwise. */
+static bool reply_room(void) {
+    if (g_reply_count < WPAD_REPLIES_MAX)
+        return true;
+    g_reply_overflow++;
+    return false;
+}
+
+/**
+ * Queues a request of channel that completes at the next retrace and then calls fn, when set, with (channel, 0).
+ * Returns false, queueing nothing, when the queue is full.
+ */
+static bool add_reply(ReplyKind kind, u32 channel, u32 value, u32 fn) {
+    if (!reply_room())
+        return false;
+    g_replies[g_reply_count++] = (Reply){kind, channel, value, fn, {channel, 0}};
+    return true;
+}
+
+/**
+ * Queues a request bound to no channel (a disconnect never drops it) that completes at the next retrace and then
+ * calls fn, when set, with (a0, a1). Returns false, queueing nothing, when the queue is full.
+ */
+static bool add_global_reply(u32 fn, u32 a0, u32 a1) {
+    if (!reply_room())
+        return false;
+    g_replies[g_reply_count++] = (Reply){REPLY_PLAIN, WPAD_NO_CHANNEL, 0, fn, {a0, a1}};
+    return true;
+}
+
+/** Applies what a completed request changes; returns false when the callback is not to be called. */
+static bool complete(const Reply* r) {
+    if (!valid_channel(r->channel))
+        return true;
+    Channel* c = &g_ch[r->channel];
+    switch (r->kind) {
+    case REPLY_DPD:
+        if (!c->connected)
+            return false;
+        c->dpd_command = r->value;
+        return true;
+    case REPLY_SPEAKER:
+        c->speaker_pending = false;
+        return c->connected;
+    case REPLY_PLAIN:
+        return true;
+    }
+    return true;
+}
+
+/**
+ * Queues the callback of a completed request: a channel's callback is marked with the channel's event owner, so that
+ * a disconnect removes it before it runs; one the full event queue refuses is counted as lost.
+ */
+static void post_reply(const Reply* r) {
+    if (!r->fn)
+        return;
+    if (valid_channel(r->channel)) {
+        if (!events_post_owned(r->fn, r->args, 2, channel_owner(r->channel)))
+            g_reply_callbacks_lost++;
+    } else
+        events_post(r->fn, r->args, 2);
+}
+
+void wpad_retrace(u64 retrace) {
+    (void)retrace;
+    const u32 n = g_reply_count;
+    g_reply_count = 0;
+    for (u32 i = 0; i < n; i++)
+        if (complete(&g_replies[i]))
+            post_reply(&g_replies[i]);
+}
+
+bool wpad_take_reply(u32* fn, u32* args, u32* argc) {
+    while (g_reply_count) {
+        const Reply r = g_replies[0];
+        memmove(&g_replies[0], &g_replies[1], sizeof(g_replies[0]) * (g_reply_count - 1u));
+        g_reply_count--;
+        if (complete(&r) && r.fn) {
+            *fn = r.fn;
+            args[0] = r.args[0];
+            args[1] = r.args[1];
+            *argc = 2;
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Drops the queued requests of channel without completing them; requests bound to no channel stay. */
+static void drop_replies(u32 channel) {
+    u32 kept = 0;
+    for (u32 i = 0; i < g_reply_count; i++)
+        if (g_replies[i].channel != channel)
+            g_replies[kept++] = g_replies[i];
+    g_reply_count = kept;
+}
+
+void wpad_force_connected(u32 channel, bool connected, u32 device_type) {
+    if (!valid_channel(channel))
+        return;
+    Channel* c = &g_ch[channel];
+    if (connected) {
+        c->connected = true;
+        c->device_type = device_type;
+        c->waiting_press = false;
+        return;
+    }
+    c->connected = false;
+    c->dpd_command = 0;
+    c->speaker_on = false;
+    c->speaker_pending = false;
+    c->motor = false;
+    drop_replies(channel);
+    c->callbacks_cancelled += events_cancel_owned(channel_owner(channel));
+}
+
+void wpad_set_connected(u32 channel, bool connected, u32 device_type) {
+    if (!valid_channel(channel))
+        return;
+    Channel* c = &g_ch[channel];
+    if (connected && c->connected) {
+        if (c->device_type != device_type) {
+            c->device_type = device_type;
+            post2(c->extension_cb, channel, device_type);
+        }
+        return;
+    }
+    if (connected == c->connected)
+        return;
+    wpad_force_connected(channel, connected, device_type);
+    post2(c->connect_cb, channel, connected ? 0u : WPAD_RESULT_DISCONNECTED);
+}
+
+u32 wpad_sampling_callback(u32 channel) {
+    return valid_channel(channel) ? g_ch[channel].sampling_cb : 0;
+}
+
+u32 wpad_connect_callback(u32 channel) {
+    return valid_channel(channel) ? g_ch[channel].connect_cb : 0;
+}
+
+u32 wpad_extension_callback(u32 channel) {
+    return valid_channel(channel) ? g_ch[channel].extension_cb : 0;
+}
+
+void wpad_set_raw(u32 channel, const WpadRaw* raw) {
+    if (!valid_channel(channel))
+        return;
+    g_ch[channel].overridden = raw != NULL;
+    if (raw)
+        g_ch[channel].override = *raw;
+}
+
+void wpad_script_raw(u32 channel, WpadRaw* out) {
+    memset(out, 0, sizeof(*out));
+    if (valid_channel(channel))
+        *out = g_ch[channel].script_raw;
+}
+
+void wpad_channel_state(u32 channel, u32* format, u32* dpd_command) {
+    *format = valid_channel(channel) ? g_ch[channel].format : 0;
+    *dpd_command = valid_channel(channel) ? g_ch[channel].dpd_command : 0;
+}
+
+void wpad_set_copy_sizes(u32 size, u32 error_size) {
+    g_copy_size = size;
+    g_error_copy_size = error_size;
+}
+
+void wpad_store_sample(u32 channel) {
+    if (!valid_channel(channel))
+        return;
+    Channel* c = &g_ch[channel];
+    const WpadRaw* raw = c->overridden ? &c->override : &c->script_raw;
+    wpad_encode(raw, c->device_type, c->format, c->sample);
+    c->sample_format = c->format;
+    c->sample_device = c->device_type;
+    c->sample_error = raw->error;
+    c->samples++;
+    if (c->dpd_command)
+        for (u32 i = 0; i < WPAD_OBJECTS; i++)
+            if (raw->objects[i].size) {
+                c->pointer_samples++;
+                break;
+            }
+    if (c->motor)
+        c->motor_samples++;
+}
+
+/** Moves the script controller to the current retrace: its buttons, and a reconnect on a press after a disconnect. */
+static void script_step(void) {
+    if (!g_script_valid || !g_script_connected)
+        return;
+    Channel* c = &g_ch[WPAD_SCRIPT_CHANNEL];
+    const u16 buttons = (u16)pad_script_buttons(&g_script, timers_retraces());
+    const u16 pressed = (u16)(buttons & ~c->last_buttons);
+    if (pressed)
+        c->presses++;
+    c->last_buttons = buttons;
+    c->script_raw.buttons = buttons;
+    if (!c->connected && c->waiting_press && pressed)
+        wpad_set_connected(WPAD_SCRIPT_CHANNEL, true, g_script_device);
+}
+
+u64 wpad_sample_period(void) {
+    return TIMERS_TIMEBASE_HZ / (g_rate ? g_rate : WPAD_RATE_DEFAULT);
+}
+
+u64 wpad_sample_tick(CPUState* cpu) {
+    (void)cpu;
+    script_step();
+    for (u32 ch = 0; ch < WPAD_CHANNELS; ch++) {
+        Channel* c = &g_ch[ch];
+        if (!c->connected)
+            continue;
+        c->connected_samples++;
+        wpad_store_sample(ch);
+        if (c->sampling_cb) {
+            const u32 args[1] = {ch};
+            if (!events_post_owned(c->sampling_cb, args, 1, channel_owner(ch)))
+                g_sampling_lost++;
+        }
+    }
+    return wpad_sample_period();
+}
+
+/**
+ * Returns the host pointer of size bytes of guest memory at address; NULL, counted as a refused guest pointer, when
+ * address is 0 or the range is not mapped.
+ */
+static u8* guest_out(CPUState* cpu, u32 address, u32 size) {
+    u8* p = address ? guest_range(cpu, address, size) : NULL;
+    if (!p)
+        g_refused_pointers++;
+    return p;
+}
+
+/** WPADRegisterAllocator(alloc, free): records both; never calls them. */
+static void register_allocator(CPUState* cpu) {
+    g_alloc = hook_arg(cpu, 0);
+    g_free = hook_arg(cpu, 1);
+    note("WPADRegisterAllocator", 2, g_alloc, g_free, 0, 0);
+    hook_return(cpu, 0);
+}
+
+/** WPADInit(): marks the library started and starts the sampling clock; starts no guest work. */
+static void init(CPUState* cpu) {
+    if (!g_started) {
+        g_started = true;
+        timers_set_input_observer(wpad_retrace);
+        timers_clock_start(cpu, wpad_sample_period(), wpad_sample_tick);
+    }
+    note("WPADInit", 0, 0, 0, 0, 0);
+    hook_return(cpu, 0);
+}
+
+/** WPADGetStatus(): the running status after WPADInit, the idle one before. */
+static void get_status(CPUState* cpu) {
+    const u32 status = g_started ? g_status_running : WPAD_STATUS_IDLE;
+    note("WPADGetStatus", 0, 0, 0, 0, status);
+    hook_return(cpu, status);
+}
+
+/** WPADProbe(channel, type out): -1 when not connected, else 0 with the device type written when the pointer is set. */
+static void probe(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 out = hook_arg(cpu, 1);
+    s32 result = WPAD_NO_CONTROLLER;
+    if (valid_channel(channel) && g_ch[channel].connected) {
+        result = WPAD_OK;
+        if (out && guest_out(cpu, out, 4))
+            mem_write32(cpu, out, g_ch[channel].device_type);
+    }
+    note("WPADProbe", 2, channel, out, 0, result);
+    hook_return(cpu, (u32)result);
+}
+
+/**
+ * Stores a per-channel callback, returning the previous one; a connect callback is told of a live connection. A
+ * channel outside 0..3 stores nothing and returns -1.
+ */
+static void set_callback(CPUState* cpu, const char* name, int which) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 fn = hook_arg(cpu, 1);
+    u32 previous = (u32)WPAD_NO_CONTROLLER;
+    if (valid_channel(channel)) {
+        Channel* c = &g_ch[channel];
+        u32* slot = which == 0 ? &c->sampling_cb : which == 1 ? &c->connect_cb : &c->extension_cb;
+        previous = *slot;
+        *slot = fn;
+        if (which == 1 && fn && c->connected)
+            post2(fn, channel, 0);
+    }
+    note(name, 2, channel, fn, 0, previous);
+    hook_return(cpu, previous);
+}
+
+static void set_sampling_callback(CPUState* cpu) {
+    set_callback(cpu, "WPADSetSamplingCallback", 0);
+}
+
+static void set_connect_callback(CPUState* cpu) {
+    set_callback(cpu, "WPADSetConnectCallback", 1);
+}
+
+static void set_extension_callback(CPUState* cpu) {
+    set_callback(cpu, "WPADSetExtensionCallback", 2);
+}
+
+/** WPADSetCallbackByKPAD(flag): stored only. */
+static void set_callback_by_kpad(CPUState* cpu) {
+    g_by_kpad = hook_arg(cpu, 0) != 0;
+    note("WPADSetCallbackByKPAD", 1, hook_arg(cpu, 0), 0, 0, 0);
+    hook_return(cpu, 0);
+}
+
+/** WPADGetDataFormat(channel): the stored format, also while not connected; -1 for a channel outside 0..3. */
+static void get_data_format(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 format = valid_channel(channel) ? g_ch[channel].format : (u32)WPAD_NO_CONTROLLER;
+    note("WPADGetDataFormat", 1, channel, 0, 0, format);
+    hook_return(cpu, format);
+}
+
+/** WPADSetDataFormat(channel, format): 0..8 accepted; -4 otherwise; -1 when not connected. */
+static void set_data_format(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 format = hook_arg(cpu, 1);
+    s32 result = WPAD_NO_CONTROLLER;
+    if (valid_channel(channel) && g_ch[channel].connected) {
+        result = format <= WPAD_FORMAT_MAX ? WPAD_OK : WPAD_INVALID;
+        if (result == WPAD_OK)
+            g_ch[channel].format = format;
+    }
+    note("WPADSetDataFormat", 2, channel, format, 0, result);
+    hook_return(cpu, (u32)result);
+}
+
+/**
+ * WPADGetAccGravityUnit(channel, kind, out): counts per g on each axis, the same for the Remote and extensions;
+ * nothing for a channel outside 0..3.
+ */
+static void get_acc_gravity_unit(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 kind = hook_arg(cpu, 1);
+    const u32 out = hook_arg(cpu, 2);
+    if (valid_channel(channel) && guest_out(cpu, out, 6))
+        for (u32 i = 0; i < 3u; i++)
+            mem_write16(cpu, out + i * 2u, (u16)WPAD_GRAVITY_UNIT);
+    note("WPADGetAccGravityUnit", 3, channel, kind, out, 0);
+    hook_return(cpu, 0);
+}
+
+/** WPADRead(channel, out): copies the latest raw sample, as many bytes as the data format's record holds. */
+static void read_sample(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 out = hook_arg(cpu, 1);
+    if (valid_channel(channel)) {
+        Channel* c = &g_ch[channel];
+        const u32 cap = format_size(c->sample_format);
+        u32 size = g_copy_size ? g_copy_size : cap;
+        if (c->sample_error)
+            size = g_error_copy_size ? g_error_copy_size : WPAD_CORE_SIZE;
+        if (size > cap)
+            size = cap;
+        u8* dst = guest_out(cpu, out, size);
+        if (dst)
+            memcpy(dst, c->sample, size);
+        c->reads++;
+    }
+    note("WPADRead", 2, channel, out, 0, 0);
+    hook_return(cpu, 0);
+}
+
+/** A getter of a console setting that takes no arguments and returns a byte. */
+static void return_setting(CPUState* cpu, const char* name, u32 value) {
+    note(name, 0, 0, 0, 0, value);
+    hook_return(cpu, value);
+}
+
+static void get_dpd_sensitivity(CPUState* cpu) {
+    return_setting(cpu, "WPADGetDpdSensitivity", WPAD_DPD_SENSITIVITY);
+}
+
+static void get_sensor_bar_position(CPUState* cpu) {
+    return_setting(cpu, "WPADGetSensorBarPosition", WPAD_SENSOR_BAR_BELOW);
+}
+
+static void get_speaker_volume(CPUState* cpu) {
+    return_setting(cpu, "WPADGetSpeakerVolume", g_volume);
+}
+
+/** WPADSetSpeakerVolume(volume): kept for this run. */
+static void set_speaker_volume(CPUState* cpu) {
+    g_volume = hook_arg(cpu, 0) & 0xFFu;
+    note("WPADSetSpeakerVolume", 1, hook_arg(cpu, 0), 0, 0, 0);
+    hook_return(cpu, 0);
+}
+
+/** WPADIsDpdEnabled(channel): true while a non-zero pointer command is in effect; false for a channel outside 0..3. */
+static void is_dpd_enabled(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 on = valid_channel(channel) && g_ch[channel].dpd_command ? 1u : 0u;
+    note("WPADIsDpdEnabled", 1, channel, 0, 0, on);
+    hook_return(cpu, on);
+}
+
+/** The project's pointer-command getter: the command in effect, 0 when off or not connected. */
+static void get_dpd_command(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 command = valid_channel(channel) ? g_ch[channel].dpd_command & 0xFFu : 0u;
+    note("wpad_get_dpd_command", 1, channel, 0, 0, command);
+    hook_return(cpu, command);
+}
+
+/**
+ * WPADControlDpd(channel, command, callback): the command takes effect and the callback runs one retrace later; busy,
+ * changing nothing, when the request queue is full.
+ */
+static void control_dpd(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 command = hook_arg(cpu, 1);
+    const u32 fn = hook_arg(cpu, 2);
+    s32 result = WPAD_NO_CONTROLLER;
+    if (valid_channel(channel) && g_ch[channel].connected)
+        result = add_reply(REPLY_DPD, channel, command, fn) ? WPAD_OK : WPAD_BUSY;
+    note("WPADControlDpd", 3, channel, command, fn, result);
+    hook_return(cpu, (u32)result);
+}
+
+/**
+ * WPADControlBLC(channel, command, callback): counted; changes nothing; the callback runs one retrace later; busy
+ * when the request queue is full.
+ */
+static void control_blc(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 fn = hook_arg(cpu, 2);
+    g_blc_calls++;
+    s32 result = WPAD_NO_CONTROLLER;
+    if (valid_channel(channel) && g_ch[channel].connected)
+        result = add_reply(REPLY_PLAIN, channel, 0, fn) ? WPAD_OK : WPAD_BUSY;
+    note("WPADControlBLC", 3, channel, hook_arg(cpu, 1), fn, result);
+    hook_return(cpu, (u32)result);
+}
+
+/** WPADSetAutoSleepTime(minutes): recorded. */
+static void set_auto_sleep_time(CPUState* cpu) {
+    g_sleep_minutes = hook_arg(cpu, 0) & 0xFFu;
+    note("WPADSetAutoSleepTime", 1, hook_arg(cpu, 0), 0, 0, 0);
+    hook_return(cpu, 0);
+}
+
+/** WPADResetAutoSleepTimeCount(channel): nothing to reset; no controller ever sleeps. */
+static void reset_auto_sleep_time_count(CPUState* cpu) {
+    note("WPADResetAutoSleepTimeCount", 1, hook_arg(cpu, 0), 0, 0, 0);
+    hook_return(cpu, 0);
+}
+
+/** WPADDisconnect(channel): the channel disconnects and reconnects at the next press of one of its buttons. */
+static void disconnect(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    if (valid_channel(channel) && g_ch[channel].connected) {
+        wpad_set_connected(channel, false, g_ch[channel].device_type);
+        g_ch[channel].waiting_press = true;
+    }
+    note("WPADDisconnect", 1, channel, 0, 0, 0);
+    hook_return(cpu, 0);
+}
+
+/**
+ * WPADGetInfoAsync(channel, info, callback): fills the info record now; the callback runs one retrace later; busy,
+ * writing nothing, when the request queue is full.
+ */
+static void get_info_async(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 info = hook_arg(cpu, 1);
+    const u32 fn = hook_arg(cpu, 2);
+    s32 result = WPAD_NO_CONTROLLER;
+    if (valid_channel(channel) && g_ch[channel].connected) {
+        const Channel* c = &g_ch[channel];
+        if (!guest_out(cpu, info, WPAD_INFO_SIZE)) {
+            result = WPAD_INVALID;
+        } else if (!reply_room()) {
+            result = WPAD_BUSY;
+        } else {
+            result = WPAD_OK;
+            mem_write32(cpu, info + 0x00, c->dpd_command ? 1u : 0u);
+            mem_write32(cpu, info + 0x04, c->speaker_on ? 1u : 0u);
+            mem_write32(cpu, info + 0x08, c->device_type != WPAD_DEV_CORE ? 1u : 0u);
+            mem_write32(cpu, info + 0x0C, 0);
+            mem_write32(cpu, info + 0x10, 0);
+            mem_write8(cpu, info + 0x14, WPAD_BATTERY_FULL);
+            mem_write8(cpu, info + 0x15, (u8)(1u << channel));
+            mem_write8(cpu, info + 0x16, 0);
+            mem_write8(cpu, info + 0x17, 0);
+            add_reply(REPLY_PLAIN, channel, 0, fn);
+        }
+    }
+    note("WPADGetInfoAsync", 3, channel, info, fn, result);
+    hook_return(cpu, (u32)result);
+}
+
+/** WPADControlMotor(channel, command): 1 rumbles while the motor gate is on, 0 stops. */
+static void control_motor(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 command = hook_arg(cpu, 1);
+    if (valid_channel(channel) && g_ch[channel].connected) {
+        if (!command)
+            g_ch[channel].motor = false;
+        else if (g_motor_enabled)
+            g_ch[channel].motor = true;
+    }
+    note("WPADControlMotor", 2, channel, command, 0, 0);
+    hook_return(cpu, 0);
+}
+
+/** WPADEnableMotor(flag): the motor gate; a disable stops running motors. */
+static void enable_motor(CPUState* cpu) {
+    g_motor_enabled = hook_arg(cpu, 0) != 0;
+    if (!g_motor_enabled)
+        for (u32 ch = 0; ch < WPAD_CHANNELS; ch++)
+            g_ch[ch].motor = false;
+    note("WPADEnableMotor", 1, hook_arg(cpu, 0), 0, 0, 0);
+    hook_return(cpu, 0);
+}
+
+static void is_motor_enabled(CPUState* cpu) {
+    note("WPADIsMotorEnabled", 0, 0, 0, 0, g_motor_enabled);
+    hook_return(cpu, g_motor_enabled ? 1u : 0u);
+}
+
+/**
+ * WPADSaveConfig(callback): writes nothing; returns true and calls back with (0, 0), success, one retrace later,
+ * whatever the controllers do meanwhile.
+ */
+static void save_config(CPUState* cpu) {
+    const u32 fn = hook_arg(cpu, 0);
+    add_global_reply(fn, 0, 0);
+    note("WPADSaveConfig", 1, fn, 0, 0, 1);
+    hook_return(cpu, 1);
+}
+
+/**
+ * Queues the simple-sync callback set now, if any, for the next retrace with (finished 1, controllers found 0): no
+ * pairing exists, so every sync finishes at once and finds nothing. The two values are a placeholder, not yet
+ * measured against the game.
+ */
+static void sync_finished(void) {
+    if (g_sync_cb)
+        add_global_reply(g_sync_cb, WPAD_SYNC_FINISHED, WPAD_SYNC_FOUND_NONE);
+}
+
+/** WPADStartFastSimpleSync(): true; the simple-sync callback reports a finished sync that found nothing. */
+static void start_simple_sync(CPUState* cpu) {
+    g_sync_starts++;
+    sync_finished();
+    note("WPADStartFastSimpleSync", 0, 0, 0, 0, 1);
+    hook_return(cpu, 1);
+}
+
+/** WPADStopSimpleSync(): true; the simple-sync callback reports a finished sync that found nothing. */
+static void stop_simple_sync(CPUState* cpu) {
+    sync_finished();
+    note("WPADStopSimpleSync", 0, 0, 0, 0, 1);
+    hook_return(cpu, 1);
+}
+
+static void set_simple_sync_callback(CPUState* cpu) {
+    const u32 previous = g_sync_cb;
+    g_sync_cb = hook_arg(cpu, 0);
+    note("WPADSetSimpleSyncCallback", 1, g_sync_cb, 0, 0, previous);
+    hook_return(cpu, previous);
+}
+
+/** WPADGetRadioSensitivity(channel): a good reception for a connected channel, 0 otherwise. */
+static void get_radio_sensitivity(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 value = valid_channel(channel) && g_ch[channel].connected ? WPAD_RADIO_GOOD : 0u;
+    note("WPADGetRadioSensitivity", 1, channel, 0, 0, value);
+    hook_return(cpu, value);
+}
+
+/**
+ * WPADIsSpeakerEnabled(channel): true after an accepted "on" command (1, or 5 treated as 1); "play", "mute" and
+ * "unmute" do not change it; false after "off" or a disconnect; 0 for a channel outside 0..3.
+ */
+static void is_speaker_enabled(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 on = valid_channel(channel) && g_ch[channel].speaker_on ? 1u : 0u;
+    note("WPADIsSpeakerEnabled", 1, channel, 0, 0, on);
+    hook_return(cpu, on);
+}
+
+/**
+ * WPADControlSpeaker(channel, command, callback): changes the speaker state now; the callback runs one retrace later.
+ * Command 0 disables the speaker, 1 and 5 enable it, any other command leaves the enable state as it is.
+ * Busy, changing nothing, while another command of the channel is pending or when the request queue is full.
+ */
+static void control_speaker(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 command = hook_arg(cpu, 1);
+    const u32 fn = hook_arg(cpu, 2);
+    s32 result = WPAD_NO_CONTROLLER;
+    if (valid_channel(channel) && g_ch[channel].connected) {
+        Channel* c = &g_ch[channel];
+        c->speaker_commands++;
+        if (c->speaker_pending || !add_reply(REPLY_SPEAKER, channel, command, fn)) {
+            result = WPAD_BUSY;
+        } else {
+            result = WPAD_OK;
+            if (command == 0)
+                c->speaker_on = false;
+            else if (command == 1 || command == 5)
+                c->speaker_on = true;
+            c->speaker_pending = true;
+        }
+    }
+    note("WPADControlSpeaker", 3, channel, command, fn, result);
+    hook_return(cpu, (u32)result);
+}
+
+/** Returns the timebase ticks a packet of bytes ADPCM bytes takes to play at the speaker's rate. */
+static u64 packet_ticks(u32 bytes) {
+    return (u64)bytes * 2u * TIMERS_TIMEBASE_HZ / WPAD_SPEAKER_RATE;
+}
+
+/** Returns the credit time of channel moved up to the burst allowance before now. */
+static u64 credit_now(const Channel* c, u64 now) {
+    const u64 burst = packet_ticks(WPAD_STREAM_MAX) * WPAD_STREAM_BURST;
+    const u64 floor = now > burst ? now - burst : 0;
+    return c->stream_credit > floor ? c->stream_credit : floor;
+}
+
+/** WPADCanSendStreamData(channel): true when the speaker is on and the credit allows a full packet. */
+static void can_send_stream_data(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    u32 ok = 0;
+    if (valid_channel(channel) && g_ch[channel].connected && g_ch[channel].speaker_on)
+        ok = credit_now(&g_ch[channel], cpu->timebase) + packet_ticks(WPAD_STREAM_MAX) <= cpu->timebase ? 1u : 0u;
+    note("WPADCanSendStreamData", 1, channel, 0, 0, ok);
+    hook_return(cpu, ok);
+}
+
+/** WPADSendStreamData(channel, buffer, length): accepted at the speaker's rate with a small burst; nothing is played.
+ */
+static void send_stream_data(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 buffer = hook_arg(cpu, 1);
+    const u32 length = hook_arg(cpu, 2);
+    s32 result = WPAD_NO_CONTROLLER;
+    if (valid_channel(channel) && g_ch[channel].connected && g_ch[channel].speaker_on) {
+        Channel* c = &g_ch[channel];
+        if (!length || length > WPAD_STREAM_MAX || !guest_out(cpu, buffer, length)) {
+            result = WPAD_INVALID;
+        } else {
+            const u64 credit = credit_now(c, cpu->timebase);
+            if (credit + packet_ticks(length) <= cpu->timebase) {
+                c->stream_credit = credit + packet_ticks(length);
+                c->packets_accepted++;
+                result = WPAD_OK;
+            } else {
+                c->packets_refused++;
+                result = WPAD_BUSY;
+            }
+        }
+    }
+    note("WPADSendStreamData", 3, channel, buffer, length, result);
+    hook_return(cpu, (u32)result);
+}
+
+/** Counts a call of one of the Balance Board placeholders and returns its fixed result. */
+static void wbc_call(CPUState* cpu, u32 index, u32 result) {
+    g_wbc_calls[index]++;
+    note(g_wbc_names[index], 0, 0, 0, 0, (s32)result);
+    hook_return(cpu, result);
+}
+
+static void wbc_setup_calibration(CPUState* cpu) {
+    wbc_call(cpu, 0, 0);
+}
+
+static void wbc_get_calibration_status(CPUState* cpu) {
+    wbc_call(cpu, 1, 0);
+}
+
+static void wbc_get_battery_level(CPUState* cpu) {
+    wbc_call(cpu, 2, 0);
+}
+
+static void wbc_read(CPUState* cpu) {
+    wbc_call(cpu, 3, WPAD_RESULT_DISCONNECTED);
+}
+
+static void wbc_set_zero_point(CPUState* cpu) {
+    wbc_call(cpu, 4, WPAD_RESULT_DISCONNECTED);
+}
+
+static void wbc_get_tgc_weight(CPUState* cpu) {
+    wbc_call(cpu, 5, WPAD_RESULT_DISCONNECTED);
+}
+
+/** Connects the script controller once the game's first channel-0 KPAD connect-callback registration has returned. */
+static void kpad_connect_registered(CPUState* cpu, void* context) {
+    (void)cpu;
+    (void)context;
+    g_script_connect_retrace = timers_retraces();
+    wpad_set_connected(WPAD_SCRIPT_CHANNEL, true, g_script_device);
+}
+
+/**
+ * Filter on the game's KPAD connect-callback registration: lets it run and, for the first channel-0 registration of
+ * a function while a script is set, connects the script controller when it returns, so that KPAD's handler never
+ * runs inside the registration.
+ */
+static bool kpad_set_connect_callback(CPUState* cpu) {
+    const u32 channel = hook_arg(cpu, 0);
+    const u32 fn = hook_arg(cpu, 1);
+    note("KPADSetConnectCallback (watched)", 2, channel, fn, 0, 0);
+    if (!g_script_valid || g_script_connected || channel != WPAD_SCRIPT_CHANNEL || !fn)
+        return false;
+    g_script_connected = hooks_after(cpu, kpad_connect_registered, &g_script_connected);
+    if (!g_script_connected)
+        fprintf(stderr, "[wpad] the KPAD connect-callback registration cannot be watched; no controller\n");
+    return false;
+}
+
+typedef struct Binding {
+    const char* name;
+    HookFn fn;
+} Binding;
+
+static const Binding g_bindings[] = {
+    {"WPADRegisterAllocator", register_allocator},
+    {"WPADInit", init},
+    {"WPADGetStatus", get_status},
+    {"WPADProbe", probe},
+    {"WPADSetSamplingCallback", set_sampling_callback},
+    {"WPADSetConnectCallback", set_connect_callback},
+    {"WPADSetExtensionCallback", set_extension_callback},
+    {"WPADSetCallbackByKPAD", set_callback_by_kpad},
+    {"WPADGetDataFormat", get_data_format},
+    {"WPADSetDataFormat", set_data_format},
+    {"WPADGetAccGravityUnit", get_acc_gravity_unit},
+    {"WPADRead", read_sample},
+    {"WPADGetDpdSensitivity", get_dpd_sensitivity},
+    {"WPADGetSensorBarPosition", get_sensor_bar_position},
+    {"WPADGetSpeakerVolume", get_speaker_volume},
+    {"WPADSetSpeakerVolume", set_speaker_volume},
+    {"WPADIsDpdEnabled", is_dpd_enabled},
+    {"wpad_get_dpd_command", get_dpd_command},
+    {"WPADControlDpd", control_dpd},
+    {"WPADControlBLC", control_blc},
+    {"WPADSetAutoSleepTime", set_auto_sleep_time},
+    {"WPADResetAutoSleepTimeCount", reset_auto_sleep_time_count},
+    {"WPADDisconnect", disconnect},
+    {"WPADGetInfoAsync", get_info_async},
+    {"WPADControlMotor", control_motor},
+    {"WPADEnableMotor", enable_motor},
+    {"WPADIsMotorEnabled", is_motor_enabled},
+    {"WPADSaveConfig", save_config},
+    {"WPADStartFastSimpleSync", start_simple_sync},
+    {"WPADStopSimpleSync", stop_simple_sync},
+    {"WPADSetSimpleSyncCallback", set_simple_sync_callback},
+    {"WPADGetRadioSensitivity", get_radio_sensitivity},
+    {"WPADIsSpeakerEnabled", is_speaker_enabled},
+    {"WPADControlSpeaker", control_speaker},
+    {"WPADCanSendStreamData", can_send_stream_data},
+    {"WPADSendStreamData", send_stream_data},
+    {"WBCSetupCalibration", wbc_setup_calibration},
+    {"WBCGetCalibrationStatus", wbc_get_calibration_status},
+    {"WBCGetBatteryLevel", wbc_get_battery_level},
+    {"WBCRead", wbc_read},
+    {"WBCSetZEROPoint", wbc_set_zero_point},
+    {"WBCGetTGCWeight", wbc_get_tgc_weight},
+};
+
+#define BINDING_COUNT (sizeof(g_bindings) / sizeof(g_bindings[0]))
+
+bool wpad_stage1_requested(void) {
+    const char* v = getenv("THAWMERE_WPAD_STAGE1");
+    if (!v || !*v || strcmp(v, "0") == 0)
+        return false;
+    if (strcmp(v, "1") == 0)
+        return true;
+    fprintf(stderr, "THAWMERE_WPAD_STAGE1=%s is not 0 or 1; off\n", v);
+    return false;
+}
+
+static const char* const g_measuring_settings[] = {
+    "THAWMERE_WPAD_LOG",  "THAWMERE_WPAD_RATE", "THAWMERE_WPAD_STATUS", "THAWMERE_WPAD_DEVICE",
+    "THAWMERE_WPAD_REST", "THAWMERE_KPAD_LOG",  "THAWMERE_KPAD_DUMP",   "THAWMERE_KPADPROBE",
+};
+
+u32 wpad_report_ignored_settings(void) {
+    u32 n = 0;
+    for (size_t i = 0; i < sizeof(g_measuring_settings) / sizeof(g_measuring_settings[0]); i++) {
+        const char* v = getenv(g_measuring_settings[i]);
+        if (!v || !*v)
+            continue;
+        fprintf(stderr, "%s=%s needs THAWMERE_WPAD_STAGE1=1; ignored\n", g_measuring_settings[i], v);
+        n++;
+    }
+    return n;
+}
+
+/** Parses the digits of text up to stop (or the end) into out; false when there are none, too many or others. */
+static bool parse_digits(const char* text, char stop, const char** next, u32* out) {
+    u32 value = 0;
+    u32 digits = 0;
+    const char* p = text;
+    for (; *p && *p != stop; p++) {
+        if (*p < '0' || *p > '9' || digits == WPAD_NUMBER_DIGITS_MAX)
+            return false;
+        value = value * 10u + (u32)(*p - '0');
+        digits++;
+    }
+    if (!digits)
+        return false;
+    *next = p;
+    *out = value;
+    return true;
+}
+
+bool wpad_parse_unsigned(const char* text, u32 lo, u32 hi, u32* out) {
+    const char* end = NULL;
+    u32 value = 0;
+    if (!text || !parse_digits(text, '\0', &end, &value) || value < lo || value > hi)
+        return false;
+    *out = value;
+    return true;
+}
+
+bool wpad_parse_rest(const char* text, s16 out[3]) {
+    if (!text)
+        return false;
+    s16 values[3];
+    const char* p = text;
+    for (u32 i = 0; i < 3u; i++) {
+        const bool negative = *p == '-';
+        if (negative)
+            p++;
+        u32 magnitude = 0;
+        const char* end = NULL;
+        if (!parse_digits(p, i < 2u ? ',' : '\0', &end, &magnitude) || magnitude >= WPAD_REST_LIMIT)
+            return false;
+        if (i < 2u && *end != ',')
+            return false;
+        values[i] = (s16)(negative ? -(s32)magnitude : (s32)magnitude);
+        p = i < 2u ? end + 1 : end;
+    }
+    if (*p)
+        return false;
+    memcpy(out, values, sizeof(values));
+    return true;
+}
+
+/** Reads an unsigned setting in [lo, hi] (wpad_parse_unsigned); an invalid value is reported and fallback is used. */
+static u32 read_setting(const char* name, u32 lo, u32 hi, u32 fallback) {
+    const char* v = getenv(name);
+    if (!v || !*v)
+        return fallback;
+    u32 n = 0;
+    if (!wpad_parse_unsigned(v, lo, hi, &n)) {
+        fprintf(stderr, "%s=%s is not a number from %u to %u (digits only); %u is used\n", name, v, lo, hi, fallback);
+        return fallback;
+    }
+    return n;
+}
+
+bool wpad_hooks_init(const SymMap* map, const char* script_text) {
+    memset(g_ch, 0, sizeof(g_ch));
+    g_active = false;
+    g_started = false;
+    g_motor_enabled = true;
+    g_volume = WPAD_SPEAKER_VOLUME;
+    g_reply_count = 0;
+    g_count_n = 0;
+    g_copy_size = 0;
+    g_error_copy_size = 0;
+    g_script_connected = false;
+    g_script_connect_retrace = 0;
+    g_by_kpad = false;
+    g_sync_cb = 0;
+    g_sync_starts = 0;
+    g_alloc = 0;
+    g_free = 0;
+    g_sleep_minutes = 0;
+    g_blc_calls = 0;
+    g_refused_pointers = 0;
+    g_reply_overflow = 0;
+    g_sampling_lost = 0;
+    g_reply_callbacks_lost = 0;
+    memset(g_wbc_calls, 0, sizeof(g_wbc_calls));
+    for (size_t i = 0; i < BINDING_COUNT; i++) {
+        const u32 address = sym_map_address_of(map, g_bindings[i].name);
+        if (!address || hooks_has_handler(address)) {
+            fprintf(stderr, "[wpad] %s is %s; native WPAD off\n", g_bindings[i].name,
+                    address ? "already hooked" : "not in the map");
+            return false;
+        }
+    }
+    const u32 kpad_connect = sym_map_address_of(map, "KPADSetConnectCallback");
+    if (!kpad_connect || hooks_has_handler(kpad_connect)) {
+        fprintf(stderr, "[wpad] KPADSetConnectCallback cannot be watched; native WPAD off\n");
+        return false;
+    }
+    for (size_t i = 0; i < BINDING_COUNT; i++) {
+        if (!hooks_register(map, g_bindings[i].name, g_bindings[i].fn)) {
+            fprintf(stderr, "[wpad] %s could not be hooked after the checks passed\n", g_bindings[i].name);
+            return false;
+        }
+    }
+    hooks_filter(map, "KPADSetConnectCallback", kpad_set_connect_callback);
+    const char* log = getenv("THAWMERE_WPAD_LOG");
+    g_log = log && strcmp(log, "1") == 0;
+    if (log && *log && !g_log && strcmp(log, "0") != 0)
+        fprintf(stderr, "THAWMERE_WPAD_LOG=%s is not 0 or 1; off\n", log);
+    g_rate = read_setting("THAWMERE_WPAD_RATE", WPAD_RATE_MIN, WPAD_RATE_MAX, WPAD_RATE_DEFAULT);
+    g_script_device = read_setting("THAWMERE_WPAD_DEVICE", WPAD_DEV_CORE, WPAD_DEV_CLASSIC, WPAD_DEV_NUNCHUK);
+    g_status_running = read_setting("THAWMERE_WPAD_STATUS", 0, 255, WPAD_STATUS_RUNNING_DEFAULT);
+    g_script_valid = false;
+    if (script_text) {
+        g_script_valid = pad_parse_script(script_text, &g_script);
+        if (!g_script_valid)
+            fprintf(stderr, "THAWMERE_PAD=%s is not a script (retrace:hexmask,...); no controller\n", script_text);
+    }
+    for (u32 ch = 0; ch < WPAD_CHANNELS; ch++) {
+        g_ch[ch].script_raw.acc[2] = (s16)WPAD_GRAVITY_UNIT;
+        g_ch[ch].script_raw.ext_acc[2] = (s16)WPAD_GRAVITY_UNIT;
+    }
+    const char* rest = getenv("THAWMERE_WPAD_REST");
+    if (rest && *rest) {
+        s16 v[3];
+        if (wpad_parse_rest(rest, v)) {
+            for (u32 ch = 0; ch < WPAD_CHANNELS; ch++)
+                for (u32 i = 0; i < 3u; i++)
+                    g_ch[ch].script_raw.acc[i] = g_ch[ch].script_raw.ext_acc[i] = v[i];
+        } else {
+            fprintf(stderr,
+                    "THAWMERE_WPAD_REST=%s is not x,y,z raw counts below 512 (digits, optional '-', no blanks); "
+                    "0,0,%d is used\n",
+                    rest, WPAD_GRAVITY_UNIT);
+        }
+    }
+    g_active = true;
+    return true;
+}
+
+bool wpad_active(void) {
+    return g_active;
+}
+
+void wpad_callbacks_lost(u64* sampling, u64* requests) {
+    *sampling = g_sampling_lost;
+    *requests = g_reply_callbacks_lost;
+}
+
+void wpad_report(void) {
+    if (!g_active)
+        return;
+    u64 handled = 0, skipped = 0;
+    timers_clock_counts(&handled, &skipped);
+    printf("wpad          : native (stage 1), %s, %u samples per second, status %u, motor gate %s, "
+           "%" PRIu64 " refused guest pointers, %" PRIu64 " requests lost (queue full)\n",
+           g_started ? "started" : "not started", g_rate, g_status_running, g_motor_enabled ? "on" : "off",
+           g_refused_pointers, g_reply_overflow);
+    printf("wpad lost     : %" PRIu64 " sampling callbacks, %" PRIu64 " channel request callbacks (event queue full)\n",
+           g_sampling_lost, g_reply_callbacks_lost);
+    printf("wpad clock    : %" PRIu64 " sampling periods handled, %" PRIu64 " skipped (more than %u behind)\n", handled,
+           skipped, (unsigned)TIMERS_TICK_BEHIND_MAX);
+    if (g_script_valid) {
+        if (g_script_connected)
+            printf("wpad script   : %u steps, connected at retrace %" PRIu64 "\n", g_script.count,
+                   g_script_connect_retrace);
+        else
+            printf("wpad script   : %u steps, never connected\n", g_script.count);
+    }
+    for (u32 ch = 0; ch < WPAD_CHANNELS; ch++) {
+        const Channel* c = &g_ch[ch];
+        if (!c->connected_samples && !c->connected)
+            continue;
+        printf("wpad ch%u      : %s, device type %u, format %u, pointer command %u, %" PRIu64
+               " connected samples, %" PRIu64 " samples made, %" PRIu64 " reads, %" PRIu64 " presses, %" PRIu64
+               " pointer-on samples, %" PRIu64 " motor-on samples\n",
+               ch, c->connected ? "connected" : "disconnected", c->device_type, c->format, c->dpd_command,
+               c->connected_samples, c->samples, c->reads, c->presses, c->pointer_samples, c->motor_samples);
+        printf("wpad ch%u spk  : %s, %" PRIu64 " commands, %" PRIu64 " packets accepted, %" PRIu64 " refused\n", ch,
+               c->speaker_on ? "on" : "off", c->speaker_commands, c->packets_accepted, c->packets_refused);
+        printf("wpad ch%u drop : %" PRIu64 " queued callbacks removed at disconnects\n", ch, c->callbacks_cancelled);
+    }
+    printf("wpad checks   : balance board control %" PRIu64 " calls, placeholders", g_blc_calls);
+    for (u32 i = 0; i < 6u; i++)
+        printf(" %s %" PRIu64, g_wbc_names[i], g_wbc_calls[i]);
+    printf(", simple sync started %" PRIu64 " times\n", g_sync_starts);
+    printf("wpad calls    :");
+    for (u32 i = 0; i < g_count_n; i++)
+        printf(" %s %" PRIu64, g_counts[i].name, g_counts[i].calls);
+    printf("\n");
+}

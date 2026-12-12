@@ -12,6 +12,7 @@ extern "C" {
 #define EVENTS_RESCHEDULE_RETURN 0xFFFFFFE0u
 #define EVENTS_GUEST_RETURN 0xFFFFFFF0u
 #define EVENTS_OWNER_AI 1u
+#define EVENTS_OWNER_WPAD(channel) (2u + (channel))
 
 /** Runs guest function fn with args until it returns; returns false if it did not return in time. */
 typedef bool (*GuestCallFn)(CPUState* cpu, u32 fn, const u32* args, u32 argc);

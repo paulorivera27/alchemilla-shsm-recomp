@@ -58,10 +58,20 @@ static TimersTickFn g_tick_fn;
 static u64 g_tick_handled;
 static u64 g_tick_skipped;
 
+static bool g_clock_running;
+static u64 g_clock_next;
+static u64 g_clock_period;
+static TimersTickFn g_clock_fn;
+static u64 g_clock_handled;
+static u64 g_clock_skipped;
+static void (*g_input_observer)(u64 retrace);
+
 u64 g_timers_due = TIMERS_NO_DEADLINE;
 
-/** Sets g_timers_due to the earliest of the next retrace, the decrementer expiry and the native tick, or to 0 after a
- * release. */
+/**
+ * Sets g_timers_due to the earliest of the next retrace, the decrementer expiry, the native tick and the second native
+ * clock, or to 0 after a release.
+ */
 static void refresh_due(void) {
     if (g_retrace_released) {
         g_timers_due = 0;
@@ -75,6 +85,8 @@ static void refresh_due(void) {
     }
     if (g_tick_running && g_tick_next < next)
         next = g_tick_next;
+    if (g_clock_running && g_clock_next < next)
+        next = g_clock_next;
     g_timers_due = next;
 }
 
@@ -128,6 +140,11 @@ void timers_hooks_init(const SymMap* map) {
     g_tick_fn = NULL;
     g_tick_handled = 0;
     g_tick_skipped = 0;
+    g_clock_running = false;
+    g_clock_fn = NULL;
+    g_clock_handled = 0;
+    g_clock_skipped = 0;
+    g_input_observer = NULL;
     g_wakeup_thread = sym_map_address_of(map, "OSWakeupThread");
     g_retrace_count = sym_map_address_of(map, "vi_retrace_count");
     g_retrace_queue = sym_map_address_of(map, "vi_retrace_queue");
@@ -207,6 +224,50 @@ static void signal_tick(CPUState* cpu) {
     g_tick_next += period;
 }
 
+void timers_clock_start(CPUState* cpu, u64 period_ticks, TimersTickFn fn) {
+    if (g_clock_running || !period_ticks || !fn)
+        return;
+    g_clock_running = true;
+    g_clock_fn = fn;
+    g_clock_period = period_ticks;
+    g_clock_next = cpu->timebase + period_ticks;
+    refresh_due();
+}
+
+void timers_clock_stop(void) {
+    g_clock_running = false;
+    refresh_due();
+}
+
+/** Handles the one due period of the second clock and counts it; periods more than the bound behind are skipped. */
+static void signal_clock(CPUState* cpu) {
+    const u64 behind = (cpu->timebase - g_clock_next) / g_clock_period;
+    if (behind >= TIMERS_TICK_BEHIND_MAX) {
+        const u64 skip = behind - (TIMERS_TICK_BEHIND_MAX - 1u);
+        g_clock_next += skip * g_clock_period;
+        g_clock_skipped += skip;
+    }
+    g_clock_handled++;
+    const u64 period = g_clock_fn(cpu);
+    if (!g_clock_running)
+        return;
+    if (!period) {
+        g_clock_running = false;
+        return;
+    }
+    g_clock_period = period;
+    g_clock_next += period;
+}
+
+void timers_clock_counts(u64* handled, u64* skipped) {
+    *handled = g_clock_handled;
+    *skipped = g_clock_skipped;
+}
+
+void timers_set_input_observer(void (*observer)(u64 retrace)) {
+    g_input_observer = observer;
+}
+
 u32 timers_dec_read(CPUState* cpu) {
     return g_dec_value - (u32)(cpu->timebase - g_dec_loaded_at);
 }
@@ -235,6 +296,8 @@ static void signal_retrace(CPUState* cpu) {
     events_post_timer(mem_read32(cpu, g_post_callback), &count, 1);
     events_post_timer(g_wakeup_thread, &g_retrace_queue, 1);
     g_retraces++;
+    if (g_input_observer)
+        g_input_observer(g_retraces);
     if (g_retrace_observer)
         g_retrace_observer(g_retraces);
 }
@@ -266,6 +329,8 @@ void timers_poll(CPUState* cpu) {
     }
     if (g_tick_running && cpu->timebase >= g_tick_next)
         signal_tick(cpu);
+    if (g_clock_running && cpu->timebase >= g_clock_next)
+        signal_clock(cpu);
     if (g_dec_armed && cpu->timebase - g_dec_loaded_at > (u64)g_dec_value) {
         g_dec_armed = false;
         g_dec_exceptions++;

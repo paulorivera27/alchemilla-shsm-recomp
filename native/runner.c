@@ -17,6 +17,7 @@
 #include "gxfifo.h"
 #include "hooks.h"
 #include "interp.h"
+#include "kpadprobe.h"
 #include "locked_cache.h"
 #include "module_path.h"
 #include "nand.h"
@@ -28,6 +29,7 @@
 #include "system.h"
 #include "threads.h"
 #include "timers.h"
+#include "wpad.h"
 
 #include <dlfcn.h>
 #include <glob.h>
@@ -599,11 +601,17 @@ int main(int argc, char** argv) {
     dvd_hooks_init(&g_rt.map);
     nand_hooks_init(&g_rt.map);
     bluetooth_hooks_init(&g_rt.map);
-    pad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"));
+    if (!wpad_stage1_requested()) {
+        wpad_report_ignored_settings();
+        pad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"));
+    } else if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD")))
+        return stop_before_run(&cpu, handle, 2);
     timers_hooks_init(&g_rt.map);
     if (!gx_byname)
         timers_watch_vi_init(&g_rt.map);
     axprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
+    if (wpad_active())
+        kpadprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     char gx_layout_path[4400];
@@ -652,6 +660,7 @@ int main(int argc, char** argv) {
     report(&cpu, stop);
     system_report();
     pad_report();
+    wpad_report();
     audio_sink_finish();
     rvlax_hooks_report();
     ai_report();

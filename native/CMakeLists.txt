@@ -24,6 +24,8 @@ add_executable(thawmere-native
   os.c
   pace.c
   pad.c
+  wpad.c
+  kpadprobe.c
   runner.c
   rvlax.c
   rvlax_dsp.c
@@ -114,6 +116,20 @@ target_include_directories(thawmere-pad-test PRIVATE
   "${STATICRECOMP_ABI_DIR}")
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-pad-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-wpad-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/wpad/wpad_test.c"
+  wpad.c
+  pad.c
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-wpad-test PRIVATE c_std_11)
+target_include_directories(thawmere-wpad-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-wpad-test PRIVATE ${THAWMERE_LIBM})
 endif()
 
 add_executable(thawmere-timers-test EXCLUDE_FROM_ALL

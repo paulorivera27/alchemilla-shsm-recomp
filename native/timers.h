@@ -67,6 +67,26 @@ bool timers_tick_phase(u64* next, u64* period);
 /** Returns the number of native tick periods handled and skipped. */
 void timers_tick_counts(u64* handled, u64* skipped);
 
+/**
+ * Starts a second native periodic clock, independent of the tick, with the same rules: the first period of
+ * period_ticks begins now, each later one has the length fn returned (0 stops it), one period is handled per poll and
+ * periods more than TIMERS_TICK_BEHIND_MAX behind are skipped. Does nothing when it runs, when period_ticks is 0 or
+ * when fn is NULL.
+ */
+void timers_clock_start(CPUState* cpu, u64 period_ticks, TimersTickFn fn);
+
+/** Stops the second native clock. */
+void timers_clock_stop(void);
+
+/** Returns the number of second-clock periods handled and skipped since timers_hooks_init. */
+void timers_clock_counts(u64* handled, u64* skipped);
+
+/**
+ * Sets a function called at each signalled retrace with its number, before the retrace observer and the retrace
+ * callbacks; for the controller library. NULL removes it.
+ */
+void timers_set_input_observer(void (*observer)(u64 retrace));
+
 /** Returns the decrementer value at the current timebase. */
 u32 timers_dec_read(CPUState* cpu);
 
