@@ -3,6 +3,7 @@
 #define THAWMERE_WPAD_H
 
 #include "core/cpu.h"
+#include "kpad.h"
 #include "pad.h"
 #include "sym_map.h"
 
@@ -55,12 +56,16 @@ typedef struct WpadRaw {
  */
 bool wpad_stage1_requested(void);
 
+/** Which controller library runs on top of native WPAD: the game's own KPAD (stage 1) or native KPAD (stage 2). */
+typedef enum WpadMode { WPAD_MODE_OFF, WPAD_MODE_STAGE1, WPAD_MODE_NATIVE_KPAD } WpadMode;
+
 /**
- * Reports on stderr each measuring-build setting (THAWMERE_WPAD_LOG, _RATE, _STATUS, _DEVICE, _REST,
- * THAWMERE_KPAD_LOG, _DUMP, THAWMERE_KPADPROBE) that is set to a non-empty value while the measuring build is off;
- * returns how many were reported. Each is ignored then.
+ * Reports on stderr each measuring-build setting that is set to a non-empty value and has no effect in mode, and
+ * returns how many were reported; each is ignored then. With native WPAD off: THAWMERE_WPAD_LOG, _RATE, _STATUS,
+ * _DEVICE, _REST, THAWMERE_KPAD_LOG, _DUMP, THAWMERE_KPADPROBE, _CASES. With native KPAD: THAWMERE_WPAD_REST,
+ * THAWMERE_KPAD_DUMP, THAWMERE_KPADPROBE, _CASES. With the stage-1 build: none.
  */
-u32 wpad_report_ignored_settings(void);
+u32 wpad_report_ignored_settings(WpadMode mode);
 
 /**
  * Parses text as a decimal number from lo to hi into out: digits only, no blanks, no sign, at most nine digits.
@@ -75,13 +80,50 @@ bool wpad_parse_unsigned(const char* text, u32 lo, u32 hi, u32* out);
 bool wpad_parse_rest(const char* text, s16 out[3]);
 
 /**
- * Replaces the WPAD entry points and the Balance Board placeholders by name with native code, and watches the
- * game's KPAD connect-callback registration so that a valid script (THAWMERE_PAD syntax, text may be NULL) connects
- * channel 0 when the game's first channel-0 registration of a function returns, with the device type of
- * THAWMERE_WPAD_DEVICE (a Nunchuk attached by default). Returns false, hooking nothing, when a name is missing from
- * the map or already has a handler.
+ * Replaces the WPAD entry points and the Balance Board placeholders by name with native code. A valid script
+ * (THAWMERE_PAD syntax, text may be NULL) drives channel 0 with the device type of THAWMERE_WPAD_DEVICE (a Nunchuk
+ * attached by default). With WPAD_MODE_STAGE1 the game's KPAD connect-callback registration is watched, and the
+ * script connects channel 0 when the game's first channel-0 registration of a function returns; with
+ * WPAD_MODE_NATIVE_KPAD that registration is native KPAD's, which calls wpad_script_connect. Returns false, hooking
+ * nothing, when a name is missing from the map or already has a handler.
  */
-bool wpad_hooks_init(const SymMap* map, const char* script_text);
+bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode);
+
+/**
+ * What native KPAD is told by native WPAD: a connect, disconnect or device type change of a channel (after the WPAD
+ * connect or extension callback is queued), each sample of a connected channel (its host state, and whether the
+ * pointer was on), and the completion of a pointer request made with wpad_kpad_control_dpd.
+ */
+typedef struct WpadKpadSink {
+    void (*connection)(u32 channel, bool connected, u32 device_type);
+    void (*sample)(u32 channel, const KpadHostSample* host, bool pointer_on);
+    void (*pointer_done)(u32 channel, u32 tag);
+} WpadKpadSink;
+
+/** Sets the functions native KPAD is told through; NULL for none. */
+void wpad_set_kpad_sink(const WpadKpadSink* sink);
+
+/**
+ * Connects the script controller on channel 0 now, once: for native KPAD's connect-callback registration. Returns
+ * false when no valid script is set or it was connected before.
+ */
+bool wpad_script_connect(void);
+
+/** Starts native WPAD as WPADInit does, when it is not started. */
+void wpad_ensure_started(CPUState* cpu);
+
+/**
+ * A pointer request of native KPAD: as WPADControlDpd(channel, command) with no guest callback; at its completion, one
+ * retrace later, the sink's pointer_done is called with tag. Returns 0, -1 when not connected, -2 when the request
+ * queue is full.
+ */
+s32 wpad_kpad_control_dpd(u32 channel, u32 command, u32 tag);
+
+/** A data format request of native KPAD: as WPADSetDataFormat(channel, format). */
+s32 wpad_kpad_set_data_format(u32 channel, u32 format);
+
+/** Sets the host state samples of channel are taken from until it is cleared; NULL returns to the script. */
+void wpad_set_host(u32 channel, const KpadHostSample* host);
 
 /** Returns true once wpad_hooks_init succeeded. */
 bool wpad_active(void);

@@ -17,6 +17,7 @@
 #include "gxfifo.h"
 #include "hooks.h"
 #include "interp.h"
+#include "kpad_hooks.h"
 #include "kpadprobe.h"
 #include "locked_cache.h"
 #include "module_path.h"
@@ -457,6 +458,7 @@ int main(int argc, char** argv) {
     const char* map_arg = NULL;
     const char* verified_arg = NULL;
     const char* ax_layout_arg = NULL;
+    const char* kpad_layout_arg = NULL;
     u64 dispatch_limit = 200000000ull;
     bool limit_given = false;
 
@@ -471,13 +473,15 @@ int main(int argc, char** argv) {
             verified_arg = argv[++i];
         else if (strcmp(argv[i], "--ax-layout") == 0 && i + 1 < argc)
             ax_layout_arg = argv[++i];
+        else if (strcmp(argv[i], "--kpad-layout") == 0 && i + 1 < argc)
+            kpad_layout_arg = argv[++i];
         else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc) {
             dispatch_limit = strtoull(argv[++i], NULL, 0);
             limit_given = true;
         } else {
             fprintf(stderr,
                     "usage: %s [--game <extracted dir>] [--module <g*_recomp.so>] [--map FILE] "
-                    "[--verified-map FILE] [--ax-layout FILE] [--limit N]\n",
+                    "[--verified-map FILE] [--ax-layout FILE] [--kpad-layout FILE] [--limit N]\n",
                     argv[0]);
             return 2;
         }
@@ -601,17 +605,30 @@ int main(int argc, char** argv) {
     dvd_hooks_init(&g_rt.map);
     nand_hooks_init(&g_rt.map);
     bluetooth_hooks_init(&g_rt.map);
-    if (!wpad_stage1_requested()) {
-        wpad_report_ignored_settings();
+    char kpad_layout_path[4400];
+    if (!kpad_layout_arg) {
+        snprintf(kpad_layout_path, sizeof(kpad_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.kpad-layout",
+                 boot.disc_id);
+        kpad_layout_arg = kpad_layout_path;
+    }
+    const bool wpad_stage1 = wpad_stage1_requested();
+    const bool kpad_native = kpad_native_requested(wpad_stage1);
+    if (kpad_native) {
+        wpad_report_ignored_settings(WPAD_MODE_NATIVE_KPAD);
+        if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"), WPAD_MODE_NATIVE_KPAD) ||
+            !kpad_hooks_init(&cpu, &g_rt.map, verified_arg, kpad_layout_arg))
+            return stop_before_run(&cpu, handle, 2);
+    } else if (!wpad_stage1) {
+        wpad_report_ignored_settings(WPAD_MODE_OFF);
         pad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"));
-    } else if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD")))
+    } else if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"), WPAD_MODE_STAGE1))
         return stop_before_run(&cpu, handle, 2);
     timers_hooks_init(&g_rt.map);
     if (!gx_byname)
         timers_watch_vi_init(&g_rt.map);
     axprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
-    if (wpad_active())
-        kpadprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
+    if (wpad_active() && !kpad_native)
+        kpadprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private", verified_arg, kpad_layout_arg);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     char gx_layout_path[4400];
@@ -661,6 +678,8 @@ int main(int argc, char** argv) {
     system_report();
     pad_report();
     wpad_report();
+    kpad_hooks_report();
+    kpadprobe_report();
     audio_sink_finish();
     rvlax_hooks_report();
     ai_report();

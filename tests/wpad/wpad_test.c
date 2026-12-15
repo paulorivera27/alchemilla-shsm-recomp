@@ -205,7 +205,7 @@ static void start(const char* script) {
     hooks_init(&g_map);
     timers_hooks_init(&g_map);
     events_set_runner(record_call);
-    check(wpad_hooks_init(&g_map, script), "native WPAD starts with every name in the map");
+    check(wpad_hooks_init(&g_map, script, WPAD_MODE_STAGE1), "native WPAD starts with every name in the map");
 }
 
 static void test_refusal(void) {
@@ -213,7 +213,7 @@ static void test_refusal(void) {
     for (u32 i = 0; i < 3u; i++) {
         fill_map(missing[i]);
         hooks_init(&g_map);
-        check(!wpad_hooks_init(&g_map, NULL), "a name missing from the map refuses native WPAD");
+        check(!wpad_hooks_init(&g_map, NULL, WPAD_MODE_STAGE1), "a name missing from the map refuses native WPAD");
         check(!wpad_active(), "a refused start is not active");
         bool none = true;
         for (u32 n = 0; n < NAME_COUNT; n++)
@@ -223,7 +223,7 @@ static void test_refusal(void) {
     fill_map(NULL);
     hooks_init(&g_map);
     hooks_observe(&g_map, "WPADProbe", NULL);
-    check(!wpad_hooks_init(&g_map, NULL), "a name that already has a handler refuses native WPAD");
+    check(!wpad_hooks_init(&g_map, NULL, WPAD_MODE_STAGE1), "a name that already has a handler refuses native WPAD");
     check(!hooks_has_handler(addr("WPADRead")), "nothing else is hooked then");
 }
 
@@ -589,18 +589,22 @@ static void test_settings(CPUState* cpu) {
     check(call(cpu, "WPADGetStatus", 0, 0, 0) == 5, "a status of 5 is used");
     wpad_script_raw(0, &raw);
     check(raw.acc[0] == -5 && raw.acc[1] == 6 && raw.acc[2] == -7 && raw.ext_acc[2] == -7, "a rest of -5,6,-7 is used");
-    check(wpad_report_ignored_settings() == 3, "three measuring settings set while off are reported");
+    check(wpad_report_ignored_settings(WPAD_MODE_OFF) == 3, "three measuring settings set while off are reported");
     unsetenv("THAWMERE_WPAD_RATE");
     unsetenv("THAWMERE_WPAD_STATUS");
     setenv("THAWMERE_WPAD_REST", "", 1);
-    check(wpad_report_ignored_settings() == 0, "unset or empty settings are not reported");
+    check(wpad_report_ignored_settings(WPAD_MODE_OFF) == 0, "unset or empty settings are not reported");
     unsetenv("THAWMERE_WPAD_REST");
-    const char* all[] = {"THAWMERE_WPAD_LOG",  "THAWMERE_WPAD_RATE", "THAWMERE_WPAD_STATUS", "THAWMERE_WPAD_DEVICE",
-                         "THAWMERE_WPAD_REST", "THAWMERE_KPAD_LOG",  "THAWMERE_KPAD_DUMP",   "THAWMERE_KPADPROBE"};
-    for (u32 i = 0; i < 8u; i++)
+    const char* all[] = {"THAWMERE_WPAD_LOG",    "THAWMERE_WPAD_RATE", "THAWMERE_WPAD_STATUS",
+                         "THAWMERE_WPAD_DEVICE", "THAWMERE_WPAD_REST", "THAWMERE_KPAD_LOG",
+                         "THAWMERE_KPAD_DUMP",   "THAWMERE_KPADPROBE", "THAWMERE_KPADPROBE_CASES"};
+    for (u32 i = 0; i < 9u; i++)
         setenv(all[i], "1", 1);
-    check(wpad_report_ignored_settings() == 8, "every measuring setting is reported");
-    for (u32 i = 0; i < 8u; i++)
+    check(wpad_report_ignored_settings(WPAD_MODE_OFF) == 9, "every measuring setting is reported");
+    check(wpad_report_ignored_settings(WPAD_MODE_STAGE1) == 0, "the stage-1 build ignores none");
+    check(wpad_report_ignored_settings(WPAD_MODE_NATIVE_KPAD) == 4,
+          "native KPAD ignores the rest, the record dump and the probe settings");
+    for (u32 i = 0; i < 9u; i++)
         unsetenv(all[i]);
 }
 

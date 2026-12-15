@@ -5,6 +5,7 @@
 #include "boot.h"
 #include "events.h"
 #include "hooks.h"
+#include "kpad_tuning.h"
 #include "timers.h"
 #include "wpad.h"
 
@@ -41,6 +42,17 @@ static double g_game_radius;
 static double g_game_sensitivity;
 static bool g_game_revise_seen;
 static s32 g_game_revise;
+static u32 g_chan;
+static u32 g_setup_calls[WPAD_CHANNELS];
+static CPUState* g_cpu;
+static KpadTuning g_tuning;
+static bool g_tuning_at_init;
+static char g_verified_path[4400];
+static char g_layout_path[4400];
+
+typedef enum ProbeCases { CASES_STAGE1, CASES_VALUES, CASES_STAGE2 } ProbeCases;
+static ProbeCases g_cases;
+static bool g_init_case_done;
 
 static void run_cases(CPUState* cpu);
 static void probe_now(CPUState* cpu);
@@ -110,6 +122,8 @@ static bool kpad_read(CPUState* cpu) {
 static void watch_set_pos(CPUState* cpu) {
     if (g_in_probe)
         return;
+    if (hook_arg(cpu, 0) < WPAD_CHANNELS)
+        g_setup_calls[hook_arg(cpu, 0)]++;
     if (hook_arg(cpu, 0) == 0u) {
         g_game_pos_seen = true;
         g_game_radius = cpu->fpr[1];
@@ -124,6 +138,8 @@ static void watch_set_pos(CPUState* cpu) {
 static void watch_revise(CPUState* cpu) {
     if (g_in_probe)
         return;
+    if (hook_arg(cpu, 0) < WPAD_CHANNELS)
+        g_setup_calls[hook_arg(cpu, 0)]++;
     if (hook_arg(cpu, 0) == 0u) {
         g_game_revise_seen = true;
         g_game_revise = (s32)hook_arg(cpu, 1);
@@ -138,10 +154,36 @@ static void log_aiming(CPUState* cpu) {
         fprintf(stderr, "[kpad] r%" PRIu64 " KPADEnableAimingMode(%u)\n", timers_retraces(), hook_arg(cpu, 0));
 }
 
-static void log_init(CPUState* cpu) {
-    (void)cpu;
+/** Returns host memory for the 4 bytes of guest memory at address (context: the CPU), or NULL. */
+static const u8* read_guest(void* context, u32 address) {
+    return guest_range((CPUState*)context, address, 4u);
+}
+
+/** Reads the tuning numbers by name through the layout file, once; the loader's report goes to stderr. */
+static void load_tuning(CPUState* cpu) {
+    if (g_tuning.loaded)
+        return;
+    kpad_tuning_load_files(&g_tuning, g_layout_path, g_verified_path, read_guest, cpu, stderr);
+}
+
+static void init_returned(CPUState* cpu, void* context);
+
+/**
+ * Filter on the game's KPADInit (the function runs): reads the tuning numbers at its first call, logs the call when
+ * asked, and with the stage-2 cases arranges case (d) for its return.
+ */
+static bool init_filter(CPUState* cpu) {
+    if (g_in_probe)
+        return false;
     if (g_log)
         fprintf(stderr, "[kpad] r%" PRIu64 " KPADInit()\n", timers_retraces());
+    if (!g_tuning.loaded) {
+        g_tuning_at_init = true;
+        load_tuning(cpu);
+    }
+    if (g_probe_armed && g_cases == CASES_STAGE2 && !g_init_case_done && !hooks_return_pending(&g_init_case_done))
+        hooks_after(cpu, init_returned, &g_init_case_done);
+    return false;
 }
 
 /** Runs the experiments once, saving and restoring the guest registers around them. */
@@ -163,8 +205,25 @@ static void probe_now(CPUState* cpu) {
     cpu->pc = saved[7];
 }
 
-void kpadprobe_init(CPUState* cpu, const SymMap* map, const char* private_dir) {
+void kpadprobe_init(CPUState* cpu, const SymMap* map, const char* private_dir, const char* verified_path,
+                    const char* layout_path) {
     g_map = map;
+    g_cpu = cpu;
+    g_chan = 0;
+    memset(g_setup_calls, 0, sizeof(g_setup_calls));
+    memset(&g_tuning, 0, sizeof(g_tuning));
+    g_tuning_at_init = false;
+    g_init_case_done = false;
+    snprintf(g_verified_path, sizeof(g_verified_path), "%s", verified_path ? verified_path : "");
+    snprintf(g_layout_path, sizeof(g_layout_path), "%s", layout_path ? layout_path : "");
+    const char* cases = getenv("THAWMERE_KPADPROBE_CASES");
+    g_cases = CASES_STAGE1;
+    if (cases && strcmp(cases, "values") == 0)
+        g_cases = CASES_VALUES;
+    else if (cases && strcmp(cases, "stage2") == 0)
+        g_cases = CASES_STAGE2;
+    else if (cases && *cases && strcmp(cases, "stage1") != 0)
+        fprintf(stderr, "THAWMERE_KPADPROBE_CASES=%s is not stage1, values or stage2; stage1\n", cases);
     const char* log = getenv("THAWMERE_KPAD_LOG");
     g_log = log && strcmp(log, "1") == 0;
     const char* dump = getenv("THAWMERE_KPAD_DUMP");
@@ -186,10 +245,9 @@ void kpadprobe_init(CPUState* cpu, const SymMap* map, const char* private_dir) {
         hooks_observe(map, "KPADSetPosParam", watch_set_pos);
         hooks_observe(map, "KPADSetReviseMode", watch_revise);
     }
-    if (g_log) {
+    if (g_log)
         hooks_observe(map, "KPADEnableAimingMode", log_aiming);
-        hooks_observe(map, "KPADInit", log_init);
-    }
+    hooks_filter(map, "KPADInit", init_filter);
     if (g_dump_left || probing)
         hooks_filter(map, "KPADRead", kpad_read);
     if (!probing)
@@ -228,10 +286,10 @@ static bool call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
 /** Makes n samples of raw on the probe channel, each delivered to KPAD's sampling callback. */
 static void feed(CPUState* cpu, const WpadRaw* raw, u32 n) {
     for (u32 i = 0; i < n; i++) {
-        wpad_set_raw(PROBE_CHANNEL, raw);
-        wpad_store_sample(PROBE_CHANNEL);
-        const u32 cb = wpad_sampling_callback(PROBE_CHANNEL);
-        const u32 args[1] = {PROBE_CHANNEL};
+        wpad_set_raw(g_chan, raw);
+        wpad_store_sample(g_chan);
+        const u32 cb = wpad_sampling_callback(g_chan);
+        const u32 args[1] = {g_chan};
         if (cb)
             call(cpu, cb, args, 1);
     }
@@ -239,7 +297,7 @@ static void feed(CPUState* cpu, const WpadRaw* raw, u32 n) {
 
 /** Calls the game's KPADRead on the scratch buffer and returns the number of records. */
 static s32 kread(CPUState* cpu, u32 count) {
-    const u32 args[3] = {PROBE_CHANNEL, g_scratch, count};
+    const u32 args[3] = {g_chan, g_scratch, count};
     u32 value = 0;
     g_calls++;
     if (!events_call_value(cpu, g_kpad_read, args, 3, &value))
@@ -274,7 +332,7 @@ static void set_pos_param(CPUState* cpu, double radius, double sensitivity) {
     const double f1 = cpu->fpr[1], f2 = cpu->fpr[2], p1 = cpu->ps1[1], p2 = cpu->ps1[2];
     cpu->fpr[1] = cpu->ps1[1] = (double)(float)radius;
     cpu->fpr[2] = cpu->ps1[2] = (double)(float)sensitivity;
-    const u32 args[1] = {PROBE_CHANNEL};
+    const u32 args[1] = {g_chan};
     call(cpu, g_kpad_set_pos, args, 1);
     cpu->fpr[1] = f1;
     cpu->fpr[2] = f2;
@@ -284,7 +342,7 @@ static void set_pos_param(CPUState* cpu, double radius, double sensitivity) {
 }
 
 static void set_revise(CPUState* cpu, s32 mode) {
-    const u32 args[2] = {PROBE_CHANNEL, (u32)mode};
+    const u32 args[2] = {g_chan, (u32)mode};
     if (g_kpad_revise)
         call(cpu, g_kpad_revise, args, 2);
     fprintf(g_out, "set revise mode %d\n", mode);
@@ -807,9 +865,9 @@ static void case_roll(CPUState* cpu) {
 
 /** Connects or disconnects the probe channel and runs KPAD's connect handler and the replies synchronously. */
 static void probe_connect(CPUState* cpu, bool connected) {
-    wpad_force_connected(PROBE_CHANNEL, connected, WPAD_DEV_NUNCHUK);
-    const u32 cb = wpad_connect_callback(PROBE_CHANNEL);
-    const u32 args[2] = {PROBE_CHANNEL, connected ? 0u : 0xFFFFFFFFu};
+    wpad_force_connected(g_chan, connected, WPAD_DEV_NUNCHUK);
+    const u32 cb = wpad_connect_callback(g_chan);
+    const u32 args[2] = {g_chan, connected ? 0u : 0xFFFFFFFFu};
     if (cb)
         call(cpu, cb, args, 2);
     flush_replies(cpu);
@@ -893,16 +951,400 @@ static void case_reinit(CPUState* cpu) {
     }
 }
 
+#define S2_GRAVITY_UNIT 100.0
+#define S2_SETTLE 40u
+#define S2_HOLD 2u
+#define S2_FIND_POINTER_MAX 60u
+
+static char g_s2_tag[160];
+static char g_s2_prev[160];
+
 /**
- * Runs the experiments in order, then sets the game's own revise mode and pos parameter pair again, each only when the
- * game set it (otherwise the probe's last value stays), and leaves the channel connected with a Nunchuk, fed from the
- * script again.
+ * Feeds one sample of raw on the probe channel tagged with tag, reads, and writes the record of the previous sample
+ * with that sample's tag. Returns the number of records the read returned.
+ */
+static s32 s2_step(CPUState* cpu, const WpadRaw* raw, const char* tag) {
+    feed(cpu, raw, 1);
+    snprintf(g_s2_prev, sizeof(g_s2_prev), "%s", g_s2_tag);
+    snprintf(g_s2_tag, sizeof(g_s2_tag), "%s", tag);
+    const s32 n = kread(cpu, REC_MAX);
+    if (n != 1) {
+        fprintf(g_out, "S2 N ch=%u n=%d after %s\n", g_chan, n, g_s2_prev);
+        for (s32 i = 0; i < n && i < (s32)REC_MAX; i++) {
+            fprintf(g_out, "S2 X ch=%u i=%d | ", g_chan, i);
+            print_record(g_out, cpu, g_scratch + (u32)i * REC_SIZE);
+        }
+        return n;
+    }
+    fprintf(g_out, "S2 R ch=%u %s | ", g_chan, g_s2_prev);
+    print_record(g_out, cpu, g_scratch);
+    return n;
+}
+
+/** Feeds raw count times with s2_step. */
+static void s2_hold(CPUState* cpu, const WpadRaw* raw, const char* tag, u32 count) {
+    for (u32 i = 0; i < count; i++)
+        s2_step(cpu, raw, tag);
+}
+
+/** Starts a stretch: empties the queue so that the next s2_step returns the sample before it, and names the stretch. */
+static void s2_begin(CPUState* cpu, const char* title) {
+    if (g_log)
+        fprintf(stderr, "[kpadprobe] ch%u %s\n", g_chan, title);
+    kread(cpu, REC_MAX);
+    snprintf(g_s2_tag, sizeof(g_s2_tag), "case=gap");
+    fprintf(g_out, "S2 B ch=%u %s\n", g_chan, title);
+}
+
+/** Writes the values read and where they came from (private output only). */
+static void s2_values(void) {
+    fprintf(g_out, "S2 V read at %s\n", g_tuning_at_init ? "the game's first KPADInit" : "the probe");
+    for (u32 i = 0; i < KPAD_TUNE_COUNT; i++) {
+        float f;
+        memcpy(&f, &g_tuning.bits[i], sizeof(f));
+        fprintf(g_out, "S2 V %s bits=%08x f32=%.9g s32=%d reason=%s\n", kpad_tuning_label_name(i), g_tuning.bits[i], f,
+                (s32)g_tuning.bits[i], kpad_tuning_reason_text(g_tuning.reason[i]));
+    }
+    fprintf(g_out, "S2 V from the game's data: %u of %u\n", g_tuning.from_game, (unsigned)KPAD_TUNE_COUNT);
+}
+
+/** Returns true when every one of the nine labels came from the game's data. */
+static bool s2_all_read(void) {
+    return g_tuning.from_game == KPAD_TUNE_COUNT;
+}
+
+/** Holds a Nunchuk stick input (counts) for S2_HOLD samples, skipping one that does not fit the s8 field. */
+static void s2_nunchuk(CPUState* cpu, const char* sub, long x, long y) {
+    if (x < -128 || x > 127 || y < -128 || y > 127) {
+        fprintf(g_out, "S2 S %s nunchuk (%ld %ld) does not fit the field, skipped\n", sub, x, y);
+        return;
+    }
+    WpadRaw raw = g_rest;
+    raw.stick[0] = (s8)x;
+    raw.stick[1] = (s8)y;
+    char tag[160];
+    snprintf(tag, sizeof(tag), "case=%s kind=nun in=%ld,%ld", sub, x, y);
+    s2_hold(cpu, &raw, tag, S2_HOLD);
+}
+
+/** Holds the same Classic stick input (counts) on both sticks for S2_HOLD samples. */
+static void s2_classic(CPUState* cpu, const char* sub, long x, long y) {
+    if (x < -32768 || x > 32767 || y < -32768 || y > 32767) {
+        fprintf(g_out, "S2 S %s classic (%ld %ld) does not fit the field, skipped\n", sub, x, y);
+        return;
+    }
+    WpadRaw raw = g_rest;
+    raw.classic_left[0] = raw.classic_right[0] = (s16)x;
+    raw.classic_left[1] = raw.classic_right[1] = (s16)y;
+    char tag[160];
+    snprintf(tag, sizeof(tag), "case=%s kind=cls in=%ld,%ld", sub, x, y);
+    s2_hold(cpu, &raw, tag, S2_HOLD);
+}
+
+/** Runs sub-cases (a)1-(a)4 for one stick kind with dead zone m and upper bound big_m. */
+static void s2_sticks(CPUState* cpu, bool classic, s32 m, s32 big_m) {
+    void (*put)(CPUState*, const char*, long, long) = classic ? s2_classic : s2_nunchuk;
+    const double root2 = sqrt(2.0);
+    const long d = (long)floor((double)m / root2) + 1;
+    if ((double)d * root2 > (double)m && d <= m) {
+        put(cpu, "a1", d, d);
+        put(cpu, "a1", -d, d);
+    } else {
+        fprintf(g_out, "S2 S a1 %s skipped: d %ld is above the dead zone\n", classic ? "classic" : "nunchuk", d);
+    }
+    static const double ks[] = {0.25, 0.5, 0.75};
+    static const double angles2[] = {30, 45, 150, 240, 315};
+    for (u32 k = 0; k < 3u; k++)
+        for (u32 a = 0; a < 5u; a++) {
+            const double len = (double)m + ks[k] * (double)(big_m - m);
+            const double rad = angles2[a] * 3.14159265358979323846 / 180.0;
+            put(cpu, "a2", lround(len * cos(rad)), lround(len * sin(rad)));
+        }
+    static const double angles3[] = {45, 210};
+    for (s32 dl = -1; dl <= 1; dl++)
+        for (u32 a = 0; a < 2u; a++) {
+            const double len = (double)(big_m + dl);
+            const double rad = angles3[a] * 3.14159265358979323846 / 180.0;
+            put(cpu, "a3", lround(len * cos(rad)), lround(len * sin(rad)));
+        }
+    const long axis_values[] = {m, (long)m + 1, (long)big_m - 1, big_m, (long)big_m + 1};
+    for (u32 i = 0; i < 5u; i++)
+        for (int sign = -1; sign <= 1; sign += 2) {
+            put(cpu, "a4", sign * axis_values[i], 0);
+            put(cpu, "a4", 0, sign * axis_values[i]);
+        }
+}
+
+/** Holds a Classic trigger input on both triggers for S2_HOLD samples. */
+static void s2_trigger(CPUState* cpu, long v) {
+    if (v < 0 || v > 255) {
+        fprintf(g_out, "S2 S a5 trigger %ld does not fit the field, skipped\n", v);
+        return;
+    }
+    WpadRaw raw = g_rest;
+    raw.classic_trigger[0] = raw.classic_trigger[1] = (u8)v;
+    char tag[160];
+    snprintf(tag, sizeof(tag), "case=a5 kind=trg in=%ld,%ld", v, v);
+    s2_hold(cpu, &raw, tag, S2_HOLD);
+}
+
+/** Changes the probe channel's device type and feeds rest samples until its records carry no error. */
+static void s2_device(CPUState* cpu, u32 device_type) {
+    wpad_force_connected(g_chan, true, device_type);
+    char tag[64];
+    snprintf(tag, sizeof(tag), "case=dev kind=rest dev=%u", device_type);
+    for (u32 i = 0; i < 6u; i++) {
+        s2_step(cpu, &g_rest, tag);
+        flush_replies(cpu);
+    }
+    s2_hold(cpu, &g_rest, tag, 12u);
+}
+
+/** Case (a): sticks off the axes, around the upper bound and on the axes, and the Classic triggers. */
+static void s2_case_a(CPUState* cpu) {
+    s2_begin(cpu, "case a: Nunchuk stick");
+    s2_sticks(cpu, false, g_tuning.n1, g_tuning.n2);
+    s2_hold(cpu, &g_rest, "case=a9 kind=rest", S2_HOLD);
+    s2_begin(cpu, "case a: Classic sticks (both sticks given the same input)");
+    s2_device(cpu, WPAD_DEV_CLASSIC);
+    s2_sticks(cpu, true, g_tuning.c1, g_tuning.c2);
+    s2_begin(cpu, "case a5: Classic triggers (both given the same input)");
+    const s32 t = g_tuning.t1;
+    const s32 big_t = g_tuning.t2;
+    const long values[] = {
+        0, t, (long)t + 1, lround(((double)t + (double)big_t) / 2.0), (long)big_t - 1, big_t, (long)big_t + 1, 255};
+    for (u32 i = 0; i < sizeof(values) / sizeof(values[0]); i++)
+        s2_trigger(cpu, values[i]);
+    s2_hold(cpu, &g_rest, "case=a9 kind=rest", S2_HOLD);
+    s2_device(cpu, WPAD_DEV_NUNCHUK);
+}
+
+/** Holds raw acceleration counts on the Remote (r) and the Nunchuk (e) for S2_HOLD samples. */
+static void s2_acc(CPUState* cpu, const char* sub, const long r[3], const long e[3], u32 count) {
+    WpadRaw raw = g_rest;
+    for (u32 i = 0; i < 3u; i++) {
+        if (r[i] < -32768 || r[i] > 32767 || e[i] < -32768 || e[i] > 32767) {
+            fprintf(g_out, "S2 S %s acceleration does not fit the field, skipped\n", sub);
+            return;
+        }
+        raw.acc[i] = (s16)r[i];
+        raw.ext_acc[i] = (s16)e[i];
+    }
+    char tag[160];
+    snprintf(tag, sizeof(tag), "case=%s kind=acc in=%ld,%ld,%ld,%ld,%ld,%ld", sub, r[0], r[1], r[2], e[0], e[1], e[2]);
+    s2_hold(cpu, &raw, tag, count);
+}
+
+/** Case (b): acceleration beyond the limits, given on the raw axes in multiples of each device's limit. */
+static void s2_case_b(CPUState* cpu) {
+    s2_begin(cpu, "case b: acceleration limits (raw axes; limits in gravity units of 100 counts)");
+    const double lr = (double)g_tuning.l1 * S2_GRAVITY_UNIT;
+    const double le = (double)g_tuning.l2 * S2_GRAVITY_UNIT;
+    static const double ks[] = {0.5, 0.99, 1.01, 1.5, 2.0};
+    s2_acc(cpu, "b0", (const long[3]){0, 0, 0}, (const long[3]){0, 0, 0}, 4u);
+    for (u32 axis = 0; axis < 3u; axis++)
+        for (int sign = -1; sign <= 1; sign += 2)
+            for (u32 k = 0; k < 5u; k++) {
+                long r[3] = {0, 0, 0};
+                long e[3] = {0, 0, 0};
+                r[axis] = sign * lround(ks[k] * lr);
+                e[axis] = sign * lround(ks[k] * le);
+                s2_acc(cpu, "b1", r, e, S2_HOLD);
+            }
+    static const double combos[][3] = {{1.5, 1.5, 0}, {1.5, -1.5, 1.5}, {1.5, 0.5, 0}};
+    for (u32 c = 0; c < 3u; c++)
+        for (u32 rot = 0; rot < 3u; rot++) {
+            long r[3];
+            long e[3];
+            for (u32 i = 0; i < 3u; i++) {
+                r[(i + rot) % 3u] = lround(combos[c][i] * lr);
+                e[(i + rot) % 3u] = lround(combos[c][i] * le);
+            }
+            s2_acc(cpu, "b2", r, e, S2_HOLD);
+        }
+    const double between = (lr + le) / 2.0;
+    for (u32 axis = 0; axis < 3u; axis++)
+        for (int sign = -1; sign <= 1; sign += 2) {
+            long r[3] = {0, 0, 0};
+            r[axis] = sign * lround(between);
+            s2_acc(cpu, "b3", r, r, S2_HOLD);
+        }
+    s2_hold(cpu, &g_rest, "case=b9 kind=rest", 4u);
+}
+
+/** Case (c): acc vertical with two non-zero components, each input held 16 samples after a settled rest. */
+static void s2_case_c(CPUState* cpu) {
+    s2_begin(cpu, "case c: acc vertical, inputs in raw counts");
+    static const long inputs[][3] = {{-60, 80, 0}, {-36, 80, -48}, {60, 80, 0}, {-80, -60, 0}, {-60, 90, 0}};
+    const long zero[3] = {0, 0, 0};
+    for (u32 i = 0; i < 5u; i++) {
+        long rest[3] = {g_rest.acc[0], g_rest.acc[1], g_rest.acc[2]};
+        s2_acc(cpu, "c0", rest, zero, S2_SETTLE);
+        s2_acc(cpu, "c1", inputs[i], zero, 16u);
+    }
+    s2_hold(cpu, &g_rest, "case=c9 kind=rest", 4u);
+}
+
+/** Places the pointer pair at camera x cx (other values fixed) with rest acceleration. */
+static void s2_pointer(WpadRaw* raw, long cx) {
+    *raw = g_rest;
+    place_pair(raw, (double)cx, 384, 200, 0);
+}
+
+/** Holds the pointer at camera x cx for count samples. */
+static void s2_point(CPUState* cpu, const char* sub, long cx, u32 count) {
+    WpadRaw raw;
+    s2_pointer(&raw, cx);
+    char tag[160];
+    snprintf(tag, sizeof(tag), "case=%s kind=ptr in=%ld", sub, cx);
+    s2_hold(cpu, &raw, tag, count);
+}
+
+/** Connects the probe channel and feeds pointer samples until a record shows the pointer; returns false otherwise. */
+static bool s2_find_pointer(CPUState* cpu, long cx) {
+    if (g_log)
+        fprintf(stderr, "[kpadprobe] connect ch%u\n", g_chan);
+    probe_connect(cpu, true);
+    if (g_log)
+        fprintf(stderr, "[kpadprobe] connected ch%u\n", g_chan);
+    WpadRaw raw;
+    s2_pointer(&raw, cx);
+    char tag[64];
+    snprintf(tag, sizeof(tag), "case=d0 kind=ptr in=%ld", cx);
+    for (u32 i = 0; i < S2_FIND_POINTER_MAX; i++) {
+        const s32 n = s2_step(cpu, &raw, tag);
+        flush_replies(cpu);
+        const u32 r = g_scratch;
+        if (n == 1 && strcmp(g_s2_prev, tag) == 0 && (s8)mem_read8(cpu, r + 0x5E) == 2 &&
+            (s8)mem_read8(cpu, r + 0x5D) == 0)
+            return true;
+    }
+    return false;
+}
+
+#define S2_X0 512
+#define S2_BIG_STEP 90
+#define S2_SMALL_STEP 11
+
+/** Case (d) on the probe channel: default smoothing, then a made-up pair with no revise mode call. */
+static bool s2_case_d_on(CPUState* cpu) {
+    fprintf(g_out, "S2 D ch=%u wpad connect callback %08x, set-up calls seen before %u\n", g_chan,
+            wpad_connect_callback(g_chan), g_setup_calls[g_chan]);
+    if (!wpad_connect_callback(g_chan) || g_setup_calls[g_chan]) {
+        fprintf(g_out, "S2 D ch=%u not usable\n", g_chan);
+        return false;
+    }
+    s2_begin(cpu, "case d: connect");
+    if (!s2_find_pointer(cpu, S2_X0)) {
+        u32 format = 0, dpd = 0;
+        wpad_channel_state(g_chan, &format, &dpd);
+        fprintf(g_out, "S2 D ch=%u no record with the pointer: format %u, pointer command %u, sampling callback %08x\n",
+                g_chan, format, dpd, wpad_sampling_callback(g_chan));
+        probe_connect(cpu, false);
+        wpad_set_raw(g_chan, NULL);
+        return false;
+    }
+    u32 format = 0, dpd = 0;
+    wpad_channel_state(g_chan, &format, &dpd);
+    fprintf(g_out, "S2 D ch=%u pointer seen: format %u, pointer command %u, sampling callback %08x\n", g_chan, format,
+            dpd, wpad_sampling_callback(g_chan));
+    s2_point(cpu, "d1", S2_X0, 6u);
+    s2_point(cpu, "d1", S2_X0 + S2_BIG_STEP, 8u);
+    s2_point(cpu, "d1", S2_X0 + S2_BIG_STEP + S2_SMALL_STEP, 8u);
+    s2_point(cpu, "d1", S2_X0, 8u);
+    set_pos_param(cpu, 0.1, 0.5);
+    fprintf(g_out, "S2 D ch=%u pos param (0.1, 0.5), no revise mode call\n", g_chan);
+    s2_point(cpu, "d2", S2_X0, 20u);
+    s2_point(cpu, "d2", S2_X0 + S2_BIG_STEP, 16u);
+    s2_point(cpu, "d2", S2_X0 + S2_BIG_STEP + S2_SMALL_STEP, 16u);
+    probe_connect(cpu, false);
+    s2_begin(cpu, "case d: disconnected");
+    wpad_set_raw(g_chan, NULL);
+    return true;
+}
+
+/** Case (d), run at the return of the game's first KPADInit: channel 3 first, then 1, 2 and 0, until one is usable. */
+static void s2_case_d(CPUState* cpu) {
+    static const u32 order[] = {3u, 1u, 2u, 0u};
+    bool done = false;
+    for (u32 i = 0; i < 4u && !done; i++) {
+        g_chan = order[i];
+        done = s2_case_d_on(cpu);
+    }
+    g_chan = PROBE_CHANNEL;
+    if (!done)
+        fprintf(g_out, "S2 D no channel usable\n");
+}
+
+/** At the return of the game's first KPADInit: writes the values read and runs case (d), saving the registers. */
+static void init_returned(CPUState* cpu, void* context) {
+    (void)context;
+    g_init_case_done = true;
+    const u32 saved[8] = {cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6],
+                          cpu->gpr[7], cpu->gpr[8], cpu->lr,     cpu->pc};
+    g_in_probe = true;
+    wpad_script_raw(PROBE_CHANNEL, &g_rest);
+    g_rest.buttons = 0;
+    fprintf(g_out, "# KPAD probe, case (d) at the return of KPADInit, retrace %" PRIu64 "\n", timers_retraces());
+    s2_values();
+    if (s2_all_read())
+        s2_case_d(cpu);
+    else
+        fprintf(g_out, "S2 not every value came from the game's data; case (d) does not run\n");
+    fflush(g_out);
+    g_in_probe = false;
+    for (u32 i = 0; i < 6u; i++)
+        cpu->gpr[3u + i] = saved[i];
+    cpu->lr = saved[6];
+    cpu->pc = saved[7];
+}
+
+/**
+ * Runs the stage-2 cases at the probe: the values read, then (a), (b) and (c), only when all nine values were read
+ * (case (d) runs at the return of KPADInit).
+ */
+static void run_stage2_cases(CPUState* cpu) {
+    s2_values();
+    if (g_cases == CASES_VALUES)
+        return;
+    if (!s2_all_read()) {
+        fprintf(g_out, "S2 not every value came from the game's data; no case runs\n");
+        return;
+    }
+    if (!g_init_case_done)
+        fprintf(g_out, "S2 D case (d) did not run at the return of KPADInit\n");
+    s2_case_a(cpu);
+    s2_case_b(cpu);
+    s2_case_c(cpu);
+    s2_begin(cpu, "end");
+    wpad_set_raw(PROBE_CHANNEL, NULL);
+}
+
+void kpadprobe_report(void) {
+    if (!g_tuning.loaded)
+        return;
+    printf("kpad tuning   : %u of %u from the game's data (read at %s)\n", g_tuning.from_game,
+           (unsigned)KPAD_TUNE_COUNT, g_tuning_at_init ? "KPADInit" : "the probe");
+    const u32 changed = kpad_tuning_changed(&g_tuning, read_guest, g_cpu, stdout);
+    printf("kpad tuning   : %u changed since then\n", (unsigned)__builtin_popcount(changed));
+}
+
+/**
+ * With THAWMERE_KPADPROBE_CASES=values or stage2: reads the tuning numbers if the game's KPADInit has not, and runs
+ * run_stage2_cases. Otherwise runs the experiments in order, then sets the game's own revise mode and pos parameter
+ * pair again, each only when the game set it (otherwise the probe's last value stays), and leaves the channel
+ * connected with a Nunchuk, fed from the script again.
  */
 static void run_cases(CPUState* cpu) {
     wpad_script_raw(PROBE_CHANNEL, &g_rest);
     g_rest.buttons = 0;
     fprintf(g_out, "# KPAD probe at retrace %" PRIu64 "; rest raw acc (%d %d %d); gravity unit 100 counts\n",
             timers_retraces(), g_rest.acc[0], g_rest.acc[1], g_rest.acc[2]);
+    if (g_cases != CASES_STAGE1) {
+        load_tuning(cpu);
+        run_stage2_cases(cpu);
+        return;
+    }
     case_layout(cpu);
     case_baseline(cpu);
     case_acc_axes(cpu);

@@ -26,6 +26,9 @@ add_executable(thawmere-native
   pad.c
   wpad.c
   kpadprobe.c
+  kpad.c
+  kpad_hooks.c
+  kpad_tuning.c
   runner.c
   rvlax.c
   rvlax_dsp.c
@@ -130,6 +133,36 @@ target_include_directories(thawmere-wpad-test PRIVATE
   "${STATICRECOMP_ABI_DIR}")
 if(THAWMERE_LIBM)
   target_link_libraries(thawmere-wpad-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-kpad-tuning-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/kpad_tuning/kpad_tuning_test.c"
+  kpad_tuning.c
+  sym_map.c)
+target_compile_features(thawmere-kpad-tuning-test PRIVATE c_std_11)
+target_include_directories(thawmere-kpad-tuning-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-kpad-tuning-test PRIVATE ${THAWMERE_LIBM})
+endif()
+
+add_executable(thawmere-kpad-test EXCLUDE_FROM_ALL
+  "${CMAKE_SOURCE_DIR}/tests/kpad/kpad_test.c"
+  kpad.c
+  kpad_hooks.c
+  kpad_tuning.c
+  wpad.c
+  pad.c
+  ${THAWMERE_RUNNER_CORE})
+target_compile_features(thawmere-kpad-test PRIVATE c_std_11)
+target_include_directories(thawmere-kpad-test PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GXR}/include"
+  "${STATICRECOMP_ABI_DIR}")
+if(THAWMERE_LIBM)
+  target_link_libraries(thawmere-kpad-test PRIVATE ${THAWMERE_LIBM})
 endif()
 
 add_executable(thawmere-timers-test EXCLUDE_FROM_ALL
