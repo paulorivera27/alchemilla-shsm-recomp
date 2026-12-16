@@ -157,7 +157,7 @@ static void fresh(const char* extra) {
     g_call_hook = NULL;
     g_out_of_range = 0;
     const RvlaxLayout layout = parse_td(extra);
-    const RvlaxGuest guest = {NULL, host_call, host_write16, host_write32, host_read16, host_read32, NULL};
+    const RvlaxGuest guest = {NULL, host_call, host_write16, host_write32, host_read16, host_read32, NULL, NULL};
     const RvlaxWiring wiring = {FN_REGISTER, FN_INIT_DMA, FN_START, FN_STOP, FN_FRAME, OUT_BASE};
     rvlax_attach(&g_rx, &guest, &layout, &wiring);
 }

@@ -3,6 +3,13 @@ set(STATICRECOMP_ABI_DIR "${CMAKE_SOURCE_DIR}/lib/ModernGekko/vendor/dolphin/Sou
 
 set_source_files_properties(rvlax.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
+file(GLOB THAWMERE_OWN_SOURCES CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/*.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
+  "${CMAKE_SOURCE_DIR}/tests/*/*.c"
+  "${CMAKE_SOURCE_DIR}/tests/*/*.cpp")
+set_property(SOURCE ${THAWMERE_OWN_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -Wall -Wextra -Wshadow)
+
 add_executable(thawmere-native
   ai.c
   audio.c
@@ -166,7 +173,7 @@ set(AURORA_SDL3_LINKAGE shared CACHE STRING "" FORCE)
 set(AURORA_ENABLE_CARD OFF CACHE BOOL "" FORCE)
 set(AURORA_ENABLE_DVD OFF CACHE BOOL "" FORCE)
 set(AURORA_ENABLE_RMLUI OFF CACHE BOOL "" FORCE)
-add_subdirectory("${GXR}/graphics/aurora" aurora EXCLUDE_FROM_ALL)
+add_subdirectory("${GXR}/graphics/aurora" aurora EXCLUDE_FROM_ALL SYSTEM)
 target_sources(thawmere-native PRIVATE gx_aurora.cpp gx_hooks.cpp gx_layout.cpp gx_shadow.cpp realtime.c)
 target_compile_features(thawmere-native PRIVATE cxx_std_20)
 target_include_directories(thawmere-native PRIVATE "${GXR}/graphics/aurora/lib")

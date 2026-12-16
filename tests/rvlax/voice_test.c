@@ -266,7 +266,7 @@ static void fresh(void) {
         fprintf(stderr, "descriptor error: %s\n", error);
     check(ok, "the made-up descriptor parses");
     const RvlaxGuest guest = {
-        NULL, host_call, host_write16, host_write32, host_read16, host_read32, g_use_block ? host_block : NULL};
+        NULL, host_call, host_write16, host_write32, host_read16, host_read32, g_use_block ? host_block : NULL, NULL};
     const RvlaxWiring wiring = {FN_REGISTER, FN_INIT_DMA, FN_START, FN_STOP, FN_FRAME, OUT_BASE};
     rvlax_attach(&g_rx, &guest, &layout, &wiring);
     rvlax_init(&g_rx);

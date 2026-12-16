@@ -92,7 +92,6 @@ bool g_sent_held;
 u64 g_sent_holds;
 
 u64 g_trip_hits;
-u32 g_trip_shown;
 
 u32 g_proj_out;
 u32 g_proj_expect[7];
@@ -756,10 +755,10 @@ u32 texture_identity(u32 phys, u32 image0, u32 format, u32 size, const u8* data,
     TexVersion& v = g_tex_versions[it->second];
     if (v.frame != g_frame) {
         const u64 h = XXH3_64bits(data, size);
-        const u32 version = static_cast<u32>(h ^ (h >> 32)) | 1u;
-        if (v.version && v.version != version)
+        const u32 stamp = static_cast<u32>(h ^ (h >> 32)) | 1u;
+        if (v.version && v.version != stamp)
             g_tex_rewrites++;
-        v.version = version;
+        v.version = stamp;
         v.frame = g_frame;
         g_tex_hashes++;
     }

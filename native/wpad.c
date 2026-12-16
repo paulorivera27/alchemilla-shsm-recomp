@@ -95,12 +95,10 @@ static const WpadKpadSink* g_sink;
 static bool g_active;
 static bool g_started;
 static bool g_motor_enabled;
-static bool g_by_kpad;
 static u32 g_sync_cb;
 static u32 g_alloc;
 static u32 g_free;
 static u32 g_volume;
-static u32 g_sleep_minutes;
 static u32 g_rate;
 static u32 g_status_running;
 static u32 g_script_device;
@@ -588,9 +586,8 @@ static void set_extension_callback(CPUState* cpu) {
     set_callback(cpu, "WPADSetExtensionCallback", 2);
 }
 
-/** WPADSetCallbackByKPAD(flag): stored only. */
+/** WPADSetCallbackByKPAD(flag): accepted; the flag has no effect. */
 static void set_callback_by_kpad(CPUState* cpu) {
-    g_by_kpad = hook_arg(cpu, 0) != 0;
     note("WPADSetCallbackByKPAD", 1, hook_arg(cpu, 0), 0, 0, 0);
     hook_return(cpu, 0);
 }
@@ -724,9 +721,8 @@ static void control_blc(CPUState* cpu) {
     hook_return(cpu, (u32)result);
 }
 
-/** WPADSetAutoSleepTime(minutes): recorded. */
+/** WPADSetAutoSleepTime(minutes): accepted; no controller ever sleeps. */
 static void set_auto_sleep_time(CPUState* cpu) {
-    g_sleep_minutes = hook_arg(cpu, 0) & 0xFFu;
     note("WPADSetAutoSleepTime", 1, hook_arg(cpu, 0), 0, 0, 0);
     hook_return(cpu, 0);
 }
@@ -1182,12 +1178,10 @@ bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) 
     g_error_copy_size = 0;
     g_script_connected = false;
     g_script_connect_retrace = 0;
-    g_by_kpad = false;
     g_sync_cb = 0;
     g_sync_starts = 0;
     g_alloc = 0;
     g_free = 0;
-    g_sleep_minutes = 0;
     g_blc_calls = 0;
     g_refused_pointers = 0;
     g_reply_overflow = 0;
