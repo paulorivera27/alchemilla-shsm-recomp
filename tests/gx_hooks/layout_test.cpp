@@ -139,6 +139,24 @@ int main() {
     write_file(path, std::string(kGood) + "bp_sent_not = x\n");
     check(!gx_layout::load(path.c_str(), &layout, &error), "a flag offset that is not a number fails");
 
+    bool has = false;
+    uint32_t offset = 0;
+    write_file(path, "bp_sent_not = 0x16 # alone, no other key\n");
+    check(gx_layout::load_bp_sent_not(path.c_str(), &has, &offset, &error) && has && offset == 0x16,
+          "the flag offset is read alone from an otherwise incomplete layout");
+
+    write_file(path, kGood);
+    check(gx_layout::load_bp_sent_not(path.c_str(), &has, &offset, &error) && !has, "an absent flag offset is not one");
+
+    write_file(path, "bp_sent_not = 0x10000\n");
+    error.clear();
+    check(!gx_layout::load_bp_sent_not(path.c_str(), &has, &offset, &error) && !has &&
+              error.find("bp_sent_not") != std::string::npos,
+          "a bad flag offset read alone fails and is named");
+
+    check(!gx_layout::load_bp_sent_not((path + ".absent").c_str(), &has, &offset, &error) && !has,
+          "a missing layout file has no flag offset");
+
     write_file(path, std::string(kGood) + "dirty_state = 0x2a4\ndirty_vat = 0x2a0\n");
     check(gx_layout::load(path.c_str(), &layout, &error) && layout.has_dirty_state && layout.dirty_state == 0x2a4 &&
               layout.has_dirty_vat && layout.dirty_vat == 0x2a0,

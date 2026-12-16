@@ -66,7 +66,8 @@ symbol maps `private/maps/<disc ID>.map` and `private/maps/<disc ID>.verified.ma
 built on your machine with `tools/sdk_symbols`; the second one overrides the first) and the audio layout descriptor
 `private/maps/<disc ID>.ax-layout` (required: when it is missing, a check of the native audio library fails or the
 native AI library cannot start, the runner stops with exit code 2 and the reason) and the graphics layout descriptor
-`private/maps/<disc ID>.gx-layout` (used with `THAWMERE_GX=shadow`, and with `THAWMERE_GX=aurora` when `THAWMERE_GX_BYNAME=1`) and
+`private/maps/<disc ID>.gx-layout` (required with `THAWMERE_GX=shadow`, and with `THAWMERE_GX=aurora` when `THAWMERE_GX_BYNAME=1`; the other modes read
+only its `bp_sent_not` offset and run without it, with a report line) and
 the controller tuning layout `private/maps/<disc ID>.kpad-layout` (`--kpad-layout` names another file; read when the
 controller library starts). The tuning layout has one line per number, `label = map name, type`
 (blanks around tokens ignored, `#` starts a comment): label one of `F1` (acc vertical follow rate, `f32`), `N1`/`N2`

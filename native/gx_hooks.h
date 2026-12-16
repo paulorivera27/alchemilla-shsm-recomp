@@ -22,6 +22,12 @@ extern "C" {
 bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_path, const char* layout_path);
 
 /**
+ * Returns the bp_sent_not offset of a graphics layout file, or -1 when the file cannot be read or the value is bad
+ * (both reported) or the file has no such key. No other key is checked.
+ */
+s32 gx_layout_bp_sent_not(const char* layout_path);
+
+/**
  * Returns whether THAWMERE_GX_BYNAME asks for the by-name mode: 1 on; unset, empty or 0 off; any other value is
  * reported and off.
  */

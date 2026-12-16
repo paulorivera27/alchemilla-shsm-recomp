@@ -597,8 +597,10 @@ int main(int argc, char** argv) {
     const char* pace = getenv("THAWMERE_PACE");
     if (!gx_aurora && pace && *pace)
         fprintf(stderr, "THAWMERE_PACE needs THAWMERE_GX=aurora; ignored\n");
+    char gx_layout_path[4400];
+    snprintf(gx_layout_path, sizeof(gx_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.gx-layout", boot.disc_id);
     if (!gx_byname)
-        gx_hooks_init(&g_rt.map);
+        gx_hooks_init(&g_rt.map, gx_layout_bp_sent_not(gx_layout_path));
     system_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     nand_hooks_init(&g_rt.map);
@@ -624,8 +626,6 @@ int main(int argc, char** argv) {
         kpadprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private", verified_arg, kpad_layout_arg);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
-    char gx_layout_path[4400];
-    snprintf(gx_layout_path, sizeof(gx_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.gx-layout", boot.disc_id);
     if (gx_aurora) {
         if ((gx_byname && !gx_byname_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) ||
             !gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots")) {

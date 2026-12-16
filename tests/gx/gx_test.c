@@ -18,6 +18,7 @@
 #define FAKE_DONE_CALLBACK 0x80200014u
 #define FAKE_GX_DATA_POINTER 0x80200018u
 #define FAKE_GX_DATA 0x80200100u
+#define FAKE_BP_SENT_NOT 0x16u
 #define FAKE_DONE_HANDLER 0x80100800u
 #define FAKE_SLOT 0x80200000u
 #define FAKE_CALLER 0x80100400u
@@ -103,7 +104,7 @@ int main(void) {
     add(&map, FAKE_DONE_CALLBACK, "gx_draw_done_callback");
     add(&map, FAKE_GX_DATA_POINTER, "gx_data_pointer");
     hooks_init(&map);
-    gx_hooks_init(&map);
+    gx_hooks_init(&map, FAKE_BP_SENT_NOT);
     events_set_runner(record_call);
 
     mem_write32(&cpu, FAKE_SLOT, 0);
@@ -151,13 +152,13 @@ int main(void) {
     check(hooks_dispatch(&cpu, FAKE_READ_SYNC) && cpu.gpr[3] == 7, "the latest token wins and is 16 bits wide");
 
     mem_write32(&cpu, FAKE_GX_DATA_POINTER, FAKE_GX_DATA);
-    mem_write16(&cpu, FAKE_GX_DATA + 0x16u, 1);
+    mem_write16(&cpu, FAKE_GX_DATA + FAKE_BP_SENT_NOT, 1);
     mem_write8(&cpu, FAKE_DONE_FLAG, 0);
     mem_write32(&cpu, FAKE_DONE_CALLBACK, 0);
     cpu.lr = FAKE_CALLER;
     check(hooks_dispatch(&cpu, FAKE_DRAW_DONE) && cpu.pc == FAKE_CALLER, "GXDrawDone is replaced");
     check(mem_read8(&cpu, FAKE_DONE_FLAG) == 1, "GXDrawDone marks the draw done");
-    check(mem_read16(&cpu, FAKE_GX_DATA + 0x16u) == 0, "GXDrawDone clears the pending-register flag");
+    check(mem_read16(&cpu, FAKE_GX_DATA + FAKE_BP_SENT_NOT) == 0, "GXDrawDone clears the pending-register flag");
     check(!events_pending(), "GXDrawDone queues nothing without a draw-done callback");
     mem_write32(&cpu, FAKE_DONE_CALLBACK, FAKE_DONE_HANDLER);
     cpu.lr = FAKE_CALLER;
@@ -173,6 +174,17 @@ int main(void) {
           "GXDrawDone before the graphics state exists still marks the draw done");
     check(g_external_writes == 0, "GXDrawDone with no graphics state writes nothing outside RAM");
     cpu.external_write = NULL;
+    deliver(&cpu);
+
+    hooks_init(&map);
+    gx_hooks_init(&map, -1);
+    mem_write32(&cpu, FAKE_GX_DATA_POINTER, FAKE_GX_DATA);
+    mem_write16(&cpu, FAKE_GX_DATA + FAKE_BP_SENT_NOT, 1);
+    mem_write16(&cpu, FAKE_GX_DATA, 1);
+    cpu.lr = FAKE_CALLER;
+    check(hooks_dispatch(&cpu, FAKE_DRAW_DONE) && mem_read16(&cpu, FAKE_GX_DATA + FAKE_BP_SENT_NOT) == 1 &&
+              mem_read16(&cpu, FAKE_GX_DATA) == 1,
+          "GXDrawDone without the flag offset leaves the graphics state alone");
     deliver(&cpu);
 
     for (u32 batch = 0; batch < 3u; batch++) {
@@ -196,7 +208,7 @@ int main(void) {
     add(&partial, FAKE_ENABLE, "GXEnableBreakPt");
     add(&partial, FAKE_SLOT, "gx_break_callback");
     hooks_init(&partial);
-    gx_hooks_init(&partial);
+    gx_hooks_init(&partial, FAKE_BP_SENT_NOT);
     cpu.lr = FAKE_CALLER;
     check(!hooks_dispatch(&cpu, FAKE_READ_SYNC), "GXReadDrawSync is not replaced when GXSetDrawSync is missing");
     cpu.lr = FAKE_CALLER;
@@ -208,7 +220,7 @@ int main(void) {
     bare.entries = (SymMapEntry*)calloc(bare.capacity, sizeof(SymMapEntry));
     add(&bare, FAKE_ENABLE, "GXEnableBreakPt");
     hooks_init(&bare);
-    gx_hooks_init(&bare);
+    gx_hooks_init(&bare, FAKE_BP_SENT_NOT);
     cpu.lr = FAKE_CALLER;
     check(!hooks_dispatch(&cpu, FAKE_ENABLE), "nothing is hooked when the slot name is missing from the map");
     check(cpu.lr == FAKE_CALLER, "an unhooked function is not intercepted");

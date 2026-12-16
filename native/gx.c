@@ -16,8 +16,7 @@ static u16 g_draw_sync_token;
 static u32 g_draw_done_flag;
 static u32 g_draw_done_callback_slot;
 static u32 g_gx_data_pointer;
-
-#define GX_DATA_BP_SENT_NOT 0x16u
+static s32 g_bp_sent_not;
 
 /** Queues the registered break point callback and records it for GXDisableBreakPt; runs after GXEnableBreakPt. */
 static void break_point_reached(CPUState* cpu, void* context) {
@@ -73,14 +72,15 @@ static void read_draw_sync(CPUState* cpu) {
  */
 static void draw_done(CPUState* cpu) {
     const u32 gx_data = mem_read32(cpu, g_gx_data_pointer);
-    if (gx_data)
-        mem_write16(cpu, gx_data + GX_DATA_BP_SENT_NOT, 0);
+    if (gx_data && g_bp_sent_not >= 0)
+        mem_write16(cpu, gx_data + (u32)g_bp_sent_not, 0);
     mem_write8(cpu, g_draw_done_flag, 1);
     events_post(mem_read32(cpu, g_draw_done_callback_slot), NULL, 0);
     hook_return(cpu, 0);
 }
 
-void gx_hooks_init(const SymMap* map) {
+void gx_hooks_init(const SymMap* map, s32 bp_sent_not) {
+    g_bp_sent_not = bp_sent_not;
     g_break_pending_count = 0;
     g_draw_sync_token = 0;
     g_draw_done_flag = sym_map_address_of(map, "gx_draw_done_flag");
@@ -89,6 +89,8 @@ void gx_hooks_init(const SymMap* map) {
     if (g_draw_done_flag && g_draw_done_callback_slot && g_gx_data_pointer) {
         if (!hooks_register(map, "GXDrawDone", draw_done))
             fprintf(stderr, "[gx] GXDrawDone not found in the map, not hooked\n");
+        else if (bp_sent_not < 0)
+            fprintf(stderr, "[gx] bp_sent_not unknown, GXDrawDone leaves the pending-register flag\n");
     } else {
         fprintf(stderr, "[gx] draw-done state symbols missing from the map, GXDrawDone not hooked\n");
     }

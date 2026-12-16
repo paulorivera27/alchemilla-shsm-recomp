@@ -21,23 +21,60 @@ std::string trim(const std::string& text) {
     return text.substr(first, text.find_last_not_of(" \t\r") - first + 1);
 }
 
-} // namespace
-
-bool load(const char* path, Layout* out, std::string* error) {
+/** Reads the key = value lines of a layout file. Returns false and describes the problem when it cannot be opened. */
+bool read_values(const char* path, std::map<std::string, std::string>* values, std::string* error) {
     std::ifstream in(path);
     if (!in) {
         *error = std::string("cannot read the layout file ") + path;
         return false;
     }
-    std::map<std::string, std::string> values;
     for (std::string line; std::getline(in, line);) {
         const size_t hash = line.find('#');
         if (hash != std::string::npos)
             line.erase(hash);
         const size_t eq = line.find('=');
         if (eq != std::string::npos)
-            values[trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
+            (*values)[trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
     }
+    return true;
+}
+
+/**
+ * Reads an optional offset key into has and value. Returns false and describes the problem when the key is present and
+ * is not a number from 0 to 0xffff.
+ */
+bool read_offset(const std::map<std::string, std::string>& values, const char* key, const char* path, bool* has,
+                 uint32_t* value, std::string* error) {
+    *has = false;
+    *value = 0;
+    const auto found = values.find(key);
+    if (found == values.end())
+        return true;
+    char* end = nullptr;
+    errno = 0;
+    const long long number = std::strtoll(found->second.c_str(), &end, 0);
+    if (found->second.empty() || *end || errno || number < 0 || number > 0xffff) {
+        *error = std::string("layout key ") + key + " is not a number from 0 to 0xffff in " + path;
+        return false;
+    }
+    *has = true;
+    *value = static_cast<uint32_t>(number);
+    return true;
+}
+
+} // namespace
+
+bool load_bp_sent_not(const char* path, bool* has, uint32_t* value, std::string* error) {
+    *has = false;
+    *value = 0;
+    std::map<std::string, std::string> values;
+    return read_values(path, &values, error) && read_offset(values, "bp_sent_not", path, has, value, error);
+}
+
+bool load(const char* path, Layout* out, std::string* error) {
+    std::map<std::string, std::string> values;
+    if (!read_values(path, &values, error))
+        return false;
     struct Field {
         const char* key;
         int64_t value;
@@ -115,22 +152,9 @@ bool load(const char* path, Layout* out, std::string* error) {
     fields_optional.insert(fields_optional.end(), std::begin(tlut), std::end(tlut));
     fields_optional.insert(fields_optional.end(), std::begin(fifo), std::end(fifo));
     fields_optional.insert(fields_optional.end(), std::begin(mode), std::end(mode));
-    for (const Optional& field : fields_optional) {
-        *field.has = false;
-        *field.value = 0;
-        const auto found = values.find(field.key);
-        if (found == values.end())
-            continue;
-        char* end = nullptr;
-        errno = 0;
-        const long long value = std::strtoll(found->second.c_str(), &end, 0);
-        if (found->second.empty() || *end || errno || value < 0 || value > 0xffff) {
-            *error = std::string("layout key ") + field.key + " is not a number from 0 to 0xffff in " + path;
+    for (const Optional& field : fields_optional)
+        if (!read_offset(values, field.key, path, field.has, field.value, error))
             return false;
-        }
-        *field.has = true;
-        *field.value = static_cast<uint32_t>(value);
-    }
     const int tlut_keys = tlut_present[0] + tlut_present[1] + tlut_present[2] + tlut_present[3] + tlut_present[4];
     if (tlut_keys != 0 && (tlut_keys != 5 || out->tlut_region_register + 4u > out->tlut_region_size)) {
         *error = std::string("the TLUT region keys in ") + path +

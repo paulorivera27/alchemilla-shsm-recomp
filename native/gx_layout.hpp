@@ -71,6 +71,13 @@ struct Layout {
 bool load(const char* path, Layout* out, std::string* error);
 
 /**
+ * Reads only the bp_sent_not key of a layout file, whatever the state of its other keys. Returns false and describes
+ * the problem when the file cannot be read or the key is not a number from 0 to 0xffff; a file without the key gives
+ * true with has false.
+ */
+bool load_bp_sent_not(const char* path, bool* has, uint32_t* value, std::string* error);
+
+/**
  * Reads the functions of a map file (columns: address, size, name; comments and short lines skipped) into
  * name -> address. A name listed twice keeps its last address; a "-" row removes every name at its address. Unlike the
  * symbol map, which keys by address, a renamed address keeps both names here.

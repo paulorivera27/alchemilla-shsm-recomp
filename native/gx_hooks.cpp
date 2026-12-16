@@ -1885,6 +1885,15 @@ bool gx_byname_draw_open(void) {
     return g_mode == Mode::ByName && g_vtx_open;
 }
 
+s32 gx_layout_bp_sent_not(const char* layout_path) {
+    bool has = false;
+    uint32_t offset = 0;
+    std::string error;
+    if (!gx_layout::load_bp_sent_not(layout_path, &has, &offset, &error))
+        std::fprintf(stderr, "[gx] bp_sent_not: %s\n", error.c_str());
+    return has ? static_cast<s32>(offset) : -1;
+}
+
 bool gx_byname_requested(void) {
     const char* text = std::getenv("THAWMERE_GX_BYNAME");
     if (!text || !*text || std::strcmp(text, "0") == 0)
