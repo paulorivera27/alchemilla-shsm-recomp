@@ -80,275 +80,66 @@ set(THAWMERE_RUNNER_CORE
   "${GXR}/src/core/cpu_interpreter_float.c"
   "${GXR}/src/core/cpu_interpreter_integer.c")
 
-add_executable(thawmere-dvd-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/dvd/read_test.c"
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-dvd-test PRIVATE c_std_11)
-target_include_directories(thawmere-dvd-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-dvd-test PRIVATE ${THAWMERE_LIBM})
-endif()
+enable_testing()
+add_custom_target(thawmere-tests)
 
-add_executable(thawmere-nand-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/nand/nand_test.c"
-  nand.c
-  system.c
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-nand-test PRIVATE c_std_11)
-target_include_directories(thawmere-nand-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-nand-test PRIVATE ${THAWMERE_LIBM})
-endif()
+# thawmere_add_test(<name> [CORE] <source>...): a test program thawmere-<name>-test, built on request. Sources ending
+# in _test.c or _test.cpp are relative to tests/, the others to native/; CORE adds THAWMERE_RUNNER_CORE.
+function(thawmere_add_test name)
+  cmake_parse_arguments(PARSE_ARGV 1 ARG "CORE" "" "")
+  set(target thawmere-${name}-test)
+  set(sources "")
+  foreach(source IN LISTS ARG_UNPARSED_ARGUMENTS)
+    if(source MATCHES "_test\\.(c|cpp)$")
+      list(APPEND sources "${CMAKE_SOURCE_DIR}/tests/${source}")
+    else()
+      list(APPEND sources "${source}")
+    endif()
+  endforeach()
+  if(ARG_CORE)
+    list(APPEND sources ${THAWMERE_RUNNER_CORE})
+  endif()
+  add_executable(${target} EXCLUDE_FROM_ALL ${sources})
+  target_compile_features(${target} PRIVATE c_std_11 cxx_std_17)
+  target_include_directories(${target} PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${GXR}/include"
+    "${STATICRECOMP_ABI_DIR}")
+  if(THAWMERE_LIBM)
+    target_link_libraries(${target} PRIVATE ${THAWMERE_LIBM})
+  endif()
+  add_test(NAME ${target} COMMAND ${target})
+  set_tests_properties(${target} PROPERTIES LABELS thawmere)
+  add_dependencies(thawmere-tests ${target})
+endfunction()
 
-add_executable(thawmere-pad-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/pad/pad_test.c"
-  pad_script.c
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-pad-test PRIVATE c_std_11)
-target_include_directories(thawmere-pad-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-pad-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-wpad-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/wpad/wpad_test.c"
-  wpad.c
-  pad_script.c
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-wpad-test PRIVATE c_std_11)
-target_include_directories(thawmere-wpad-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-wpad-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-kpad-tuning-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/kpad_tuning/kpad_tuning_test.c"
-  kpad_tuning.c
-  sym_map.c)
-target_compile_features(thawmere-kpad-tuning-test PRIVATE c_std_11)
-target_include_directories(thawmere-kpad-tuning-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-kpad-tuning-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-kpad-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/kpad/kpad_test.c"
-  kpad.c
-  kpad_hooks.c
-  kpad_tuning.c
-  wpad.c
-  pad_script.c
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-kpad-test PRIVATE c_std_11)
-target_include_directories(thawmere-kpad-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-kpad-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-timers-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/timers/tick_test.c"
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-timers-test PRIVATE c_std_11)
-target_include_directories(thawmere-timers-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-timers-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-vi-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/vi/vi_test.c"
-  vi.c
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-vi-test PRIVATE c_std_11)
-target_include_directories(thawmere-vi-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-vi-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-ai-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/ai/ai_test.c"
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-ai-test PRIVATE c_std_11)
-target_include_directories(thawmere-ai-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-ai-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-gx-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/gx/gx_test.c"
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-gx-test PRIVATE c_std_11)
-target_include_directories(thawmere-gx-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-gx-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-gx-sync-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/gx/sync_test.c"
-  gx_sync.c
-  gxfifo.c
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-gx-sync-test PRIVATE c_std_11)
-target_include_directories(thawmere-gx-sync-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-gx-sync-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-locked-cache-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/locked_cache/locked_cache_test.c"
-  locked_cache.c
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-locked-cache-test PRIVATE c_std_11)
-target_include_directories(thawmere-locked-cache-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-locked-cache-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-report-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/system/report_test.c"
-  system.c
-  nand.c
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-report-test PRIVATE c_std_11)
-target_include_directories(thawmere-report-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-report-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-gx-shadow-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/gx_shadow/shadow_test.cpp"
-  gx_shadow.cpp)
-target_compile_features(thawmere-gx-shadow-test PRIVATE cxx_std_17)
-target_include_directories(thawmere-gx-shadow-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-
-add_executable(thawmere-gx-layout-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/gx_hooks/layout_test.cpp"
-  gx_layout.cpp)
-target_compile_features(thawmere-gx-layout-test PRIVATE cxx_std_17)
-target_include_directories(thawmere-gx-layout-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-
-add_executable(thawmere-gxfifo-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/gxfifo/gxfifo_test.c"
-  gxfifo.c
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-gxfifo-test PRIVATE c_std_11)
-target_include_directories(thawmere-gxfifo-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-gxfifo-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-rvlax-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/rvlax/core_test.c"
-  rvlax.c
-  rvlax_dsp.c
-  rvlax_layout.c)
-target_compile_features(thawmere-rvlax-test PRIVATE c_std_11)
+thawmere_add_test(dvd CORE dvd/read_test.c)
+thawmere_add_test(nand CORE nand/nand_test.c nand.c system.c)
+thawmere_add_test(pad CORE pad/pad_test.c pad_script.c)
+thawmere_add_test(wpad CORE wpad/wpad_test.c wpad.c pad_script.c)
+thawmere_add_test(kpad-tuning kpad_tuning/kpad_tuning_test.c kpad_tuning.c sym_map.c)
+thawmere_add_test(kpad CORE kpad/kpad_test.c kpad.c kpad_hooks.c kpad_tuning.c wpad.c pad_script.c)
+thawmere_add_test(timers CORE timers/tick_test.c)
+thawmere_add_test(vi CORE vi/vi_test.c vi.c)
+thawmere_add_test(ai CORE ai/ai_test.c)
+thawmere_add_test(gx CORE gx/gx_test.c)
+thawmere_add_test(gx-sync CORE gx/sync_test.c gx_sync.c gxfifo.c)
+thawmere_add_test(locked-cache CORE locked_cache/locked_cache_test.c locked_cache.c)
+thawmere_add_test(report CORE system/report_test.c system.c nand.c)
+thawmere_add_test(gx-shadow gx_shadow/shadow_test.cpp gx_shadow.cpp)
+thawmere_add_test(gx-layout gx_hooks/layout_test.cpp gx_layout.cpp)
+thawmere_add_test(gxfifo CORE gxfifo/gxfifo_test.c gxfifo.c)
+thawmere_add_test(rvlax rvlax/core_test.c rvlax.c rvlax_dsp.c rvlax_layout.c)
 target_compile_options(thawmere-rvlax-test PRIVATE
   -fsanitize=float-cast-overflow
   -fno-sanitize-recover=float-cast-overflow)
 target_link_options(thawmere-rvlax-test PRIVATE -fsanitize=float-cast-overflow)
-target_include_directories(thawmere-rvlax-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-rvlax-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-rvlax-voice-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/rvlax/voice_test.c"
-  rvlax.c
-  rvlax_dsp.c
-  rvlax_layout.c)
-target_compile_features(thawmere-rvlax-voice-test PRIVATE c_std_11)
-target_include_directories(thawmere-rvlax-voice-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-rvlax-voice-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-rvlax-glue-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/rvlax/glue_test.c"
-  rvlax.c
-  rvlax_dsp.c
-  rvlax_hooks.c
-  rvlax_layout.c
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-rvlax-glue-test PRIVATE c_std_11)
-target_include_directories(thawmere-rvlax-glue-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-rvlax-glue-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-sink-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/audio/sink_test.c"
-  audio_sink.c)
-target_compile_features(thawmere-sink-test PRIVATE c_std_11)
-target_include_directories(thawmere-sink-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-
-add_executable(thawmere-fanout-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/audio/fanout_test.c"
-  ${THAWMERE_RUNNER_CORE})
-target_compile_features(thawmere-fanout-test PRIVATE c_std_11)
-target_include_directories(thawmere-fanout-test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${GXR}/include"
-  "${STATICRECOMP_ABI_DIR}")
-if(THAWMERE_LIBM)
-  target_link_libraries(thawmere-fanout-test PRIVATE ${THAWMERE_LIBM})
-endif()
-
-add_executable(thawmere-module-path-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/module_path/module_path_test.c"
-  module_path.c)
-target_compile_features(thawmere-module-path-test PRIVATE c_std_11)
-target_include_directories(thawmere-module-path-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-
-add_executable(thawmere-pace-test EXCLUDE_FROM_ALL
-  "${CMAKE_SOURCE_DIR}/tests/pace/pace_test.c"
-  pace.c)
-target_compile_features(thawmere-pace-test PRIVATE c_std_11)
-target_include_directories(thawmere-pace-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+thawmere_add_test(rvlax-voice rvlax/voice_test.c rvlax.c rvlax_dsp.c rvlax_layout.c)
+thawmere_add_test(rvlax-glue CORE rvlax/glue_test.c rvlax.c rvlax_dsp.c rvlax_hooks.c rvlax_layout.c)
+thawmere_add_test(sink audio/sink_test.c audio_sink.c)
+thawmere_add_test(fanout CORE audio/fanout_test.c)
+thawmere_add_test(module-path module_path/module_path_test.c module_path.c)
+thawmere_add_test(pace pace/pace_test.c pace.c)
 
 find_package(PkgConfig REQUIRED)
 if(NOT TARGET xxhash)

@@ -30,7 +30,7 @@ it is replaced by a native function that does nothing.
 | `lib/ModernGekko` | Git submodule (GPL-3.0-or-later): DolRecomp, the module tooling and the runtime pieces, pinned to a commit |
 | `tools/` | Python helpers: DOL and RVZ inspection, SDK symbol map builder (`sdk_symbols/`), reverse-engineering scripts (`re/`) |
 | `patches/` | Fixes for third-party code (ModernGekko, DolRecomp, Aurora) applied to the local checkout by `scripts/apply-patches.sh` |
-| `scripts/` | Build, patch applier, disc extraction, legal guard, hook installer |
+| `scripts/` | Build, test runner, patch applier, disc extraction, legal guard, hook installer |
 | `tests/` | Unit tests with made-up data (build targets outside the default build) and the legal guard's self-test |
 | `private/`, `build/` | Not committed (game data, notes, build output) |
 
@@ -42,7 +42,8 @@ scripts/install-hooks.sh        # enables the legal guard on commit and push
 tests/legal-check/selftest.sh   # optional: proves the guard works
 ```
 
-Put your own dump of the game in `private/`, then run `scripts/extract-disc.sh` and `scripts/build-linux.sh`.
+Put your own dump of the game in `private/`, then run `scripts/extract-disc.sh` and `scripts/build-linux.sh`. After a
+build, `scripts/run-tests.sh` runs the unit tests and the guard self-test.
 
 The runner links Aurora, so the build needs SDL3, libxxhash, GoogleTest, abseil, zlib, libpng, freetype, sqlite3 and
 zstd installed, and a first configure downloads Aurora's prebuilt Dawn package, imgui and Tracy into `build/`.
