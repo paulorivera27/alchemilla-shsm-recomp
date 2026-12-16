@@ -230,22 +230,6 @@ static void set_revise(CPUState* cpu) {
     hook_return(cpu, 0);
 }
 
-bool kpad_native_requested(bool stage1) {
-    const char* v = getenv("THAWMERE_KPAD_NATIVE");
-    if (!v || !*v || strcmp(v, "0") == 0)
-        return false;
-    if (strcmp(v, "1") != 0) {
-        fprintf(stderr, "THAWMERE_KPAD_NATIVE=%s is not 0 or 1; off\n", v);
-        return false;
-    }
-    if (stage1) {
-        fprintf(stderr,
-                "THAWMERE_KPAD_NATIVE=1 and THAWMERE_WPAD_STAGE1=1 are both set; the measuring build is used\n");
-        return false;
-    }
-    return true;
-}
-
 /** Returns the samples of one retrace at native WPAD's sampling rate, rounded up. */
 static u32 retrace_samples(void) {
     const u64 period = wpad_sample_period();

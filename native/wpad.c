@@ -1098,11 +1098,7 @@ u32 wpad_report_ignored_settings(WpadMode mode) {
         const char* v = getenv(g_measuring_settings[i].name);
         if (!v || !*v)
             continue;
-        if (mode == WPAD_MODE_NATIVE_KPAD)
-            fprintf(stderr, "%s=%s has no effect with native KPAD; ignored\n", g_measuring_settings[i].name, v);
-        else
-            fprintf(stderr, "%s=%s needs THAWMERE_WPAD_STAGE1=1 or THAWMERE_KPAD_NATIVE=1; ignored\n",
-                    g_measuring_settings[i].name, v);
+        fprintf(stderr, "%s=%s has no effect with native KPAD; ignored\n", g_measuring_settings[i].name, v);
         n++;
     }
     return n;

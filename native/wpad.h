@@ -4,7 +4,7 @@
 
 #include "core/cpu.h"
 #include "kpad.h"
-#include "pad.h"
+#include "pad_script.h"
 #include "sym_map.h"
 
 #ifdef __cplusplus
@@ -57,13 +57,12 @@ typedef struct WpadRaw {
 bool wpad_stage1_requested(void);
 
 /** Which controller library runs on top of native WPAD: the game's own KPAD (stage 1) or native KPAD (stage 2). */
-typedef enum WpadMode { WPAD_MODE_OFF, WPAD_MODE_STAGE1, WPAD_MODE_NATIVE_KPAD } WpadMode;
+typedef enum WpadMode { WPAD_MODE_STAGE1, WPAD_MODE_NATIVE_KPAD } WpadMode;
 
 /**
  * Reports on stderr each measuring-build setting that is set to a non-empty value and has no effect in mode, and
- * returns how many were reported; each is ignored then. With native WPAD off: THAWMERE_WPAD_LOG, _RATE, _STATUS,
- * _DEVICE, _REST, THAWMERE_KPAD_LOG, _DUMP, THAWMERE_KPADPROBE, _CASES. With native KPAD: THAWMERE_WPAD_REST,
- * THAWMERE_KPAD_DUMP, THAWMERE_KPADPROBE, _CASES. With the stage-1 build: none.
+ * returns how many were reported; each is ignored then. With native KPAD: THAWMERE_WPAD_REST, THAWMERE_KPAD_DUMP,
+ * THAWMERE_KPADPROBE, _CASES. With the stage-1 build: none.
  */
 u32 wpad_report_ignored_settings(WpadMode mode);
 

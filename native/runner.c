@@ -7,7 +7,6 @@
 #include "ai.h"
 #include "audio.h"
 #include "axprobe.h"
-#include "bluetooth.h"
 #include "boot.h"
 #include "dvd.h"
 #include "events.h"
@@ -23,7 +22,6 @@
 #include "module_path.h"
 #include "nand.h"
 #include "os.h"
-#include "pad.h"
 #include "realtime.h"
 #include "rvlax_hooks.h"
 #include "sym_map.h"
@@ -604,7 +602,6 @@ int main(int argc, char** argv) {
     system_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     nand_hooks_init(&g_rt.map);
-    bluetooth_hooks_init(&g_rt.map);
     char kpad_layout_path[4400];
     if (!kpad_layout_arg) {
         snprintf(kpad_layout_path, sizeof(kpad_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.kpad-layout",
@@ -612,22 +609,18 @@ int main(int argc, char** argv) {
         kpad_layout_arg = kpad_layout_path;
     }
     const bool wpad_stage1 = wpad_stage1_requested();
-    const bool kpad_native = kpad_native_requested(wpad_stage1);
-    if (kpad_native) {
+    if (!wpad_stage1) {
         wpad_report_ignored_settings(WPAD_MODE_NATIVE_KPAD);
         if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"), WPAD_MODE_NATIVE_KPAD) ||
             !kpad_hooks_init(&cpu, &g_rt.map, verified_arg, kpad_layout_arg))
             return stop_before_run(&cpu, handle, 2);
-    } else if (!wpad_stage1) {
-        wpad_report_ignored_settings(WPAD_MODE_OFF);
-        pad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"));
     } else if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"), WPAD_MODE_STAGE1))
         return stop_before_run(&cpu, handle, 2);
     timers_hooks_init(&g_rt.map);
     if (!gx_byname)
         timers_watch_vi_init(&g_rt.map);
     axprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
-    if (wpad_active() && !kpad_native)
+    if (wpad_stage1)
         kpadprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private", verified_arg, kpad_layout_arg);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
@@ -676,7 +669,6 @@ int main(int argc, char** argv) {
     const RunStop stop = run(&cpu);
     report(&cpu, stop);
     system_report();
-    pad_report();
     wpad_report();
     kpad_hooks_report();
     kpadprobe_report();

@@ -11,12 +11,6 @@ extern "C" {
 #endif
 
 /**
- * Returns true when native KPAD is requested: THAWMERE_KPAD_NATIVE=1. Unset, empty or 0 is off; any other value is
- * reported on stderr and off is used. With stage1 (the measuring build requested) it is reported and off is used.
- */
-bool kpad_native_requested(bool stage1);
-
-/**
  * Replaces KPADInit, KPADRead, KPADSetConnectCallback, KPADSetPosParam, KPADEnableAimingMode and KPADSetReviseMode by
  * name with native KPAD on top of native WPAD (which wpad_hooks_init must have started with WPAD_MODE_NATIVE_KPAD).
  * Each name must be a row of the verified map file at verified_path with the same address as in map, and have no

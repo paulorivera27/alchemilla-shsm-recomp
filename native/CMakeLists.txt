@@ -8,7 +8,6 @@ add_executable(thawmere-native
   audio.c
   audio_sink.c
   axprobe.c
-  bluetooth.c
   boot.c
   dvd.c
   events.c
@@ -23,7 +22,7 @@ add_executable(thawmere-native
   nand.c
   os.c
   pace.c
-  pad.c
+  pad_script.c
   wpad.c
   kpadprobe.c
   kpad.c
@@ -66,7 +65,6 @@ set(THAWMERE_RUNNER_CORE
   ai.c
   audio.c
   audio_sink.c
-  bluetooth.c
   boot.c
   dvd.c
   events.c
@@ -110,7 +108,7 @@ endif()
 
 add_executable(thawmere-pad-test EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tests/pad/pad_test.c"
-  pad.c
+  pad_script.c
   ${THAWMERE_RUNNER_CORE})
 target_compile_features(thawmere-pad-test PRIVATE c_std_11)
 target_include_directories(thawmere-pad-test PRIVATE
@@ -124,7 +122,7 @@ endif()
 add_executable(thawmere-wpad-test EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tests/wpad/wpad_test.c"
   wpad.c
-  pad.c
+  pad_script.c
   ${THAWMERE_RUNNER_CORE})
 target_compile_features(thawmere-wpad-test PRIVATE c_std_11)
 target_include_directories(thawmere-wpad-test PRIVATE
@@ -154,7 +152,7 @@ add_executable(thawmere-kpad-test EXCLUDE_FROM_ALL
   kpad_hooks.c
   kpad_tuning.c
   wpad.c
-  pad.c
+  pad_script.c
   ${THAWMERE_RUNNER_CORE})
 target_compile_features(thawmere-kpad-test PRIVATE c_std_11)
 target_include_directories(thawmere-kpad-test PRIVATE
