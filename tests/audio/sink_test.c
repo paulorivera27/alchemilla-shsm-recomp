@@ -2,6 +2,7 @@
 #define _DEFAULT_SOURCE
 #define _FILE_OFFSET_BITS 64
 #include "audio_sink.h"
+#include "test_util.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -15,18 +16,10 @@
 #define BASE 0x80100000u
 #define IMAGE_SIZE 0x20000u
 
-static int g_failures;
 static uint8_t g_image[IMAGE_SIZE];
 static int16_t g_out[AUDIO_SINK_FRAMES_MAX * 2u];
 static uint32_t g_out_frames;
 static uint32_t g_out_calls;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 static uint16_t load16(void* ctx, uint32_t address) {
     (void)ctx;
@@ -661,10 +654,5 @@ int main(void) {
     test_long_write();
     test_truncation();
     test_size_limit();
-    if (g_failures) {
-        fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    printf("audio sink test: all checks passed\n");
-    return 0;
+    return test_finish("audio sink test: all checks passed");
 }

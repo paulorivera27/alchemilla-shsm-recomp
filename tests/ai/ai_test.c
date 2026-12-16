@@ -4,6 +4,8 @@
 #include "events.h"
 #include "hooks.h"
 #include "sym_map.h"
+#include "test_sym.h"
+#include "test_util.h"
 #include "timers.h"
 
 #include <stdio.h>
@@ -28,23 +30,8 @@
 #define PERIOD_768 364500ull
 #define CALLS_MAX 64u
 
-static int g_failures;
 static u32 g_calls[CALLS_MAX];
 static u32 g_call_count;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
-
-static void add(SymMap* map, u32 address, const char* name) {
-    SymMapEntry* e = &map->entries[map->count++];
-    e->address = address;
-    e->size = 0x10;
-    snprintf(e->name, sizeof(e->name), "%s", name);
-}
 
 /** Records each delivered callback instead of running guest code. */
 static bool record_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
@@ -76,7 +63,7 @@ static SymMap make_map(int skip) {
                    {FN_LEFT, "AIGetDMABytesLeft"}};
     for (int i = 0; i < (int)(sizeof(entries) / sizeof(entries[0])); i++)
         if (i != skip)
-            add(&map, entries[i].address, entries[i].name);
+            test_sym_add(&map, entries[i].address, 0x10, entries[i].name);
     return map;
 }
 
@@ -237,10 +224,5 @@ int main(void) {
 
     free(map.entries);
     cpu_free(&cpu);
-    if (g_failures) {
-        fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    printf("ai test: all checks passed\n");
-    return 0;
+    return test_finish("ai test: all checks passed");
 }

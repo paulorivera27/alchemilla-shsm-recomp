@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "hooks.h"
 #include "system.h"
+#include "test_util.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -9,15 +10,6 @@
 #define STRING_ADDRESS 0x80100800u
 #define STACK_ADDRESS 0x80300000u
 #define TEXT_MAX 256u
-
-static int g_failures;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 /** Writes a NUL-terminated string into guest memory. */
 static void put_string(CPUState* cpu, u32 address, const char* text) {
@@ -150,10 +142,5 @@ int main(void) {
     }
 
     cpu_free(&cpu);
-    if (g_failures) {
-        fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    printf("report test: all checks passed\n");
-    return 0;
+    return test_finish("report test: all checks passed");
 }

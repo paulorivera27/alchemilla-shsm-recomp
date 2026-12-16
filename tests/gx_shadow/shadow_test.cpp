@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gx_shadow.hpp"
+#include "test_util.h"
 
 #include <cstdio>
 #include <cstring>
@@ -7,17 +8,8 @@
 
 namespace {
 
-int g_failures;
 std::vector<uint8_t> g_list;
 constexpr uint32_t kListAddress = 0x00200000u;
-
-/** Records a failed check. */
-void check(bool condition, const char* what) {
-    if (!condition) {
-        std::fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 /** Appends a big-endian u32. */
 void put32(std::vector<uint8_t>& s, uint32_t v) {
@@ -524,10 +516,5 @@ int main(int argc, char** argv) {
     test_vertex_format_writes();
     test_stop_at_draw();
     test_tlut_compared();
-    if (g_failures) {
-        std::fprintf(stderr, "%d failures\n", g_failures);
-        return 1;
-    }
-    std::printf("gx_shadow tests passed\n");
-    return 0;
+    return test_finish("gx_shadow tests passed");
 }

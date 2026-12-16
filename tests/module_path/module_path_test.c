@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #define _DEFAULT_SOURCE
 #include "module_path.h"
+#include "test_util.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -9,21 +10,19 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static int g_failures;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
-
 /** Writes text to path; counts a failure when the file cannot be written. */
 static void write_file(const char* path, const char* text) {
     FILE* file = fopen(path, "w");
     if (!file) {
-        fprintf(stderr, "FAIL: cannot write %s\n", path);
-        g_failures++;
+        const size_t size = strlen(path) + 32u;
+        char* what = (char*)malloc(size);
+        if (what) {
+            snprintf(what, size, "cannot write %s", path);
+            test_fail(what);
+            free(what);
+        } else {
+            test_fail("cannot write the file");
+        }
         return;
     }
     fputs(text, file);
@@ -137,10 +136,5 @@ int main(void) {
     if (rmdir(build) != 0)
         check(false, "C1 the temporary directory is left empty");
 
-    if (g_failures) {
-        fprintf(stderr, "%d failure(s)\n", g_failures);
-        return 1;
-    }
-    printf("module path: all checks passed\n");
-    return 0;
+    return test_finish("module path: all checks passed");
 }

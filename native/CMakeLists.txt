@@ -110,6 +110,7 @@ function(thawmere_add_test name)
   target_compile_features(${target} PRIVATE c_std_11 cxx_std_17)
   target_include_directories(${target} PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_SOURCE_DIR}/tests/common"
     "${GXR}/include"
     "${STATICRECOMP_ABI_DIR}")
   if(THAWMERE_LIBM)
@@ -147,6 +148,9 @@ thawmere_add_test(sink audio/sink_test.c audio_sink.c)
 thawmere_add_test(fanout CORE audio/fanout_test.c)
 thawmere_add_test(module-path module_path/module_path_test.c module_path.c)
 thawmere_add_test(pace pace/pace_test.c pace.c)
+thawmere_add_test(sym-map sym_map/sym_map_test.c sym_map.c)
+thawmere_add_test(hooks CORE hooks/hooks_test.c)
+thawmere_add_test(interp CORE interp/interp_test.c interp.c locked_cache.c)
 
 find_package(PkgConfig REQUIRED)
 if(NOT TARGET xxhash)

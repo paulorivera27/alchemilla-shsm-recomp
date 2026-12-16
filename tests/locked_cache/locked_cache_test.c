@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "locked_cache.h"
+#include "test_util.h"
 
 #include <stdio.h>
 
@@ -11,15 +12,6 @@
 #define DMAL_LOAD 0x10u
 #define DMAL_TRIGGER 0x02u
 #define MEM_BASE 0x80100000u
-
-static int g_failures;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 /** Starts a transfer of blocks 32-byte blocks between memory at MEM_BASE and the cache at offset. */
 static void dma(CPUState* cpu, u32 offset, u32 blocks, bool load) {
@@ -105,10 +97,5 @@ int main(void) {
           "a load whose memory range leaves RAM changes nothing");
 
     cpu_free(&cpu);
-    if (g_failures) {
-        fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    printf("locked cache test: all checks passed\n");
-    return 0;
+    return test_finish("locked cache test: all checks passed");
 }

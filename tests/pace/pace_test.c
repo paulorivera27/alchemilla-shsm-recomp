@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pace.h"
+#include "test_util.h"
 
 #include <stdio.h>
 
 #define MS 1000000ull
 #define START 5000000000ull
-
-static int g_failures;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 int main(void) {
     check(pace_retrace_offset_ns(0) == 0, "T1 no retraces span nothing");
@@ -52,10 +44,5 @@ int main(void) {
     check(after - before >= 2 * MS, "S1 sleeping lasts at least the time asked");
     pace_sleep_ns(0);
 
-    if (g_failures) {
-        fprintf(stderr, "pace test: %d failed\n", g_failures);
-        return 1;
-    }
-    puts("pace test: all checks passed");
-    return 0;
+    return test_finish("pace test: all checks passed");
 }

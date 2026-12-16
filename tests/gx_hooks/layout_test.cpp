@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gx_layout.hpp"
+#include "test_util.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -7,16 +8,6 @@
 #include <string>
 
 namespace {
-
-int g_failures;
-
-/** Records a failed check. */
-void check(bool condition, const char* what) {
-    if (!condition) {
-        std::fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 /** Writes a file with the given text. */
 void write_file(const std::string& path, const std::string& text) {
@@ -271,10 +262,5 @@ int main() {
     check(list.size() == 2 && list.count("One") && list.count("Two"), "a name list is split and deduplicated");
     check(gx_layout::split_names(nullptr).empty() && gx_layout::split_names("").empty(), "an empty list has no names");
 
-    if (g_failures) {
-        std::fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    std::printf("gx layout tests passed\n");
-    return 0;
+    return test_finish("gx layout tests passed");
 }

@@ -2,6 +2,8 @@
 #include "events.h"
 #include "hooks.h"
 #include "sym_map.h"
+#include "test_sym.h"
+#include "test_util.h"
 #include "timers.h"
 
 #include <stdio.h>
@@ -31,7 +33,6 @@ typedef struct Call {
     u32 arg;
 } Call;
 
-static int g_failures;
 static Call g_calls[CALLS_MAX];
 static u32 g_call_count;
 static u64 g_observed;
@@ -41,20 +42,6 @@ static u32 g_observations;
 static void observe(u64 retrace) {
     g_observed = retrace;
     g_observations++;
-}
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
-
-static void add(SymMap* map, u32 address, const char* name) {
-    SymMapEntry* e = &map->entries[map->count++];
-    e->address = address;
-    e->size = 4;
-    snprintf(e->name, sizeof(e->name), "%s", name);
 }
 
 /** Records each delivered callback and its first argument instead of running guest code. */
@@ -123,13 +110,13 @@ int main(void) {
     SymMap map = {0};
     map.capacity = 16;
     map.entries = (SymMapEntry*)calloc(map.capacity, sizeof(SymMapEntry));
-    add(&map, FAKE_WAKEUP, "OSWakeupThread");
-    add(&map, FAKE_VI_INIT, "VIInit");
-    add(&map, FAKE_UNMASK, "__OSUnmaskInterrupts");
-    add(&map, FAKE_COUNT, "vi_retrace_count");
-    add(&map, FAKE_QUEUE, "vi_retrace_queue");
-    add(&map, FAKE_PRE_SLOT, "vi_pre_retrace_callback");
-    add(&map, FAKE_POST_SLOT, "vi_post_retrace_callback");
+    test_sym_add(&map, FAKE_WAKEUP, 4, "OSWakeupThread");
+    test_sym_add(&map, FAKE_VI_INIT, 4, "VIInit");
+    test_sym_add(&map, FAKE_UNMASK, 4, "__OSUnmaskInterrupts");
+    test_sym_add(&map, FAKE_COUNT, 4, "vi_retrace_count");
+    test_sym_add(&map, FAKE_QUEUE, 4, "vi_retrace_queue");
+    test_sym_add(&map, FAKE_PRE_SLOT, 4, "vi_pre_retrace_callback");
+    test_sym_add(&map, FAKE_POST_SLOT, 4, "vi_post_retrace_callback");
     hooks_init(&map);
     timers_hooks_init(&map);
     check(timers_watch_vi_init(&map), "VIInit is watched");
@@ -246,10 +233,5 @@ int main(void) {
 
     free(map.entries);
     cpu_free(&cpu);
-    if (g_failures) {
-        fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    printf("timers tick test: all checks passed\n");
-    return 0;
+    return test_finish("timers tick test: all checks passed");
 }

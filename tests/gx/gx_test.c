@@ -3,6 +3,8 @@
 #include "gx.h"
 #include "hooks.h"
 #include "sym_map.h"
+#include "test_sym.h"
+#include "test_util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,25 +28,10 @@
 #define CALLS_MAX 8u
 #define WRAP_BATCH 341u
 
-static int g_failures;
 static u32 g_calls[CALLS_MAX];
 static u32 g_first_arg[CALLS_MAX];
 static u32 g_call_count;
 static u32 g_external_writes;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
-
-static void add(SymMap* map, u32 address, const char* name) {
-    SymMapEntry* e = &map->entries[map->count++];
-    e->address = address;
-    e->size = 4;
-    snprintf(e->name, sizeof(e->name), "%s", name);
-}
 
 /** Counts writes that fall outside RAM. */
 static void count_external_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
@@ -94,15 +81,15 @@ int main(void) {
     SymMap map = {0};
     map.capacity = 16;
     map.entries = (SymMapEntry*)calloc(map.capacity, sizeof(SymMapEntry));
-    add(&map, FAKE_ENABLE, "GXEnableBreakPt");
-    add(&map, FAKE_DISABLE, "GXDisableBreakPt");
-    add(&map, FAKE_SLOT, "gx_break_callback");
-    add(&map, FAKE_SET_SYNC, "GXSetDrawSync");
-    add(&map, FAKE_READ_SYNC, "GXReadDrawSync");
-    add(&map, FAKE_DRAW_DONE, "GXDrawDone");
-    add(&map, FAKE_DONE_FLAG, "gx_draw_done_flag");
-    add(&map, FAKE_DONE_CALLBACK, "gx_draw_done_callback");
-    add(&map, FAKE_GX_DATA_POINTER, "gx_data_pointer");
+    test_sym_add(&map, FAKE_ENABLE, 4, "GXEnableBreakPt");
+    test_sym_add(&map, FAKE_DISABLE, 4, "GXDisableBreakPt");
+    test_sym_add(&map, FAKE_SLOT, 4, "gx_break_callback");
+    test_sym_add(&map, FAKE_SET_SYNC, 4, "GXSetDrawSync");
+    test_sym_add(&map, FAKE_READ_SYNC, 4, "GXReadDrawSync");
+    test_sym_add(&map, FAKE_DRAW_DONE, 4, "GXDrawDone");
+    test_sym_add(&map, FAKE_DONE_FLAG, 4, "gx_draw_done_flag");
+    test_sym_add(&map, FAKE_DONE_CALLBACK, 4, "gx_draw_done_callback");
+    test_sym_add(&map, FAKE_GX_DATA_POINTER, 4, "gx_data_pointer");
     hooks_init(&map);
     gx_hooks_init(&map, FAKE_BP_SENT_NOT);
     events_set_runner(record_call);
@@ -204,9 +191,9 @@ int main(void) {
     SymMap partial = {0};
     partial.capacity = 4;
     partial.entries = (SymMapEntry*)calloc(partial.capacity, sizeof(SymMapEntry));
-    add(&partial, FAKE_READ_SYNC, "GXReadDrawSync");
-    add(&partial, FAKE_ENABLE, "GXEnableBreakPt");
-    add(&partial, FAKE_SLOT, "gx_break_callback");
+    test_sym_add(&partial, FAKE_READ_SYNC, 4, "GXReadDrawSync");
+    test_sym_add(&partial, FAKE_ENABLE, 4, "GXEnableBreakPt");
+    test_sym_add(&partial, FAKE_SLOT, 4, "gx_break_callback");
     hooks_init(&partial);
     gx_hooks_init(&partial, FAKE_BP_SENT_NOT);
     cpu.lr = FAKE_CALLER;
@@ -218,7 +205,7 @@ int main(void) {
     SymMap bare = {0};
     bare.capacity = 4;
     bare.entries = (SymMapEntry*)calloc(bare.capacity, sizeof(SymMapEntry));
-    add(&bare, FAKE_ENABLE, "GXEnableBreakPt");
+    test_sym_add(&bare, FAKE_ENABLE, 4, "GXEnableBreakPt");
     hooks_init(&bare);
     gx_hooks_init(&bare, FAKE_BP_SENT_NOT);
     cpu.lr = FAKE_CALLER;
@@ -229,10 +216,5 @@ int main(void) {
     free(partial.entries);
     free(bare.entries);
     cpu_free(&cpu);
-    if (g_failures) {
-        fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    printf("gx test: all checks passed\n");
-    return 0;
+    return test_finish("gx test: all checks passed");
 }

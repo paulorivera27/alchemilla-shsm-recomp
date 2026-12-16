@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "hooks.h"
 #include "sym_map.h"
+#include "test_sym.h"
+#include "test_util.h"
 #include "timers.h"
 #include "vi.h"
 
@@ -26,19 +28,11 @@
 
 enum { CONFIGURE, NEXT_FIELD, CURRENT_LINE, SCAN_MODE };
 
-static int g_failures;
 static u32 g_configured;
 static u32 g_tv_mode;
 static u32 g_width;
 static u32 g_height;
 static const ViHook* g_hooks;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 /** Records the mode the native video functions pass on. */
 static void configured(u32 tv_mode, u32 fb_width, u32 efb_height) {
@@ -46,13 +40,6 @@ static void configured(u32 tv_mode, u32 fb_width, u32 efb_height) {
     g_tv_mode = tv_mode;
     g_width = fb_width;
     g_height = efb_height;
-}
-
-static void add(SymMap* map, u32 address, const char* name) {
-    SymMapEntry* e = &map->entries[map->count++];
-    e->address = address;
-    e->size = 4;
-    snprintf(e->name, sizeof(e->name), "%s", name);
 }
 
 /** Returns the timebase n retrace periods after START_TB. */
@@ -101,13 +88,13 @@ int main(void) {
     SymMap map = {0};
     map.capacity = 16;
     map.entries = (SymMapEntry*)calloc(map.capacity, sizeof(SymMapEntry));
-    add(&map, FAKE_WAKEUP, "OSWakeupThread");
-    add(&map, FAKE_VI_INIT, "VIInit");
-    add(&map, FAKE_UNMASK, "__OSUnmaskInterrupts");
-    add(&map, FAKE_COUNT, "vi_retrace_count");
-    add(&map, FAKE_QUEUE, "vi_retrace_queue");
-    add(&map, FAKE_PRE_SLOT, "vi_pre_retrace_callback");
-    add(&map, FAKE_POST_SLOT, "vi_post_retrace_callback");
+    test_sym_add(&map, FAKE_WAKEUP, 4, "OSWakeupThread");
+    test_sym_add(&map, FAKE_VI_INIT, 4, "VIInit");
+    test_sym_add(&map, FAKE_UNMASK, 4, "__OSUnmaskInterrupts");
+    test_sym_add(&map, FAKE_COUNT, 4, "vi_retrace_count");
+    test_sym_add(&map, FAKE_QUEUE, 4, "vi_retrace_queue");
+    test_sym_add(&map, FAKE_PRE_SLOT, 4, "vi_pre_retrace_callback");
+    test_sym_add(&map, FAKE_POST_SLOT, 4, "vi_post_retrace_callback");
     hooks_init(&map);
     timers_hooks_init(&map);
     check(timers_watch_vi_init(&map), "VIInit is watched");
@@ -183,10 +170,5 @@ int main(void) {
 
     free(map.entries);
     cpu_free(&cpu);
-    if (g_failures) {
-        fprintf(stderr, "%d failures\n", g_failures);
-        return 1;
-    }
-    printf("vi tests passed\n");
-    return 0;
+    return test_finish("vi tests passed");
 }

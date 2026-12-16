@@ -4,6 +4,8 @@
 #include "gxfifo.h"
 #include "hooks.h"
 #include "sym_map.h"
+#include "test_sym.h"
+#include "test_util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,7 +30,6 @@
 #define PI_FIFO_BASE 0xCC00300Cu
 #define CALLS_MAX 8u
 
-static int g_failures;
 static u32 g_calls[CALLS_MAX];
 static u32 g_first_arg[CALLS_MAX];
 static u32 g_argc[CALLS_MAX];
@@ -36,20 +37,6 @@ static u32 g_call_count;
 static u32 g_checks;
 static const char* g_check_name;
 static u64 g_sink_bytes;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
-
-static void add(SymMap* map, u32 address, const char* name) {
-    SymMapEntry* e = &map->entries[map->count++];
-    e->address = address;
-    e->size = 4;
-    snprintf(e->name, sizeof(e->name), "%s", name);
-}
 
 /** Records each delivered callback instead of running guest code. */
 static bool record_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
@@ -127,10 +114,10 @@ int main(void) {
     SymMap map = {0};
     map.capacity = 8;
     map.entries = (SymMapEntry*)calloc(map.capacity, sizeof(SymMapEntry));
-    add(&map, FAKE_BREAK_SLOT, "gx_break_callback");
-    add(&map, FAKE_SYNC_SLOT, "gx_draw_sync_callback");
-    add(&map, FAKE_DONE_FLAG, "gx_draw_done_flag");
-    add(&map, FAKE_DONE_SLOT, "gx_draw_done_callback");
+    test_sym_add(&map, FAKE_BREAK_SLOT, 4, "gx_break_callback");
+    test_sym_add(&map, FAKE_SYNC_SLOT, 4, "gx_draw_sync_callback");
+    test_sym_add(&map, FAKE_DONE_FLAG, 4, "gx_draw_done_flag");
+    test_sym_add(&map, FAKE_DONE_SLOT, 4, "gx_draw_done_callback");
     events_set_runner(record_call);
     const GxSyncFifoLayout layout = {0x30, 0x04, 0x0c, 0x20, 0x24, 0x28};
 
@@ -144,7 +131,7 @@ int main(void) {
     SymMap partial = {0};
     partial.capacity = 4;
     partial.entries = (SymMapEntry*)calloc(partial.capacity, sizeof(SymMapEntry));
-    add(&partial, FAKE_BREAK_SLOT, "gx_break_callback");
+    test_sym_add(&partial, FAKE_BREAK_SLOT, 4, "gx_break_callback");
     check(!gx_sync_init(&partial, &layout), "a missing slot name is refused");
     check(gx_sync_init(&map, &layout), "a complete map and layout are accepted");
     u32 count = 0;
@@ -257,10 +244,5 @@ int main(void) {
     free(map.entries);
     free(partial.entries);
     cpu_free(&cpu);
-    if (g_failures) {
-        fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    printf("gx sync test: all checks passed\n");
-    return 0;
+    return test_finish("gx sync test: all checks passed");
 }

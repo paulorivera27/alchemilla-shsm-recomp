@@ -4,6 +4,7 @@
 #include "boot.h"
 #include "dvd.h"
 #include "hooks.h"
+#include "test_util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,15 +27,6 @@
 #define STRADDLE_BYTE 0xD4u
 #define SAME_START_SIZE 0x10u
 #define FILL_BYTE 0xEEu
-
-static int g_failures;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 static void put32(u8* p, u32 value) {
     p[0] = (u8)(value >> 24);
@@ -197,6 +189,5 @@ int main(void) {
     snprintf(command, sizeof(command), "rm -rf '%s'", root);
     if (system(command) != 0)
         fprintf(stderr, "could not remove %s\n", root);
-    printf("dvd read test: %s\n", g_failures ? "FAILED" : "passed");
-    return g_failures ? 1 : 0;
+    return test_finish("dvd read test: passed");
 }

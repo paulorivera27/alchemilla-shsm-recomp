@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gxfifo.h"
+#include "test_util.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -13,16 +14,8 @@
 #define FIFO_PHYS 0x00100000u
 #define FIFO_VIRT 0x80100000u
 
-static int g_failures;
 static u8 g_seen[512];
 static u32 g_seen_size;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 static void sink(void* user, const u8* data, u32 size) {
     (void)user;
@@ -99,10 +92,5 @@ int main(void) {
     check(gxfifo_redirects() == 2u, "a new base and a new end are counted");
 
     cpu_free(&cpu);
-    if (g_failures) {
-        fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    puts("gxfifo test passed");
-    return 0;
+    return test_finish("gxfifo test passed");
 }

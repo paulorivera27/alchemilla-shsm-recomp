@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "audio.h"
+#include "test_util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,18 +10,10 @@
 #define BUFFER 0x80200000u
 #define FRAMES 8u
 
-static int g_failures;
 static int16_t g_live[FRAMES * 2u * 4u];
 static uint32_t g_live_frames;
 static uint32_t g_live_calls;
 static void* g_live_ctx;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 /** Records what the live output receives. */
 static void live(void* ctx, const int16_t* samples, uint32_t frames) {
@@ -100,10 +93,5 @@ int main(void) {
     remove(path);
     rmdir(root);
     cpu_free(&cpu);
-    if (g_failures) {
-        fprintf(stderr, "fanout test: %d failed\n", g_failures);
-        return 1;
-    }
-    puts("fanout test: all checks passed");
-    return 0;
+    return test_finish("fanout test: all checks passed");
 }
