@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "host_sdl.h"
+#include "system.h"
+#include "test_util.h"
+#include "wpad.h"
+
+#include <SDL3/SDL.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define IDS_MAX 16u
+#define WINDOW_W 640
+#define WINDOW_H 480
+
+static HostInput g_input;
+static SDL_JoystickID g_listed[IDS_MAX];
+static int g_listed_count;
+static bool g_open[IDS_MAX];
+static char g_handles[IDS_MAX];
+static bool g_pointer_shown;
+static bool g_cursor_visible = true;
+static uint32_t g_rumbles[IDS_MAX];
+static uint16_t g_strength[IDS_MAX];
+static char g_window;
+
+/** The fakes below stand in for the SDL entry points and runner queries host_sdl uses: no window, no device. */
+SDL_JoystickID* SDL_GetGamepads(int* count) {
+    SDL_JoystickID* ids = malloc(sizeof(g_listed));
+    memcpy(ids, g_listed, sizeof(g_listed));
+    *count = g_listed_count;
+    return ids;
+}
+
+/** Releases what SDL_GetGamepads returned. */
+void SDL_free(void* mem) {
+    free(mem);
+}
+
+/** A gamepad is there only when its id is marked open. */
+SDL_Gamepad* SDL_GetGamepadFromID(SDL_JoystickID id) {
+    return id < IDS_MAX && g_open[id] ? (SDL_Gamepad*)&g_handles[id] : NULL;
+}
+
+/** Every fake gamepad has one name. */
+const char* SDL_GetGamepadName(SDL_Gamepad* gamepad) {
+    (void)gamepad;
+    return "Test Pad";
+}
+
+/** Every fake gamepad is a standard one. */
+SDL_GamepadType SDL_GetGamepadType(SDL_Gamepad* gamepad) {
+    (void)gamepad;
+    return SDL_GAMEPAD_TYPE_STANDARD;
+}
+
+/** Names the one fake type. */
+const char* SDL_GetGamepadStringForType(SDL_GamepadType type) {
+    return type == SDL_GAMEPAD_TYPE_STANDARD ? "standard" : "other";
+}
+
+/** Records each rumble request. */
+bool SDL_RumbleGamepad(SDL_Gamepad* gamepad, Uint16 low, Uint16 high, Uint32 duration_ms) {
+    (void)high;
+    (void)duration_ms;
+    const size_t id = (size_t)((char*)gamepad - g_handles);
+    g_rumbles[id]++;
+    g_strength[id] = low;
+    return true;
+}
+
+/** Hides the fake cursor. */
+bool SDL_HideCursor(void) {
+    g_cursor_visible = false;
+    return true;
+}
+
+/** Shows the fake cursor. */
+bool SDL_ShowCursor(void) {
+    g_cursor_visible = true;
+    return true;
+}
+
+/** One fake key. */
+const char* SDL_GetScancodeName(SDL_Scancode scancode) {
+    return scancode == SDL_SCANCODE_SPACE ? "Space" : "";
+}
+
+/** The one fake window. */
+SDL_Window* SDL_GetWindowFromID(SDL_WindowID id) {
+    (void)id;
+    return (SDL_Window*)&g_window;
+}
+
+/** The fake window's size. */
+bool SDL_GetWindowSize(SDL_Window* window, int* w, int* h) {
+    (void)window;
+    *w = WINDOW_W;
+    *h = WINDOW_H;
+    return true;
+}
+
+/** A 4:3 console. */
+bool system_aspect_wide(void) {
+    return false;
+}
+
+/** The layer under test. */
+HostInput* wpad_host_input(void) {
+    return &g_input;
+}
+
+/** Whether the game is given the mouse's pointer, as the test sets it. */
+bool wpad_mouse_pointer_shown(void) {
+    return g_pointer_shown;
+}
+
+/** Sends stderr to a temporary file until capture_end; returns what capture_end needs. */
+static int capture_begin(void) {
+    fflush(stderr);
+    const int saved = dup(2);
+    FILE* file = tmpfile();
+    if (saved < 0 || !file || dup2(fileno(file), 2) < 0)
+        exit(2);
+    fclose(file);
+    return saved;
+}
+
+/** Restores stderr and gives the captured text. */
+static void capture_end(int saved, char* text, size_t size) {
+    fflush(stderr);
+    const off_t end = lseek(2, 0, SEEK_END);
+    lseek(2, 0, SEEK_SET);
+    const ssize_t n = end > 0 ? read(2, text, (size_t)end < size ? (size_t)end : size - 1u) : 0;
+    text[n > 0 ? n : 0] = 0;
+    dup2(saved, 2);
+    close(saved);
+}
+
+/** Feeds a gamepad added or removed event. */
+static void device_event(Uint32 type, SDL_JoystickID id) {
+    SDL_Event e;
+    memset(&e, 0, sizeof(e));
+    e.type = type;
+    e.gdevice.which = id;
+    host_sdl_event(&e);
+}
+
+/** Feeds a mouse motion event to window coordinates (x, y). */
+static void motion(float x, float y) {
+    SDL_Event e;
+    memset(&e, 0, sizeof(e));
+    e.type = SDL_EVENT_MOUSE_MOTION;
+    e.motion.x = x;
+    e.motion.y = y;
+    host_sdl_event(&e);
+}
+
+/** A gamepad is taken only when the window library has it open; every addition and removal is written to stderr. */
+static void test_pads(void) {
+    static char text[8192];
+    g_listed[0] = 1;
+    g_listed[1] = 2;
+    g_listed_count = 2;
+    g_open[1] = true;
+    int saved = capture_begin();
+    host_sdl_start();
+    capture_end(saved, text, sizeof(text));
+    check(strstr(text, "[input] bindings file ") && strstr(text, getenv("THAWMERE_INPUT")),
+          "the bindings path is written");
+    check(strstr(text, "gamepad added: slot 1, instance 1, name 'Test Pad', type standard\n") != NULL,
+          "an open gamepad is taken, with its line");
+    check(strstr(text, "instance 2 is not open; not used") != NULL, "a gamepad that is not open is reported");
+    check(host_input_pad_slot(&g_input, 1) == 0 && host_input_pad_slot(&g_input, 2) < 0, "and takes no slot");
+
+    saved = capture_begin();
+    device_event(SDL_EVENT_GAMEPAD_ADDED, 1);
+    device_event(SDL_EVENT_GAMEPAD_ADDED, 3);
+    capture_end(saved, text, sizeof(text));
+    check(host_input_pad_slot(&g_input, 3) < 0 && strstr(text, "instance 3 is not open") != NULL &&
+              !strstr(text, "slot"),
+          "at the added event too, and a gamepad already in a slot changes nothing");
+
+    saved = capture_begin();
+    for (SDL_JoystickID id = 2; id <= 5; id++) {
+        g_open[id] = true;
+        device_event(SDL_EVENT_GAMEPAD_ADDED, id);
+    }
+    capture_end(saved, text, sizeof(text));
+    check(host_input_pad_slot(&g_input, 2) == 1 && host_input_pad_slot(&g_input, 4) == 3, "slots fill in order");
+    check(strstr(text, "no free slot, instance 5, name 'Test Pad'") != NULL, "one with no free slot is written too");
+
+    saved = capture_begin();
+    g_open[1] = false;
+    device_event(SDL_EVENT_GAMEPAD_REMOVED, 1);
+    device_event(SDL_EVENT_GAMEPAD_REMOVED, 5);
+    capture_end(saved, text, sizeof(text));
+    check(strstr(text, "gamepad removed: slot 1, instance 1, name 'Test Pad', type standard\n") != NULL,
+          "a removal names the gamepad that left");
+    check(strstr(text, "gamepad removed: instance 5, in no slot") != NULL, "also one in no slot");
+    check(host_input_pad_slot(&g_input, 1) < 0, "the slot is free");
+    host_sdl_stop();
+}
+
+/** Rumble follows the motor and the profile's setting and stops at the end. */
+static void test_rumble(void) {
+    memset(g_open, 0, sizeof(g_open));
+    host_input_init(&g_input, NULL);
+    g_listed[0] = 1;
+    g_listed_count = 1;
+    g_open[1] = true;
+    static char text[4096];
+    const int saved = capture_begin();
+    host_sdl_start();
+    capture_end(saved, text, sizeof(text));
+    memset(g_rumbles, 0, sizeof(g_rumbles));
+    host_input_set_motor(&g_input, 0, true);
+    host_sdl_frame();
+    check(g_rumbles[1] == 1 && g_strength[1] > 0, "the motor rumbles the gamepad");
+    host_input_set_motor(&g_input, 0, false);
+    host_sdl_frame();
+    check(g_rumbles[1] == 2 && g_strength[1] == 0, "and stops it");
+    host_input_set_motor(&g_input, 0, true);
+    host_sdl_frame();
+    host_sdl_stop();
+    check(g_strength[1] == 0, "the rumble stops at the end");
+
+    host_input_init(&g_input, NULL);
+    const int again = capture_begin();
+    host_sdl_start();
+    capture_end(again, text, sizeof(text));
+    g_input.config.profiles[1].rumble = false;
+    memset(g_rumbles, 0, sizeof(g_rumbles));
+    host_input_set_motor(&g_input, 0, true);
+    host_sdl_frame();
+    check(g_rumbles[1] == 0, "with rumble off the gamepad is not told to rumble");
+    host_sdl_stop();
+}
+
+/** The cursor is hidden only while the mouse is over the picture and the game is given its pointer. */
+static void test_cursor(void) {
+    host_input_init(&g_input, NULL);
+    g_listed_count = 0;
+    static char text[4096];
+    const int saved = capture_begin();
+    host_sdl_start();
+    capture_end(saved, text, sizeof(text));
+    g_pointer_shown = false;
+    motion(WINDOW_W / 2.0f, WINDOW_H / 2.0f);
+    host_sdl_frame();
+    check(g_cursor_visible, "shown while the pointer is off");
+    g_pointer_shown = true;
+    host_sdl_frame();
+    check(!g_cursor_visible, "hidden once the pointer is on, without a mouse movement");
+    motion(-5.0f, 10.0f);
+    host_sdl_frame();
+    check(g_cursor_visible, "shown outside the picture");
+    motion(10.0f, 10.0f);
+    host_sdl_frame();
+    check(!g_cursor_visible, "hidden over the picture");
+    g_pointer_shown = false;
+    host_sdl_frame();
+    check(g_cursor_visible, "shown when the pointer goes off");
+    g_pointer_shown = true;
+    host_sdl_frame();
+    host_sdl_stop();
+    check(g_cursor_visible, "shown at the end");
+}
+
+int main(void) {
+    char dir[] = "/tmp/thawmere-host-sdl-XXXXXX";
+    if (!mkdtemp(dir))
+        return 2;
+    char path[256];
+    snprintf(path, sizeof(path), "%s/input.ini", dir);
+    setenv("THAWMERE_INPUT", path, 1);
+    host_input_init(&g_input, NULL);
+    test_pads();
+    test_rumble();
+    test_cursor();
+    remove(path);
+    rmdir(dir);
+    return test_finish("host sdl test passed");
+}

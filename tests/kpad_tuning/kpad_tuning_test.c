@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "kpad_tuning.h"
+#include "test_util.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -11,15 +12,7 @@
 #define OUTSIDE_ADDRESS 0x70000000u
 #define REPORT_MAX 8192u
 
-static int g_failures;
 static uint8_t g_mem[MEM_SIZE];
-
-static void check(bool ok, const char* what) {
-    if (!ok) {
-        printf("FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 /** Test guest memory: MEM_SIZE bytes at MEM_BASE. */
 static const uint8_t* read_mem(void* context, uint32_t address) {
@@ -347,10 +340,5 @@ int main(void) {
     test_files();
     test_changed();
     free(g_map.entries);
-    if (g_failures) {
-        printf("%d failure(s)\n", g_failures);
-        return 1;
-    }
-    printf("kpad tuning: all tests passed\n");
-    return 0;
+    return test_finish("kpad tuning: all tests passed");
 }

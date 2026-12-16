@@ -5,12 +5,14 @@ that C is compiled to a native x86-64 library on your own machine. A native runn
 functions that would reach hardware or the IOS coprocessor.
 
 Status: early. The headless runner starts the recompiled game, reads the disc files, runs the retrace clock and the
-audio period and plays the opening movies. Graphics through Aurora are opt-in and unfinished (`THAWMERE_GX=aurora`): the
-title screen and, with a scripted button press (`THAWMERE_PAD`), the first menu render, at the console's aspect ratio
-and a chosen render size. There is no save support and no real controller input yet. Audio runs through a native audio
-library that needs a private layout descriptor; its samples go to a WAV file on request and, in the window mode, to the
-default playback device through SDL. Headless runs are silent. There is no audio DSP: the OS start-up that would boot
-it is replaced by a native function that does nothing.
+audio period and plays the opening movies. Graphics through Aurora are opt-in and unfinished (`THAWMERE_GX=aurora`):
+the title screen and, with a scripted button press (`THAWMERE_PAD`), the first menu render, at the console's aspect
+ratio and a chosen render size. There is no save support. In the window mode the keyboard, the mouse and SDL gamepads
+drive the controller library through a bindings file (the gamepad layout and the gestures are not yet checked in play);
+a real Wii Remote is not supported. Audio runs through a native audio library that needs a private layout descriptor;
+its samples go to a WAV file on request and, in the window mode, to the default playback device through SDL. Headless
+runs are silent. There is no audio DSP: the OS start-up that would boot it is replaced by a native function that does
+nothing.
 
 ## Legal
 
@@ -74,7 +76,17 @@ build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*
 | `--limit N` | Dispatch limit after which the run stops (default 200000000); giving it also rules out a play session (see `THAWMERE_NAND`) |
 
 The run is headless unless `THAWMERE_GX=aurora` is set, and prints a report when it stops: stop reason, call stack and
-every hardware register access by device.
+every hardware register access by device. Ctrl-C, `SIGTERM` and `SIGHUP` (a closed terminal) stop the run and print the
+report.
+
+A window run while trying things out, with the bindings file kept inside `private/` so that nothing is written to your
+own configuration:
+
+```sh
+THAWMERE_GX=aurora THAWMERE_INPUT=private/input.ini build/linux-x86_64/native/thawmere-native
+```
+
+Without `THAWMERE_INPUT` the bindings file is read from, and on the first start written to, your configuration folder.
 
 ### Files the runner reads
 
@@ -164,9 +176,13 @@ Environment variables. Rows are grouped by area; the Details section after the t
 
 | Variable | Values | Effect |
 |---|---|---|
-| `THAWMERE_PAD` | `<retrace:mask,...>` | Scripted controller for testing; the controller library is native by default; see Details |
+| `THAWMERE_PAD` | `<retrace:mask,...>` | Scripted controller for testing, with optional pointer, roll, stick, extension and gesture items; the controller library is native by default; see Details |
+| `THAWMERE_INPUT` | `<file>` | With `THAWMERE_GX=aurora`: the bindings file (default `$XDG_CONFIG_HOME/Thawmere/input.ini`, else `~/.config/Thawmere/input.ini`); set but empty is reported and the default used; see Details |
+| `THAWMERE_SPEAKER` | `0\|1` | The Remote speaker's sound in the window mode's live output (default `1`); any other value, the empty one included, is reported and `1` used; see Details |
+| `THAWMERE_SPEAKER_GAIN` | `<n>`, 0 to 200 | The Remote speaker's level in percent (default 100); an invalid value, the empty one included, is reported and 100 used |
+| `THAWMERE_SPEAKER_MUTE` | `honour\|ignore` | Whether muting the Remote speaker silences it on the host (default `honour`); any other value, the empty one included, is reported and `honour` used; see Details |
 | `THAWMERE_WPAD_STAGE1` | `1` | Measuring build of the native controller library; see Details |
-| `THAWMERE_WPAD_LOG` | `1` | The first 64 calls of each replaced function, with arguments and result, on stderr, and each change of the scripted controller's buttons |
+| `THAWMERE_WPAD_LOG` | `1` | The first 64 calls of each replaced function, with arguments and result, on stderr, each change of the scripted controller's buttons and of a live controller's buttons (Wii Remote with C and Z, and Classic mask), and the first 64 calls of the observed speaker encoder (PCM address, sample count, output buffer) |
 | `THAWMERE_WPAD_RATE` | `<n>`, 60 to 400 | Samples per second (default 100) |
 | `THAWMERE_WPAD_STATUS` | `<n>`, 0 to 255 | The library status reported after its init (default 3) |
 | `THAWMERE_WPAD_DEVICE` | `0`, `1` or `2` | What the scripted controller reports: 0 Wii Remote alone, 1 with a Nunchuk (default), 2 with a Classic Controller |
@@ -214,7 +230,25 @@ Environment variables. Rows are grouped by area; the Details section after the t
 
 - Controller 1 connects when the game registers its controller-1 connect callback as a Wii Remote with a Nunchuk
   attached and, from each listed retrace (decimal, strictly increasing, at most 64 steps), holds the buttons of the
-  hexadecimal mask (no `0x`). An invalid script is reported and no controller is connected.
+  hexadecimal mask (no `0x`). An invalid script is reported and ignored as a whole: headless no controller connects; in
+  the window mode the live devices drive controller 1 as if no script were set.
+- Optional items may be mixed in as `<retrace>:<name>=<value>` (at most 64, retraces not decreasing; numbers are
+  decimal, pairs are `x/y`). Each takes effect from its retrace on:
+
+  | Item | Value | Effect |
+  |---|---|---|
+  | `ptr` | `x/y`, each -2 to 2, or `off` | Pointer on screen at (x, y) (-1..1 spans the picture, x to the right, y downwards), or off |
+  | `roll` | radians, -3.14159 to 3.14159 | Roll angle; the resting gravity turns with it |
+  | `stick` | `x/y`, each -1 to 1 | Nunchuk stick (y up) |
+  | `lstick`, `rstick` | `x/y`, each -1 to 1 | Classic Controller sticks |
+  | `trig` | `l/r`, each 0 to 1 | Classic Controller triggers |
+  | `cbtn` | hexadecimal mask up to `ffff` | Classic Controller buttons |
+  | `ext` | `none`, `nunchuk` or `classic` | Extension from then on (an attach or detach); before the first, `THAWMERE_WPAD_DEVICE` |
+  | `gesture`, `release` | a gesture name (see the bindings file) | Presses or releases the gesture's binding |
+
+  For example `4500:c00,4510:0,4600:ptr=0/0,10000:800,10010:0`. A script without items behaves exactly as before.
+- With a valid script no live device drives controller 1, and that controller's motor does not reach a gamepad. The end
+  report counts the script's samples and those with the pointer on.
 - The controller library is native by default: the KPAD entry points the game calls (init, read, connect callback,
   pointer parameters, aiming and revise modes) and the WPAD and Balance Board entry points are all replaced by name with
   native code, and no game code of these libraries runs after start-up.
@@ -227,6 +261,118 @@ Environment variables. Rows are grouped by area; the Details section after the t
 - The report adds per-channel lines (samples queued, reads, records, format records, discarded samples, reads with a
   press, pointer-valid records), the tuning count and any number changed since the init, revise mode values other than
   0 and 1 (treated as 0) with their call counts, pointer requests refused, retried and superseded, and call counts.
+
+**Bindings file (`THAWMERE_INPUT`)**
+
+- Read in the window mode only; headless runs never read or write it. When it does not exist it is written there first,
+  with every default as a comment; an existing file is never rewritten. An invalid line is reported with its line number
+  and that entry keeps its default; the game always starts. The path used is printed to stderr at start.
+- In the written file a line that starts with `#` and no blank is a default. To change one, remove its `#` and the `#` of
+  the section header above it, then restart. A section header alone changes nothing.
+- Sections: `[profile <name>]` (up to 8), `[gestures]` and `[active]`; `#` starts a comment. A section for an existing
+  profile name changes that profile.
+- Profile settings: `device` (`keyboard` or `gamepad`), `channel` (1-4), `gamepad` (1-4: the gamepad slot), `extension`
+  (`none`, `nunchuk` or `classic`; default `nunchuk`), `pointer` (`mouse`, `rstick`, `lstick` or `none`; default `mouse`
+  for a keyboard profile and a Classic Controller gamepad profile, `rstick` for any other gamepad profile), `filter`
+  (`console`, the console's smoothing, or `direct`), `pointer_speed` (picture widths per second at full deflection, 0.05
+  to 10, default 1), `rumble` (`on` or `off`, gamepad profiles only, default `on`).
+- Gamepad slots: a gamepad takes the lowest free slot when it is added and keeps it until it is removed. After an unplug
+  the others do not move up, so `gamepad = 2` means slot 2, not the second gamepad still connected. stderr says which
+  slot each gamepad got.
+- Bindings: `<target> = <input>, <input>, ...` (up to 8) or `none`; a line replaces the target's default bindings.
+  Inputs: `key:<SDL scancode name>` (such as `key:Space`, `key:Left Shift`), `mouse:left|right|middle|x1|x2`,
+  `pad:<button>` (`south`, `east`, `west`, `north`, `back`, `guide`, `start`, `lstick`, `rstick`, `lshoulder`,
+  `rshoulder`, `dpup`, `dpdown`, `dpleft`, `dpright`), `pad:left|right` (sticks) and
+  `pad:leftx|lefty|rightx|righty|ltrigger|rtrigger` (axes; above half way counts as pressed).
+- A `key:` name is a key position, named as on a US keyboard, not what your layout prints on the key. The comma key,
+  whose name is the list separator, is written `key:Comma` (on the keypad `key:Keypad Comma`).
+- Targets: Wii Remote `a`, `b`, `one`, `two`, `plus`, `minus`, `home`, `up`, `down`, `left`, `right`; Nunchuk `z`,
+  `c`, `stick` (a gamepad stick) and `stick.up|down|left|right`; Classic Controller `classic.a`, `classic.b`,
+  `classic.x`, `classic.y`, `classic.l`, `classic.r`, `classic.zl`, `classic.zr`, `classic.plus`, `classic.minus`,
+  `classic.home`, `classic.up|down|left|right`, `classic.lstick`, `classic.rstick` (and their `.up|down|left|right`),
+  `classic.ltrigger`, `classic.rtrigger`; `gesture.push|pull|left|right|down|repeat|grab|shake|twist`;
+  `roll.left`, `roll.right`, `roll` (an axis); `pointer.recenter`.
+- Gesture layer: `layer = <input>` names the layer input (`none` removes it), and `layer.<target> = <input>, ...` binds a
+  target that applies only while the layer input is held. The layer input has no function of its own. A button (also a
+  trigger or stick click used as one) keeps the meaning it had when it was pressed until it is released: pressed with
+  the layer held and having a `layer.` binding it is that target only, else the plain one. A stick or axis follows the
+  layer at every moment. An input without a `layer.` binding keeps its function. While the layer is held and the
+  pointer stick has a `layer.` binding, the stick pointer keeps its position and recenter does nothing. A Classic
+  Controller gamepad profile has no gesture layer.
+- Default keyboard and mouse profile (controller 1, Wii Remote with Nunchuk, no gesture layer): mouse = pointer, left
+  button or Space = A, right button or Left Shift = B, `1`, `2`, `=` (+), `-` (-), `H` (HOME), arrow keys = D-pad, `Q` =
+  Z, `E` = C, `W` `A` `S` `D` = stick; gestures `F` push, `R` pull, `Z` left, `X` right, `V` down, `G` repeat, `T` grab,
+  `C` Nunchuk shake, `Tab` twist; `[` and `]` roll; Backspace recenters a stick pointer.
+- Default gamepad profile (controller 1, Wii Remote with Nunchuk; buttons named by position, south is the lower face
+  button). The right shoulder is the gesture layer:
+
+  | Gamepad input | Alone | With the right shoulder held |
+  |---|---|---|
+  | left stick | Nunchuk stick | the same |
+  | right stick | pointer | x axis: roll (twist); the pointer holds |
+  | right stick click | recenter the pointer | twist |
+  | left stick click | Nunchuk shake (held) | the same |
+  | left trigger | Z | the same |
+  | right trigger | B | the same |
+  | left shoulder | C | repeated motion (held) |
+  | south | A | pull |
+  | east | B | right |
+  | west | 1 | left |
+  | north | 2 | push |
+  | start, back, guide | +, -, HOME | the same |
+  | D-pad up | D-pad up | grab |
+  | D-pad down | D-pad down | pull-down |
+  | D-pad left, right | D-pad left, right | the same |
+
+  Which gestures the game needs, and whether one needs a button held that the layer replaces, is not yet known.
+- Classic Controller: a gamepad profile with `extension = classic` maps one to one by position (east = a, south = b,
+  north = x, west = y, shoulders = ZL and ZR, triggers = L and R analog with the L and R buttons at full pull, start =
+  +, back = -, guide = HOME, D-pad, both sticks; pointer = mouse; rumble drives the Wii Remote's motor). The game has no
+  Classic Controller support, so do not expect it to react; loading such a file prints a line saying so. A profile with
+  `extension = none` has the Nunchuk layout; its Nunchuk inputs are ignored and counted.
+- Active profile per controller: the gamepad profile bound to it while its gamepad is connected, else the keyboard
+  profile; `[active]` lines `<channel> = <profile>|default` name it instead (a profile not bound to that channel is
+  reported and the default rule applies). While the named profile's device is absent the default rule applies, with one
+  line on stderr each time that begins. A change of the active profile that changes the extension is an attach or
+  detach. Devices of the other profiles bound to the controller still drive the Wii Remote's buttons, pointer and
+  gestures; their inputs for an extension not presented are ignored and counted in the report. Buttons of all devices
+  combine, the most recently moved pointer wins, gestures add.
+- Pointer: the game picture's rectangle maps to -1..1 on both axes (x to the right, y downwards; the screen edges the
+  game uses are not measured yet); outside it the pointer is off. A stick pointer is off until its stick is first pushed
+  past the dead zone or recenter is pressed; it then stays on at its last position until another pointer source moves. It
+  moves at `pointer_speed` and stays inside -1..1. Roll bindings turn the roll up to 45 degrees and it returns to 0 on
+  release.
+- The system cursor is hidden while it is over the picture, the mouse is the pointer of a profile whose device is there,
+  its controller is connected, not scripted, and the game has its pointer on; otherwise it shows.
+- Gestures add a made-up waveform to the acceleration (pointing axis, sideways axis, gravity axis; Nunchuk for the
+  shake): one-shot gestures run once per press, `repeat` and `shake` run while held, `twist` turns the roll. Settings in
+  `[gestures]`: `<gesture>.peak` (g, radians for twist), `.samples` (1-400) and `.hz` (0.5-30). The defaults are not
+  yet checked against the game.
+- A gamepad rumbles while the game runs the motor of its controller and its profile has `rumble = on`; it stops when the
+  controller disconnects and at exit. `rumble = off` stops the gamepad's motors only: the game gets the same answers.
+- Lines on stderr as things happen, so that they are there after a crash: each gamepad added and removed (slot, instance,
+  name, type, or that it is not used); each connect, disconnect and change of profile or device type of a controller
+  (retrace, channel, profile or `script` or `none`, device type); the bindings path, or that there is none. With
+  `THAWMERE_WPAD_LOG=1` also each change of a live controller's buttons.
+- End-of-run line per controller: host samples, samples with the pointer on, gestures fired and inputs ignored.
+
+**Remote speaker**
+
+- The speaker's sound is the PCM the game hands its speaker encoder: each encoder call's PCM is kept by its output
+  buffer and queued for the controller when a send of that buffer is accepted. Played only through the window mode's
+  live output, never captured (`THAWMERE_AUDIO_SINK_FILE` stays without it).
+- Level: the speaker volume the game sets (at most 127) / 127 times `THAWMERE_SPEAKER_GAIN` percent; the default console
+  volume gives about 70 %.
+- Per controller a 6 kHz queue of at most 200 ms (older samples are dropped); playback starts with 20 ms queued and a
+  queue that runs dry waits for that again.
+- While the game has a controller's speaker muted, what it sends is not queued. Muting, turning the speaker off and a
+  disconnect empty the queue.
+- `THAWMERE_SPEAKER_MUTE=ignore` plays what is sent while muted as well, and muting keeps the queue; off and a
+  disconnect still empty it. It is there to compare the two by ear; the game gets the same answers either way.
+- Report lines: whether mute is honoured, encoder calls seen (and how many without samples), sends paired and unpaired,
+  and per controller samples queued, played, dropped (queue full), discarded (mute, off, disconnect), muted and
+  underruns. Behind the muted count: how many of those samples are not zero and their largest absolute value (of
+  32768); zeros mean the game muted an idle speaker.
 
 **`THAWMERE_WPAD_STAGE1`**
 

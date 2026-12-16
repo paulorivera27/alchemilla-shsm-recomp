@@ -8,6 +8,8 @@
 #include "nand.h"
 #include "sym_map.h"
 #include "system.h"
+#include "test_sym.h"
+#include "test_util.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -116,7 +118,6 @@ static const char* const g_names[F_COUNT] = {
 
 static CPUState g_cpu;
 static SymMap g_map;
-static int g_failures;
 static u32 g_string_next;
 static s32 g_results[CALLS_MAX];
 static u32 g_blocks[CALLS_MAX];
@@ -128,13 +129,6 @@ static char g_home_host[512];
 static NandHostSpace g_fake_space;
 static int g_fake_error;
 static bool g_own_mem2;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        printf("FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 /** Records each delivered callback's result and block instead of running guest code. */
 static bool record_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
@@ -376,10 +370,7 @@ static void make_map(SymMap* map, int skip) {
     for (int i = 0; i <= F_COUNT; i++) {
         if (i == skip)
             continue;
-        SymMapEntry* e = &map->entries[map->count++];
-        e->address = FN_BASE + (u32)i * 0x10u;
-        e->size = 0x10;
-        snprintf(e->name, sizeof(e->name), "%s", i == F_COUNT ? "SCInit" : g_names[i]);
+        test_sym_add(map, FN_BASE + (u32)i * 0x10u, 0x10, i == F_COUNT ? "SCInit" : g_names[i]);
     }
 }
 
@@ -1100,6 +1091,7 @@ int main(void) {
         return 2;
     close(log_fd);
     setvbuf(stdout, NULL, _IOLBF, 0);
+    test_fail_stream(stdout);
 
     if (!cpu_init(&g_cpu))
         return 2;
@@ -1136,7 +1128,7 @@ int main(void) {
     fflush(stderr);
     dup2(saved_stderr, 2);
     close(saved_stderr);
-    if (g_failures)
+    if (test_failures())
         printf("stderr of the run: %s (kept)\n", g_log_path);
     free(g_map.entries);
     if (g_own_mem2) {
@@ -1145,12 +1137,11 @@ int main(void) {
         g_cpu.exram_size = 0;
     }
     cpu_free(&g_cpu);
-    if (!g_failures) {
+    if (!test_failures()) {
         char command[256];
         snprintf(command, sizeof(command), "rm -rf '%s'", g_base);
         if (system(command) != 0)
             printf("could not remove %s\n", g_base);
     }
-    printf("nand test: %s\n", g_failures ? "FAILED" : "passed");
-    return g_failures ? 1 : 0;
+    return test_finish("nand test: passed");
 }

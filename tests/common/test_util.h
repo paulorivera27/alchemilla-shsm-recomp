@@ -6,10 +6,16 @@
 #include <stdio.h>
 
 static int g_test_failures;
+static FILE* g_test_stream;
+
+/** Sends the lines of failed checks to stream instead of stderr, for a test that redirects stderr itself. */
+static inline void test_fail_stream(FILE* stream) {
+    g_test_stream = stream;
+}
 
 /** Records a failed check by name. */
 static inline void test_fail(const char* what) {
-    fprintf(stderr, "FAIL: %s\n", what);
+    fprintf(g_test_stream ? g_test_stream : stderr, "FAIL: %s\n", what);
     g_test_failures++;
 }
 

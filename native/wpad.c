@@ -3,6 +3,7 @@
 
 #include "events.h"
 #include "hooks.h"
+#include "speaker.h"
 #include "timers.h"
 
 #include <inttypes.h>
@@ -35,6 +36,8 @@
 #define WPAD_SYNC_FOUND_NONE 0u
 #define WPAD_NUMBER_DIGITS_MAX 9u
 #define WPAD_REST_LIMIT 512u
+#define WPAD_GAIN_DEFAULT 100u
+#define WPAD_GAIN_MAX 200u
 
 /** What a request does when it completes at the next retrace. */
 typedef enum ReplyKind { REPLY_PLAIN, REPLY_DPD, REPLY_SPEAKER } ReplyKind;
@@ -81,8 +84,17 @@ typedef struct Channel {
     u64 speaker_commands;
     u64 callbacks_cancelled;
     u16 last_buttons;
+    u16 last_classic;
     bool waiting_press;
 } Channel;
+
+/** What the live evidence lines last said about a channel. */
+typedef struct Logged {
+    bool seen;
+    bool connected;
+    u32 device_type;
+    char profile[HOST_NAME_MAX];
+} Logged;
 
 typedef struct NameCount {
     const char* name;
@@ -103,7 +115,11 @@ static u32 g_rate;
 static u32 g_status_running;
 static u32 g_script_device;
 static bool g_log;
-static PadScript g_script;
+static HostInput g_input;
+static Logged g_logged[WPAD_CHANNELS];
+static Speaker g_speaker;
+static bool g_speaker_tap;
+static u64 g_encoder_logged;
 static bool g_script_valid;
 static bool g_script_connected;
 static u64 g_script_connect_retrace;
@@ -328,8 +344,34 @@ void wpad_force_connected(u32 channel, bool connected, u32 device_type) {
     c->speaker_on = false;
     c->speaker_pending = false;
     c->motor = false;
+    speaker_disconnect(&g_speaker, channel);
     drop_replies(channel);
     c->callbacks_cancelled += events_cancel_owned(channel_owner(channel));
+}
+
+/**
+ * Writes the live evidence line of a channel to stderr when its connection, device type or profile changed: the
+ * profile is "script", the active profile of the live devices or "none". Nothing before the first connection.
+ */
+static void log_channel(u32 channel) {
+    const Channel* c = &g_ch[channel];
+    Logged* logged = &g_logged[channel];
+    const char* name =
+        g_script_valid && channel == WPAD_SCRIPT_CHANNEL ? "script" : host_input_active_name(&g_input, channel);
+    if (!name)
+        name = "none";
+    const u32 type = c->connected ? c->device_type : logged->device_type;
+    if (!logged->seen && !c->connected)
+        return;
+    if (logged->seen && logged->connected == c->connected && logged->device_type == type &&
+        strcmp(logged->profile, name) == 0)
+        return;
+    logged->seen = true;
+    logged->connected = c->connected;
+    logged->device_type = type;
+    snprintf(logged->profile, sizeof(logged->profile), "%s", name);
+    fprintf(stderr, "[input] r%" PRIu64 " ch%u %s, profile %s, device type %u\n", timers_retraces(), channel,
+            c->connected ? "connected" : "disconnected", name, type);
 }
 
 void wpad_set_connected(u32 channel, bool connected, u32 device_type) {
@@ -342,6 +384,7 @@ void wpad_set_connected(u32 channel, bool connected, u32 device_type) {
             post2(c->extension_cb, channel, device_type);
             if (g_sink && g_sink->connection)
                 g_sink->connection(channel, true, device_type);
+            log_channel(channel);
         }
         return;
     }
@@ -351,6 +394,7 @@ void wpad_set_connected(u32 channel, bool connected, u32 device_type) {
     post2(c->connect_cb, channel, connected ? 0u : WPAD_RESULT_DISCONNECTED);
     if (g_sink && g_sink->connection)
         g_sink->connection(channel, connected, device_type);
+    log_channel(channel);
 }
 
 void wpad_set_kpad_sink(const WpadKpadSink* sink) {
@@ -440,12 +484,20 @@ void wpad_store_sample(u32 channel) {
         c->motor_samples++;
 }
 
-/** Moves the script controller to the current retrace: its buttons, and a reconnect on a press after a disconnect. */
+/** Returns the device type the script presents now: its extension items, else THAWMERE_WPAD_DEVICE. */
+static u32 script_device(void) {
+    return host_script_device(&g_input.script, timers_retraces(), g_script_device);
+}
+
+/**
+ * Moves the script controller to the current retrace: its buttons, a reconnect on a press after a disconnect, and an
+ * extension change when an extension item of the script takes effect.
+ */
 static void script_step(void) {
     if (!g_script_valid || !g_script_connected)
         return;
     Channel* c = &g_ch[WPAD_SCRIPT_CHANNEL];
-    const u16 buttons = (u16)pad_script_buttons(&g_script, timers_retraces());
+    const u16 buttons = (u16)pad_script_buttons(&g_input.script.pad, timers_retraces());
     const u16 pressed = (u16)(buttons & ~c->last_buttons);
     if (pressed)
         c->presses++;
@@ -454,33 +506,77 @@ static void script_step(void) {
     c->last_buttons = buttons;
     c->script_raw.buttons = buttons;
     if (!c->connected && c->waiting_press && pressed)
-        wpad_set_connected(WPAD_SCRIPT_CHANNEL, true, g_script_device);
+        wpad_set_connected(WPAD_SCRIPT_CHANNEL, true, script_device());
+    else if (c->connected && g_input.script.item_count && c->device_type != script_device())
+        wpad_set_connected(WPAD_SCRIPT_CHANNEL, true, script_device());
+}
+
+/**
+ * Makes each channel no script drives follow the live devices (window mode, native KPAD only): it connects when a
+ * device presents a controller on it (after WPADDisconnect only at a press of a button bound to it, the Classic
+ * Controller's included), disconnects when none does, and changes its device type with the active profile. With
+ * THAWMERE_WPAD_LOG=1 each change of the live buttons is written to stderr.
+ */
+static void follow_live_devices(void) {
+    if (!g_input.live || g_mode != WPAD_MODE_NATIVE_KPAD)
+        return;
+    for (u32 ch = 0; ch < WPAD_CHANNELS; ch++) {
+        if (g_script_valid && ch == WPAD_SCRIPT_CHANNEL)
+            continue;
+        Channel* c = &g_ch[ch];
+        u32 type = 0;
+        const bool present = host_input_presence(&g_input, ch, &type);
+        u16 buttons = 0, classic = 0;
+        host_input_buttons_now(&g_input, ch, &buttons, &classic);
+        const bool pressed = (buttons & ~c->last_buttons) || (classic & ~c->last_classic);
+        if (g_log && (buttons != c->last_buttons || classic != c->last_classic))
+            fprintf(stderr, "[input] r%" PRIu64 " ch%u buttons %04x, classic %04x\n", timers_retraces(), ch, buttons,
+                    classic);
+        c->last_buttons = buttons;
+        c->last_classic = classic;
+        if (pressed)
+            c->presses++;
+        if (!present) {
+            if (c->connected)
+                wpad_set_connected(ch, false, c->device_type);
+        } else if (!c->connected) {
+            if (!c->waiting_press || pressed)
+                wpad_set_connected(ch, true, type);
+        } else if (c->device_type != type) {
+            wpad_set_connected(ch, true, type);
+        }
+        log_channel(ch);
+    }
 }
 
 u64 wpad_sample_period(void) {
     return TIMERS_TIMEBASE_HZ / (g_rate ? g_rate : WPAD_RATE_DEFAULT);
 }
 
-/** Fills host with the host state of channel's sample: the override, else the script controller at rest. */
+/**
+ * Fills host with the host state of channel's sample: the override; else for the script's channel the script
+ * controller (at rest with its buttons, changed by the script's optional items); else the live devices.
+ */
 static void host_state(u32 channel, KpadHostSample* host) {
     const Channel* c = &g_ch[channel];
-    if (c->host_overridden) {
+    if (c->host_overridden)
         *host = c->host_override;
-    } else {
-        memset(host, 0, sizeof(*host));
-        host->buttons = c->script_raw.buttons;
-        host->acc[1] = -1.0f;
-        host->ext_acc[1] = -1.0f;
-        host->dist = 1.0f;
-    }
+    else if (g_script_valid && channel == WPAD_SCRIPT_CHANNEL)
+        host_input_script_sample(&g_input, timers_retraces(), c->script_raw.buttons, host);
+    else
+        host_input_sample(&g_input, channel, host);
     host->device_type = c->device_type;
 }
 
 u64 wpad_sample_tick(CPUState* cpu) {
     (void)cpu;
+    host_input_advance(&g_input, 1.0f / (float)(g_rate ? g_rate : WPAD_RATE_DEFAULT));
+    host_input_log_fallback(&g_input, stderr);
     script_step();
+    follow_live_devices();
     for (u32 ch = 0; ch < WPAD_CHANNELS; ch++) {
         Channel* c = &g_ch[ch];
+        host_input_set_motor(&g_input, ch, c->connected && c->motor && !(g_script_valid && ch == WPAD_SCRIPT_CHANNEL));
         if (!c->connected)
             continue;
         c->connected_samples++;
@@ -671,6 +767,7 @@ static void get_speaker_volume(CPUState* cpu) {
 /** WPADSetSpeakerVolume(volume): kept for this run. */
 static void set_speaker_volume(CPUState* cpu) {
     g_volume = hook_arg(cpu, 0) & 0xFFu;
+    speaker_set_volume(&g_speaker, g_volume);
     note("WPADSetSpeakerVolume", 1, hook_arg(cpu, 0), 0, 0, 0);
     hook_return(cpu, 0);
 }
@@ -890,6 +987,7 @@ static void control_speaker(CPUState* cpu) {
             else if (command == 1 || command == 5)
                 c->speaker_on = true;
             c->speaker_pending = true;
+            speaker_command(&g_speaker, channel, command);
         }
     }
     note("WPADControlSpeaker", 3, channel, command, fn, result);
@@ -918,7 +1016,9 @@ static void can_send_stream_data(CPUState* cpu) {
     hook_return(cpu, ok);
 }
 
-/** WPADSendStreamData(channel, buffer, length): accepted at the speaker's rate with a small burst; nothing is played.
+/**
+ * WPADSendStreamData(channel, buffer, length): accepted at the speaker's rate with a small burst; an accepted packet
+ * queues the PCM the observed encoder call made it from (7.4 path (a)).
  */
 static void send_stream_data(CPUState* cpu) {
     const u32 channel = hook_arg(cpu, 0);
@@ -935,6 +1035,8 @@ static void send_stream_data(CPUState* cpu) {
                 c->stream_credit = credit + packet_ticks(length);
                 c->packets_accepted++;
                 result = WPAD_OK;
+                if (g_speaker_tap)
+                    speaker_note_send(&g_speaker, channel, buffer, length);
             } else {
                 c->packets_refused++;
                 result = WPAD_BUSY;
@@ -981,7 +1083,7 @@ static void kpad_connect_registered(CPUState* cpu, void* context) {
     (void)cpu;
     (void)context;
     g_script_connect_retrace = timers_retraces();
-    wpad_set_connected(WPAD_SCRIPT_CHANNEL, true, g_script_device);
+    wpad_set_connected(WPAD_SCRIPT_CHANNEL, true, script_device());
 }
 
 bool wpad_script_connect(void) {
@@ -989,7 +1091,7 @@ bool wpad_script_connect(void) {
         return false;
     g_script_connected = true;
     g_script_connect_retrace = timers_retraces();
-    wpad_set_connected(WPAD_SCRIPT_CHANNEL, true, g_script_device);
+    wpad_set_connected(WPAD_SCRIPT_CHANNEL, true, script_device());
     return true;
 }
 
@@ -1216,12 +1318,34 @@ bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) 
     g_rate = read_setting("THAWMERE_WPAD_RATE", WPAD_RATE_MIN, WPAD_RATE_MAX, WPAD_RATE_DEFAULT);
     g_script_device = read_setting("THAWMERE_WPAD_DEVICE", WPAD_DEV_CORE, WPAD_DEV_CLASSIC, WPAD_DEV_NUNCHUK);
     g_status_running = read_setting("THAWMERE_WPAD_STATUS", 0, 255, WPAD_STATUS_RUNNING_DEFAULT);
+    host_input_init(&g_input, NULL);
     g_script_valid = false;
     if (script_text) {
-        g_script_valid = pad_parse_script(script_text, &g_script);
+        g_script_valid = host_input_set_script(&g_input, script_text);
         if (!g_script_valid)
-            fprintf(stderr, "THAWMERE_PAD=%s is not a script (retrace:hexmask,...); no controller\n", script_text);
+            fprintf(stderr,
+                    "THAWMERE_PAD=%s is not a script (retrace:hexmask,...); ignored: headless no controller connects, "
+                    "in the window mode the live devices drive controller 1\n",
+                    script_text);
     }
+    const char* speaker = getenv("THAWMERE_SPEAKER");
+    const bool speaker_on = !speaker || strcmp(speaker, "0") != 0;
+    if (speaker && speaker_on && strcmp(speaker, "1") != 0)
+        fprintf(stderr, "THAWMERE_SPEAKER=%s is not 0 or 1; 1 is used\n", speaker);
+    const char* mute = getenv("THAWMERE_SPEAKER_MUTE");
+    const bool mute_ignored = mute && strcmp(mute, "ignore") == 0;
+    if (mute && !mute_ignored && strcmp(mute, "honour") != 0)
+        fprintf(stderr, "THAWMERE_SPEAKER_MUTE=%s is not honour or ignore; honour is used\n", mute);
+    const char* gain = getenv("THAWMERE_SPEAKER_GAIN");
+    if (gain && !*gain)
+        fprintf(stderr, "THAWMERE_SPEAKER_GAIN= is not a number from 0 to %u (digits only); %u is used\n",
+                WPAD_GAIN_MAX, WPAD_GAIN_DEFAULT);
+    speaker_init(&g_speaker, speaker_on, read_setting("THAWMERE_SPEAKER_GAIN", 0, WPAD_GAIN_MAX, WPAD_GAIN_DEFAULT),
+                 g_volume);
+    speaker_set_mute_ignored(&g_speaker, mute_ignored);
+    memset(g_logged, 0, sizeof(g_logged));
+    g_speaker_tap = false;
+    g_encoder_logged = 0;
     for (u32 ch = 0; ch < WPAD_CHANNELS; ch++) {
         g_ch[ch].script_raw.acc[2] = (s16)WPAD_GRAVITY_UNIT;
         g_ch[ch].script_raw.ext_acc[2] = (s16)WPAD_GRAVITY_UNIT;
@@ -1268,10 +1392,10 @@ void wpad_report(void) {
            skipped, (unsigned)TIMERS_TICK_BEHIND_MAX);
     if (g_script_valid) {
         if (g_script_connected)
-            printf("wpad script   : %u steps, connected at retrace %" PRIu64 "\n", g_script.count,
+            printf("wpad script   : %u steps, connected at retrace %" PRIu64 "\n", g_input.script.pad.count,
                    g_script_connect_retrace);
         else
-            printf("wpad script   : %u steps, never connected\n", g_script.count);
+            printf("wpad script   : %u steps, never connected\n", g_input.script.pad.count);
     }
     for (u32 ch = 0; ch < WPAD_CHANNELS; ch++) {
         const Channel* c = &g_ch[ch];
@@ -1294,4 +1418,77 @@ void wpad_report(void) {
     for (u32 i = 0; i < g_count_n; i++)
         printf(" %s %" PRIu64, g_counts[i].name, g_counts[i].calls);
     printf("\n");
+    printf("input         : %s, live devices %s\n",
+           g_script_valid
+               ? (g_input.script.item_count ? "script with optional items on channel 0" : "script on channel 0")
+               : "no script",
+           g_input.live ? "on" : "off");
+    host_input_report(&g_input, stdout);
+    if (g_mode == WPAD_MODE_NATIVE_KPAD)
+        speaker_report(&g_speaker, stdout);
+}
+
+/** The observer of the speaker encoder (7.4 path (a)): keeps the PCM of the call by its output buffer. */
+static void encoder_called(CPUState* cpu) {
+    const u32 pcm = hook_arg(cpu, 2);
+    const u32 count = hook_arg(cpu, 3);
+    const u32 out = hook_arg(cpu, 4);
+    if (g_log && g_encoder_logged++ < WPAD_LOG_PER_NAME)
+        fprintf(stderr, "[wpad] r%" PRIu64 " encoder(pcm %08x, %u samples, out %08x)\n", timers_retraces(), pcm, count,
+                out);
+    if (!count) {
+        speaker_note_encode(&g_speaker, out, NULL, 0);
+        return;
+    }
+    const u32 n = count < SPEAKER_TAP_SAMPLES ? count : SPEAKER_TAP_SAMPLES;
+    const u8* src = guest_out(cpu, pcm, n * 2u);
+    if (!src)
+        return;
+    s16 samples[SPEAKER_TAP_SAMPLES];
+    for (u32 i = 0; i < n; i++)
+        samples[i] = (s16)((u16)(src[i * 2u] << 8) | src[i * 2u + 1u]);
+    speaker_note_encode(&g_speaker, out, samples, count);
+}
+
+bool wpad_speaker_tap_init(const SymMap* map, const char* verified_path) {
+    static const char name[] = "WENCGetEncodeData";
+    const u32 address = sym_map_address_of(map, name);
+    u32 checked = 0;
+    SymMap verified;
+    if (verified_path && sym_map_load(&verified, verified_path)) {
+        checked = sym_map_address_of(&verified, name);
+        sym_map_free(&verified);
+    }
+    if (!address || checked != address) {
+        fprintf(stderr, "[wpad] %s is not in the verified map; no speaker sound\n", name);
+        return false;
+    }
+    if (hooks_has_handler(address) || !hooks_observe(map, name, encoder_called)) {
+        fprintf(stderr, "[wpad] %s cannot be observed; no speaker sound\n", name);
+        return false;
+    }
+    g_speaker_tap = true;
+    return true;
+}
+
+void wpad_speaker_set_live(bool live) {
+    speaker_set_live(&g_speaker, live);
+}
+
+void wpad_speaker_mix(s16* stereo, u32 frames, u32 rate) {
+    speaker_mix(&g_speaker, stereo, frames, rate);
+}
+
+HostInput* wpad_host_input(void) {
+    return &g_input;
+}
+
+bool wpad_mouse_pointer_shown(void) {
+    for (u32 ch = 0; ch < WPAD_CHANNELS; ch++) {
+        if (g_script_valid && ch == WPAD_SCRIPT_CHANNEL)
+            continue;
+        if (g_ch[ch].connected && g_ch[ch].dpd_command && host_input_mouse_pointer(&g_input, ch))
+            return true;
+    }
+    return false;
 }

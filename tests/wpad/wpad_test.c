@@ -3,12 +3,15 @@
 #include "hooks.h"
 #include "pad_script.h"
 #include "sym_map.h"
+#include "test_sym.h"
+#include "test_util.h"
 #include "timers.h"
 #include "wpad.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define FAKE_BASE 0x80100000u
 #define FAKE_CALLER 0x80180000u
@@ -35,6 +38,11 @@
 #define CALLS_MAX 64u
 #define MS_TICKS (TIMERS_TIMEBASE_HZ / 1000u)
 #define FILL 0xA5u
+#define FAKE_PCM 0x80230000u
+#define TAP_SAMPLES 40u
+#define TAP_LEVEL 1000
+#define MIX_FRAMES 320u
+#define MIX_RATE 32000u
 
 typedef struct Call {
     u32 fn;
@@ -42,7 +50,6 @@ typedef struct Call {
     u32 argc;
 } Call;
 
-static int g_failures;
 static Call g_calls[CALLS_MAX];
 static u32 g_call_count;
 
@@ -97,18 +104,12 @@ static const char* const g_names[] = {
     "vi_retrace_queue",
     "vi_pre_retrace_callback",
     "vi_post_retrace_callback",
+    "WENCGetEncodeData",
 };
 
 #define NAME_COUNT (sizeof(g_names) / sizeof(g_names[0]))
 
 static SymMap g_map;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 /** Returns the fake address of a name; the slot variables keep the addresses the timers test uses. */
 static u32 addr(const char* name) {
@@ -132,10 +133,7 @@ static void fill_map(const char* skip) {
     for (u32 i = 0; i < NAME_COUNT; i++) {
         if (skip && strcmp(g_names[i], skip) == 0)
             continue;
-        SymMapEntry* e = &g_map.entries[g_map.count++];
-        e->address = addr(g_names[i]);
-        e->size = 4;
-        snprintf(e->name, sizeof(e->name), "%s", g_names[i]);
+        test_sym_add(&g_map, addr(g_names[i]), 4, g_names[i]);
     }
 }
 
@@ -629,11 +627,49 @@ static void run_original(CPUState* cpu, u32 address, u32 a0, u32 a1) {
     check(cpu->pc == FAKE_CALLER, "the original returns to its caller");
 }
 
-/** The measuring build's controller holds what each existing script holds per retrace. */
+static const PadScript* g_expected_script;
+static u64 g_host_samples;
+static bool g_host_same;
+static KpadHostSample g_host_last;
+static u64 g_host_retrace;
+
+/**
+ * The sink's sample function: the script's host sample must be what native WPAD gave before the host input layer: the
+ * controller at rest (pointer off, acceleration (0, -1, 0) on the Remote and the Nunchuk, distance 1) with the script's
+ * buttons of the retrace and the channel's device type.
+ */
+static void capture_sample(u32 channel, const KpadHostSample* host, bool pointer_on) {
+    (void)pointer_on;
+    g_host_samples++;
+    g_host_last = *host;
+    g_host_retrace = timers_retraces();
+    if (!g_expected_script)
+        return;
+    const KpadHostSample* h = host;
+    const u16 held = (u16)pad_script_buttons(g_expected_script, timers_retraces());
+    g_host_same = g_host_same && channel == 0 && h->device_type == WPAD_DEV_NUNCHUK && h->buttons == held &&
+                  h->error == 0 && !h->pointer && !h->direct && h->pos[0] == 0.0f && h->pos[1] == 0.0f &&
+                  h->roll == 0.0f && h->dist == 1.0f && h->acc[0] == 0.0f && h->acc[1] == -1.0f && h->acc[2] == 0.0f &&
+                  h->ext_acc[0] == 0.0f && h->ext_acc[1] == -1.0f && h->ext_acc[2] == 0.0f && h->stick[0] == 0.0f &&
+                  h->stick[1] == 0.0f && h->classic_buttons == 0 && h->classic_left[0] == 0.0f &&
+                  h->classic_left[1] == 0.0f && h->classic_right[0] == 0.0f && h->classic_right[1] == 0.0f &&
+                  h->classic_trigger[0] == 0.0f && h->classic_trigger[1] == 0.0f;
+}
+
+static const WpadKpadSink g_capture_sink = {NULL, capture_sample, NULL};
+
+/**
+ * The measuring build's controller holds what each existing script holds per retrace, and the host sample of each
+ * sample is the one of the script path before the host input layer.
+ */
 static void test_script(CPUState* cpu, const char* text) {
     PadScript script;
     check(pad_parse_script(text, &script), "the script parses");
     start(text);
+    g_expected_script = &script;
+    g_host_samples = 0;
+    g_host_same = true;
+    wpad_set_kpad_sink(&g_capture_sink);
     mem_write32(cpu, FAKE_COUNT, 0);
     mem_write32(cpu, FAKE_PRE_SLOT, 0);
     mem_write32(cpu, FAKE_POST_SLOT, 0);
@@ -684,6 +720,10 @@ static void test_script(CPUState* cpu, const char* text) {
     check(samples > 0, "samples are taken");
     check(any_press == (pressed > 0), "the script's presses are sampled");
     check(same, "each sample holds the script's buttons of its retrace");
+    check(g_host_samples == samples && g_host_same,
+          "V11 each host sample is the script controller at rest with its buttons");
+    wpad_set_kpad_sink(NULL);
+    g_expected_script = NULL;
     const double per_retrace = (double)samples / (double)(timers_retraces() - first);
     if (getenv("WPAD_TEST_VERBOSE"))
         printf("%s: %llu samples (%llu pressed) over %llu retraces\n", text, (unsigned long long)samples,
@@ -696,6 +736,496 @@ static void test_script(CPUState* cpu, const char* text) {
     u64 handled2 = 0, skipped2 = 0;
     timers_clock_counts(&handled2, &skipped2);
     check(handled2 == handled + 1u && skipped2 > 0u, "a poll far behind handles one period and counts the skipped");
+}
+
+/** Starts the clock and the script controller as test_script does, without the KPAD registration. */
+static void start_clock(CPUState* cpu) {
+    mem_write32(cpu, FAKE_COUNT, 0);
+    mem_write32(cpu, FAKE_PRE_SLOT, 0);
+    mem_write32(cpu, FAKE_POST_SLOT, 0);
+    mem_write32(cpu, PREV_INTERRUPT_MASK, 0);
+    mem_write32(cpu, CURRENT_INTERRUPT_MASK, 0);
+    check(timers_watch_vi_init(&g_map), "VIInit is watched");
+    cpu->timebase = START_TB;
+    run_original(cpu, addr("VIInit"), 0, 0);
+    call(cpu, "WPADInit", 0, 0, 0);
+    deliver(cpu);
+}
+
+/** The script's optional items reach the host sample; an extension item changes the device type with a callback. */
+static void test_script_items(CPUState* cpu) {
+    const u64 b = timers_retraces() + 10u;
+    char text[160];
+    snprintf(text, sizeof(text), "%llu:800,%llu:ptr=0.25/-0.5,%llu:ext=classic,%llu:ptr=off,%llu:0",
+             (unsigned long long)b + 2u, (unsigned long long)b + 5u, (unsigned long long)b + 8u,
+             (unsigned long long)b + 12u, (unsigned long long)b + 14u);
+    start(text);
+    start_clock(cpu);
+    call(cpu, "WPADSetExtensionCallback", 0, FAKE_CB2, 0);
+    deliver(cpu);
+    wpad_set_kpad_sink(&g_capture_sink);
+    check(wpad_script_connect(), "the script controller connects");
+    deliver(cpu);
+    const u64 period = wpad_sample_period();
+    u64 tb = cpu->timebase;
+    bool pointer_ok = true;
+    u32 pointer_samples = 0;
+    u32 extension_calls = 0;
+    u32 classic_from = 0;
+    while (timers_retraces() < b + 20u) {
+        tb += period / 4u;
+        const u64 before = g_host_samples;
+        poll_at(cpu, tb);
+        const u32 n = deliver(cpu);
+        for (u32 i = 0; i < n && i < CALLS_MAX; i++)
+            if (g_calls[i].fn == FAKE_CB2 && g_calls[i].args[0] == 0 && g_calls[i].args[1] == WPAD_DEV_CLASSIC)
+                extension_calls++;
+        if (g_host_samples == before)
+            continue;
+        const u64 r = g_host_retrace - b;
+        const bool want = r >= 5u && r < 12u;
+        pointer_samples += want ? 1u : 0u;
+        pointer_ok = pointer_ok && g_host_last.pointer == want &&
+                     (!want || (g_host_last.pos[0] == 0.25f && g_host_last.pos[1] == -0.5f));
+        if (!classic_from && g_host_last.device_type == WPAD_DEV_CLASSIC)
+            classic_from = (u32)r;
+    }
+    check(pointer_ok && pointer_samples > 7u, "the pointer item is on from its retrace to the pointer-off item");
+    check(extension_calls == 1 && classic_from == 8u, "the extension item changes the device type at its retrace");
+    check(call(cpu, "WPADProbe", 0, FAKE_OUT, 0) == 0 && mem_read32(cpu, FAKE_OUT) == WPAD_DEV_CLASSIC,
+          "probe reports the Classic Controller");
+    wpad_set_kpad_sink(NULL);
+}
+
+/** Writes a verified map naming the encoder at its fake address (or a wrong one) into path. */
+static bool write_verified(const char* path, u32 address) {
+    FILE* f = fopen(path, "w");
+    if (!f)
+        return false;
+    fprintf(f, "%08x 4 WENCGetEncodeData\n", address);
+    return fclose(f) == 0;
+}
+
+/** Returns how often needle stands in text. */
+static u32 count_of(const char* text, const char* needle) {
+    u32 n = 0;
+    for (const char* p = strstr(text, needle); p; p = strstr(p + 1, needle))
+        n++;
+    return n;
+}
+
+/** Starts native WPAD under native KPAD with script (NULL for none) and returns its host input layer. */
+static HostInput* start_native(CPUState* cpu, const char* script) {
+    fill_map(NULL);
+    hooks_init(&g_map);
+    timers_hooks_init(&g_map);
+    events_set_runner(record_call);
+    deliver(cpu);
+    check(wpad_hooks_init(&g_map, script, WPAD_MODE_NATIVE_KPAD), "native WPAD starts under native KPAD");
+    return wpad_host_input();
+}
+
+/** Sends stderr to a temporary file until capture_end; returns what capture_end needs. */
+static int capture_begin(void) {
+    fflush(stderr);
+    const int saved = dup(2);
+    FILE* file = tmpfile();
+    if (saved < 0 || !file || dup2(fileno(file), 2) < 0)
+        exit(2);
+    fclose(file);
+    return saved;
+}
+
+/** Restores stderr and gives the captured text. */
+static void capture_end(int saved, char* text, size_t size) {
+    fflush(stderr);
+    const off_t end = lseek(2, 0, SEEK_END);
+    lseek(2, 0, SEEK_SET);
+    const ssize_t n = end > 0 ? read(2, text, (size_t)end < size ? (size_t)end : size - 1u) : 0;
+    text[n > 0 ? n : 0] = 0;
+    dup2(saved, 2);
+    close(saved);
+}
+
+/** Gives the text of the native WPAD report. */
+static void report_text(char* text, size_t size) {
+    fflush(stdout);
+    const int saved = dup(1);
+    FILE* file = tmpfile();
+    if (saved < 0 || !file || dup2(fileno(file), 1) < 0)
+        exit(2);
+    wpad_report();
+    fflush(stdout);
+    dup2(saved, 1);
+    close(saved);
+    rewind(file);
+    const size_t n = fread(text, 1, size - 1u, file);
+    text[n] = 0;
+    fclose(file);
+}
+
+/** Calls the observed encoder with count samples of the PCM in guest memory into FAKE_BUFFER. */
+static void encode(CPUState* cpu, u32 count) {
+    cpu->lr = FAKE_CALLER;
+    cpu->gpr[1] = FAKE_STACK;
+    cpu->gpr[3] = 0;
+    cpu->gpr[4] = 1u;
+    cpu->gpr[5] = FAKE_PCM;
+    cpu->gpr[6] = count;
+    cpu->gpr[7] = FAKE_BUFFER;
+    check(!hooks_dispatch(cpu, addr("WENCGetEncodeData")), "the encoder itself still runs");
+}
+
+/** Encodes a packet and sends it, 7 ms after the previous one. */
+static void encode_and_send(CPUState* cpu) {
+    cpu->timebase += MS_TICKS * 7u;
+    encode(cpu, TAP_SAMPLES);
+    check(call(cpu, "WPADSendStreamData", 0, FAKE_BUFFER, TAP_SAMPLES / 2u) == 0, "the packet is accepted");
+}
+
+/** Returns whether frames of stereo samples are all 0. */
+static bool silent(const s16* block, u32 frames) {
+    for (u32 i = 0; i < frames * 2u; i++)
+        if (block[i])
+            return false;
+    return true;
+}
+
+/** 7.4 path (a): the observed encoder's PCM is queued at an accepted send of its buffer and mixed into the output. */
+static void test_speaker_tap(CPUState* cpu) {
+    char dir[] = "/tmp/thawmere-wpad-test-XXXXXX";
+    if (!mkdtemp(dir)) {
+        test_fail("a scratch folder");
+        return;
+    }
+    char path[128];
+    snprintf(path, sizeof(path), "%s/verified.map", dir);
+    start_native(cpu, NULL);
+    check(write_verified(path, addr("WENCGetEncodeData") + 4u), "a verified map with another address");
+    check(!wpad_speaker_tap_init(&g_map, path), "an encoder not in the verified map at the same address is refused");
+    check(!hooks_has_handler(addr("WENCGetEncodeData")), "nothing is observed then");
+    check(write_verified(path, addr("WENCGetEncodeData")), "a verified map");
+    check(wpad_speaker_tap_init(&g_map, path), "the encoder is observed");
+    check(!hooks_replaced(addr("WENCGetEncodeData")), "observed, not replaced");
+    remove(path);
+    check(!wpad_speaker_tap_init(&g_map, path), "a verified map that cannot be read is refused");
+    rmdir(dir);
+
+    deliver(cpu);
+    wpad_force_connected(0, true, WPAD_DEV_NUNCHUK);
+    cpu->timebase = START_TB;
+    check(call(cpu, "WPADControlSpeaker", 0, 1, 0) == 0, "the speaker turns on");
+    wpad_retrace(1);
+    deliver(cpu);
+    wpad_speaker_set_live(true);
+    for (u32 i = 0; i < TAP_SAMPLES; i++)
+        mem_write16(cpu, FAKE_PCM + i * 2u, (u16)TAP_LEVEL);
+    for (u32 packet = 0; packet < 4u; packet++)
+        encode_and_send(cpu);
+    s16 block[MIX_FRAMES * 2u];
+    memset(block, 0, sizeof(block));
+    wpad_speaker_mix(block, MIX_FRAMES, MIX_RATE);
+    const s16 expected = (s16)(TAP_LEVEL * 89 / 127);
+    check(block[0] >= expected - 1 && block[0] <= expected + 1 && block[1] == block[0],
+          "the encoder's PCM plays at the console volume's gain");
+
+    check(call(cpu, "WPADControlSpeaker", 0, 2, 0) == 0, "mute is accepted");
+    wpad_retrace(2);
+    memset(block, 0, sizeof(block));
+    wpad_speaker_mix(block, MIX_FRAMES, MIX_RATE);
+    check(silent(block, MIX_FRAMES), "V25 mute empties the queue");
+    cpu->timebase += MS_TICKS * 100u;
+    check(call(cpu, "WPADCanSendStreamData", 0, 0, 0) == 1 && call(cpu, "WPADIsSpeakerEnabled", 0, 0, 0) == 1,
+          "V25 muted, the game gets the same answers");
+    encode_and_send(cpu);
+    encode(cpu, 0);
+    memset(block, 0, sizeof(block));
+    wpad_speaker_mix(block, MIX_FRAMES, MIX_RATE);
+    check(silent(block, MIX_FRAMES), "V25 a muted packet is not played");
+    check(call(cpu, "WPADControlSpeaker", 0, 3, 0) == 0, "unmute is accepted");
+    wpad_retrace(3);
+    cpu->timebase += MS_TICKS * 100u;
+    for (u32 packet = 0; packet < 4u; packet++)
+        encode_and_send(cpu);
+    wpad_force_connected(0, false, WPAD_DEV_NUNCHUK);
+    memset(block, 0, sizeof(block));
+    wpad_speaker_mix(block, MIX_FRAMES, MIX_RATE);
+    check(silent(block, MIX_FRAMES), "V25 a disconnect empties the queue");
+    static char report[8192];
+    report_text(report, sizeof(report));
+    if (getenv("WPAD_TEST_VERBOSE"))
+        fputs(report, stdout);
+    char muted[64];
+    snprintf(muted, sizeof(muted), "40 muted (40 non-zero, peak %d), 0 underruns", TAP_LEVEL);
+    check(strstr(report, muted) != NULL, "V25 the muted packet is counted with its level, no underrun");
+    check(strstr(report, "mute honoured") != NULL, "mute is honoured by default");
+    check(strstr(report, "discarded (mute, off, disconnect)") != NULL && strstr(report, "320 samples queued") != NULL,
+          "V25 only unmuted packets are queued");
+    check(strstr(report, "10 encoder calls seen (1 without samples), 9 sends paired, 0 unpaired") != NULL,
+          "a call without samples is counted apart");
+    check(strstr(report, " 0 refused guest pointers") != NULL, "and is not a refused guest pointer");
+    wpad_speaker_set_live(false);
+}
+
+/** THAWMERE_SPEAKER_MUTE=ignore: what the game sends to a muted speaker is played. */
+static void test_speaker_mute_ignored(CPUState* cpu) {
+    char dir[] = "/tmp/thawmere-wpad-test-XXXXXX";
+    if (!mkdtemp(dir)) {
+        test_fail("a scratch folder");
+        return;
+    }
+    char path[128];
+    snprintf(path, sizeof(path), "%s/verified.map", dir);
+    setenv("THAWMERE_SPEAKER_MUTE", "ignore", 1);
+    start_native(cpu, NULL);
+    unsetenv("THAWMERE_SPEAKER_MUTE");
+    check(write_verified(path, addr("WENCGetEncodeData")) && wpad_speaker_tap_init(&g_map, path),
+          "the encoder is observed");
+    remove(path);
+    rmdir(dir);
+
+    deliver(cpu);
+    wpad_force_connected(0, true, WPAD_DEV_NUNCHUK);
+    cpu->timebase = START_TB;
+    check(call(cpu, "WPADControlSpeaker", 0, 1, 0) == 0, "the speaker turns on");
+    wpad_retrace(1);
+    deliver(cpu);
+    check(call(cpu, "WPADControlSpeaker", 0, 2, 0) == 0, "mute is accepted");
+    wpad_retrace(2);
+    wpad_speaker_set_live(true);
+    for (u32 i = 0; i < TAP_SAMPLES; i++)
+        mem_write16(cpu, FAKE_PCM + i * 2u, (u16)TAP_LEVEL);
+    for (u32 packet = 0; packet < 4u; packet++)
+        encode_and_send(cpu);
+    s16 block[MIX_FRAMES * 2u];
+    memset(block, 0, sizeof(block));
+    wpad_speaker_mix(block, MIX_FRAMES, MIX_RATE);
+    check(!silent(block, MIX_FRAMES), "ignored, a muted packet is played");
+    static char report[8192];
+    report_text(report, sizeof(report));
+    check(strstr(report, "mute ignored") != NULL && strstr(report, "160 samples queued") != NULL &&
+              strstr(report, "160 muted (160 non-zero") != NULL,
+          "ignored, the report says so and counts both");
+    wpad_speaker_set_live(false);
+}
+
+/** Makes one sampling period and returns how many callbacks it queued, which are delivered. */
+static u32 tick(CPUState* cpu) {
+    wpad_sample_tick(cpu);
+    return deliver(cpu);
+}
+
+/** Returns the device type WPADProbe reports for channel 0, or -1 when it is not connected. */
+static s32 probed(CPUState* cpu) {
+    if (call(cpu, "WPADProbe", 0, FAKE_OUT, 0) != 0)
+        return -1;
+    return (s32)mem_read32(cpu, FAKE_OUT);
+}
+
+/** F7: a channel follows the live devices: connect, extension change, disconnect, reconnect after WPADDisconnect. */
+static void test_live(CPUState* cpu) {
+    HostInput* in = start_native(cpu, NULL);
+    call(cpu, "WPADSetConnectCallback", 0, FAKE_CONNECT_CB0, 0);
+    call(cpu, "WPADSetExtensionCallback", 0, FAKE_CB2, 0);
+    check(tick(cpu) == 0 && probed(cpu) == -1, "without a device nothing connects");
+    host_input_set_live(in, true);
+    check(tick(cpu) == 1 && g_calls[0].fn == FAKE_CONNECT_CB0 && g_calls[0].args[1] == 0,
+          "a presented controller connects at the first sample");
+    check(probed(cpu) == WPAD_DEV_NUNCHUK, "with a Nunchuk");
+    host_input_pad_added(in, 7);
+    check(tick(cpu) == 0 && probed(cpu) == WPAD_DEV_NUNCHUK, "V21 adding a gamepad calls no extension callback");
+    host_input_pad_removed(in, 7);
+    check(tick(cpu) == 0 && probed(cpu) == WPAD_DEV_NUNCHUK, "V21 nor does removing it");
+
+    check(host_config_parse(&in->config, "[profile gamepad]\nextension = classic\n", NULL) == 0, "a Classic profile");
+    host_input_pad_added(in, 7);
+    check(tick(cpu) == 1 && g_calls[0].fn == FAKE_CB2 && g_calls[0].args[1] == WPAD_DEV_CLASSIC,
+          "a device type change calls the extension callback");
+    check(probed(cpu) == WPAD_DEV_CLASSIC, "and probe reports the new type");
+    host_input_pad_removed(in, 7);
+    check(tick(cpu) == 1 && g_calls[0].fn == FAKE_CB2 && g_calls[0].args[1] == WPAD_DEV_NUNCHUK, "and back");
+    host_config_parse(&in->config, "[profile keyboard]\nchannel = 2\n", NULL);
+    check(tick(cpu) == 1 && g_calls[0].fn == FAKE_CONNECT_CB0 && g_calls[0].args[1] == 0xFFFFFFFFu,
+          "with no device left the channel disconnects");
+    host_config_parse(&in->config, "[profile gamepad]\nextension = classic\n", NULL);
+    check(tick(cpu) == 1 && g_calls[0].args[1] == 0, "and connects again when one returns");
+
+    host_input_key(in, "Space", true);
+    tick(cpu);
+    call(cpu, "WPADDisconnect", 0, 0, 0);
+    check(one_call(cpu, FAKE_CONNECT_CB0, 0, 0xFFFFFFFFu), "WPADDisconnect tells the connect callback");
+    check(tick(cpu) == 0 && probed(cpu) == -1, "a button held through it does not reconnect");
+    host_input_key(in, "Space", false);
+    check(tick(cpu) == 0, "nor does a release");
+    host_input_key(in, "Space", true);
+    check(tick(cpu) == 1 && g_calls[0].args[1] == 0 && probed(cpu) == WPAD_DEV_NUNCHUK, "a press reconnects");
+    host_input_key(in, "Space", false);
+    tick(cpu);
+
+    host_input_pad_added(in, 7);
+    tick(cpu);
+    call(cpu, "WPADDisconnect", 0, 0, 0);
+    deliver(cpu);
+    check(tick(cpu) == 0 && probed(cpu) == -1, "disconnected with a Classic gamepad");
+    host_input_pad_button(in, 7, HOST_PAD_EAST, true);
+    check(tick(cpu) == 1 && probed(cpu) == WPAD_DEV_CLASSIC, "a Classic button reconnects");
+    host_input_pad_button(in, 7, HOST_PAD_EAST, false);
+    tick(cpu);
+    call(cpu, "WPADDisconnect", 0, 0, 0);
+    deliver(cpu);
+    host_input_pad_axis(in, 7, HOST_PAD_LTRIGGER, 1.0f);
+    check(tick(cpu) == 1 && probed(cpu) == WPAD_DEV_CLASSIC, "so does the L button of a fully pulled trigger");
+    static char report[8192];
+    report_text(report, sizeof(report));
+    check(strstr(report, " 4 presses,") != NULL, "every press is counted, the Classic Controller's included");
+}
+
+/** V24: the motor reaches a gamepad unless rumble is off or a script drives the channel. */
+static void test_rumble(CPUState* cpu) {
+    static char report[8192];
+    const char* configs[] = {"", "[profile gamepad]\nrumble = off\n"};
+    for (u32 i = 0; i < 2u; i++) {
+        HostInput* in = start_native(cpu, NULL);
+        host_config_parse(&in->config, configs[i], NULL);
+        host_input_set_live(in, true);
+        host_input_pad_added(in, 7);
+        tick(cpu);
+        call(cpu, "WPADControlMotor", 0, 1, 0);
+        for (u32 n = 0; n < 5u; n++)
+            tick(cpu);
+        check(host_input_pad_rumble(in, 0) == (i == 0), "V24 the gamepad rumbles by default, not with rumble off");
+        report_text(report, sizeof(report));
+        check(strstr(report, " 5 motor-on samples") != NULL, "V24 the motor-on samples are the same with it off");
+        call(cpu, "WPADDisconnect", 0, 0, 0);
+        deliver(cpu);
+        tick(cpu);
+        check(!host_input_pad_rumble(in, 0), "a disconnected channel's gamepad does not rumble");
+    }
+    HostInput* in = start_native(cpu, "0:0");
+    host_input_set_live(in, true);
+    host_input_pad_added(in, 7);
+    check(wpad_script_connect(), "the script controller connects");
+    deliver(cpu);
+    call(cpu, "WPADControlMotor", 0, 1, 0);
+    tick(cpu);
+    report_text(report, sizeof(report));
+    check(strstr(report, " 1 motor-on samples") != NULL && !host_input_pad_rumble(in, 0),
+          "V24 the script's motor never rumbles a gamepad");
+}
+
+/** 6.4: the mouse's pointer counts as given to the game only while every condition holds. */
+static void test_cursor(CPUState* cpu) {
+    HostInput* in = start_native(cpu, NULL);
+    host_input_set_live(in, true);
+    check(!wpad_mouse_pointer_shown(), "not before the channel connects");
+    tick(cpu);
+    check(!wpad_mouse_pointer_shown(), "not while the pointer is off");
+    call(cpu, "WPADControlDpd", 0, 3, 0);
+    wpad_retrace(1);
+    check(wpad_mouse_pointer_shown(), "with the pointer on, connected, the mouse its source");
+    host_config_parse(&in->config, "[profile keyboard]\npointer = none\n", NULL);
+    check(!wpad_mouse_pointer_shown(), "not when no present profile takes the mouse");
+    host_config_parse(&in->config, "", NULL);
+    call(cpu, "WPADDisconnect", 0, 0, 0);
+    check(!wpad_mouse_pointer_shown(), "not when the channel disconnects");
+    in = start_native(cpu, "0:0");
+    host_input_set_live(in, true);
+    wpad_script_connect();
+    deliver(cpu);
+    call(cpu, "WPADControlDpd", 0, 3, 0);
+    wpad_retrace(1);
+    check(!wpad_mouse_pointer_shown(), "not on the script's channel");
+}
+
+/** V27: with an invalid script live devices drive channel 0 in the window mode; headless none connects. */
+static void test_invalid_script(CPUState* cpu) {
+    static char text[1024];
+    int saved = capture_begin();
+    HostInput* in = start_native(cpu, "zz");
+    capture_end(saved, text, sizeof(text));
+    check(strstr(text, "is not a script") && strstr(text, "live devices drive controller 1"),
+          "V27 the invalid script is reported");
+    check(!wpad_script_connect(), "V27 no script controller");
+    tick(cpu);
+    check(probed(cpu) == -1, "V27 headless no controller connects");
+    host_input_set_live(in, true);
+    tick(cpu);
+    check(probed(cpu) == WPAD_DEV_NUNCHUK, "V27 in the window mode a live device drives channel 0");
+}
+
+/** Every invalid speaker setting is reported, empty values included. */
+static void test_speaker_settings(CPUState* cpu) {
+    static const struct {
+        const char* name;
+        const char* value;
+        bool reported;
+    } cases[] = {
+        {"THAWMERE_SPEAKER", "", true},
+        {"THAWMERE_SPEAKER", "2", true},
+        {"THAWMERE_SPEAKER", "0", false},
+        {"THAWMERE_SPEAKER", "1", false},
+        {"THAWMERE_SPEAKER_GAIN", "", true},
+        {"THAWMERE_SPEAKER_GAIN", "900", true},
+        {"THAWMERE_SPEAKER_GAIN", "50", false},
+        {"THAWMERE_SPEAKER_MUTE", "", true},
+        {"THAWMERE_SPEAKER_MUTE", "off", true},
+        {"THAWMERE_SPEAKER_MUTE", "honour", false},
+        {"THAWMERE_SPEAKER_MUTE", "ignore", false},
+    };
+    static char text[1024];
+    for (u32 i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        setenv(cases[i].name, cases[i].value, 1);
+        const int saved = capture_begin();
+        start_native(cpu, NULL);
+        capture_end(saved, text, sizeof(text));
+        check((strstr(text, cases[i].name) != NULL) == cases[i].reported, "an invalid speaker setting is reported");
+        report_text(text, sizeof(text));
+        const bool ignored =
+            strcmp(cases[i].name, "THAWMERE_SPEAKER_MUTE") == 0 && strcmp(cases[i].value, "ignore") == 0;
+        check(strstr(text, ignored ? "mute ignored" : "mute honoured") != NULL, "only ignore ignores mute");
+        unsetenv(cases[i].name);
+    }
+}
+
+/** 8: the live evidence lines on stderr. */
+static void test_evidence(CPUState* cpu) {
+    static char text[4096];
+    setenv("THAWMERE_WPAD_LOG", "1", 1);
+    HostInput* in = start_native(cpu, NULL);
+    check(host_config_parse(&in->config, "", NULL) == 0, "the default bindings");
+    const int saved = capture_begin();
+    host_input_set_live(in, true);
+    for (u32 i = 0; i < 20u; i++)
+        tick(cpu);
+    host_input_key(in, "Space", true);
+    host_input_key(in, "Q", true);
+    tick(cpu);
+    tick(cpu);
+    host_input_pad_added(in, 7);
+    for (u32 i = 0; i < 20u; i++)
+        tick(cpu);
+    host_input_pad_removed(in, 7);
+    in->config.active[0] = 1;
+    for (u32 i = 0; i < 20u; i++)
+        tick(cpu);
+    host_config_parse(&in->config, "[profile keyboard]\nchannel = 2\n", NULL);
+    tick(cpu);
+    capture_end(saved, text, sizeof(text));
+    check(count_of(text, "ch0 connected, profile keyboard, device type 1\n") == 2,
+          "a connect and each change back to the keyboard profile");
+    check(count_of(text, "ch0 connected, profile gamepad, device type 1\n") == 1, "one change to the gamepad profile");
+    check(count_of(text, "ch0 disconnected, profile none, device type 1\n") == 1, "the disconnect");
+    check(count_of(text, "ch0 buttons 2800, classic 0000\n") == 1, "each change of the live buttons, C and Z with it");
+    check(count_of(text, "the named profile gamepad has no device") == 1, "the fallback of a named profile, once");
+
+    in = start_native(cpu, "0:0");
+    const int again = capture_begin();
+    wpad_script_connect();
+    for (u32 i = 0; i < 5u; i++)
+        tick(cpu);
+    capture_end(again, text, sizeof(text));
+    check(count_of(text, "ch0 connected, profile script, device type 1\n") == 1, "the script's channel");
+    unsetenv("THAWMERE_WPAD_LOG");
 }
 
 int main(void) {
@@ -721,12 +1251,16 @@ int main(void) {
     const char* scripts[] = {"10:800,20:c00,30:400,40:0", "600:800,606:0", "4500:c00,4510:0", "100000:0"};
     for (u32 i = 0; i < 4u; i++)
         test_script(&cpu, scripts[i]);
+    test_script_items(&cpu);
+    test_speaker_tap(&cpu);
+    test_speaker_mute_ignored(&cpu);
+    test_live(&cpu);
+    test_rumble(&cpu);
+    test_cursor(&cpu);
+    test_invalid_script(&cpu);
+    test_speaker_settings(&cpu);
+    test_evidence(&cpu);
     free(g_map.entries);
     cpu_free(&cpu);
-    if (g_failures) {
-        fprintf(stderr, "%d failure(s)\n", g_failures);
-        return 1;
-    }
-    printf("wpad test passed\n");
-    return 0;
+    return test_finish("wpad test passed");
 }

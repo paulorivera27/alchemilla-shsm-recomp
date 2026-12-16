@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef THAWMERE_HOST_INPUT_H
+#define THAWMERE_HOST_INPUT_H
+
+#include "kpad_sample.h"
+#include "pad_script.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define HOST_CHANNELS 4u
+#define HOST_PADS 4u
+#define HOST_PROFILES_MAX 8u
+#define HOST_BINDS_MAX 96u
+#define HOST_NAME_MAX 32u
+#define HOST_KEYS_DOWN_MAX 32u
+#define HOST_SCRIPT_ITEMS_MAX 64u
+#define HOST_SCRIPT_TEXT_MAX 4096u
+#define HOST_DEVICE_DEFAULT 0xFFFFFFFFu
+
+/** The gestures of the host layer; each adds a made-up waveform to the Remote's or the Nunchuk's acceleration. */
+typedef enum HostGesture {
+    HOST_GESTURE_PUSH,
+    HOST_GESTURE_PULL,
+    HOST_GESTURE_LEFT,
+    HOST_GESTURE_RIGHT,
+    HOST_GESTURE_DOWN,
+    HOST_GESTURE_REPEAT,
+    HOST_GESTURE_GRAB,
+    HOST_GESTURE_SHAKE,
+    HOST_GESTURE_TWIST,
+    HOST_GESTURE_COUNT
+} HostGesture;
+
+/** The buttons of a gamepad, by position. */
+typedef enum HostPadButton {
+    HOST_PAD_SOUTH,
+    HOST_PAD_EAST,
+    HOST_PAD_WEST,
+    HOST_PAD_NORTH,
+    HOST_PAD_BACK,
+    HOST_PAD_GUIDE,
+    HOST_PAD_START,
+    HOST_PAD_LSTICK,
+    HOST_PAD_RSTICK,
+    HOST_PAD_LSHOULDER,
+    HOST_PAD_RSHOULDER,
+    HOST_PAD_DPUP,
+    HOST_PAD_DPDOWN,
+    HOST_PAD_DPLEFT,
+    HOST_PAD_DPRIGHT,
+    HOST_PAD_BUTTON_COUNT
+} HostPadButton;
+
+/** The axes of a gamepad: sticks -1..1 with x to the right and y downwards, triggers 0..1. */
+typedef enum HostPadAxis {
+    HOST_PAD_LEFTX,
+    HOST_PAD_LEFTY,
+    HOST_PAD_RIGHTX,
+    HOST_PAD_RIGHTY,
+    HOST_PAD_LTRIGGER,
+    HOST_PAD_RTRIGGER,
+    HOST_PAD_AXIS_COUNT
+} HostPadAxis;
+
+/** The mouse buttons. */
+typedef enum HostMouseButton {
+    HOST_MOUSE_LEFT,
+    HOST_MOUSE_RIGHT,
+    HOST_MOUSE_MIDDLE,
+    HOST_MOUSE_X1,
+    HOST_MOUSE_X2,
+    HOST_MOUSE_BUTTON_COUNT
+} HostMouseButton;
+
+/** The device kind of a profile. */
+typedef enum HostDeviceKind { HOST_DEVICE_KEYBOARD, HOST_DEVICE_GAMEPAD } HostDeviceKind;
+
+/** Where a profile's pointer comes from. */
+typedef enum HostPointerSource {
+    HOST_POINTER_MOUSE,
+    HOST_POINTER_RSTICK,
+    HOST_POINTER_LSTICK,
+    HOST_POINTER_NONE
+} HostPointerSource;
+
+/**
+ * One host input bound to a target: a key (by name), a mouse button, a gamepad button, stick or axis. A layered binding
+ * applies under the gesture layer. down and under_layer hold the state of the input's last press: whether it is down,
+ * and whether it was pressed with the layer held while it has a layered binding.
+ */
+typedef struct HostBind {
+    uint8_t target;
+    uint8_t source;
+    uint8_t code;
+    bool layered;
+    bool down;
+    bool under_layer;
+    bool was_on;
+    char key[HOST_NAME_MAX];
+} HostBind;
+
+/** A profile of the bindings file (6.3) and its run-time state. */
+typedef struct HostProfile {
+    char name[HOST_NAME_MAX];
+    HostDeviceKind device;
+    uint32_t channel;
+    uint32_t pad;
+    uint32_t extension;
+    HostPointerSource pointer;
+    bool direct;
+    bool rumble;
+    float pointer_speed;
+    bool has_layer;
+    HostBind layer;
+    HostBind binds[HOST_BINDS_MAX];
+    uint32_t bind_count;
+    bool stick_used;
+    float stick_pointer[2];
+    uint64_t stick_stamp;
+} HostProfile;
+
+/** The settings of one gesture: peak (g, radians for twist), duration in samples and frequency in Hz. */
+typedef struct HostGestureSetting {
+    float peak;
+    uint32_t samples;
+    float hz;
+} HostGestureSetting;
+
+/** Everything the bindings file sets. */
+typedef struct HostConfig {
+    HostProfile profiles[HOST_PROFILES_MAX];
+    uint32_t profile_count;
+    int32_t active[HOST_CHANNELS];
+    HostGestureSetting gestures[HOST_GESTURE_COUNT];
+} HostConfig;
+
+/** One optional item of a script: from retrace on, kind with its values. */
+typedef struct HostScriptItem {
+    uint64_t retrace;
+    uint32_t kind;
+    float v[2];
+    uint32_t u;
+} HostScriptItem;
+
+/** A parsed script: the button steps (pad_script syntax) and the optional items in retrace order. */
+typedef struct HostScript {
+    PadScript pad;
+    HostScriptItem items[HOST_SCRIPT_ITEMS_MAX];
+    uint32_t item_count;
+} HostScript;
+
+/** A gesture's run on one channel. */
+typedef struct HostGestureRun {
+    bool held;
+    bool running;
+    uint32_t step;
+} HostGestureRun;
+
+/** A gamepad slot: the n-th connected gamepad. */
+typedef struct HostPad {
+    bool connected;
+    uint32_t id;
+    uint32_t buttons;
+    float axes[HOST_PAD_AXIS_COUNT];
+} HostPad;
+
+/** The run-time state of one channel. */
+typedef struct HostChannel {
+    float roll;
+    HostGestureRun gestures[HOST_GESTURE_COUNT];
+    bool motor;
+    uint64_t gestures_fired;
+    uint64_t ignored;
+    uint64_t samples;
+    uint64_t pointer_samples;
+    bool named_absent;
+} HostChannel;
+
+/** The host input layer: configuration, device state, the script and every channel. */
+typedef struct HostInput {
+    HostConfig config;
+    bool live;
+    char keys_down[HOST_KEYS_DOWN_MAX][HOST_NAME_MAX];
+    uint32_t key_count;
+    uint32_t mouse_buttons;
+    bool mouse_on;
+    float mouse_pos[2];
+    uint64_t mouse_stamp;
+    uint64_t stamp;
+    HostPad pads[HOST_PADS];
+    HostChannel ch[HOST_CHANNELS];
+    HostScript script;
+    bool script_valid;
+    float dt;
+} HostInput;
+
+/** Returns the generic name of a gesture (gesture_push style without the prefix: "push"). */
+const char* host_gesture_name(HostGesture gesture);
+
+/**
+ * Fills config with the defaults: a keyboard and mouse profile and a gamepad profile with a gesture layer, both on
+ * channel 1 and both presenting a Wii Remote with a Nunchuk.
+ */
+void host_config_defaults(HostConfig* config);
+
+/**
+ * Parses the bindings file text into config, starting from the defaults. Every invalid line is reported on report
+ * (when not NULL) with its line number and reason, and the entry it would set keeps its default. A gamepad profile that
+ * selects the Classic Controller writes one line saying the game does not support it, which is not counted. When memory
+ * runs out that is reported and the defaults are kept. Returns the number of problems reported.
+ */
+uint32_t host_config_parse(HostConfig* config, const char* text, FILE* report);
+
+/**
+ * Writes config as a bindings file to out with every section header and setting commented out ('#' with no blank after
+ * it; lines of prose start with "# "), so that reading the file back changes nothing.
+ */
+void host_config_write(const HostConfig* config, FILE* out);
+
+/**
+ * Writes into out the host inputs of profile bound to key, separated by ", " as the bindings file takes them: a target
+ * name, "layer.<target>" for its layered binding or "layer" for the layer input. Returns false, with out empty, when
+ * there are none.
+ */
+bool host_binding_text(const HostProfile* profile, const char* key, char* out, size_t size);
+
+/**
+ * Loads the bindings file at path into config; when it does not exist, writes the defaults there first (the folder
+ * must exist). A file that cannot be read or written is reported and the defaults are used. Returns the number of
+ * problems reported.
+ */
+uint32_t host_config_load(HostConfig* config, const char* path, FILE* report);
+
+/**
+ * Parses a script: the button steps of pad_parse_script, unchanged, and optional items "retrace:name=value" mixed in
+ * (README). A text without '=' is parsed by pad_parse_script alone. Returns false and leaves script empty for an
+ * invalid text.
+ */
+bool host_script_parse(const char* text, HostScript* script);
+
+/**
+ * Returns the device type the script presents at retrace: that of its last extension item at or before retrace,
+ * fallback before any.
+ */
+uint32_t host_script_device(const HostScript* script, uint64_t retrace, uint32_t fallback);
+
+/** Resets input to no devices, no script and config. */
+void host_input_init(HostInput* input, const HostConfig* config);
+
+/** Sets the script that drives channel 1 (index 0); NULL or an invalid text clears it. Returns whether it is valid. */
+bool host_input_set_script(HostInput* input, const char* text);
+
+/** Marks whether live devices exist (the window mode); without, keyboard and mouse profiles are never present. */
+void host_input_set_live(HostInput* input, bool live);
+
+/** A key went down or up; name is the host's key name (case does not matter). */
+void host_input_key(HostInput* input, const char* name, bool down);
+
+/** A mouse button went down or up. */
+void host_input_mouse_button(HostInput* input, HostMouseButton button, bool down);
+
+/**
+ * The mouse moved to (x, y) in window units; the game picture is the rectangle at (left, top) of size width x height.
+ * Inside it the pointer is on, mapped linearly to -1..1 on both axes (x to the right, y downwards); outside it is off.
+ */
+void host_input_mouse_move(HostInput* input, float x, float y, float left, float top, float width, float height);
+
+/** A gamepad with the host's id was connected; it takes the lowest free slot. Returns the slot or -1 when full. */
+int32_t host_input_pad_added(HostInput* input, uint32_t id);
+
+/** The gamepad with id was disconnected. */
+void host_input_pad_removed(HostInput* input, uint32_t id);
+
+/** A button of the gamepad with id went down or up. */
+void host_input_pad_button(HostInput* input, uint32_t id, HostPadButton button, bool down);
+
+/** An axis of the gamepad with id moved (sticks -1..1 with y downwards, triggers 0..1). */
+void host_input_pad_axis(HostInput* input, uint32_t id, HostPadAxis axis, float value);
+
+/** Starts a sampling period of dt seconds; call once per period before the channels are sampled. */
+void host_input_advance(HostInput* input, float dt);
+
+/**
+ * Returns whether a live device presents a controller on channel, and through device_type its device type (that of the
+ * active profile, 6.2). Changes nothing.
+ */
+bool host_input_presence(const HostInput* input, uint32_t channel, uint32_t* device_type);
+
+/**
+ * Gives the buttons the live devices of channel hold now: through buttons the Wii Remote's and, with a Nunchuk
+ * presented, C and Z; through classic the Classic Controller's when it is presented, else 0. Changes nothing.
+ */
+void host_input_buttons_now(const HostInput* input, uint32_t channel, uint16_t* buttons, uint16_t* classic);
+
+/** Returns the name of channel's active profile (6.2), or NULL when no profile bound to it is present. */
+const char* host_input_active_name(const HostInput* input, uint32_t channel);
+
+/** Returns whether the mouse is the pointer source of a present profile bound to channel. */
+bool host_input_mouse_pointer(const HostInput* input, uint32_t channel);
+
+/**
+ * For each channel whose named active profile has no device, writes one line to out each time that begins (the default
+ * rule applies meanwhile). Call once per period; does nothing without live devices.
+ */
+void host_input_log_fallback(HostInput* input, FILE* out);
+
+/** Fills out with the live sample of channel for this period (device type set by the caller) and advances it. */
+void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out);
+
+/**
+ * Fills out with the script's sample at retrace, with buttons as the held buttons: the controller at rest (pointer off,
+ * acceleration (0, -1, 0), distance 1) changed by the script's optional items, and advances the channel's gestures.
+ */
+void host_input_script_sample(HostInput* input, uint64_t retrace, uint16_t buttons, KpadHostSample* out);
+
+/** Sets whether the motor of channel runs. */
+void host_input_set_motor(HostInput* input, uint32_t channel, bool on);
+
+/**
+ * Returns whether the gamepad in slot should rumble: the motor of a channel runs and a profile bound to the channel
+ * that uses this gamepad has rumble on.
+ */
+bool host_input_pad_rumble(const HostInput* input, uint32_t slot);
+
+/** Returns the slot of the gamepad with id, or -1. */
+int32_t host_input_pad_slot(const HostInput* input, uint32_t id);
+
+/** Prints the host input report lines for every channel that was sampled. */
+void host_input_report(const HostInput* input, FILE* out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

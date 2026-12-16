@@ -7,6 +7,8 @@
 #include "rvlax.h"
 #include "rvlax_hooks.h"
 #include "sym_map.h"
+#include "test_sym.h"
+#include "test_util.h"
 #include "timers.h"
 
 #include <stdio.h>
@@ -45,26 +47,11 @@
 #define FN_AI_LEFT 0x80100270u
 #define FN_CALLBACK 0x80300000u
 
-static int g_failures;
 static u32 g_called[CALLS_MAX];
 static u32 g_called_arg0[CALLS_MAX];
 static u32 g_called_arg1[CALLS_MAX];
 static u32 g_called_count;
 static char g_layout_path[64];
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
-
-static void add(SymMap* map, u32 address, u32 size, const char* name) {
-    SymMapEntry* e = &map->entries[map->count++];
-    e->address = address;
-    e->size = size;
-    snprintf(e->name, sizeof(e->name), "%s", name);
-}
 
 static int by_address(const void* lhs, const void* rhs) {
     const u32 a = ((const SymMapEntry*)lhs)->address;
@@ -102,7 +89,7 @@ static SymMap make_map(int skip) {
                    {FN_AI_LEFT, "AIGetDMABytesLeft"}};
     for (int i = 0; i < (int)(sizeof(entries) / sizeof(entries[0])); i++)
         if (i != skip)
-            add(&map, entries[i].address, 0x10, entries[i].name);
+            test_sym_add(&map, entries[i].address, 0x10, entries[i].name);
     qsort(map.entries, map.count, sizeof(map.entries[0]), by_address);
     return map;
 }
@@ -213,12 +200,12 @@ static SymMap make_setter_map(int skip) {
     map.entries = (SymMapEntry*)calloc(map.capacity, sizeof(SymMapEntry));
     for (u32 i = 0; i < base.count; i++)
         if (strcmp(base.entries[i].name, SETTERS[0]) != 0)
-            add(&map, base.entries[i].address, 0x10, base.entries[i].name);
+            test_sym_add(&map, base.entries[i].address, 0x10, base.entries[i].name);
     free(base.entries);
     for (u32 i = 0; i < RVLAX_SETTER_COUNT; i++)
         if ((int)i != skip)
-            add(&map, setter_fn(i), 0x10, SETTERS[i]);
-    add(&map, FN_SETTER_END, 0x10, "AXSetterRangeEnd");
+            test_sym_add(&map, setter_fn(i), 0x10, SETTERS[i]);
+    test_sym_add(&map, FN_SETTER_END, 0x10, "AXSetterRangeEnd");
     qsort(map.entries, map.count, sizeof(map.entries[0]), by_address);
     return map;
 }
@@ -888,10 +875,5 @@ int main(void) {
     test_native_setters(&cpu);
     unlink(g_layout_path);
     cpu_free(&cpu);
-    if (g_failures) {
-        fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    printf("rvlax glue test: all checks passed\n");
-    return 0;
+    return test_finish("rvlax glue test: all checks passed");
 }

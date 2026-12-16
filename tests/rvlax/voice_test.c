@@ -3,6 +3,7 @@
 #include "rvlax.h"
 #include "rvlax_dsp.h"
 #include "rvlax_layout.h"
+#include "test_util.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -94,7 +95,6 @@ typedef struct Call {
     uint32_t argc;
 } Call;
 
-static int g_failures;
 static uint8_t g_image[IMAGE_SIZE];
 static Call g_calls[CALLS_MAX];
 static uint32_t g_call_count;
@@ -122,13 +122,6 @@ static uint32_t g_aux_pointer[3][3];
 static uint32_t g_aux_context[3];
 static int32_t g_aux_first[3][3];
 static int32_t g_aux_last[3][3];
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 static uint32_t at(uint32_t address, uint32_t size) {
     if (address < IMAGE_BASE || address - IMAGE_BASE > IMAGE_SIZE - size) {
@@ -3155,10 +3148,5 @@ int main(void) {
     test_remote_negative_depop_and_init();
     test_remote_guest_writes();
     test_dump();
-    if (g_failures) {
-        fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    printf("rvlax voice tests passed\n");
-    return 0;
+    return test_finish("rvlax voice tests passed");
 }

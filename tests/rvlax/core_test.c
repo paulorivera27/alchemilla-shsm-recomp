@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rvlax.h"
 #include "rvlax_layout.h"
+#include "test_util.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -42,7 +43,6 @@ typedef struct Call {
 
 typedef void (*CallHook)(const Call* call);
 
-static int g_failures;
 static uint8_t g_image[IMAGE_SIZE];
 static Call g_calls[CALLS_MAX];
 static uint32_t g_call_count;
@@ -50,13 +50,6 @@ static bool g_call_returns = true;
 static CallHook g_call_hook;
 static uint32_t g_out_of_range;
 static Rvlax g_rx;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 /** Returns the image offset of a guest range, or IMAGE_SIZE and counts a fault when it lies outside the image. */
 static uint32_t at(uint32_t address, uint32_t size) {
@@ -1368,10 +1361,5 @@ int main(void) {
     test_setter_layout();
     test_setters();
     test_lpf_coefs();
-    if (g_failures) {
-        fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    printf("rvlax core: all checks passed\n");
-    return 0;
+    return test_finish("rvlax core: all checks passed");
 }

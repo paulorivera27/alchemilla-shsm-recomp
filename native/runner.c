@@ -15,6 +15,7 @@
 #include "gx_hooks.h"
 #include "gxfifo.h"
 #include "hooks.h"
+#include "host_sdl.h"
 #include "interp.h"
 #include "kpad_hooks.h"
 #include "kpadprobe.h"
@@ -616,6 +617,7 @@ int main(int argc, char** argv) {
         if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"), WPAD_MODE_NATIVE_KPAD) ||
             !kpad_hooks_init(&cpu, &g_rt.map, verified_arg, kpad_layout_arg))
             return stop_before_run(&cpu, handle, 2);
+        wpad_speaker_tap_init(&g_rt.map, verified_arg);
     } else if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"), WPAD_MODE_STAGE1))
         return stop_before_run(&cpu, handle, 2);
     timers_hooks_init(&g_rt.map);
@@ -626,6 +628,7 @@ int main(int argc, char** argv) {
         kpadprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private", verified_arg, kpad_layout_arg);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
+    signal(SIGHUP, on_signal);
     if (gx_aurora) {
         if ((gx_byname && !gx_byname_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) ||
             !gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots")) {
@@ -633,6 +636,7 @@ int main(int argc, char** argv) {
             return stop_before_run(&cpu, handle, 1);
         }
         realtime_start();
+        host_sdl_start();
         timers_set_retrace_observer(window_retrace);
     } else if (gx_mode && strcmp(gx_mode, "shadow") == 0) {
         if (!gx_shadow_init(&cpu, &g_rt.map, verified_arg, gx_layout_path))
@@ -684,6 +688,7 @@ int main(int argc, char** argv) {
     hooks_report_tail(&g_rt.map);
     gx_aurora_report();
     gx_shadow_report();
+    host_sdl_stop();
     realtime_stop();
     gx_aurora_shutdown();
     peek(&cpu, getenv("THAWMERE_PEEK"));

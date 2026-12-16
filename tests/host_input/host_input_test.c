@@ -1,0 +1,821 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "host_input.h"
+#include "pad_script.h"
+#include "test_util.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define DT 0.01f
+#define EPS 1e-5f
+#define PAD_ID 7u
+#define PAD_ID2 9u
+#define FILE_MAX 16384u
+
+void* __real_malloc(size_t size);
+void* __real_calloc(size_t n, size_t size);
+static bool g_fail_malloc;
+static bool g_fail_calloc;
+
+/** The linker's replacement of malloc: fails while g_fail_malloc is set. */
+void* __wrap_malloc(size_t size) {
+    return g_fail_malloc ? NULL : __real_malloc(size);
+}
+
+/** The linker's replacement of calloc: fails while g_fail_calloc is set. */
+void* __wrap_calloc(size_t n, size_t size) {
+    return g_fail_calloc ? NULL : __real_calloc(n, size);
+}
+
+/** Returns true when a and b are within EPS. */
+static bool near(float a, float b) {
+    return fabsf(a - b) <= EPS;
+}
+
+/** Returns true when s is the controller at rest with buttons held: pointer off, acc (0, -1, 0), distance 1. */
+static bool is_rest(const KpadHostSample* s, uint16_t buttons) {
+    KpadHostSample r;
+    memset(&r, 0, sizeof(r));
+    r.acc[1] = -1.0f;
+    r.ext_acc[1] = -1.0f;
+    r.dist = 1.0f;
+    return s->buttons == buttons && s->error == 0 && !s->pointer && !s->direct && s->pos[0] == 0 && s->pos[1] == 0 &&
+           s->roll == 0 && s->dist == r.dist && memcmp(s->acc, r.acc, sizeof(r.acc)) == 0 &&
+           memcmp(s->ext_acc, r.ext_acc, sizeof(r.ext_acc)) == 0 && s->stick[0] == 0 && s->stick[1] == 0 &&
+           s->classic_buttons == 0 && s->classic_left[0] == 0 && s->classic_left[1] == 0 && s->classic_right[0] == 0 &&
+           s->classic_right[1] == 0 && s->classic_trigger[0] == 0 && s->classic_trigger[1] == 0;
+}
+
+/** V11: every plain script parses as pad_parse_script parses it and holds the same buttons per retrace. */
+static void test_script_compat(void) {
+    const char* scripts[] = {"4500:c00,4510:0",
+                             "10:800,20:c00,30:400,40:0",
+                             "600:800,606:0",
+                             "100000:0",
+                             "0:ffff",
+                             "1:1,2:2,3:4,4:8,5:0",
+                             "zz",
+                             "",
+                             "10:1,5:2",
+                             "10:0x1",
+                             "10:1,",
+                             "10:1g",
+                             ":1",
+                             "10:100000000"};
+    for (size_t i = 0; i < sizeof(scripts) / sizeof(scripts[0]); i++) {
+        PadScript old;
+        HostScript now;
+        const bool a = pad_parse_script(scripts[i], &old);
+        const bool b = host_script_parse(scripts[i], &now);
+        check(a == b, "V11 a script is valid exactly when the old parser takes it");
+        bool same = true;
+        for (uint64_t r = 0; r < 5000u && a && b; r++)
+            same = same && pad_script_buttons(&old, r) == pad_script_buttons(&now.pad, r);
+        same = same && pad_script_buttons(&old, 100000u) == pad_script_buttons(&now.pad, 100000u);
+        check(same, "V11 the same held buttons at every retrace");
+        check(now.item_count == 0, "V11 a plain script has no optional items");
+    }
+    HostScript mixed;
+    PadScript plain;
+    check(host_script_parse("4500:c00,4505:ptr=0.1/-0.2,4510:0", &mixed), "a script with an item parses");
+    check(pad_parse_script("4500:c00,4510:0", &plain), "its button steps parse alone");
+    bool same = mixed.pad.count == plain.count;
+    for (uint64_t r = 0; r < 5000u; r++)
+        same = same && pad_script_buttons(&mixed.pad, r) == pad_script_buttons(&plain, r);
+    check(same, "the optional items leave the held buttons as the button steps alone give them");
+
+    HostInput in;
+    host_input_init(&in, NULL);
+    check(host_input_set_script(&in, "4500:c00,4510:0"), "the script is set");
+    KpadHostSample s;
+    host_input_script_sample(&in, 4505, 0x0C00, &s);
+    check(is_rest(&s, 0x0C00), "a plain script's sample is the controller at rest with its buttons");
+    check(in.ch[0].samples == 1 && in.ch[0].pointer_samples == 0 && in.ch[0].gestures_fired == 0,
+          "a plain script's sample is counted for its channel");
+    check(!host_input_set_script(&in, "zz") && !in.script_valid, "an invalid script is refused");
+}
+
+/** The optional items: pointer, roll, sticks, triggers, Classic buttons, extension, gestures; invalid items. */
+static void test_script_items(void) {
+    HostInput in;
+    host_input_init(&in, NULL);
+    host_input_advance(&in, DT);
+    check(host_input_set_script(&in, "10:800,20:ptr=0.25/-0.5,30:roll=0.5,40:stick=1/-0.5,50:ext=classic,"
+                                     "50:cbtn=8,50:lstick=0.5/0.5,50:rstick=-1/0,50:trig=0.25/1,60:ptr=off,"
+                                     "70:ext=none,80:gesture=push,200:release=push"),
+          "a script with every item parses");
+    check(in.script.item_count == 12, "12 items");
+    KpadHostSample s;
+    host_input_script_sample(&in, 15, 0x800, &s);
+    check(is_rest(&s, 0x800), "before the first item the controller is at rest");
+    host_input_script_sample(&in, 25, 0x800, &s);
+    check(s.pointer && s.pos[0] == 0.25f && s.pos[1] == -0.5f, "ptr puts the pointer on at its position");
+    host_input_script_sample(&in, 35, 0, &s);
+    check(near(s.roll, 0.5f) && near(s.acc[0], sinf(0.5f)) && near(s.acc[1], -cosf(0.5f)) && s.acc[2] == 0,
+          "roll turns the roll angle and the resting gravity together");
+    host_input_script_sample(&in, 45, 0, &s);
+    check(s.stick[0] == 1.0f && s.stick[1] == -0.5f, "stick sets the Nunchuk stick");
+    host_input_script_sample(&in, 55, 0, &s);
+    check(s.classic_buttons == 8 && s.classic_left[0] == 0.5f && s.classic_right[0] == -1.0f &&
+              s.classic_trigger[0] == 0.25f && s.classic_trigger[1] == 1.0f,
+          "cbtn, lstick, rstick and trig set the Classic Controller state");
+    check(host_script_device(&in.script, 45, 1) == 1 && host_script_device(&in.script, 55, 1) == 2 &&
+              host_script_device(&in.script, 75, 1) == 0,
+          "ext changes the device type from its retrace on");
+    host_input_script_sample(&in, 65, 0, &s);
+    check(!s.pointer, "ptr=off puts the pointer off");
+    float peak = 0;
+    for (uint64_t r = 80; r < 80u + 40u; r++) {
+        host_input_script_sample(&in, r, 0, &s);
+        peak = fmaxf(peak, s.acc[2]);
+    }
+    check(peak > 1.5f && near(s.acc[2], 0), "gesture=push fires the push waveform once and returns to rest");
+    check(in.ch[0].gestures_fired == 1, "one gesture fired");
+    const char* bad[] = {"10:ptr=3/0",
+                         "10:roll=4",
+                         "10:stick=0.5",
+                         "10:ext=wheel",
+                         "10:gesture=wave",
+                         "20:ptr=off,10:roll=0",
+                         "10:what=1",
+                         "x:ptr=off",
+                         "10:cbtn=10000",
+                         "10:trig=-1/0",
+                         "10:ptr=nan/0",
+                         "10:1,ptr=off",
+                         "10:800,5:800,20:ptr=off"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        check(!host_input_set_script(&in, bad[i]), "an invalid optional item makes the script invalid");
+}
+
+/** Reads the whole of f into buffer and returns it. */
+static const char* slurp(FILE* f, char* buffer, size_t size) {
+    rewind(f);
+    const size_t n = fread(buffer, 1, size - 1u, f);
+    buffer[n] = 0;
+    return buffer;
+}
+
+/** Returns whether the binding key of profile p reads exactly expected ("" for none). */
+static bool binds(const HostConfig* c, int p, const char* key, const char* expected) {
+    char text[512];
+    host_binding_text(&c->profiles[p], key, text, sizeof(text));
+    return strcmp(text, expected) == 0;
+}
+
+/** Returns how often needle stands in text. */
+static uint32_t count_of(const char* text, const char* needle) {
+    uint32_t n = 0;
+    for (const char* p = strstr(text, needle); p; p = strstr(p + 1, needle))
+        n++;
+    return n;
+}
+
+/** Returns whether two configurations hold the same profiles, bindings, gesture settings and active names. */
+static bool same_config(const HostConfig* a, const HostConfig* b) {
+    static const char* const keys[] = {"a",
+                                       "b",
+                                       "one",
+                                       "two",
+                                       "plus",
+                                       "minus",
+                                       "home",
+                                       "up",
+                                       "down",
+                                       "left",
+                                       "right",
+                                       "z",
+                                       "c",
+                                       "stick",
+                                       "stick.up",
+                                       "gesture.push",
+                                       "gesture.shake",
+                                       "roll.left",
+                                       "pointer.recenter",
+                                       "layer",
+                                       "layer.gesture.push",
+                                       "layer.gesture.pull",
+                                       "layer.gesture.left",
+                                       "layer.gesture.right",
+                                       "layer.gesture.down",
+                                       "layer.gesture.grab",
+                                       "layer.gesture.repeat",
+                                       "layer.gesture.twist",
+                                       "layer.roll"};
+    if (a->profile_count != b->profile_count)
+        return false;
+    for (uint32_t i = 0; i < a->profile_count; i++) {
+        const HostProfile* p = &a->profiles[i];
+        const HostProfile* q = &b->profiles[i];
+        if (strcmp(p->name, q->name) || p->device != q->device || p->channel != q->channel || p->pad != q->pad ||
+            p->extension != q->extension || p->pointer != q->pointer || p->direct != q->direct ||
+            p->rumble != q->rumble || p->pointer_speed != q->pointer_speed || p->bind_count != q->bind_count)
+            return false;
+        for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
+            char x[512], y[512];
+            host_binding_text(p, keys[k], x, sizeof(x));
+            host_binding_text(q, keys[k], y, sizeof(y));
+            if (strcmp(x, y))
+                return false;
+        }
+    }
+    return memcmp(a->gestures, b->gestures, sizeof(a->gestures)) == 0 &&
+           memcmp(a->active, b->active, sizeof(a->active)) == 0;
+}
+
+/** V10 and the other rules of the bindings file. */
+static void test_bindings(void) {
+    HostConfig c;
+    FILE* report = tmpfile();
+    check(report != NULL, "a report file");
+    char text[4096];
+    const uint32_t one = host_config_parse(&c, "[profile keyboard]\na = mouse:left\nb = pad:nosuch\n", report);
+    check(one == 1, "V10 one bad line is one problem");
+    check(strstr(slurp(report, text, sizeof(text)), "line 3") != NULL, "V10 the report names the line");
+    check(binds(&c, 0, "b", "mouse:right, key:Left Shift"), "V10 the bad entry keeps its default");
+    check(binds(&c, 0, "a", "mouse:left"), "a valid line replaces the target's bindings");
+
+    HostConfig d;
+    host_config_defaults(&d);
+    check(d.profiles[0].extension == KPAD_DEV_NUNCHUK && d.profiles[1].extension == KPAD_DEV_NUNCHUK &&
+              d.profiles[0].pointer == HOST_POINTER_MOUSE && d.profiles[1].pointer == HOST_POINTER_RSTICK &&
+              d.profiles[1].rumble,
+          "default profiles: both with a Nunchuk, mouse and right stick pointers, rumble on");
+    check(binds(&d, 1, "a", "pad:south") && binds(&d, 1, "b", "pad:rtrigger, pad:east") &&
+              binds(&d, 1, "z", "pad:ltrigger") && binds(&d, 1, "c", "pad:lshoulder") &&
+              binds(&d, 1, "layer", "pad:rshoulder") && binds(&d, 1, "layer.gesture.pull", "pad:south") &&
+              binds(&d, 1, "layer.roll", "pad:rightx") && binds(&d, 0, "layer", ""),
+          "the default gamepad layout with its gesture layer; the keyboard has none");
+
+    const char* lines = "[profile pad2]\ndevice = gamepad\nchannel = 2\ngamepad = 2\nextension = nunchuk\n"
+                        "channel = 9\npointer = sideways\npointer_speed = 50\nfilter = smooth\nwhat = 1\n"
+                        "[gestures]\npush.peak = 99\nshake.hz = 6.5\ntwist.samples = 0\n"
+                        "[active]\n1 = pad2\n2 = pad2\n5 = keyboard\n[nosuch]\nx = 1\nlonely\n";
+    const uint32_t problems = host_config_parse(&c, lines, NULL);
+    const int pad2 = 2;
+    check(problems == 11, "every invalid line is reported once");
+    check(c.profile_count == 3 && c.profiles[pad2].channel == 1 && c.profiles[pad2].pad == 1 &&
+              c.profiles[pad2].extension == KPAD_DEV_NUNCHUK,
+          "a new profile takes its valid settings");
+    check(c.profiles[pad2].pointer == HOST_POINTER_RSTICK && near(c.profiles[pad2].pointer_speed, 1.0f) &&
+              !c.profiles[pad2].direct,
+          "invalid settings fall back to the scheme's defaults (Remote and Nunchuk: right stick pointer)");
+    check(near(c.gestures[HOST_GESTURE_PUSH].peak, 2.0f) && near(c.gestures[HOST_GESTURE_SHAKE].hz, 6.5f) &&
+              c.gestures[HOST_GESTURE_TWIST].samples == 30u,
+          "gesture settings: valid ones taken, invalid ones at their defaults");
+    check(c.active[0] == -1 && c.active[1] == pad2, "an active line naming a profile of another channel is refused");
+
+    check(host_config_parse(&c,
+                            "[profile gamepad]\nlayer = pad:lshoulder\nlayer.gesture.push = pad:south, pad:east\n"
+                            "layer.gesture.pull = none\nlayer.a = pad:west\n",
+                            NULL) == 0,
+          "the layer input and layered bindings can be set");
+    check(binds(&c, 1, "layer", "pad:lshoulder") && binds(&c, 1, "layer.gesture.push", "pad:south, pad:east") &&
+              binds(&c, 1, "layer.gesture.pull", "") && binds(&c, 1, "layer.a", "pad:west") &&
+              binds(&c, 1, "a", "pad:south") && binds(&c, 1, "layer.gesture.left", "pad:west"),
+          "a layered line replaces the layered default of its target only");
+    check(host_config_parse(&c, "[profile gamepad]\nlayer = none\n", NULL) == 0 && binds(&c, 1, "layer", ""),
+          "the layer input can be removed");
+    check(host_config_parse(&c,
+                            "[profile gamepad]\nlayer = pad:left\nlayer = pad:south, pad:east\n"
+                            "layer.stick = pad:south\nlayer.nosuch = pad:south\n",
+                            NULL) == 4 &&
+              binds(&c, 1, "layer", "pad:rshoulder"),
+          "a stick or two inputs as the layer input, or a bad layered line, are refused");
+    check(host_config_parse(&c, "[profile gamepad]\nrumble = off\n", NULL) == 0 && !c.profiles[1].rumble,
+          "rumble can be turned off");
+    check(host_config_parse(&c, "[profile gamepad]\nrumble = maybe\n[profile keyboard]\nrumble = off\n", NULL) == 2 &&
+              c.profiles[1].rumble,
+          "an invalid rumble value, and rumble on a keyboard profile, are refused");
+    fclose(report);
+}
+
+/** V28: the file written on first start, the Classic selection and the order of an extension line. */
+static void test_written_file(void) {
+    char dir[] = "/tmp/thawmere-host-input-XXXXXX";
+    if (!mkdtemp(dir)) {
+        test_fail("a scratch folder");
+        return;
+    }
+    char path[256];
+    snprintf(path, sizeof(path), "%s/input.ini", dir);
+    HostConfig c, d;
+    host_config_defaults(&d);
+    check(host_config_load(&c, path, NULL) == 0, "a missing bindings file is written with the defaults");
+    check(access(path, R_OK) == 0, "the file exists");
+
+    static char written[FILE_MAX], uncommented[FILE_MAX], again[FILE_MAX];
+    FILE* f = fopen(path, "r");
+    check(f != NULL, "the written file opens");
+    if (!f)
+        return;
+    slurp(f, written, sizeof(written));
+    fclose(f);
+    bool inactive = true;
+    size_t n = 0;
+    for (const char* line = written; *line;) {
+        const char* end = strchr(line, '\n');
+        const size_t len = end ? (size_t)(end - line) + 1u : strlen(line);
+        inactive = inactive && (*line == '#' || *line == '\n');
+        const size_t skip = line[0] == '#' && line[1] != ' ' ? 1u : 0u;
+        memcpy(uncommented + n, line + skip, len - skip);
+        n += len - skip;
+        line += len;
+    }
+    uncommented[n] = 0;
+    check(inactive, "V28 the written file has no active setting");
+
+    FILE* report = tmpfile();
+    check(host_config_load(&c, path, report) == 0 && same_config(&c, &d), "V28 it reads back as the defaults");
+    check(*slurp(report, again, sizeof(again)) == 0, "V28 and no problem or line is reported");
+    fclose(report);
+    check(host_config_parse(&c, uncommented, NULL) == 0 && same_config(&c, &d),
+          "every commented line, uncommented, is a valid setting at its default");
+    check(host_config_parse(&c, "#[profile gamepad]\n[profile gamepad]\nrumble = off\n", NULL) == 0 &&
+              !c.profiles[1].rumble && binds(&c, 1, "a", "pad:south"),
+          "one header and one line uncommented change that setting alone");
+
+    f = fopen(path, "w");
+    fputs("[profile gamepad]\nrumble = off\n", f);
+    fclose(f);
+    check(host_config_load(&c, path, NULL) == 0 && !c.profiles[1].rumble, "an existing file's lines are used");
+    f = fopen(path, "r");
+    check(strcmp(slurp(f, again, sizeof(again)), "[profile gamepad]\nrumble = off\n") == 0,
+          "an existing file is never rewritten");
+    fclose(f);
+    remove(path);
+    rmdir(dir);
+
+    report = tmpfile();
+    check(host_config_parse(&c,
+                            "[profile gamepad]\nclassic.a = pad:south\nextension = classic\n[profile second]\n"
+                            "device = gamepad\nextension = classic\n",
+                            report) == 0,
+          "V28 selecting the Classic Controller is not a problem");
+    check(count_of(slurp(report, again, sizeof(again)), "no Classic Controller support") == 1 &&
+              count_of(again, "\n") == 1,
+          "V28 and writes the one Classic line");
+    check(c.profiles[1].pointer == HOST_POINTER_MOUSE && !c.profiles[1].has_layer &&
+              binds(&c, 1, "classic.b", "pad:south") && binds(&c, 1, "classic.zr", "pad:rshoulder") &&
+              binds(&c, 1, "layer.gesture.pull", ""),
+          "V28 the one-to-one bindings, the mouse pointer and no gesture layer");
+    check(binds(&c, 1, "classic.a", "pad:south"), "V28 an extension line after a binding line keeps that binding");
+    check(host_config_parse(&c, "[profile gamepad]\nextension = classic\nlayer = pad:south\nlayer.a = pad:south\n",
+                            NULL) == 2,
+          "a Classic gamepad profile takes no gesture layer");
+    fclose(report);
+}
+
+/** Running out of memory while the bindings are read is reported and the defaults are used. */
+static void test_out_of_memory(void) {
+    HostConfig c, d;
+    host_config_defaults(&d);
+    FILE* report = tmpfile();
+    char text[512];
+    g_fail_calloc = true;
+    const uint32_t parsed = host_config_parse(&c, "[profile gamepad]\nrumble = off\n", report);
+    g_fail_calloc = false;
+    check(parsed == 1 && same_config(&c, &d), "a parse without memory is one problem and the defaults");
+    check(strstr(slurp(report, text, sizeof(text)), "out of memory") != NULL, "and says so");
+    fclose(report);
+
+    char path[] = "/tmp/thawmere-host-input-oom-XXXXXX";
+    const int fd = mkstemp(path);
+    check(fd >= 0, "a scratch file");
+    if (fd < 0)
+        return;
+    close(fd);
+    report = tmpfile();
+    static char buffer[65536u * 2u];
+    setvbuf(report, buffer, _IOFBF, sizeof(buffer));
+    g_fail_malloc = true;
+    const uint32_t loaded = host_config_load(&c, path, report);
+    g_fail_malloc = false;
+    check(loaded == 1 && strstr(slurp(report, text, sizeof(text)), "out of memory") != NULL,
+          "a load without memory says so too");
+    fclose(report);
+    remove(path);
+}
+
+/** Takes one sample of channel 1 n times and returns the last. */
+static KpadHostSample samples(HostInput* in, int n) {
+    KpadHostSample s;
+    memset(&s, 0, sizeof(s));
+    for (int i = 0; i < n; i++)
+        host_input_sample(in, 0, &s);
+    return s;
+}
+
+/** Starts input in the window mode with config (NULL for the defaults) and one gamepad. */
+static void start_pad(HostInput* in, const HostConfig* config) {
+    host_input_init(in, config);
+    host_input_set_live(in, true);
+    host_input_pad_added(in, PAD_ID);
+    host_input_advance(in, DT);
+}
+
+/** Returns the set of gestures whose binding is held on channel 1. */
+static uint32_t held_gestures(const HostInput* in) {
+    uint32_t mask = 0;
+    for (uint32_t g = 0; g < HOST_GESTURE_COUNT; g++)
+        if (in->ch[0].gestures[g].held)
+            mask |= 1u << g;
+    return mask;
+}
+
+/** V21: every base input of the default gamepad profile gives exactly its function. */
+static void test_default_pad(void) {
+    static const struct {
+        HostPadButton button;
+        uint16_t buttons;
+    } base[] = {
+        {HOST_PAD_SOUTH, 0x0800},     {HOST_PAD_EAST, 0x0400},   {HOST_PAD_WEST, 0x0200},   {HOST_PAD_NORTH, 0x0100},
+        {HOST_PAD_LSHOULDER, 0x4000}, {HOST_PAD_START, 0x0010},  {HOST_PAD_BACK, 0x1000},   {HOST_PAD_GUIDE, 0x8000},
+        {HOST_PAD_DPUP, 0x0008},      {HOST_PAD_DPDOWN, 0x0004}, {HOST_PAD_DPLEFT, 0x0001}, {HOST_PAD_DPRIGHT, 0x0002},
+        {HOST_PAD_LSTICK, 0},         {HOST_PAD_RSTICK, 0},      {HOST_PAD_RSHOULDER, 0},
+    };
+    HostInput in;
+    start_pad(&in, NULL);
+    for (size_t i = 0; i < sizeof(base) / sizeof(base[0]); i++) {
+        host_input_pad_button(&in, PAD_ID, base[i].button, true);
+        KpadHostSample s = samples(&in, 1);
+        const uint32_t gestures = base[i].button == HOST_PAD_LSTICK ? 1u << HOST_GESTURE_SHAKE : 0u;
+        check(s.buttons == base[i].buttons && held_gestures(&in) == gestures && s.stick[0] == 0 && s.stick[1] == 0 &&
+                  s.classic_buttons == 0,
+              "V21 a base button gives exactly its function");
+        host_input_pad_button(&in, PAD_ID, base[i].button, false);
+        samples(&in, 30);
+    }
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LTRIGGER, 0.5f);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RTRIGGER, 0.5f);
+    KpadHostSample s = samples(&in, 1);
+    check(s.buttons == 0, "V21 a trigger at half travel does not count");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LTRIGGER, 0.6f);
+    s = samples(&in, 1);
+    check(s.buttons == 0x2000u, "V21 the left trigger past half travel is Z");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RTRIGGER, 0.6f);
+    s = samples(&in, 1);
+    check(s.buttons == (0x2000u | 0x0400u), "V21 the right trigger past half travel is B");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, -0.5f);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, -0.25f);
+    s = samples(&in, 1);
+    check(near(s.stick[0], -0.5f) && near(s.stick[1], 0.25f), "V21 the left stick is the Nunchuk stick");
+}
+
+/** V22: the gesture layer of the default gamepad profile. */
+static void test_layer(void) {
+    static const struct {
+        HostPadButton button;
+        HostGesture gesture;
+    } layered[] = {
+        {HOST_PAD_SOUTH, HOST_GESTURE_PULL},       {HOST_PAD_EAST, HOST_GESTURE_RIGHT},
+        {HOST_PAD_WEST, HOST_GESTURE_LEFT},        {HOST_PAD_NORTH, HOST_GESTURE_PUSH},
+        {HOST_PAD_DPUP, HOST_GESTURE_GRAB},        {HOST_PAD_DPDOWN, HOST_GESTURE_DOWN},
+        {HOST_PAD_LSHOULDER, HOST_GESTURE_REPEAT}, {HOST_PAD_RSTICK, HOST_GESTURE_TWIST},
+    };
+    HostInput in;
+    start_pad(&in, NULL);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
+    KpadHostSample s = samples(&in, 1);
+    check(is_rest(&s, 0), "V22 the layer input has no function of its own");
+    for (size_t i = 0; i < sizeof(layered) / sizeof(layered[0]); i++) {
+        const uint64_t fired = in.ch[0].gestures_fired;
+        host_input_pad_button(&in, PAD_ID, layered[i].button, true);
+        s = samples(&in, 60);
+        check(s.buttons == 0 && held_gestures(&in) == 1u << layered[i].gesture,
+              "V22 a layered input gives its gesture and no base button");
+        check(in.ch[0].gestures_fired == fired + 1u, "V22 once per press");
+        host_input_pad_button(&in, PAD_ID, layered[i].button, false);
+        s = samples(&in, 40);
+        check(held_gestures(&in) == 0, "V22 released, the gesture ends");
+    }
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_LSHOULDER, true);
+    float low = 0, high = 0;
+    for (int i = 0; i < 100; i++) {
+        s = samples(&in, 1);
+        low = fminf(low, s.acc[1] + 1.0f);
+        high = i >= 50 ? fmaxf(high, s.acc[1] + 1.0f) : high;
+    }
+    check(low < -1.0f && high > 1.0f, "V22 the repeated motion goes on while held");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_LSHOULDER, false);
+
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0.5f);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LTRIGGER, 1.0f);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RTRIGGER, 1.0f);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_LSTICK, true);
+    s = samples(&in, 1);
+    check(near(s.stick[0], 0.5f) && s.buttons == (0x2000u | 0x0400u) && held_gestures(&in) == 1u << HOST_GESTURE_SHAKE,
+          "V22 the left stick, Z, B and the left stick click still act under the layer");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LTRIGGER, 0);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RTRIGGER, 0);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_LSTICK, false);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
+
+    start_pad(&in, NULL);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
+    s = samples(&in, 20);
+    check(!s.pointer && near(s.roll, 3.14159265f / 4.0f),
+          "V22 the right stick turns the roll; an unused pointer stays off");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.4f);
+    s = samples(&in, 10);
+    const float x = s.pos[0];
+    check(s.pointer && x > 0, "without the layer the right stick moves the pointer");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, -1.0f);
+    s = samples(&in, 20);
+    check(s.pointer && s.pos[0] == x && near(s.roll, -3.14159265f / 4.0f),
+          "V22 under the layer the pointer keeps its position and on state while the roll turns");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
+    s = samples(&in, 1);
+    check(s.pointer && s.pos[0] == x, "V22 the right stick click under the layer does not recenter");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, false);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
+    s = samples(&in, 40);
+    check(s.roll == 0, "V22 after release the roll returns to 0");
+
+    start_pad(&in, NULL);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
+    s = samples(&in, 2);
+    check(s.buttons == 0x0800u && held_gestures(&in) == 0, "V22 a button pressed before the layer stays its base one");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, false);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
+    s = samples(&in, 2);
+    uint16_t buttons = 0, classic = 0;
+    host_input_buttons_now(&in, 0, &buttons, &classic);
+    check(s.buttons == 0 && buttons == 0 && held_gestures(&in) == 1u << HOST_GESTURE_PULL,
+          "V22 one pressed under the layer never gives the base button after the layer is released");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, false);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
+    s = samples(&in, 1);
+    check(s.buttons == 0x0800u, "the next press is the base one again");
+
+    HostConfig c;
+    host_config_parse(&c, "[profile gamepad]\nlayer = pad:south\n", NULL);
+    start_pad(&in, &c);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
+    s = samples(&in, 1);
+    check(is_rest(&s, 0), "an input chosen as the layer input loses its own bindings");
+}
+
+/** V23: the right stick pointer is off until first used. */
+static void test_stick_pointer(void) {
+    HostInput in;
+    start_pad(&in, NULL);
+    KpadHostSample s = samples(&in, 5);
+    check(!s.pointer, "V23 off before any input");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.1f);
+    s = samples(&in, 5);
+    check(!s.pointer, "V23 a deflection inside the dead zone leaves it off");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.5f);
+    s = samples(&in, 10);
+    check(s.pointer && near(s.pos[0], 0.1f) && s.pos[1] == 0, "V23 beyond it, on, starting from the centre");
+    const float x = s.pos[0];
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
+    s = samples(&in, 50);
+    check(s.pointer && s.pos[0] == x, "V23 released, it stays on at the same position");
+    check(in.ch[0].pointer_samples == 60u, "the pointer-on host samples are counted");
+    start_pad(&in, NULL);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
+    s = samples(&in, 1);
+    check(s.pointer && s.pos[0] == 0 && s.pos[1] == 0, "V23 recenter alone turns it on at (0, 0)");
+}
+
+/** The active profile rule, the combining of devices, ignored inputs, the motor and the rumble setting. */
+static void test_profiles(void) {
+    HostInput in;
+    host_input_init(&in, NULL);
+    host_input_advance(&in, DT);
+    uint32_t type = 99;
+    check(!host_input_presence(&in, 0, &type), "without live devices nothing is present");
+    host_input_set_live(&in, true);
+    check(host_input_presence(&in, 0, &type) && type == KPAD_DEV_NUNCHUK, "keyboard and mouse: Remote with Nunchuk");
+    check(strcmp(host_input_active_name(&in, 0), "keyboard") == 0, "the keyboard profile is active");
+    check(!host_input_presence(&in, 1, &type) && !host_input_active_name(&in, 1), "no profile on channel 2");
+    check(host_input_mouse_pointer(&in, 0) && !host_input_mouse_pointer(&in, 1), "the mouse is its pointer source");
+    check(host_input_pad_added(&in, PAD_ID) == 0 && host_input_pad_added(&in, PAD_ID) == 0, "the gamepad takes slot 0");
+    check(host_input_presence(&in, 0, &type) && type == KPAD_DEV_NUNCHUK &&
+              strcmp(host_input_active_name(&in, 0), "gamepad") == 0,
+          "a connected gamepad's profile is active, with a Nunchuk");
+
+    HostConfig c;
+    host_config_parse(&c, "[profile gamepad]\nextension = classic\n", NULL);
+    start_pad(&in, &c);
+    check(host_input_presence(&in, 0, &type) && type == KPAD_DEV_CLASSIC, "a Classic gamepad profile");
+    host_input_key(&in, "space", true);
+    host_input_mouse_button(&in, HOST_MOUSE_RIGHT, true);
+    host_input_key(&in, "Q", true);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_EAST, true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0.5f);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, -0.5f);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LTRIGGER, 1.0f);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RTRIGGER, 0.5f);
+    KpadHostSample s;
+    host_input_sample(&in, 0, &s);
+    check(s.buttons == 0x0C00, "buttons of every device are combined (keyboard A, mouse B)");
+    uint16_t buttons = 0, classic = 0;
+    host_input_buttons_now(&in, 0, &buttons, &classic);
+    check(buttons == 0x0C00 && classic == (0x0010u | 0x2000u),
+          "the buttons held now, the Classic Controller's included, without side effects");
+    check(s.classic_buttons == (0x0010u | 0x2000u), "Classic a from the gamepad, L at full pull");
+    check(near(s.classic_left[0], 0.5f) && near(s.classic_left[1], 0.5f), "the left stick, y up");
+    check(s.classic_trigger[0] == 1.0f && s.classic_trigger[1] == 0.5f, "the triggers");
+    check(in.ch[0].ignored == 1, "the Nunchuk Z key is ignored while the Classic Controller is presented");
+    host_input_sample(&in, 0, &s);
+    check(in.ch[0].ignored == 1, "an ignored input is counted once per press");
+    host_input_key(&in, "q", false);
+    host_input_pad_removed(&in, PAD_ID);
+    check(host_input_presence(&in, 0, &type) && type == KPAD_DEV_NUNCHUK,
+          "unplugging the gamepad makes the keyboard profile active again");
+    host_input_key(&in, "q", true);
+    host_input_sample(&in, 0, &s);
+    check((s.buttons & 0x2000u) && s.classic_buttons == 0, "the Nunchuk Z key counts with the Nunchuk presented");
+
+    host_config_parse(&c, "[profile gamepad]\nextension = classic\n[active]\n1 = keyboard\n", NULL);
+    start_pad(&in, &c);
+    check(host_input_presence(&in, 0, &type) && type == KPAD_DEV_NUNCHUK, "the active line overrides the default rule");
+
+    start_pad(&in, NULL);
+    host_input_set_motor(&in, 0, true);
+    check(host_input_pad_rumble(&in, 0), "the motor of the gamepad's channel rumbles it");
+    check(!host_input_pad_rumble(&in, 1), "an empty slot never rumbles");
+    host_input_set_motor(&in, 0, false);
+    check(!host_input_pad_rumble(&in, 0), "a stopped motor stops the rumble");
+    check(host_input_pad_added(&in, PAD_ID2) == 1, "a second gamepad takes slot 1");
+    host_input_pad_removed(&in, PAD_ID);
+    check(host_input_pad_slot(&in, PAD_ID2) == 1 && host_input_pad_added(&in, PAD_ID) == 0, "slots are reused");
+    host_config_parse(&c, "[profile gamepad]\nrumble = off\n", NULL);
+    start_pad(&in, &c);
+    host_input_set_motor(&in, 0, true);
+    check(!host_input_pad_rumble(&in, 0), "V24 with rumble off the gamepad is not told to rumble");
+}
+
+/** V26: a named active profile whose gamepad is absent is reported once each time that begins. */
+static void test_fallback(void) {
+    HostConfig c;
+    host_config_parse(&c, "[active]\n1 = gamepad\n", NULL);
+    HostInput in;
+    host_input_init(&in, &c);
+    FILE* report = tmpfile();
+    char text[1024];
+    host_input_log_fallback(&in, report);
+    check(*slurp(report, text, sizeof(text)) == 0, "nothing without live devices");
+    fseek(report, 0, SEEK_END);
+    host_input_set_live(&in, true);
+    for (int i = 0; i < 100; i++)
+        host_input_log_fallback(&in, report);
+    check(strcmp(host_input_active_name(&in, 0), "keyboard") == 0, "V26 the default rule applies");
+    check(count_of(slurp(report, text, sizeof(text)), "default rule") == 1, "V26 one line, however many samples");
+    fseek(report, 0, SEEK_END);
+    host_input_pad_added(&in, PAD_ID);
+    host_input_log_fallback(&in, report);
+    check(strcmp(host_input_active_name(&in, 0), "gamepad") == 0, "V26 the named profile is active again");
+    host_input_pad_removed(&in, PAD_ID);
+    for (int i = 0; i < 10; i++)
+        host_input_log_fallback(&in, report);
+    check(count_of(slurp(report, text, sizeof(text)), "default rule") == 2, "V26 one more when it leaves again");
+    fclose(report);
+}
+
+/** A key whose name holds the list separator is bound by its alias. */
+static void test_comma_key(void) {
+    HostConfig c;
+    check(host_config_parse(&c, "[profile keyboard]\na = key:Comma, key:Keypad Comma\n", NULL) == 0,
+          "the ',' keys can be bound");
+    check(binds(&c, 0, "a", "key:Comma, key:Keypad Comma"), "and are written back the same way");
+    HostInput in;
+    host_input_init(&in, &c);
+    host_input_set_live(&in, true);
+    host_input_advance(&in, DT);
+    host_input_key(&in, ",", true);
+    KpadHostSample s = samples(&in, 1);
+    check(s.buttons == 0x0800u, "the ',' key gives its binding");
+    host_input_key(&in, ",", false);
+    host_input_key(&in, "Keypad ,", true);
+    s = samples(&in, 1);
+    check(s.buttons == 0x0800u, "and so does the keypad's");
+}
+
+/** Pointer mapping, the most recently moved pointer, stick velocity and recenter. */
+static void test_pointer(void) {
+    HostInput in;
+    host_input_init(&in, NULL);
+    host_input_set_live(&in, true);
+    host_input_advance(&in, DT);
+    KpadHostSample s;
+    host_input_mouse_move(&in, 500, 300, 100, 0, 800, 600);
+    host_input_sample(&in, 0, &s);
+    check(s.pointer && near(s.pos[0], 0) && near(s.pos[1], 0), "the picture's centre is (0, 0)");
+    host_input_mouse_move(&in, 100, 0, 100, 0, 800, 600);
+    host_input_sample(&in, 0, &s);
+    check(s.pointer && near(s.pos[0], -1) && near(s.pos[1], -1), "the top left corner is (-1, -1)");
+    host_input_mouse_move(&in, 700, 450, 100, 0, 800, 600);
+    host_input_sample(&in, 0, &s);
+    check(near(s.pos[0], 0.5f) && near(s.pos[1], 0.5f), "x grows to the right and y downwards");
+    host_input_mouse_move(&in, 50, 300, 100, 0, 800, 600);
+    host_input_sample(&in, 0, &s);
+    check(!s.pointer, "outside the picture the pointer is off");
+
+    host_input_pad_added(&in, PAD_ID);
+    host_input_sample(&in, 0, &s);
+    check(!s.pointer, "an idle gamepad points at nothing");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
+    for (int i = 0; i < 25; i++)
+        host_input_sample(&in, 0, &s);
+    check(s.pointer && near(s.pos[0], 0.5f) && near(s.pos[1], 0), "full deflection moves one picture width per second");
+    for (int i = 0; i < 50; i++)
+        host_input_sample(&in, 0, &s);
+    check(near(s.pos[0], 1.0f), "the stick pointer is clamped to the range");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.0f);
+    host_input_mouse_move(&in, 500, 150, 100, 0, 800, 600);
+    host_input_sample(&in, 0, &s);
+    check(near(s.pos[0], 0) && near(s.pos[1], -0.5f), "the most recently moved pointer wins (the mouse)");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
+    host_input_sample(&in, 0, &s);
+    check(s.pointer && near(s.pos[0], 0) && near(s.pos[1], 0), "recenter puts the stick pointer at (0, 0) and wins");
+}
+
+/** Gestures and roll. */
+static void test_gestures(void) {
+    HostInput in;
+    host_input_init(&in, NULL);
+    host_input_set_live(&in, true);
+    host_input_advance(&in, DT);
+    KpadHostSample s;
+    host_input_key(&in, "F", true);
+    float peak = 0, low = 0;
+    for (int i = 0; i < 60; i++) {
+        host_input_sample(&in, 0, &s);
+        peak = fmaxf(peak, s.acc[2]);
+        low = fminf(low, s.acc[2]);
+    }
+    check(near(peak, 2.0f) || (peak > 1.9f && peak <= 2.0f), "push: an impulse along the pointing axis at the peak");
+    check(low < -0.9f && low >= -1.0f, "then a smaller opposite one");
+    check(near(s.acc[2], 0) && in.ch[0].gestures_fired == 1, "held past its duration it fires once");
+    host_input_key(&in, "F", false);
+    host_input_sample(&in, 0, &s);
+    host_input_key(&in, "F", true);
+    host_input_sample(&in, 0, &s);
+    check(in.ch[0].gestures_fired == 2, "each press fires again");
+    host_input_key(&in, "F", false);
+    for (int i = 0; i < 30; i++)
+        host_input_sample(&in, 0, &s);
+
+    host_input_key(&in, "C", true);
+    float ext = 0;
+    for (int i = 0; i < 40; i++) {
+        host_input_sample(&in, 0, &s);
+        ext = fmaxf(ext, fabsf(s.ext_acc[1] + 1.0f));
+    }
+    check(ext > 1.0f, "the Nunchuk shake moves the Nunchuk acceleration while held");
+    host_input_key(&in, "C", false);
+    host_input_sample(&in, 0, &s);
+    check(is_rest(&s, 0), "released, the controller is at rest again");
+
+    host_input_key(&in, "Tab", true);
+    bool consistent = true;
+    float roll = 0;
+    for (int i = 0; i < 30; i++) {
+        host_input_sample(&in, 0, &s);
+        roll = fmaxf(roll, s.roll);
+        consistent = consistent && near(s.acc[0], sinf(s.roll)) && near(s.acc[1], -cosf(s.roll));
+    }
+    check(roll > 0.7f && consistent, "twist turns the roll angle and the gravity direction together");
+    host_input_key(&in, "Tab", false);
+
+    host_input_key(&in, "]", true);
+    for (int i = 0; i < 20; i++)
+        host_input_sample(&in, 0, &s);
+    check(near(s.roll, 0.4f), "a roll binding turns the roll angle at its rate");
+    host_input_key(&in, "]", false);
+    int back = 0;
+    while (s.roll != 0 && back < 100) {
+        host_input_sample(&in, 0, &s);
+        back++;
+    }
+    check(back <= 7, "released, the roll returns to 0 within a short time");
+}
+
+int main(void) {
+    test_script_compat();
+    test_script_items();
+    test_bindings();
+    test_written_file();
+    test_out_of_memory();
+    test_profiles();
+    test_default_pad();
+    test_layer();
+    test_stick_pointer();
+    test_fallback();
+    test_comma_key();
+    test_pointer();
+    test_gestures();
+    return test_finish("host input test passed");
+}

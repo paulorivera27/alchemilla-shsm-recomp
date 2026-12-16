@@ -30,6 +30,8 @@ add_executable(thawmere-native
   os.c
   pace.c
   pad_script.c
+  host_input.c
+  speaker.c
   wpad.c
   kpadprobe.c
   kpad.c
@@ -124,9 +126,13 @@ endfunction()
 thawmere_add_test(dvd CORE dvd/read_test.c)
 thawmere_add_test(nand CORE nand/nand_test.c nand.c system.c)
 thawmere_add_test(pad CORE pad/pad_test.c pad_script.c)
-thawmere_add_test(wpad CORE wpad/wpad_test.c wpad.c pad_script.c)
+thawmere_add_test(wpad CORE wpad/wpad_test.c wpad.c pad_script.c host_input.c speaker.c)
 thawmere_add_test(kpad-tuning kpad_tuning/kpad_tuning_test.c kpad_tuning.c sym_map.c)
-thawmere_add_test(kpad CORE kpad/kpad_test.c kpad.c kpad_hooks.c kpad_tuning.c wpad.c pad_script.c)
+thawmere_add_test(kpad CORE kpad/kpad_test.c kpad.c kpad_hooks.c kpad_tuning.c wpad.c pad_script.c host_input.c
+  speaker.c)
+thawmere_add_test(host-input host_input/host_input_test.c host_input.c pad_script.c)
+target_link_options(thawmere-host-input-test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc)
+thawmere_add_test(speaker speaker/speaker_test.c speaker.c)
 thawmere_add_test(timers CORE timers/tick_test.c)
 thawmere_add_test(vi CORE vi/vi_test.c vi.c)
 thawmere_add_test(ai CORE ai/ai_test.c)
@@ -178,7 +184,11 @@ set(AURORA_ENABLE_CARD OFF CACHE BOOL "" FORCE)
 set(AURORA_ENABLE_DVD OFF CACHE BOOL "" FORCE)
 set(AURORA_ENABLE_RMLUI OFF CACHE BOOL "" FORCE)
 add_subdirectory("${GXR}/graphics/aurora" aurora EXCLUDE_FROM_ALL SYSTEM)
-target_sources(thawmere-native PRIVATE gx_aurora.cpp gx_hooks.cpp gx_layout.cpp gx_shadow.cpp realtime.c)
+# The SDL input layer is tested against fake SDL entry points: the headers only, no SDL library.
+thawmere_add_test(host-sdl host_sdl/host_sdl_test.c host_sdl.c host_input.c pad_script.c)
+target_include_directories(thawmere-host-sdl-test PRIVATE
+  "$<TARGET_PROPERTY:${AURORA_SDL3_TARGET},INTERFACE_INCLUDE_DIRECTORIES>")
+target_sources(thawmere-native PRIVATE gx_aurora.cpp gx_hooks.cpp gx_layout.cpp gx_shadow.cpp realtime.c host_sdl.c)
 target_compile_features(thawmere-native PRIVATE cxx_std_20)
 target_include_directories(thawmere-native PRIVATE "${GXR}/graphics/aurora/lib")
 target_link_libraries(thawmere-native PRIVATE aurora::core aurora::gx aurora::vi PNG::PNG xxhash ${AURORA_SDL3_TARGET})

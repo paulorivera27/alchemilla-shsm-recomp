@@ -1,17 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pad_script.h"
+#include "test_util.h"
 
 #include <stdio.h>
 #include <string.h>
-
-static int g_failures;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 static void test_parse(void) {
     PadScript s;
@@ -27,7 +19,7 @@ static void test_parse(void) {
         check(!pad_parse_script(bad[i], &s) && s.count == 0, "a malformed script is refused and left empty");
     }
     char longer[PAD_STEPS_MAX * 8u + 16u] = "";
-    for (u32 i = 0; i <= PAD_STEPS_MAX; i++) {
+    for (uint32_t i = 0; i <= PAD_STEPS_MAX; i++) {
         char step[16];
         snprintf(step, sizeof(step), "%s%u:1", i ? "," : "", i);
         strcat(longer, step);
@@ -46,10 +38,5 @@ static void test_sample(void) {
 int main(void) {
     test_parse();
     test_sample();
-    if (g_failures) {
-        fprintf(stderr, "%d failure(s)\n", g_failures);
-        return 1;
-    }
-    printf("pad script test passed\n");
-    return 0;
+    return test_finish("pad script test passed");
 }

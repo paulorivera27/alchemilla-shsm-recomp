@@ -5,6 +5,7 @@ extern "C" {
 #include "gx_hooks.h"
 #include "gxfifo.h"
 #include "hooks.h"
+#include "host_sdl.h"
 #include "system.h"
 #include "timers.h"
 }
@@ -13,6 +14,7 @@ extern "C" {
 #include <aurora/event.h>
 #include <aurora/gfx.h>
 #include <dolphin/vi.h>
+#include <imgui.h>
 
 #include "gx/fifo.hpp"
 #include "gx/recomp.hpp"
@@ -218,9 +220,14 @@ float render_scale_from_env() {
     return 0.f;
 }
 
-/** Handles pending window events. Closing the window stops the run the way an interrupt does. */
+/**
+ * Handles pending window events: keyboard, mouse and gamepad events go to the host input layer; closing the window
+ * stops the run the way an interrupt does.
+ */
 void pump_events() {
     for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++) {
+        if (event->type == AURORA_SDL_EVENT)
+            host_sdl_event(&event->sdl);
         if (event->type == AURORA_EXIT && !g_closed) {
             g_closed = true;
             std::printf("[gx] window closed; stopping\n");
@@ -276,6 +283,7 @@ void present(u64 retrace) {
         aurora::gx::fifo::clear_buffer();
     }
     pump_events();
+    host_sdl_frame();
     begin_frame();
 }
 
@@ -317,6 +325,7 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
         return false;
     }
     g_open = true;
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     const bool wide = system_aspect_wide();
     VILockAspectRatio(wide ? 16 : 4, wide ? 9 : 3);
     const float scale = render_scale_from_env();

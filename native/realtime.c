@@ -3,6 +3,7 @@
 
 #include "audio.h"
 #include "pace.h"
+#include "wpad.h"
 
 #include <SDL3/SDL.h>
 #include <inttypes.h>
@@ -13,6 +14,7 @@
 #define BYTES_PER_FRAME 4u
 #define GUARD_STEP_NS 1000000ull
 #define GUARD_MAX_NS 50000000ull
+#define MIX_FRAMES 4096u
 
 static bool g_started;
 static bool g_paced;
@@ -34,9 +36,24 @@ static uint64_t queued_ns(void) {
     return (uint64_t)bytes / BYTES_PER_FRAME * 1000000000ull / AUDIO_SINK_RATE_HZ;
 }
 
+/** Queues frames of the block on the device stream with the Remote speaker mixed into a copy; false on a failure. */
+static bool put_mixed(const int16_t* samples, uint32_t frames) {
+    static int16_t mixed[MIX_FRAMES * 2u];
+    for (uint32_t done = 0; done < frames;) {
+        const uint32_t n = frames - done < MIX_FRAMES ? frames - done : MIX_FRAMES;
+        memcpy(mixed, samples + done * 2u, n * BYTES_PER_FRAME);
+        wpad_speaker_mix(mixed, n, AUDIO_SINK_RATE_HZ);
+        if (!SDL_PutAudioStreamData(g_stream, mixed, (int)(n * BYTES_PER_FRAME)))
+            return false;
+        done += n;
+    }
+    return true;
+}
+
 /**
- * Live output of the sink: queues the block on the device stream. Paced, a full queue is waited on for at most
- * GUARD_MAX_NS and the block is then queued anyway; unpaced, the block is dropped when pace_queue_action says so.
+ * Live output of the sink: queues the block, with the Remote speaker mixed in, on the device stream. Paced, a full
+ * queue is waited on for at most GUARD_MAX_NS and the block is then queued anyway; unpaced, the block is dropped when
+ * pace_queue_action says so. The block itself is not changed, so a capture of the sink stays without the speaker.
  */
 static void put_block(void* ctx, const int16_t* samples, uint32_t frames) {
     (void)ctx;
@@ -54,7 +71,7 @@ static void put_block(void* ctx, const int16_t* samples, uint32_t frames) {
         g_dropped++;
         return;
     }
-    if (!SDL_PutAudioStreamData(g_stream, samples, (int)(frames * BYTES_PER_FRAME))) {
+    if (!put_mixed(samples, frames)) {
         g_put_failures++;
         return;
     }
@@ -87,6 +104,7 @@ void realtime_start(void) {
     }
     g_opened = true;
     audio_set_live(put_block, NULL);
+    wpad_speaker_set_live(true);
 }
 
 void realtime_retrace(uint64_t retrace) {
@@ -98,6 +116,7 @@ void realtime_stop(void) {
     if (!g_stream)
         return;
     audio_set_live(NULL, NULL);
+    wpad_speaker_set_live(false);
     SDL_DestroyAudioStream(g_stream);
     g_stream = NULL;
     SDL_QuitSubSystem(SDL_INIT_AUDIO);

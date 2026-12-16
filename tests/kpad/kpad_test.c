@@ -4,6 +4,8 @@
 #include "kpad.h"
 #include "kpad_hooks.h"
 #include "sym_map.h"
+#include "test_sym.h"
+#include "test_util.h"
 #include "timers.h"
 #include "wpad.h"
 
@@ -31,15 +33,6 @@
 #define FAKE_POST_SLOT 0x80220024u
 #define UNMAPPED 0x70000000u
 #define CALLS_MAX 16u
-
-static int g_failures;
-
-static void check(bool condition, const char* what) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", what);
-        g_failures++;
-    }
-}
 
 static bool near(double a, double b) {
     return fabs(a - b) <= TOL;
@@ -849,21 +842,13 @@ static u32 addr(const char* name) {
 
 static void fill_map(void) {
     g_map.count = 0;
-    for (u32 i = 0; i < NAME_COUNT; i++) {
-        SymMapEntry* e = &g_map.entries[g_map.count++];
-        e->address = addr(g_names[i]);
-        e->size = 4;
-        snprintf(e->name, sizeof(e->name), "%s", g_names[i]);
-    }
+    for (u32 i = 0; i < NAME_COUNT; i++)
+        test_sym_add(&g_map, addr(g_names[i]), 4, g_names[i]);
     const char* data[] = {"vi_retrace_count", "vi_retrace_queue", "vi_pre_retrace_callback",
                           "vi_post_retrace_callback"};
     const u32 where[] = {FAKE_COUNT, FAKE_QUEUE, FAKE_PRE_SLOT, FAKE_POST_SLOT};
-    for (u32 i = 0; i < 4u; i++) {
-        SymMapEntry* e = &g_map.entries[g_map.count++];
-        e->address = where[i];
-        e->size = 4;
-        snprintf(e->name, sizeof(e->name), "%s", data[i]);
-    }
+    for (u32 i = 0; i < 4u; i++)
+        test_sym_add(&g_map, where[i], 4, data[i]);
 }
 
 /** Writes a verified map file with the KPAD names, leaving out skip (NULL: none), into path. */
@@ -1044,10 +1029,5 @@ int main(void) {
     test_hooks(&cpu);
     free(g_map.entries);
     cpu_free(&cpu);
-    if (g_failures) {
-        fprintf(stderr, "%d failure(s)\n", g_failures);
-        return 1;
-    }
-    printf("kpad test: all tests passed\n");
-    return 0;
+    return test_finish("kpad test: all tests passed");
 }

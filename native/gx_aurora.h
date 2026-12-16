@@ -19,7 +19,8 @@ extern "C" {
  * The picture keeps the aspect ratio the console setting reports to the game (THAWMERE_ASPECT), centred in the window.
  * THAWMERE_RES sets the render size: auto (the window's size; default), native, 1x-8x, or 480p-3840p; an unknown value
  * falls back to auto. A screenshot holds the rendered framebuffer, so with a render size other than auto it is not
- * stretched to the aspect ratio. Returns false when Aurora cannot start.
+ * stretched to the aspect ratio. In every window run it also stops ImGui from changing the mouse cursor, for any
+ * Aurora overlay too. Returns false when Aurora cannot start.
  */
 bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir);
 

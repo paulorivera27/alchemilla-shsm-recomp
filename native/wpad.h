@@ -3,6 +3,7 @@
 #define THAWMERE_WPAD_H
 
 #include "core/cpu.h"
+#include "host_input.h"
 #include "kpad.h"
 #include "pad_script.h"
 #include "sym_map.h"
@@ -80,11 +81,14 @@ bool wpad_parse_rest(const char* text, s16 out[3]);
 
 /**
  * Replaces the WPAD entry points and the Balance Board placeholders by name with native code. A valid script
- * (THAWMERE_PAD syntax, text may be NULL) drives channel 0 with the device type of THAWMERE_WPAD_DEVICE (a Nunchuk
- * attached by default). With WPAD_MODE_STAGE1 the game's KPAD connect-callback registration is watched, and the
- * script connects channel 0 when the game's first channel-0 registration of a function returns; with
- * WPAD_MODE_NATIVE_KPAD that registration is native KPAD's, which calls wpad_script_connect. Returns false, hooking
- * nothing, when a name is missing from the map or already has a handler.
+ * (THAWMERE_PAD syntax with optional items, host_script_parse; text may be NULL) drives channel 0 through the host
+ * input layer with the device type of THAWMERE_WPAD_DEVICE (a Nunchuk attached by default) until an extension item
+ * changes it. THAWMERE_SPEAKER (0 or 1, default 1), THAWMERE_SPEAKER_GAIN (0 to 200 percent, default 100) and
+ * THAWMERE_SPEAKER_MUTE (honour or ignore, default honour) set the speaker's live output; an invalid value is reported
+ * and the default used. With WPAD_MODE_STAGE1 the game's KPAD connect-callback registration is watched, and the script
+ * connects channel 0 when the game's first channel-0 registration of a function returns; with WPAD_MODE_NATIVE_KPAD
+ * that registration is native KPAD's, which calls wpad_script_connect. Returns false, hooking nothing, when a name is
+ * missing from the map or already has a handler.
  */
 bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode);
 
@@ -135,8 +139,9 @@ bool wpad_active(void);
 void wpad_callbacks_lost(u64* sampling, u64* requests);
 
 /**
- * One period of the sampling clock: makes a raw sample for every connected channel and queues its sampling
- * callback. Returns the next period in timebase ticks.
+ * One period of the sampling clock: moves the script and the live devices on, makes a raw sample for every connected
+ * channel and queues its sampling callback, and tells the host input layer each channel's motor (never the script's
+ * channel's, so no live gamepad rumbles for it). Returns the next period in timebase ticks.
  */
 u64 wpad_sample_tick(CPUState* cpu);
 
@@ -196,8 +201,30 @@ void wpad_script_raw(u32 channel, WpadRaw* out);
 /** Returns channel's data format and the pointer command in effect through the two pointers. */
 void wpad_channel_state(u32 channel, u32* format, u32* dpd_command);
 
-/** Prints the native WPAD report; nothing when it is off. */
+/** Prints the native WPAD report, then the host input and speaker lines; nothing when it is off. */
 void wpad_report(void);
+
+/**
+ * Observes WENCGetEncodeData by name without replacing it (7.4 path (a)): each call's PCM is kept by its output buffer
+ * and queued for the speaker when WPADSendStreamData accepts that buffer. The name must be a row of the verified map
+ * at verified_path with the same address as in map. Returns false, observing nothing, otherwise.
+ */
+bool wpad_speaker_tap_init(const SymMap* map, const char* verified_path);
+
+/** Sets whether a live output drains the speaker queues (the window mode's audio device). */
+void wpad_speaker_set_live(bool live);
+
+/** Mixes the speaker queues into frames of interleaved stereo samples at rate Hz. */
+void wpad_speaker_mix(s16* stereo, u32 frames, u32 rate);
+
+/** Returns the host input layer native WPAD samples, for the window mode's device events. */
+HostInput* wpad_host_input(void);
+
+/**
+ * Returns whether the game is being given the mouse's pointer: the mouse is the pointer source of a present profile on
+ * a connected channel that no script drives and whose pointer is on.
+ */
+bool wpad_mouse_pointer_shown(void);
 
 #ifdef __cplusplus
 }

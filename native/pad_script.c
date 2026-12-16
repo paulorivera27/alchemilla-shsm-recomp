@@ -28,7 +28,7 @@ bool pad_parse_script(const char* text, PadScript* script) {
         if (script->count && retrace <= script->steps[script->count - 1u].retrace)
             goto invalid;
         script->steps[script->count].retrace = retrace;
-        script->steps[script->count].buttons = (u32)mask;
+        script->steps[script->count].buttons = (uint32_t)mask;
         script->count++;
         p = *end ? end + 1 : end;
         if (*end && !*p)
@@ -40,9 +40,9 @@ invalid:
     return false;
 }
 
-u32 pad_script_buttons(const PadScript* script, u64 retrace) {
-    u32 buttons = 0;
-    for (u32 i = 0; i < script->count && script->steps[i].retrace <= retrace; i++)
+uint32_t pad_script_buttons(const PadScript* script, uint64_t retrace) {
+    uint32_t buttons = 0;
+    for (uint32_t i = 0; i < script->count && script->steps[i].retrace <= retrace; i++)
         buttons = script->steps[i].buttons;
     return buttons;
 }

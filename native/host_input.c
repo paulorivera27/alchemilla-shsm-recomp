@@ -1,0 +1,1711 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "host_input.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#define PI_F 3.14159265f
+#define ROLL_MAX (PI_F / 4.0f)
+#define ROLL_RATE 2.0f
+#define ROLL_RETURN_RATE 6.0f
+#define ROLL_AXIS_DEAD 0.05f
+#define POINTER_STICK_DEAD 0.15f
+#define POINTER_RANGE 1.0f
+#define SCRIPT_POS_LIMIT 2.0f
+#define TRIGGER_FULL 0.95f
+#define BUTTON_ON 0.5f
+#define POINTER_SPEED_DEFAULT 1.0f
+#define POINTER_SPEED_MIN 0.05f
+#define POINTER_SPEED_MAX 10.0f
+#define GESTURE_PEAK_MAX 8.0f
+#define GESTURE_SAMPLES_MAX 400u
+#define GESTURE_HZ_MIN 0.5f
+#define GESTURE_HZ_MAX 30.0f
+#define CONFIG_LINE_MAX 512u
+#define CONFIG_FILE_MAX 65536u
+#define INPUTS_PER_LINE 8u
+#define BINDING_TEXT_MAX (INPUTS_PER_LINE * (HOST_NAME_MAX + 8u))
+#define LAYER_PREFIX "layer."
+
+#define CLASSIC_L 0x2000u
+#define CLASSIC_R 0x0200u
+
+/** What a target is. */
+typedef enum TargetKind {
+    TK_BUTTON,
+    TK_STICK,
+    TK_STICK_DIR,
+    TK_TRIGGER,
+    TK_GESTURE,
+    TK_ROLL_DIR,
+    TK_ROLL_AXIS,
+    TK_RECENTER
+} TargetKind;
+
+/** Which presented controller part a target belongs to: the Wii Remote, the Nunchuk or the Classic Controller. */
+typedef enum TargetPart { PART_REMOTE, PART_NUNCHUK, PART_CLASSIC } TargetPart;
+
+/** What a binding's host input is. */
+typedef enum SourceKind { SRC_KEY, SRC_MOUSE, SRC_PAD_BUTTON, SRC_PAD_STICK, SRC_PAD_AXIS } SourceKind;
+
+/** A bindable target: its name in the bindings file, kind, part, button bit or index, and direction. */
+typedef struct Target {
+    const char* name;
+    uint8_t kind;
+    uint8_t part;
+    uint16_t bit;
+    uint8_t index;
+} Target;
+
+enum { STICK_NUNCHUK, STICK_CLASSIC_LEFT, STICK_CLASSIC_RIGHT, STICKS };
+enum { DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT };
+
+static const Target g_targets[] = {
+    {"left", TK_BUTTON, PART_REMOTE, 0x0001, 0},
+    {"right", TK_BUTTON, PART_REMOTE, 0x0002, 0},
+    {"down", TK_BUTTON, PART_REMOTE, 0x0004, 0},
+    {"up", TK_BUTTON, PART_REMOTE, 0x0008, 0},
+    {"plus", TK_BUTTON, PART_REMOTE, 0x0010, 0},
+    {"two", TK_BUTTON, PART_REMOTE, 0x0100, 0},
+    {"one", TK_BUTTON, PART_REMOTE, 0x0200, 0},
+    {"b", TK_BUTTON, PART_REMOTE, 0x0400, 0},
+    {"a", TK_BUTTON, PART_REMOTE, 0x0800, 0},
+    {"minus", TK_BUTTON, PART_REMOTE, 0x1000, 0},
+    {"home", TK_BUTTON, PART_REMOTE, 0x8000, 0},
+    {"z", TK_BUTTON, PART_NUNCHUK, 0x2000, 0},
+    {"c", TK_BUTTON, PART_NUNCHUK, 0x4000, 0},
+    {"classic.up", TK_BUTTON, PART_CLASSIC, 0x0001, 0},
+    {"classic.left", TK_BUTTON, PART_CLASSIC, 0x0002, 0},
+    {"classic.zr", TK_BUTTON, PART_CLASSIC, 0x0004, 0},
+    {"classic.x", TK_BUTTON, PART_CLASSIC, 0x0008, 0},
+    {"classic.a", TK_BUTTON, PART_CLASSIC, 0x0010, 0},
+    {"classic.y", TK_BUTTON, PART_CLASSIC, 0x0020, 0},
+    {"classic.b", TK_BUTTON, PART_CLASSIC, 0x0040, 0},
+    {"classic.zl", TK_BUTTON, PART_CLASSIC, 0x0080, 0},
+    {"classic.r", TK_BUTTON, PART_CLASSIC, 0x0200, 0},
+    {"classic.plus", TK_BUTTON, PART_CLASSIC, 0x0400, 0},
+    {"classic.home", TK_BUTTON, PART_CLASSIC, 0x0800, 0},
+    {"classic.minus", TK_BUTTON, PART_CLASSIC, 0x1000, 0},
+    {"classic.l", TK_BUTTON, PART_CLASSIC, 0x2000, 0},
+    {"classic.down", TK_BUTTON, PART_CLASSIC, 0x4000, 0},
+    {"classic.right", TK_BUTTON, PART_CLASSIC, 0x8000, 0},
+    {"stick", TK_STICK, PART_NUNCHUK, 0, STICK_NUNCHUK},
+    {"stick.up", TK_STICK_DIR, PART_NUNCHUK, DIR_UP, STICK_NUNCHUK},
+    {"stick.down", TK_STICK_DIR, PART_NUNCHUK, DIR_DOWN, STICK_NUNCHUK},
+    {"stick.left", TK_STICK_DIR, PART_NUNCHUK, DIR_LEFT, STICK_NUNCHUK},
+    {"stick.right", TK_STICK_DIR, PART_NUNCHUK, DIR_RIGHT, STICK_NUNCHUK},
+    {"classic.lstick", TK_STICK, PART_CLASSIC, 0, STICK_CLASSIC_LEFT},
+    {"classic.lstick.up", TK_STICK_DIR, PART_CLASSIC, DIR_UP, STICK_CLASSIC_LEFT},
+    {"classic.lstick.down", TK_STICK_DIR, PART_CLASSIC, DIR_DOWN, STICK_CLASSIC_LEFT},
+    {"classic.lstick.left", TK_STICK_DIR, PART_CLASSIC, DIR_LEFT, STICK_CLASSIC_LEFT},
+    {"classic.lstick.right", TK_STICK_DIR, PART_CLASSIC, DIR_RIGHT, STICK_CLASSIC_LEFT},
+    {"classic.rstick", TK_STICK, PART_CLASSIC, 0, STICK_CLASSIC_RIGHT},
+    {"classic.rstick.up", TK_STICK_DIR, PART_CLASSIC, DIR_UP, STICK_CLASSIC_RIGHT},
+    {"classic.rstick.down", TK_STICK_DIR, PART_CLASSIC, DIR_DOWN, STICK_CLASSIC_RIGHT},
+    {"classic.rstick.left", TK_STICK_DIR, PART_CLASSIC, DIR_LEFT, STICK_CLASSIC_RIGHT},
+    {"classic.rstick.right", TK_STICK_DIR, PART_CLASSIC, DIR_RIGHT, STICK_CLASSIC_RIGHT},
+    {"classic.ltrigger", TK_TRIGGER, PART_CLASSIC, 0, 0},
+    {"classic.rtrigger", TK_TRIGGER, PART_CLASSIC, 0, 1},
+    {"gesture.push", TK_GESTURE, PART_REMOTE, 0, HOST_GESTURE_PUSH},
+    {"gesture.pull", TK_GESTURE, PART_REMOTE, 0, HOST_GESTURE_PULL},
+    {"gesture.left", TK_GESTURE, PART_REMOTE, 0, HOST_GESTURE_LEFT},
+    {"gesture.right", TK_GESTURE, PART_REMOTE, 0, HOST_GESTURE_RIGHT},
+    {"gesture.down", TK_GESTURE, PART_REMOTE, 0, HOST_GESTURE_DOWN},
+    {"gesture.repeat", TK_GESTURE, PART_REMOTE, 0, HOST_GESTURE_REPEAT},
+    {"gesture.grab", TK_GESTURE, PART_REMOTE, 0, HOST_GESTURE_GRAB},
+    {"gesture.shake", TK_GESTURE, PART_NUNCHUK, 0, HOST_GESTURE_SHAKE},
+    {"gesture.twist", TK_GESTURE, PART_REMOTE, 0, HOST_GESTURE_TWIST},
+    {"roll.left", TK_ROLL_DIR, PART_REMOTE, 0, 0},
+    {"roll.right", TK_ROLL_DIR, PART_REMOTE, 1, 0},
+    {"roll", TK_ROLL_AXIS, PART_REMOTE, 0, 0},
+    {"pointer.recenter", TK_RECENTER, PART_REMOTE, 0, 0},
+};
+
+#define TARGET_COUNT (sizeof(g_targets) / sizeof(g_targets[0]))
+
+static const char* const g_gesture_names[HOST_GESTURE_COUNT] = {"push",   "pull", "left",  "right", "down",
+                                                                "repeat", "grab", "shake", "twist"};
+static const char* const g_pad_button_names[HOST_PAD_BUTTON_COUNT] = {
+    "south",  "east",      "west",      "north", "back",   "guide",  "start",  "lstick",
+    "rstick", "lshoulder", "rshoulder", "dpup",  "dpdown", "dpleft", "dpright"};
+static const char* const g_pad_axis_names[HOST_PAD_AXIS_COUNT] = {"leftx",  "lefty",    "rightx",
+                                                                  "righty", "ltrigger", "rtrigger"};
+static const char* const g_pad_stick_names[2] = {"left", "right"};
+static const char* const g_mouse_names[HOST_MOUSE_BUTTON_COUNT] = {"left", "right", "middle", "x1", "x2"};
+static const char* const g_extension_names[3] = {"none", "nunchuk", "classic"};
+static const char* const g_pointer_names[4] = {"mouse", "rstick", "lstick", "none"};
+
+/** Script item kinds. */
+enum {
+    SI_POINTER,
+    SI_POINTER_OFF,
+    SI_ROLL,
+    SI_STICK,
+    SI_CLASSIC_BUTTONS,
+    SI_LSTICK,
+    SI_RSTICK,
+    SI_TRIGGERS,
+    SI_EXTENSION,
+    SI_GESTURE,
+    SI_RELEASE
+};
+
+const char* host_gesture_name(HostGesture gesture) {
+    return gesture < HOST_GESTURE_COUNT ? g_gesture_names[gesture] : "?";
+}
+
+/** Returns the index of name in a table of n names, or -1. */
+static int find_name(const char* const* names, int n, const char* name) {
+    for (int i = 0; i < n; i++)
+        if (strcmp(names[i], name) == 0)
+            return i;
+    return -1;
+}
+
+/** Returns the target index of name, or -1. */
+static int find_target(const char* name) {
+    for (size_t i = 0; i < TARGET_COUNT; i++)
+        if (strcmp(g_targets[i].name, name) == 0)
+            return (int)i;
+    return -1;
+}
+
+/** Key names holding the list separator ',', with the spelling the bindings file takes instead. */
+static const char* const g_key_aliases[][2] = {{"Comma", ","}, {"Keypad Comma", "Keypad ,"}};
+
+/** Parses "key:<name>", "mouse:<button>" or "pad:<button|stick|axis>" into b (target unchanged); false otherwise. */
+static bool parse_source(const char* text, HostBind* b) {
+    const char* colon = strchr(text, ':');
+    if (!colon || !colon[1])
+        return false;
+    const size_t kind_len = (size_t)(colon - text);
+    const char* name = colon + 1;
+    memset(b->key, 0, sizeof(b->key));
+    if (kind_len == 3 && strncmp(text, "key", 3) == 0) {
+        if (strlen(name) >= HOST_NAME_MAX)
+            return false;
+        b->source = SRC_KEY;
+        b->code = 0;
+        for (size_t i = 0; i < sizeof(g_key_aliases) / sizeof(g_key_aliases[0]); i++)
+            if (strcasecmp(name, g_key_aliases[i][0]) == 0)
+                name = g_key_aliases[i][1];
+        snprintf(b->key, sizeof(b->key), "%s", name);
+        return true;
+    }
+    int i;
+    if (kind_len == 5 && strncmp(text, "mouse", 5) == 0) {
+        if ((i = find_name(g_mouse_names, HOST_MOUSE_BUTTON_COUNT, name)) < 0)
+            return false;
+        b->source = SRC_MOUSE;
+        b->code = (uint8_t)i;
+        return true;
+    }
+    if (kind_len != 3 || strncmp(text, "pad", 3) != 0)
+        return false;
+    if ((i = find_name(g_pad_button_names, HOST_PAD_BUTTON_COUNT, name)) >= 0)
+        b->source = SRC_PAD_BUTTON;
+    else if ((i = find_name(g_pad_stick_names, 2, name)) >= 0)
+        b->source = SRC_PAD_STICK;
+    else if ((i = find_name(g_pad_axis_names, HOST_PAD_AXIS_COUNT, name)) >= 0)
+        b->source = SRC_PAD_AXIS;
+    else
+        return false;
+    b->code = (uint8_t)i;
+    return true;
+}
+
+/** Returns whether a source kind can drive a target kind. */
+static bool source_fits(uint8_t target_kind, uint8_t source) {
+    switch (target_kind) {
+    case TK_STICK:
+        return source == SRC_PAD_STICK;
+    case TK_ROLL_AXIS:
+        return source == SRC_PAD_AXIS;
+    default:
+        return source != SRC_PAD_STICK;
+    }
+}
+
+/** Writes the bindings-file text of a binding's host input into out. */
+static void source_text(const HostBind* b, char* out, size_t size) {
+    switch (b->source) {
+    case SRC_KEY: {
+        const char* name = b->key;
+        for (size_t i = 0; i < sizeof(g_key_aliases) / sizeof(g_key_aliases[0]); i++)
+            if (strcmp(name, g_key_aliases[i][1]) == 0)
+                name = g_key_aliases[i][0];
+        snprintf(out, size, "key:%s", name);
+        break;
+    }
+    case SRC_MOUSE:
+        snprintf(out, size, "mouse:%s", g_mouse_names[b->code]);
+        break;
+    case SRC_PAD_BUTTON:
+        snprintf(out, size, "pad:%s", g_pad_button_names[b->code]);
+        break;
+    case SRC_PAD_STICK:
+        snprintf(out, size, "pad:%s", g_pad_stick_names[b->code]);
+        break;
+    default:
+        snprintf(out, size, "pad:%s", g_pad_axis_names[b->code]);
+        break;
+    }
+}
+
+/** Adds a binding of target name to source text to profile, layered or not; both texts are known to be valid. */
+static void add_default(HostProfile* p, const char* target, const char* source, bool layered) {
+    if (p->bind_count == HOST_BINDS_MAX)
+        return;
+    HostBind* b = &p->binds[p->bind_count];
+    memset(b, 0, sizeof(*b));
+    const int t = find_target(target);
+    if (t < 0 || !parse_source(source, b))
+        return;
+    b->target = (uint8_t)t;
+    b->layered = layered;
+    p->bind_count++;
+}
+
+/** Adds n default bindings of target and source pairs to profile. */
+static void add_defaults(HostProfile* p, const char* const pairs[][2], size_t n, bool layered) {
+    for (size_t i = 0; i < n; i++)
+        add_default(p, pairs[i][0], pairs[i][1], layered);
+}
+
+#define ADD_DEFAULTS(p, pairs, layered) add_defaults(p, pairs, sizeof(pairs) / sizeof((pairs)[0]), layered)
+
+/** Sets the default bindings and layer input of a profile from its device kind and extension. */
+static void default_binds(HostProfile* p) {
+    p->bind_count = 0;
+    p->has_layer = false;
+    memset(&p->layer, 0, sizeof(p->layer));
+    if (p->device == HOST_DEVICE_KEYBOARD) {
+        static const char* const keyboard[][2] = {
+            {"a", "mouse:left"},
+            {"a", "key:Space"},
+            {"b", "mouse:right"},
+            {"b", "key:Left Shift"},
+            {"one", "key:1"},
+            {"two", "key:2"},
+            {"plus", "key:="},
+            {"minus", "key:-"},
+            {"home", "key:H"},
+            {"up", "key:Up"},
+            {"down", "key:Down"},
+            {"left", "key:Left"},
+            {"right", "key:Right"},
+            {"z", "key:Q"},
+            {"c", "key:E"},
+            {"stick.up", "key:W"},
+            {"stick.down", "key:S"},
+            {"stick.left", "key:A"},
+            {"stick.right", "key:D"},
+            {"gesture.push", "key:F"},
+            {"gesture.pull", "key:R"},
+            {"gesture.left", "key:Z"},
+            {"gesture.right", "key:X"},
+            {"gesture.down", "key:V"},
+            {"gesture.repeat", "key:G"},
+            {"gesture.grab", "key:T"},
+            {"gesture.shake", "key:C"},
+            {"gesture.twist", "key:Tab"},
+            {"roll.left", "key:["},
+            {"roll.right", "key:]"},
+            {"pointer.recenter", "key:Backspace"},
+        };
+        ADD_DEFAULTS(p, keyboard, false);
+        return;
+    }
+    if (p->extension == KPAD_DEV_CLASSIC) {
+        static const char* const classic[][2] = {
+            {"classic.a", "pad:east"},
+            {"classic.b", "pad:south"},
+            {"classic.x", "pad:north"},
+            {"classic.y", "pad:west"},
+            {"classic.zl", "pad:lshoulder"},
+            {"classic.zr", "pad:rshoulder"},
+            {"classic.plus", "pad:start"},
+            {"classic.minus", "pad:back"},
+            {"classic.home", "pad:guide"},
+            {"classic.up", "pad:dpup"},
+            {"classic.down", "pad:dpdown"},
+            {"classic.left", "pad:dpleft"},
+            {"classic.right", "pad:dpright"},
+            {"classic.lstick", "pad:left"},
+            {"classic.rstick", "pad:right"},
+            {"classic.ltrigger", "pad:ltrigger"},
+            {"classic.rtrigger", "pad:rtrigger"},
+        };
+        ADD_DEFAULTS(p, classic, false);
+        return;
+    }
+    static const char* const base[][2] = {
+        {"a", "pad:south"},
+        {"b", "pad:rtrigger"},
+        {"b", "pad:east"},
+        {"one", "pad:west"},
+        {"two", "pad:north"},
+        {"z", "pad:ltrigger"},
+        {"c", "pad:lshoulder"},
+        {"plus", "pad:start"},
+        {"minus", "pad:back"},
+        {"home", "pad:guide"},
+        {"up", "pad:dpup"},
+        {"down", "pad:dpdown"},
+        {"left", "pad:dpleft"},
+        {"right", "pad:dpright"},
+        {"stick", "pad:left"},
+        {"gesture.shake", "pad:lstick"},
+        {"pointer.recenter", "pad:rstick"},
+    };
+    static const char* const layered[][2] = {
+        {"gesture.pull", "pad:south"},       {"gesture.right", "pad:east"},   {"gesture.left", "pad:west"},
+        {"gesture.push", "pad:north"},       {"gesture.grab", "pad:dpup"},    {"gesture.down", "pad:dpdown"},
+        {"gesture.repeat", "pad:lshoulder"}, {"gesture.twist", "pad:rstick"}, {"roll", "pad:rightx"},
+    };
+    ADD_DEFAULTS(p, base, false);
+    ADD_DEFAULTS(p, layered, true);
+    p->has_layer = parse_source("pad:rshoulder", &p->layer);
+}
+
+/** Returns the default pointer source of a device kind and extension. */
+static HostPointerSource default_pointer(HostDeviceKind device, uint32_t extension) {
+    return device == HOST_DEVICE_GAMEPAD && extension != KPAD_DEV_CLASSIC ? HOST_POINTER_RSTICK : HOST_POINTER_MOUSE;
+}
+
+/** Sets a profile to the defaults of a device kind: channel 1, gamepad 1, a Nunchuk, its bindings, rumble on. */
+static void profile_defaults(HostProfile* p, const char* name, HostDeviceKind device) {
+    memset(p, 0, sizeof(*p));
+    snprintf(p->name, sizeof(p->name), "%s", name);
+    p->device = device;
+    p->channel = 0;
+    p->pad = 0;
+    p->extension = KPAD_DEV_NUNCHUK;
+    p->pointer = default_pointer(device, p->extension);
+    p->direct = false;
+    p->rumble = true;
+    p->pointer_speed = POINTER_SPEED_DEFAULT;
+    default_binds(p);
+}
+
+/** Sets the default gesture settings. */
+static void gesture_defaults(HostGestureSetting* g) {
+    for (uint32_t i = 0; i < HOST_GESTURE_COUNT; i++)
+        g[i] = (HostGestureSetting){2.0f, 20u, 4.0f};
+    g[HOST_GESTURE_REPEAT] = (HostGestureSetting){1.5f, 20u, 4.0f};
+    g[HOST_GESTURE_SHAKE] = (HostGestureSetting){1.5f, 20u, 6.0f};
+    g[HOST_GESTURE_TWIST] = (HostGestureSetting){0.8f, 30u, 4.0f};
+}
+
+void host_config_defaults(HostConfig* config) {
+    memset(config, 0, sizeof(*config));
+    profile_defaults(&config->profiles[0], "keyboard", HOST_DEVICE_KEYBOARD);
+    profile_defaults(&config->profiles[1], "gamepad", HOST_DEVICE_GAMEPAD);
+    config->profile_count = 2;
+    for (uint32_t i = 0; i < HOST_CHANNELS; i++)
+        config->active[i] = -1;
+    gesture_defaults(config->gestures);
+}
+
+/** Removes leading and trailing blanks of s in place and returns its start. */
+static char* trim(char* s) {
+    while (*s == ' ' || *s == '\t')
+        s++;
+    size_t n = strlen(s);
+    while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r'))
+        s[--n] = 0;
+    return s;
+}
+
+/** Parses text as a finite float in [lo, hi], all of it; false otherwise. */
+static bool parse_float(const char* text, float lo, float hi, float* out) {
+    if (!*text || isspace((unsigned char)*text))
+        return false;
+    char* end = NULL;
+    errno = 0;
+    const float v = strtof(text, &end);
+    if (errno || *end || !isfinite(v) || v < lo || v > hi)
+        return false;
+    *out = v;
+    return true;
+}
+
+/** Parses text as decimal digits only, in [lo, hi]; false otherwise. */
+static bool parse_uint(const char* text, uint32_t lo, uint32_t hi, uint32_t* out) {
+    uint32_t v = 0;
+    uint32_t digits = 0;
+    for (const char* p = text; *p; p++) {
+        if (*p < '0' || *p > '9' || digits == 9u)
+            return false;
+        v = v * 10u + (uint32_t)(*p - '0');
+        digits++;
+    }
+    if (!digits || v < lo || v > hi)
+        return false;
+    *out = v;
+    return true;
+}
+
+/** Returns whether name is a valid profile name: 1 to 31 letters, digits, '_' or '-'. */
+static bool valid_profile_name(const char* name) {
+    const size_t n = strlen(name);
+    if (!n || n >= HOST_NAME_MAX)
+        return false;
+    for (size_t i = 0; i < n; i++)
+        if (!isalnum((unsigned char)name[i]) && name[i] != '_' && name[i] != '-')
+            return false;
+    return true;
+}
+
+/** Returns the index of the profile called name, or -1. */
+static int find_profile(const HostConfig* config, const char* name) {
+    for (uint32_t i = 0; i < config->profile_count; i++)
+        if (strcmp(config->profiles[i].name, name) == 0)
+            return (int)i;
+    return -1;
+}
+
+/** One "key = value" line of the bindings file with its line number and section. */
+typedef struct ConfigLine {
+    uint32_t number;
+    int section;
+    int profile;
+    char* key;
+    char* value;
+} ConfigLine;
+
+enum { SECTION_NONE = -1, SECTION_PROFILE = 0, SECTION_GESTURES = 1, SECTION_ACTIVE = 2, SECTION_SKIP = 3 };
+
+/** Reports a line of the bindings file and counts it. */
+static void complain(FILE* report, uint32_t* problems, uint32_t line, const char* what, const char* detail) {
+    (*problems)++;
+    if (report)
+        fprintf(report, "[input] bindings line %u: %s%s%s; that entry keeps its default\n", line, what,
+                detail ? ": " : "", detail ? detail : "");
+}
+
+/** Applies a profile setting line; returns false when it is not one. */
+static bool apply_profile_setting(HostProfile* p, const ConfigLine* l, FILE* report, uint32_t* problems) {
+    const char* k = l->key;
+    const char* v = l->value;
+    uint32_t u = 0;
+    float f = 0;
+    int i;
+    if (strcmp(k, "device") == 0) {
+        if (strcmp(v, "keyboard") == 0)
+            p->device = HOST_DEVICE_KEYBOARD;
+        else if (strcmp(v, "gamepad") == 0)
+            p->device = HOST_DEVICE_GAMEPAD;
+        else
+            complain(report, problems, l->number, "device is not keyboard or gamepad", v);
+    } else if (strcmp(k, "channel") == 0) {
+        if (parse_uint(v, 1, HOST_CHANNELS, &u))
+            p->channel = u - 1u;
+        else
+            complain(report, problems, l->number, "channel is not 1 to 4", v);
+    } else if (strcmp(k, "gamepad") == 0) {
+        if (parse_uint(v, 1, HOST_PADS, &u))
+            p->pad = u - 1u;
+        else
+            complain(report, problems, l->number, "gamepad is not 1 to 4", v);
+    } else if (strcmp(k, "extension") == 0) {
+        if ((i = find_name(g_extension_names, 3, v)) >= 0)
+            p->extension = (uint32_t)i;
+        else
+            complain(report, problems, l->number, "extension is not none, nunchuk or classic", v);
+    } else if (strcmp(k, "pointer") == 0) {
+        if ((i = find_name(g_pointer_names, 4, v)) >= 0)
+            p->pointer = (HostPointerSource)i;
+        else
+            complain(report, problems, l->number, "pointer is not mouse, rstick, lstick or none", v);
+    } else if (strcmp(k, "filter") == 0) {
+        if (strcmp(v, "console") == 0 || strcmp(v, "direct") == 0)
+            p->direct = strcmp(v, "direct") == 0;
+        else
+            complain(report, problems, l->number, "filter is not console or direct", v);
+    } else if (strcmp(k, "rumble") == 0) {
+        if (strcmp(v, "on") == 0 || strcmp(v, "off") == 0)
+            p->rumble = strcmp(v, "on") == 0;
+        else
+            complain(report, problems, l->number, "rumble is not on or off", v);
+    } else if (strcmp(k, "pointer_speed") == 0) {
+        if (parse_float(v, POINTER_SPEED_MIN, POINTER_SPEED_MAX, &f))
+            p->pointer_speed = f;
+        else
+            complain(report, problems, l->number, "pointer_speed is not a number from 0.05 to 10", v);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+/** Returns whether key names a profile setting rather than a binding. */
+static bool is_setting(const char* key) {
+    static const char* const names[] = {"device",  "channel",       "gamepad", "extension",
+                                        "pointer", "pointer_speed", "filter",  "rumble"};
+    return find_name(names, (int)(sizeof(names) / sizeof(names[0])), key) >= 0;
+}
+
+/**
+ * Parses the comma-separated host inputs of a binding line into parsed, each fit for a target of kind; "none" gives
+ * no input. Reports the line and returns false when any is invalid or there are more than max.
+ */
+static bool parse_inputs(const ConfigLine* l, uint8_t kind, HostBind* parsed, uint32_t max, uint32_t* count,
+                         FILE* report, uint32_t* problems) {
+    char buffer[CONFIG_LINE_MAX];
+    snprintf(buffer, sizeof(buffer), "%s", l->value);
+    *count = 0;
+    if (strcmp(trim(buffer), "none") == 0)
+        return true;
+    char* save = NULL;
+    for (char* tok = strtok_r(buffer, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
+        char* s = trim(tok);
+        if (*count == max) {
+            complain(report, problems, l->number, max == 1u ? "more than 1 host input" : "more than 8 host inputs",
+                     l->key);
+            return false;
+        }
+        memset(&parsed[*count], 0, sizeof(parsed[*count]));
+        if (!parse_source(s, &parsed[*count]) || !source_fits(kind, parsed[*count].source)) {
+            complain(report, problems, l->number, "not a host input this target takes", s);
+            return false;
+        }
+        (*count)++;
+    }
+    if (!*count) {
+        complain(report, problems, l->number, "no host input", l->key);
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Applies a binding line: "layer" sets or removes the gesture layer input; "<target>" or "layer.<target>" replaces the
+ * target's bindings or its layered bindings with the listed host inputs. An invalid line changes nothing.
+ */
+static void apply_binding(HostProfile* p, const ConfigLine* l, FILE* report, uint32_t* problems) {
+    const bool is_layer = strcmp(l->key, "layer") == 0;
+    const bool layered = strncmp(l->key, LAYER_PREFIX, strlen(LAYER_PREFIX)) == 0;
+    const int t = is_layer ? -1 : find_target(layered ? l->key + strlen(LAYER_PREFIX) : l->key);
+    if (!is_layer && t < 0) {
+        complain(report, problems, l->number, "unknown setting or target", l->key);
+        return;
+    }
+    if ((is_layer || layered) && p->device == HOST_DEVICE_GAMEPAD && p->extension == KPAD_DEV_CLASSIC) {
+        complain(report, problems, l->number, "the Classic Controller scheme has no gesture layer", l->key);
+        return;
+    }
+    HostBind parsed[INPUTS_PER_LINE];
+    uint32_t n = 0;
+    if (!parse_inputs(l, is_layer ? (uint8_t)TK_BUTTON : g_targets[t].kind, parsed, is_layer ? 1u : INPUTS_PER_LINE, &n,
+                      report, problems))
+        return;
+    if (is_layer) {
+        p->has_layer = n != 0;
+        memset(&p->layer, 0, sizeof(p->layer));
+        if (n)
+            p->layer = parsed[0];
+        return;
+    }
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < p->bind_count; i++)
+        if (p->binds[i].target != t || p->binds[i].layered != layered)
+            p->binds[kept++] = p->binds[i];
+    if (kept + n > HOST_BINDS_MAX) {
+        complain(report, problems, l->number, "too many bindings in the profile", l->key);
+        return;
+    }
+    p->bind_count = kept;
+    for (uint32_t i = 0; i < n; i++) {
+        parsed[i].target = (uint8_t)t;
+        parsed[i].layered = layered;
+        p->binds[p->bind_count++] = parsed[i];
+    }
+}
+
+/** Applies a [gestures] line "<gesture>.<peak|samples|hz> = value". */
+static void apply_gesture(HostConfig* config, const ConfigLine* l, FILE* report, uint32_t* problems) {
+    char name[HOST_NAME_MAX];
+    snprintf(name, sizeof(name), "%s", l->key);
+    char* dot = strchr(name, '.');
+    const int g = dot ? (*dot = 0, find_name(g_gesture_names, HOST_GESTURE_COUNT, name)) : -1;
+    if (g < 0) {
+        complain(report, problems, l->number, "not a gesture setting", l->key);
+        return;
+    }
+    HostGestureSetting* s = &config->gestures[g];
+    const char* field = dot + 1;
+    const float peak_max = g == HOST_GESTURE_TWIST ? PI_F : GESTURE_PEAK_MAX;
+    if (strcmp(field, "peak") == 0) {
+        if (!parse_float(l->value, 0.0f, peak_max, &s->peak))
+            complain(report, problems, l->number, "peak is out of range", l->value);
+    } else if (strcmp(field, "samples") == 0) {
+        if (!parse_uint(l->value, 1, GESTURE_SAMPLES_MAX, &s->samples))
+            complain(report, problems, l->number, "samples is not 1 to 400", l->value);
+    } else if (strcmp(field, "hz") == 0) {
+        if (!parse_float(l->value, GESTURE_HZ_MIN, GESTURE_HZ_MAX, &s->hz))
+            complain(report, problems, l->number, "hz is not 0.5 to 30", l->value);
+    } else {
+        complain(report, problems, l->number, "not a gesture setting", l->key);
+    }
+}
+
+/** Reports that memory ran out while the bindings were read and counts it as one problem. */
+static uint32_t out_of_memory(FILE* report) {
+    if (report)
+        fprintf(report, "[input] out of memory reading the bindings; defaults are used\n");
+    return 1;
+}
+
+uint32_t host_config_parse(HostConfig* config, const char* text, FILE* report) {
+    host_config_defaults(config);
+    uint32_t problems = 0;
+    const size_t size = text ? strlen(text) : 0;
+    char* copy = malloc(size + 1u);
+    ConfigLine* lines = calloc(size / 2u + 2u, sizeof(ConfigLine));
+    if (!copy || !lines) {
+        free(copy);
+        free(lines);
+        return out_of_memory(report);
+    }
+    memcpy(copy, text ? text : "", size + 1u);
+    uint32_t count = 0;
+    int section = SECTION_NONE;
+    int profile = -1;
+    bool profile_seen[HOST_PROFILES_MAX] = {false};
+    uint32_t number = 0;
+    char* save = NULL;
+    for (char* raw = copy; raw; raw = save) {
+        save = strchr(raw, '\n');
+        if (save)
+            *save++ = 0;
+        number++;
+        char* s = trim(raw);
+        if (!*s || *s == '#' || *s == ';')
+            continue;
+        if (*s == '[') {
+            char* close = strchr(s, ']');
+            char* inner = close && !close[1] ? (*close = 0, trim(s + 1)) : NULL;
+            section = SECTION_SKIP;
+            if (!inner) {
+                complain(report, &problems, number, "not a section header", s);
+            } else if (strcmp(inner, "gestures") == 0) {
+                section = SECTION_GESTURES;
+            } else if (strcmp(inner, "active") == 0) {
+                section = SECTION_ACTIVE;
+            } else if (strncmp(inner, "profile ", 8) == 0 && valid_profile_name(trim(inner + 8))) {
+                const char* name = trim(inner + 8);
+                profile = find_profile(config, name);
+                if (profile >= 0 && profile_seen[profile]) {
+                    complain(report, &problems, number, "a second section for the profile is ignored", name);
+                } else if (profile < 0 && config->profile_count == HOST_PROFILES_MAX) {
+                    complain(report, &problems, number, "more than 8 profiles", name);
+                } else {
+                    if (profile < 0) {
+                        profile = (int)config->profile_count++;
+                        profile_defaults(&config->profiles[profile], name, HOST_DEVICE_KEYBOARD);
+                    }
+                    profile_seen[profile] = true;
+                    section = SECTION_PROFILE;
+                }
+            } else {
+                complain(report, &problems, number, "unknown section", inner);
+            }
+            continue;
+        }
+        char* eq = strchr(s, '=');
+        if (!eq || section == SECTION_NONE) {
+            complain(report, &problems, number, eq ? "a setting outside any section" : "not a key = value line", s);
+            continue;
+        }
+        if (section == SECTION_SKIP)
+            continue;
+        *eq = 0;
+        ConfigLine* l = &lines[count++];
+        l->number = number;
+        l->section = section;
+        l->profile = profile;
+        l->key = trim(s);
+        l->value = trim(eq + 1);
+    }
+    for (uint32_t pi = 0; pi < config->profile_count; pi++) {
+        if (!profile_seen[pi])
+            continue;
+        HostProfile* p = &config->profiles[pi];
+        bool pointer_set = false;
+        bool extension_set = false;
+        for (uint32_t i = 0; i < count; i++) {
+            const ConfigLine* l = &lines[i];
+            if (l->section != SECTION_PROFILE || l->profile != (int)pi ||
+                !apply_profile_setting(p, l, report, &problems))
+                continue;
+            if (strcmp(l->key, "pointer") == 0 && find_name(g_pointer_names, 4, l->value) >= 0)
+                pointer_set = true;
+            if (strcmp(l->key, "extension") == 0 && find_name(g_extension_names, 3, l->value) >= 0)
+                extension_set = true;
+        }
+        if (!extension_set)
+            p->extension = KPAD_DEV_NUNCHUK;
+        if (!pointer_set)
+            p->pointer = default_pointer(p->device, p->extension);
+        default_binds(p);
+        for (uint32_t i = 0; i < count; i++) {
+            const ConfigLine* l = &lines[i];
+            if (l->section != SECTION_PROFILE || l->profile != (int)pi)
+                continue;
+            if (!is_setting(l->key)) {
+                apply_binding(p, l, report, &problems);
+            } else if (strcmp(l->key, "rumble") == 0 && p->device != HOST_DEVICE_GAMEPAD) {
+                complain(report, &problems, l->number, "rumble is a gamepad setting", NULL);
+                p->rumble = true;
+            }
+        }
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        const ConfigLine* l = &lines[i];
+        if (l->section == SECTION_GESTURES) {
+            apply_gesture(config, l, report, &problems);
+        } else if (l->section == SECTION_ACTIVE) {
+            uint32_t ch = 0;
+            if (!parse_uint(l->key, 1, HOST_CHANNELS, &ch)) {
+                complain(report, &problems, l->number, "not a channel 1 to 4", l->key);
+                continue;
+            }
+            if (strcmp(l->value, "default") == 0) {
+                config->active[ch - 1u] = -1;
+                continue;
+            }
+            const int pi = find_profile(config, l->value);
+            if (pi < 0 || config->profiles[pi].channel != ch - 1u) {
+                complain(report, &problems, l->number,
+                         "no profile of that name bound to the channel; the default rule applies", l->value);
+                config->active[ch - 1u] = -1;
+            } else {
+                config->active[ch - 1u] = pi;
+            }
+        }
+    }
+    for (uint32_t pi = 0; pi < config->profile_count && report; pi++) {
+        const HostProfile* p = &config->profiles[pi];
+        if (p->device == HOST_DEVICE_GAMEPAD && p->extension == KPAD_DEV_CLASSIC) {
+            fprintf(report, "[input] a gamepad profile selects the Classic Controller; this game has no Classic "
+                            "Controller support\n");
+            break;
+        }
+    }
+    free(lines);
+    free(copy);
+    return problems;
+}
+
+bool host_binding_text(const HostProfile* profile, const char* key, char* out, size_t size) {
+    if (!size)
+        return false;
+    out[0] = 0;
+    const bool is_layer = strcmp(key, "layer") == 0;
+    const bool layered = strncmp(key, LAYER_PREFIX, strlen(LAYER_PREFIX)) == 0;
+    const int t = is_layer ? -1 : find_target(layered ? key + strlen(LAYER_PREFIX) : key);
+    if (is_layer) {
+        if (profile->has_layer)
+            source_text(&profile->layer, out, size);
+        return profile->has_layer;
+    }
+    size_t used = 0;
+    for (uint32_t i = 0; i < profile->bind_count; i++) {
+        const HostBind* b = &profile->binds[i];
+        if (b->target != t || b->layered != layered)
+            continue;
+        char text[HOST_NAME_MAX + 8];
+        source_text(b, text, sizeof(text));
+        const int n = snprintf(out + used, size - used, "%s%s", used ? ", " : "", text);
+        if (n < 0 || (size_t)n >= size - used)
+            break;
+        used += (size_t)n;
+    }
+    return used != 0;
+}
+
+/** Writes the commented line of one binding key of a profile, when it has a host input. */
+static void write_binding(const HostProfile* p, const char* key, FILE* out) {
+    char text[BINDING_TEXT_MAX];
+    if (host_binding_text(p, key, text, sizeof(text)))
+        fprintf(out, "#%s = %s\n", key, text);
+}
+
+void host_config_write(const HostConfig* config, FILE* out) {
+    fprintf(out,
+            "# Thawmere input bindings. Every line below that starts with '#' and no blank is a default, kept as a\n"
+            "# comment. To change one, remove its '#' and the '#' of its section header above it, then restart.\n"
+            "# A section header alone changes nothing. An invalid line is reported and its entry keeps the default.\n"
+            "# Host inputs: key:<key name>, mouse:<left|right|middle|x1|x2>, pad:<button|left|right|axis>.\n"
+            "# layer = <input> is the gesture layer input, layer.<target> the target's binding while it is held.\n");
+    for (uint32_t pi = 0; pi < config->profile_count; pi++) {
+        const HostProfile* p = &config->profiles[pi];
+        fprintf(out, "\n#[profile %s]\n#device = %s\n#channel = %u\n", p->name,
+                p->device == HOST_DEVICE_KEYBOARD ? "keyboard" : "gamepad", p->channel + 1u);
+        if (p->device == HOST_DEVICE_GAMEPAD)
+            fprintf(out, "#gamepad = %u\n#rumble = %s\n", p->pad + 1u, p->rumble ? "on" : "off");
+        fprintf(out, "#extension = %s\n#pointer = %s\n#filter = %s\n#pointer_speed = %g\n",
+                g_extension_names[p->extension < 3u ? p->extension : 0], g_pointer_names[p->pointer],
+                p->direct ? "direct" : "console", (double)p->pointer_speed);
+        write_binding(p, "layer", out);
+        for (size_t t = 0; t < TARGET_COUNT; t++)
+            write_binding(p, g_targets[t].name, out);
+        for (size_t t = 0; t < TARGET_COUNT; t++) {
+            char key[HOST_NAME_MAX + sizeof(LAYER_PREFIX)];
+            snprintf(key, sizeof(key), LAYER_PREFIX "%s", g_targets[t].name);
+            write_binding(p, key, out);
+        }
+    }
+    fprintf(out, "\n#[gestures]\n");
+    for (uint32_t g = 0; g < HOST_GESTURE_COUNT; g++)
+        fprintf(out, "#%s.peak = %g\n#%s.samples = %u\n#%s.hz = %g\n", g_gesture_names[g],
+                (double)config->gestures[g].peak, g_gesture_names[g], config->gestures[g].samples, g_gesture_names[g],
+                (double)config->gestures[g].hz);
+    fprintf(out, "\n#[active]\n");
+    for (uint32_t ch = 0; ch < HOST_CHANNELS; ch++) {
+        const int a = config->active[ch];
+        fprintf(out, "#%u = %s\n", ch + 1u, a >= 0 ? config->profiles[a].name : "default");
+    }
+}
+
+uint32_t host_config_load(HostConfig* config, const char* path, FILE* report) {
+    host_config_defaults(config);
+    FILE* f = fopen(path, "r");
+    if (!f && errno == ENOENT) {
+        FILE* w = fopen(path, "wx");
+        if (!w) {
+            if (report)
+                fprintf(report, "[input] cannot write the default bindings file (%s); defaults are used\n",
+                        strerror(errno));
+            return 1;
+        }
+        host_config_write(config, w);
+        const bool ok = fclose(w) == 0;
+        if (report)
+            fprintf(report, ok ? "[input] wrote the default bindings file\n"
+                               : "[input] writing the default bindings file failed; defaults are used\n");
+        return ok ? 0 : 1;
+    }
+    if (!f) {
+        if (report)
+            fprintf(report, "[input] cannot read the bindings file (%s); defaults are used\n", strerror(errno));
+        return 1;
+    }
+    char* text = malloc(CONFIG_FILE_MAX + 1u);
+    if (!text) {
+        fclose(f);
+        return out_of_memory(report);
+    }
+    const size_t n = fread(text, 1, CONFIG_FILE_MAX + 1u, f);
+    fclose(f);
+    if (n > CONFIG_FILE_MAX) {
+        free(text);
+        if (report)
+            fprintf(report, "[input] the bindings file is larger than 64 KiB; defaults are used\n");
+        return 1;
+    }
+    text[n] = 0;
+    const uint32_t problems = host_config_parse(config, text, report);
+    free(text);
+    return problems;
+}
+
+/** Parses "x/y" into two floats in [lo, hi]; false otherwise. */
+static bool parse_pair(const char* text, float lo, float hi, float out[2]) {
+    char buffer[64];
+    if (strlen(text) >= sizeof(buffer))
+        return false;
+    snprintf(buffer, sizeof(buffer), "%s", text);
+    char* slash = strchr(buffer, '/');
+    if (!slash)
+        return false;
+    *slash = 0;
+    return parse_float(buffer, lo, hi, &out[0]) && parse_float(slash + 1, lo, hi, &out[1]);
+}
+
+/** Parses one optional script item "retrace:name=value" into item; false when it is not valid. */
+static bool parse_item(const char* token, HostScriptItem* item) {
+    memset(item, 0, sizeof(*item));
+    const char* colon = strchr(token, ':');
+    if (!colon || colon == token || colon - token > 19)
+        return false;
+    uint64_t retrace = 0;
+    for (const char* p = token; p < colon; p++) {
+        if (*p < '0' || *p > '9')
+            return false;
+        retrace = retrace * 10u + (uint64_t)(*p - '0');
+    }
+    item->retrace = retrace;
+    const char* eq = strchr(colon, '=');
+    char name[16];
+    const size_t len = (size_t)(eq - colon - 1);
+    if (!len || len >= sizeof(name))
+        return false;
+    memcpy(name, colon + 1, len);
+    name[len] = 0;
+    const char* v = eq + 1;
+    int i;
+    if (strcmp(name, "ptr") == 0) {
+        if (strcmp(v, "off") == 0) {
+            item->kind = SI_POINTER_OFF;
+            return true;
+        }
+        item->kind = SI_POINTER;
+        return parse_pair(v, -SCRIPT_POS_LIMIT, SCRIPT_POS_LIMIT, item->v);
+    }
+    if (strcmp(name, "roll") == 0) {
+        item->kind = SI_ROLL;
+        return parse_float(v, -PI_F, PI_F, &item->v[0]);
+    }
+    if (strcmp(name, "stick") == 0 || strcmp(name, "lstick") == 0 || strcmp(name, "rstick") == 0) {
+        item->kind = name[0] == 's' ? SI_STICK : name[0] == 'l' ? SI_LSTICK : SI_RSTICK;
+        return parse_pair(v, -1.0f, 1.0f, item->v);
+    }
+    if (strcmp(name, "trig") == 0) {
+        item->kind = SI_TRIGGERS;
+        return parse_pair(v, 0.0f, 1.0f, item->v);
+    }
+    if (strcmp(name, "cbtn") == 0) {
+        item->kind = SI_CLASSIC_BUTTONS;
+        char* end = NULL;
+        if (!isxdigit((unsigned char)*v))
+            return false;
+        errno = 0;
+        const unsigned long mask = strtoul(v, &end, 16);
+        item->u = (uint32_t)mask;
+        return !errno && !*end && mask <= 0xFFFFul;
+    }
+    if (strcmp(name, "ext") == 0) {
+        item->kind = SI_EXTENSION;
+        if ((i = find_name(g_extension_names, 3, v)) < 0)
+            return false;
+        item->u = (uint32_t)i;
+        return true;
+    }
+    if (strcmp(name, "gesture") == 0 || strcmp(name, "release") == 0) {
+        item->kind = name[0] == 'g' ? SI_GESTURE : SI_RELEASE;
+        if ((i = find_name(g_gesture_names, HOST_GESTURE_COUNT, v)) < 0)
+            return false;
+        item->u = (uint32_t)i;
+        return true;
+    }
+    return false;
+}
+
+bool host_script_parse(const char* text, HostScript* script) {
+    memset(script, 0, sizeof(*script));
+    if (!text || !strchr(text, '='))
+        return pad_parse_script(text, &script->pad);
+    const size_t size = strlen(text);
+    if (size >= HOST_SCRIPT_TEXT_MAX)
+        return false;
+    char copy[HOST_SCRIPT_TEXT_MAX];
+    char steps[HOST_SCRIPT_TEXT_MAX];
+    memcpy(copy, text, size + 1u);
+    steps[0] = 0;
+    size_t steps_len = 0;
+    const char* p = copy;
+    while (true) {
+        char* comma = strchr(p, ',');
+        if (comma)
+            *comma = 0;
+        if (!*p)
+            goto invalid;
+        if (strchr(p, '=')) {
+            if (script->item_count == HOST_SCRIPT_ITEMS_MAX)
+                goto invalid;
+            HostScriptItem* item = &script->items[script->item_count];
+            if (!parse_item(p, item))
+                goto invalid;
+            if (script->item_count && item->retrace < script->items[script->item_count - 1u].retrace)
+                goto invalid;
+            script->item_count++;
+        } else {
+            steps_len +=
+                (size_t)snprintf(steps + steps_len, sizeof(steps) - steps_len, "%s%s", steps_len ? "," : "", p);
+        }
+        if (!comma)
+            break;
+        p = comma + 1;
+    }
+    if (steps_len && !pad_parse_script(steps, &script->pad))
+        goto invalid;
+    return true;
+invalid:
+    memset(script, 0, sizeof(*script));
+    return false;
+}
+
+uint32_t host_script_device(const HostScript* script, uint64_t retrace, uint32_t fallback) {
+    uint32_t device = fallback;
+    for (uint32_t i = 0; i < script->item_count && script->items[i].retrace <= retrace; i++)
+        if (script->items[i].kind == SI_EXTENSION)
+            device = script->items[i].u;
+    return device;
+}
+
+void host_input_init(HostInput* input, const HostConfig* config) {
+    memset(input, 0, sizeof(*input));
+    if (config)
+        input->config = *config;
+    else
+        host_config_defaults(&input->config);
+}
+
+bool host_input_set_script(HostInput* input, const char* text) {
+    input->script_valid = text && host_script_parse(text, &input->script);
+    if (!input->script_valid)
+        memset(&input->script, 0, sizeof(input->script));
+    return input->script_valid;
+}
+
+void host_input_set_live(HostInput* input, bool live) {
+    input->live = live;
+}
+
+/** Returns a binding's value for profile p, and for a stick its pair in xy (y up). */
+static float source_value(const HostInput* input, const HostProfile* p, const HostBind* b, float xy[2]) {
+    xy[0] = xy[1] = 0;
+    const HostPad* pad = &input->pads[p->pad];
+    switch (b->source) {
+    case SRC_KEY:
+        for (uint32_t i = 0; i < input->key_count; i++)
+            if (strcasecmp(input->keys_down[i], b->key) == 0)
+                return 1.0f;
+        return 0;
+    case SRC_MOUSE:
+        return input->mouse_buttons >> b->code & 1u ? 1.0f : 0;
+    case SRC_PAD_BUTTON:
+        return pad->connected && pad->buttons >> b->code & 1u ? 1.0f : 0;
+    case SRC_PAD_STICK:
+        if (!pad->connected)
+            return 0;
+        xy[0] = pad->axes[b->code ? HOST_PAD_RIGHTX : HOST_PAD_LEFTX];
+        xy[1] = -pad->axes[b->code ? HOST_PAD_RIGHTY : HOST_PAD_LEFTY];
+        return sqrtf(xy[0] * xy[0] + xy[1] * xy[1]);
+    default:
+        if (!pad->connected)
+            return 0;
+        return b->code == HOST_PAD_LEFTY || b->code == HOST_PAD_RIGHTY ? -pad->axes[b->code] : pad->axes[b->code];
+    }
+}
+
+/** Returns whether two bindings read the same host input; a gamepad stick shares it with its two axes. */
+static bool same_input(const HostBind* a, const HostBind* b) {
+    if (a->source == b->source)
+        return a->source == SRC_KEY ? strcasecmp(a->key, b->key) == 0 : a->code == b->code;
+    if (a->source == SRC_PAD_STICK && b->source == SRC_PAD_AXIS)
+        return b->code / 2u == a->code && b->code < HOST_PAD_LTRIGGER;
+    if (b->source == SRC_PAD_STICK && a->source == SRC_PAD_AXIS)
+        return a->code / 2u == b->code && a->code < HOST_PAD_LTRIGGER;
+    return false;
+}
+
+/** Returns whether a target keeps the meaning of its press; sticks, roll axes and analog triggers do not. */
+static bool target_latched(uint8_t kind) {
+    return kind != TK_STICK && kind != TK_ROLL_AXIS && kind != TK_TRIGGER;
+}
+
+/** Returns whether the layer input of profile p is held. */
+static bool layer_held(const HostInput* input, const HostProfile* p) {
+    float xy[2];
+    return p->has_layer && source_value(input, p, &p->layer, xy) > BUTTON_ON;
+}
+
+/** Returns whether the host input of b has a layered binding in profile p. */
+static bool has_layered(const HostProfile* p, const HostBind* b) {
+    for (uint32_t i = 0; i < p->bind_count; i++)
+        if (p->binds[i].layered && same_input(&p->binds[i], b))
+            return true;
+    return false;
+}
+
+/**
+ * Notes every press and release of the bound buttons: at a press, whether it was made with the layer held and the input
+ * has a layered binding. Called after every device change, so the order of the layer and a button is kept.
+ */
+static void latch_presses(HostInput* input) {
+    for (uint32_t pi = 0; pi < input->config.profile_count; pi++) {
+        HostProfile* p = &input->config.profiles[pi];
+        const bool layer = layer_held(input, p);
+        for (uint32_t i = 0; i < p->bind_count; i++) {
+            HostBind* b = &p->binds[i];
+            float xy[2];
+            const bool down = source_value(input, p, b, xy) > BUTTON_ON;
+            if (down && !b->down)
+                b->under_layer = layer && has_layered(p, b);
+            b->down = down;
+        }
+    }
+}
+
+/**
+ * Returns whether binding b of profile p applies now: never for the layer input itself; a button keeps the side of the
+ * layer it was pressed on; a stick or axis takes the layered binding while the layer is held, else the base one.
+ */
+static bool bind_active(const HostInput* input, const HostProfile* p, const HostBind* b) {
+    if (p->has_layer && same_input(&p->layer, b))
+        return false;
+    if (target_latched(g_targets[b->target].kind))
+        return b->layered == b->under_layer;
+    const bool held = layer_held(input, p);
+    return b->layered ? held : !(held && has_layered(p, b));
+}
+
+void host_input_key(HostInput* input, const char* name, bool down) {
+    if (!name || !*name || strlen(name) >= HOST_NAME_MAX)
+        return;
+    uint32_t i = 0;
+    while (i < input->key_count && strcasecmp(input->keys_down[i], name) != 0)
+        i++;
+    if (i == input->key_count) {
+        if (!down || input->key_count == HOST_KEYS_DOWN_MAX)
+            return;
+        snprintf(input->keys_down[input->key_count++], HOST_NAME_MAX, "%s", name);
+    } else {
+        if (down)
+            return;
+        memmove(input->keys_down[i], input->keys_down[i + 1u],
+                sizeof(input->keys_down[0]) * (input->key_count - i - 1u));
+        input->key_count--;
+    }
+    latch_presses(input);
+}
+
+void host_input_mouse_button(HostInput* input, HostMouseButton button, bool down) {
+    if (button >= HOST_MOUSE_BUTTON_COUNT)
+        return;
+    if (down)
+        input->mouse_buttons |= 1u << button;
+    else
+        input->mouse_buttons &= ~(1u << button);
+    latch_presses(input);
+}
+
+void host_input_mouse_move(HostInput* input, float x, float y, float left, float top, float width, float height) {
+    input->mouse_stamp = ++input->stamp;
+    const bool inside = width > 0 && height > 0 && x >= left && x < left + width && y >= top && y < top + height;
+    input->mouse_on = inside;
+    if (!inside)
+        return;
+    input->mouse_pos[0] = (x - left) / width * 2.0f * POINTER_RANGE - POINTER_RANGE;
+    input->mouse_pos[1] = (y - top) / height * 2.0f * POINTER_RANGE - POINTER_RANGE;
+}
+
+int32_t host_input_pad_slot(const HostInput* input, uint32_t id) {
+    for (uint32_t i = 0; i < HOST_PADS; i++)
+        if (input->pads[i].connected && input->pads[i].id == id)
+            return (int32_t)i;
+    return -1;
+}
+
+int32_t host_input_pad_added(HostInput* input, uint32_t id) {
+    const int32_t existing = host_input_pad_slot(input, id);
+    if (existing >= 0)
+        return existing;
+    for (uint32_t i = 0; i < HOST_PADS; i++) {
+        if (!input->pads[i].connected) {
+            memset(&input->pads[i], 0, sizeof(input->pads[i]));
+            input->pads[i].connected = true;
+            input->pads[i].id = id;
+            return (int32_t)i;
+        }
+    }
+    return -1;
+}
+
+void host_input_pad_removed(HostInput* input, uint32_t id) {
+    const int32_t slot = host_input_pad_slot(input, id);
+    if (slot < 0)
+        return;
+    memset(&input->pads[slot], 0, sizeof(input->pads[slot]));
+    latch_presses(input);
+}
+
+void host_input_pad_button(HostInput* input, uint32_t id, HostPadButton button, bool down) {
+    const int32_t slot = host_input_pad_slot(input, id);
+    if (slot < 0 || button >= HOST_PAD_BUTTON_COUNT)
+        return;
+    if (down)
+        input->pads[slot].buttons |= 1u << button;
+    else
+        input->pads[slot].buttons &= ~(1u << button);
+    latch_presses(input);
+}
+
+void host_input_pad_axis(HostInput* input, uint32_t id, HostPadAxis axis, float value) {
+    const int32_t slot = host_input_pad_slot(input, id);
+    if (slot < 0 || axis >= HOST_PAD_AXIS_COUNT || !isfinite(value))
+        return;
+    const float lo = axis >= HOST_PAD_LTRIGGER ? 0.0f : -1.0f;
+    input->pads[slot].axes[axis] = value < lo ? lo : value > 1.0f ? 1.0f : value;
+    latch_presses(input);
+}
+
+void host_input_advance(HostInput* input, float dt) {
+    input->dt = dt > 0 && isfinite(dt) ? dt : 0;
+}
+
+/** Returns whether the device of a profile is there now. */
+static bool profile_present(const HostInput* input, const HostProfile* p) {
+    return p->device == HOST_DEVICE_KEYBOARD ? input->live : input->pads[p->pad].connected;
+}
+
+/** Returns the active profile of channel (6.2), or -1 when no profile bound to it is present. */
+static int active_profile(const HostInput* input, uint32_t channel) {
+    const HostConfig* c = &input->config;
+    const int named = c->active[channel];
+    if (named >= 0 && (uint32_t)named < c->profile_count && c->profiles[named].channel == channel &&
+        profile_present(input, &c->profiles[named]))
+        return named;
+    for (int pass = 0; pass < 2; pass++)
+        for (uint32_t i = 0; i < c->profile_count; i++) {
+            const HostProfile* p = &c->profiles[i];
+            const HostDeviceKind want = pass == 0 ? HOST_DEVICE_GAMEPAD : HOST_DEVICE_KEYBOARD;
+            if (p->channel == channel && p->device == want && profile_present(input, p))
+                return (int)i;
+        }
+    return -1;
+}
+
+bool host_input_presence(const HostInput* input, uint32_t channel, uint32_t* device_type) {
+    if (channel >= HOST_CHANNELS)
+        return false;
+    const int a = active_profile(input, channel);
+    if (a < 0)
+        return false;
+    if (device_type)
+        *device_type = input->config.profiles[a].extension;
+    return true;
+}
+
+/** Returns whether a part is presented by a channel showing device type. */
+static bool part_presented(uint8_t part, uint32_t device_type) {
+    return part == PART_REMOTE || (part == PART_NUNCHUK && device_type == KPAD_DEV_NUNCHUK) ||
+           (part == PART_CLASSIC && device_type == KPAD_DEV_CLASSIC);
+}
+
+/** Returns whether binding b of profile p is a button that is down now on a channel showing device type. */
+static bool button_down(const HostInput* input, const HostProfile* p, const HostBind* b, uint32_t device_type) {
+    const Target* t = &g_targets[b->target];
+    float xy[2];
+    return t->kind == TK_BUTTON && part_presented(t->part, device_type) && bind_active(input, p, b) &&
+           source_value(input, p, b, xy) > BUTTON_ON;
+}
+
+/** Returns the Classic L and R buttons the analog triggers press at full pull. */
+static uint16_t trigger_buttons(float left, float right) {
+    return (uint16_t)((left >= TRIGGER_FULL ? CLASSIC_L : 0u) | (right >= TRIGGER_FULL ? CLASSIC_R : 0u));
+}
+
+void host_input_buttons_now(const HostInput* input, uint32_t channel, uint16_t* buttons, uint16_t* classic) {
+    *buttons = 0;
+    *classic = 0;
+    uint32_t device = 0;
+    if (!host_input_presence(input, channel, &device))
+        return;
+    float triggers[2] = {0};
+    for (uint32_t pi = 0; pi < input->config.profile_count; pi++) {
+        const HostProfile* p = &input->config.profiles[pi];
+        if (p->channel != channel || !profile_present(input, p))
+            continue;
+        for (uint32_t i = 0; i < p->bind_count; i++) {
+            const HostBind* b = &p->binds[i];
+            const Target* t = &g_targets[b->target];
+            if (t->kind == TK_TRIGGER && device == KPAD_DEV_CLASSIC && bind_active(input, p, b)) {
+                float xy[2];
+                const float v = source_value(input, p, b, xy);
+                const float level = b->source == SRC_PAD_AXIS ? v : v > BUTTON_ON ? 1.0f : 0.0f;
+                if (level > triggers[t->index])
+                    triggers[t->index] = level;
+            } else if (button_down(input, p, b, device)) {
+                *(t->part == PART_CLASSIC ? classic : buttons) |= t->bit;
+            }
+        }
+    }
+    if (device == KPAD_DEV_CLASSIC)
+        *classic |= trigger_buttons(triggers[0], triggers[1]);
+}
+
+const char* host_input_active_name(const HostInput* input, uint32_t channel) {
+    if (channel >= HOST_CHANNELS)
+        return NULL;
+    const int a = active_profile(input, channel);
+    return a < 0 ? NULL : input->config.profiles[a].name;
+}
+
+bool host_input_mouse_pointer(const HostInput* input, uint32_t channel) {
+    for (uint32_t pi = 0; pi < input->config.profile_count; pi++) {
+        const HostProfile* p = &input->config.profiles[pi];
+        if (p->channel == channel && p->pointer == HOST_POINTER_MOUSE && profile_present(input, p))
+            return true;
+    }
+    return false;
+}
+
+void host_input_log_fallback(HostInput* input, FILE* out) {
+    if (!input->live)
+        return;
+    for (uint32_t ch = 0; ch < HOST_CHANNELS; ch++) {
+        const int named = input->config.active[ch];
+        const bool absent = named >= 0 && (uint32_t)named < input->config.profile_count &&
+                            input->config.profiles[named].channel == ch &&
+                            !profile_present(input, &input->config.profiles[named]);
+        if (absent && !input->ch[ch].named_absent && out)
+            fprintf(out, "[input] ch%u: the named profile %s has no device; the default rule applies\n", ch,
+                    input->config.profiles[named].name);
+        input->ch[ch].named_absent = absent;
+    }
+}
+
+/** Returns a half-sine impulse of n samples at step (0 outside). */
+static float impulse(uint32_t step, uint32_t n) {
+    return n && step < n ? sinf(PI_F * ((float)step + 0.5f) / (float)n) : 0.0f;
+}
+
+/**
+ * Runs the gestures of channel for one sample with the held state of each gesture binding: a one-shot gesture runs its
+ * waveform once per press, the repeated motion and the Nunchuk shake run while held. Adds the waveforms to acc and
+ * ext_acc and returns the twist's roll.
+ */
+static float run_gestures(HostInput* input, uint32_t channel, const bool held[HOST_GESTURE_COUNT], float acc[3],
+                          float ext_acc[3]) {
+    HostChannel* c = &input->ch[channel];
+    float twist = 0;
+    for (uint32_t g = 0; g < HOST_GESTURE_COUNT; g++) {
+        HostGestureRun* run = &c->gestures[g];
+        const HostGestureSetting* s = &input->config.gestures[g];
+        const bool press = held[g] && !run->held;
+        run->held = held[g];
+        const bool continuous = g == HOST_GESTURE_REPEAT || g == HOST_GESTURE_SHAKE;
+        if (press) {
+            run->running = true;
+            run->step = 0;
+            c->gestures_fired++;
+        }
+        if (continuous && !held[g])
+            run->running = false;
+        if (!run->running)
+            continue;
+        const uint32_t n = s->samples ? s->samples : 1u;
+        const uint32_t half = n / 2u ? n / 2u : 1u;
+        const float t = (float)run->step * input->dt;
+        switch (g) {
+        case HOST_GESTURE_PUSH:
+        case HOST_GESTURE_PULL: {
+            const float w = run->step < half ? impulse(run->step, half) : -0.5f * impulse(run->step - half, n - half);
+            acc[2] += (g == HOST_GESTURE_PUSH ? 1.0f : -1.0f) * s->peak * w;
+            break;
+        }
+        case HOST_GESTURE_LEFT:
+            acc[0] -= s->peak * impulse(run->step, n);
+            break;
+        case HOST_GESTURE_RIGHT:
+            acc[0] += s->peak * impulse(run->step, n);
+            break;
+        case HOST_GESTURE_DOWN:
+            acc[1] += s->peak * impulse(run->step, n);
+            break;
+        case HOST_GESTURE_GRAB:
+            acc[2] -= s->peak * impulse(run->step, n);
+            break;
+        case HOST_GESTURE_REPEAT:
+            acc[1] += s->peak * sinf(2.0f * PI_F * s->hz * t);
+            break;
+        case HOST_GESTURE_SHAKE:
+            ext_acc[1] += s->peak * sinf(2.0f * PI_F * s->hz * t);
+            break;
+        case HOST_GESTURE_TWIST:
+            twist += s->peak * impulse(run->step, n);
+            break;
+        default:
+            break;
+        }
+        run->step++;
+        if (!continuous && run->step >= n)
+            run->running = false;
+    }
+    return twist;
+}
+
+/** Sets out to the controller at rest: pointer off, acceleration (0, -1, 0) on the Remote and the Nunchuk, distance 1.
+ */
+static void rest_sample(KpadHostSample* out) {
+    memset(out, 0, sizeof(*out));
+    out->acc[1] = -1.0f;
+    out->ext_acc[1] = -1.0f;
+    out->dist = 1.0f;
+}
+
+/** Turns the Remote's resting gravity by roll r: acc (sin r, -cos r, 0) plus what the gestures added. */
+static void apply_roll(KpadHostSample* out, float r) {
+    out->roll = r;
+    if (r == 0.0f)
+        return;
+    out->acc[0] += sinf(r);
+    out->acc[1] += 1.0f - cosf(r);
+}
+
+/** Clamps v to -1..1. */
+static float unit(float v) {
+    return v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v;
+}
+
+/** One pointer candidate: on screen or not, its position, when it last moved and its filter. */
+typedef struct PointerCandidate {
+    bool on;
+    float pos[2];
+    uint64_t stamp;
+    bool direct;
+} PointerCandidate;
+
+/** Returns whether the layer holds the stick pointer of p: it is held and the pointer stick has a layered binding. */
+static bool pointer_held(const HostInput* input, const HostProfile* p) {
+    if (!layer_held(input, p))
+        return false;
+    const HostBind stick = {.source = SRC_PAD_STICK, .code = p->pointer == HOST_POINTER_RSTICK};
+    return (p->pointer == HOST_POINTER_RSTICK || p->pointer == HOST_POINTER_LSTICK) && has_layered(p, &stick);
+}
+
+/**
+ * Moves a stick pointer of profile p by its stick for one sample, unless the layer holds it, and gives it through cand.
+ * Returns false while the stick pointer is still unused: it is off until first pushed beyond the dead zone or
+ * recentered.
+ */
+static bool stick_pointer(HostInput* input, HostProfile* p, PointerCandidate* cand) {
+    const HostPad* pad = &input->pads[p->pad];
+    const bool right = p->pointer == HOST_POINTER_RSTICK;
+    const float vx = pad->axes[right ? HOST_PAD_RIGHTX : HOST_PAD_LEFTX];
+    const float vy = pad->axes[right ? HOST_PAD_RIGHTY : HOST_PAD_LEFTY];
+    if (!pointer_held(input, p) && sqrtf(vx * vx + vy * vy) > POINTER_STICK_DEAD) {
+        const float step = p->pointer_speed * 2.0f * POINTER_RANGE * input->dt;
+        p->stick_pointer[0] = unit(p->stick_pointer[0] + vx * step);
+        p->stick_pointer[1] = unit(p->stick_pointer[1] + vy * step);
+        p->stick_stamp = ++input->stamp;
+        p->stick_used = true;
+    }
+    *cand = (PointerCandidate){true, {p->stick_pointer[0], p->stick_pointer[1]}, p->stick_stamp, p->direct};
+    return p->stick_used;
+}
+
+void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) {
+    rest_sample(out);
+    if (channel >= HOST_CHANNELS)
+        return;
+    HostChannel* c = &input->ch[channel];
+    c->samples++;
+    uint32_t device = 0;
+    host_input_presence(input, channel, &device);
+    float sticks[STICKS][2] = {{0}};
+    float triggers[2] = {0};
+    float roll_dir = 0;
+    float roll_axis = 0;
+    bool held[HOST_GESTURE_COUNT] = {false};
+    PointerCandidate best = {false, {0, 0}, 0, false};
+    bool have_pointer = false;
+    for (uint32_t pi = 0; pi < input->config.profile_count; pi++) {
+        HostProfile* p = &input->config.profiles[pi];
+        if (p->channel != channel || !profile_present(input, p))
+            continue;
+        for (uint32_t i = 0; i < p->bind_count; i++) {
+            HostBind* b = &p->binds[i];
+            const Target* t = &g_targets[b->target];
+            float xy[2];
+            float v = source_value(input, p, b, xy);
+            if (!bind_active(input, p, b))
+                v = xy[0] = xy[1] = 0;
+            const bool on = v > BUTTON_ON;
+            const bool presented = part_presented(t->part, device);
+            if (!presented) {
+                if (on && !b->was_on)
+                    c->ignored++;
+                b->was_on = on;
+                continue;
+            }
+            switch (t->kind) {
+            case TK_BUTTON:
+                if (on && t->part == PART_CLASSIC)
+                    out->classic_buttons |= t->bit;
+                else if (on)
+                    out->buttons |= t->bit;
+                break;
+            case TK_STICK:
+                sticks[t->index][0] += xy[0];
+                sticks[t->index][1] += xy[1];
+                break;
+            case TK_STICK_DIR:
+                if (on)
+                    sticks[t->index][t->bit >= DIR_LEFT ? 0 : 1] +=
+                        t->bit == DIR_UP || t->bit == DIR_RIGHT ? 1.0f : -1.0f;
+                break;
+            case TK_TRIGGER: {
+                const float level = b->source == SRC_PAD_AXIS ? v : on ? 1.0f : 0.0f;
+                if (level > triggers[t->index])
+                    triggers[t->index] = level;
+                break;
+            }
+            case TK_GESTURE:
+                held[t->index] = held[t->index] || on;
+                break;
+            case TK_ROLL_DIR:
+                if (on)
+                    roll_dir += t->bit ? 1.0f : -1.0f;
+                break;
+            case TK_ROLL_AXIS:
+                roll_axis += v;
+                break;
+            case TK_RECENTER:
+                if (on && !b->was_on && !pointer_held(input, p)) {
+                    p->stick_pointer[0] = p->stick_pointer[1] = 0;
+                    p->stick_stamp = ++input->stamp;
+                    p->stick_used = true;
+                }
+                break;
+            default:
+                break;
+            }
+            b->was_on = on;
+        }
+        PointerCandidate cand = {false, {0, 0}, 0, false};
+        bool has = false;
+        if (p->pointer == HOST_POINTER_MOUSE) {
+            cand = (PointerCandidate){
+                input->mouse_on, {input->mouse_pos[0], input->mouse_pos[1]}, input->mouse_stamp, p->direct};
+            has = true;
+        } else if (p->pointer == HOST_POINTER_RSTICK || p->pointer == HOST_POINTER_LSTICK) {
+            has = stick_pointer(input, p, &cand);
+        }
+        if (has && (!have_pointer || cand.stamp > best.stamp || (cand.stamp == best.stamp && cand.on && !best.on))) {
+            best = cand;
+            have_pointer = true;
+        }
+    }
+    out->stick[0] = unit(sticks[STICK_NUNCHUK][0]);
+    out->stick[1] = unit(sticks[STICK_NUNCHUK][1]);
+    for (uint32_t i = 0; i < 2u; i++) {
+        out->classic_left[i] = unit(sticks[STICK_CLASSIC_LEFT][i]);
+        out->classic_right[i] = unit(sticks[STICK_CLASSIC_RIGHT][i]);
+        out->classic_trigger[i] = triggers[i] < 0 ? 0 : triggers[i] > 1.0f ? 1.0f : triggers[i];
+    }
+    if (device == KPAD_DEV_CLASSIC)
+        out->classic_buttons |= trigger_buttons(out->classic_trigger[0], out->classic_trigger[1]);
+    if (have_pointer && best.on) {
+        out->pointer = true;
+        out->pos[0] = best.pos[0];
+        out->pos[1] = best.pos[1];
+        out->direct = best.direct;
+    }
+    if (fabsf(roll_axis) > ROLL_AXIS_DEAD) {
+        c->roll = unit(roll_axis) * ROLL_MAX;
+    } else if (roll_dir != 0.0f) {
+        c->roll += unit(roll_dir) * ROLL_RATE * input->dt;
+        c->roll = c->roll > ROLL_MAX ? ROLL_MAX : c->roll < -ROLL_MAX ? -ROLL_MAX : c->roll;
+    } else {
+        const float back = ROLL_RETURN_RATE * input->dt;
+        c->roll = fabsf(c->roll) <= back ? 0.0f : c->roll - (c->roll > 0 ? back : -back);
+    }
+    const float twist = run_gestures(input, channel, held, out->acc, out->ext_acc);
+    apply_roll(out, c->roll + twist);
+    if (out->pointer)
+        c->pointer_samples++;
+}
+
+void host_input_script_sample(HostInput* input, uint64_t retrace, uint16_t buttons, KpadHostSample* out) {
+    rest_sample(out);
+    out->buttons = buttons;
+    const HostScript* s = &input->script;
+    if (!input->script_valid)
+        return;
+    HostChannel* c = &input->ch[0];
+    c->samples++;
+    if (!s->item_count)
+        return;
+    bool held[HOST_GESTURE_COUNT] = {false};
+    float roll = 0;
+    for (uint32_t i = 0; i < s->item_count && s->items[i].retrace <= retrace; i++) {
+        const HostScriptItem* it = &s->items[i];
+        switch (it->kind) {
+        case SI_POINTER:
+            out->pointer = true;
+            out->pos[0] = it->v[0];
+            out->pos[1] = it->v[1];
+            break;
+        case SI_POINTER_OFF:
+            out->pointer = false;
+            out->pos[0] = out->pos[1] = 0;
+            break;
+        case SI_ROLL:
+            roll = it->v[0];
+            break;
+        case SI_STICK:
+            out->stick[0] = it->v[0];
+            out->stick[1] = it->v[1];
+            break;
+        case SI_CLASSIC_BUTTONS:
+            out->classic_buttons = (uint16_t)it->u;
+            break;
+        case SI_LSTICK:
+            out->classic_left[0] = it->v[0];
+            out->classic_left[1] = it->v[1];
+            break;
+        case SI_RSTICK:
+            out->classic_right[0] = it->v[0];
+            out->classic_right[1] = it->v[1];
+            break;
+        case SI_TRIGGERS:
+            out->classic_trigger[0] = it->v[0];
+            out->classic_trigger[1] = it->v[1];
+            break;
+        case SI_GESTURE:
+            held[it->u] = true;
+            break;
+        case SI_RELEASE:
+            held[it->u] = false;
+            break;
+        default:
+            break;
+        }
+    }
+    const float twist = run_gestures(input, 0, held, out->acc, out->ext_acc);
+    apply_roll(out, roll + twist);
+    if (out->pointer)
+        c->pointer_samples++;
+}
+
+void host_input_set_motor(HostInput* input, uint32_t channel, bool on) {
+    if (channel < HOST_CHANNELS)
+        input->ch[channel].motor = on;
+}
+
+bool host_input_pad_rumble(const HostInput* input, uint32_t slot) {
+    if (slot >= HOST_PADS || !input->pads[slot].connected)
+        return false;
+    for (uint32_t ch = 0; ch < HOST_CHANNELS; ch++) {
+        if (!input->ch[ch].motor)
+            continue;
+        for (uint32_t pi = 0; pi < input->config.profile_count; pi++) {
+            const HostProfile* p = &input->config.profiles[pi];
+            if (p->channel == ch && p->device == HOST_DEVICE_GAMEPAD && p->pad == slot && p->rumble)
+                return true;
+        }
+    }
+    return false;
+}
+
+void host_input_report(const HostInput* input, FILE* out) {
+    for (uint32_t ch = 0; ch < HOST_CHANNELS; ch++) {
+        const HostChannel* c = &input->ch[ch];
+        if (!c->samples && !c->gestures_fired && !c->ignored)
+            continue;
+        fprintf(out,
+                "input ch%u     : %llu host samples, %llu pointer-on, %llu gestures fired, %llu inputs ignored (bound "
+                "to an extension not presented)\n",
+                ch, (unsigned long long)c->samples, (unsigned long long)c->pointer_samples,
+                (unsigned long long)c->gestures_fired, (unsigned long long)c->ignored);
+    }
+}
