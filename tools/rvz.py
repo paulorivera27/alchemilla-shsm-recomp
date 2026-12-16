@@ -15,9 +15,18 @@ class RVZ:
 
     def __init__(self, path):
         self.f = open(path, 'rb')
+        try:
+            self._read_headers()
+        except BaseException:
+            self.f.close()
+            raise
+
+    def _read_headers(self):
+        """Parses the headers and tables of the open image."""
         h1 = self.f.read(0x48)
         self.magic, self.version, self.version_compat, h2size = struct.unpack('>4sIII', h1[:16])
-        assert self.magic == b'RVZ\x01', self.magic
+        if self.magic != b'RVZ\x01':
+            raise ValueError('not an RVZ image: magic %r' % self.magic)
         self.iso_size, self.file_size = struct.unpack('>QQ', h1[36:52])
         self.h1_ok = hashlib.sha1(h1[:52]).digest() == h1[52:72]
         h2 = self.f.read(h2size)
@@ -48,6 +57,12 @@ class RVZ:
         self.junk_bytes_seen = 0
         self.junk_bytes_read = 0
         self.nonzero_seed_bytes_read = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.f.close()
 
     def _table(self, data, size):
         """Returns a header table of known size, decompressing it when the image uses zstd."""

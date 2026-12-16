@@ -1,10 +1,25 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Inspects an RVZ Wii image and optionally extracts its game partition filesystem."""
+import argparse
+import json
 import os
 import struct
 import sys
-import json
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
 from rvz import RVZ
+
+PRIVATE = os.path.join(os.path.dirname(HERE), 'private')
+
+
+def inside(base, name):
+    """Returns the real path of name under base, refusing one that is not strictly inside it."""
+    root = os.path.realpath(base)
+    path = os.path.realpath(os.path.join(root, name))
+    if path == root or os.path.commonpath([root, path]) != root:
+        raise ValueError('refusing to write %r outside %s' % (name, base))
+    return path
 
 
 def parse_fst(fst):
@@ -31,9 +46,21 @@ def parse_fst(fst):
 
 
 def main():
-    img, out = sys.argv[1], sys.argv[2]
-    full = '--all' in sys.argv
-    r = RVZ(img)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('image', help='RVZ image to read')
+    parser.add_argument('out', help='output directory, inside the repository\'s private/')
+    parser.add_argument('--all', action='store_true', help='also extract the files of the game partition')
+    args = parser.parse_args()
+    try:
+        out = inside(PRIVATE, os.path.abspath(args.out))
+        with RVZ(args.image) as r:
+            extract(r, out, args.all)
+    except (OSError, ValueError) as e:
+        sys.exit('extract.py: %s' % e)
+
+
+def extract(r, out, full):
+    """Writes the system files of every partition under out, and with full the game partition's files."""
     report = {'partitions': []}
     for pi, p in enumerate(r.partitions):
         read = r.partition_reader(pi)
@@ -45,7 +72,7 @@ def main():
         files = list(parse_fst(fst))
         report['partitions'].append({'index': pi, 'id': gid, 'dol_offset': dol_off, 'files': len(files),
                                      'bytes': sum(s for _, _, s in files)})
-        pdir = os.path.join(out, f'p{pi}_{gid}')
+        pdir = inside(out, f'p{pi}_{gid}')
         os.makedirs(os.path.join(pdir, 'sys'), exist_ok=True)
         with open(os.path.join(pdir, 'sys', 'boot.bin'), 'wb') as fh:
             fh.write(boot)
@@ -66,10 +93,12 @@ def main():
     if full:
         pi = len(r.partitions) - 1
         read = r.partition_reader(pi)
-        pdir = os.path.join(out, f"p{pi}_{report['partitions'][pi]['id']}", 'files')
-        fst = open(os.path.join(out, f"p{pi}_{report['partitions'][pi]['id']}", 'sys', 'fst.bin'), 'rb').read()
+        game = inside(out, f"p{pi}_{report['partitions'][pi]['id']}")
+        pdir = os.path.join(game, 'files')
+        with open(os.path.join(game, 'sys', 'fst.bin'), 'rb') as fh:
+            fst = fh.read()
         for path, off, size in parse_fst(fst):
-            dst = os.path.join(pdir, path)
+            dst = inside(pdir, path)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             with open(dst, 'wb') as fh:
                 pos = 0
