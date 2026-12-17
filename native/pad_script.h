@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define PAD_STEPS_MAX 64u
+#define PAD_STEPS_MAX 256u
 
 /** One script step: from retrace onward the held buttons are buttons. */
 typedef struct PadStep {

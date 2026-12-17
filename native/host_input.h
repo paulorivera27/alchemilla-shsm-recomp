@@ -19,8 +19,8 @@ extern "C" {
 #define HOST_BINDS_MAX 96u
 #define HOST_NAME_MAX 32u
 #define HOST_KEYS_DOWN_MAX 32u
-#define HOST_SCRIPT_ITEMS_MAX 64u
-#define HOST_SCRIPT_TEXT_MAX 4096u
+#define HOST_SCRIPT_ITEMS_MAX 256u
+#define HOST_SCRIPT_TEXT_MAX 8192u
 #define HOST_DEVICE_DEFAULT 0xFFFFFFFFu
 
 /** The gestures of the host layer; each adds a made-up waveform to the Remote's or the Nunchuk's acceleration. */

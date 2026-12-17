@@ -97,6 +97,46 @@ static void test_script_compat(void) {
     check(!host_input_set_script(&in, "zz") && !in.script_valid, "an invalid script is refused");
 }
 
+/** A script with the most steps and items that fit parses and keeps them all; one more of either is refused. */
+static void test_script_limits(void) {
+    char text[HOST_SCRIPT_TEXT_MAX];
+    HostScript script;
+    for (uint32_t extra = 0; extra < 3; extra++) {
+        const uint32_t steps = PAD_STEPS_MAX + (extra == 1);
+        const uint32_t items = HOST_SCRIPT_ITEMS_MAX + (extra == 2);
+        size_t length = 0;
+        for (uint32_t i = 0; i < steps; i++)
+            length += (size_t)snprintf(text + length, sizeof(text) - length, "%s%u0:%s", length ? "," : "", i + 1u,
+                                       i & 1u ? "0" : "800");
+        for (uint32_t i = 0; i < items; i++)
+            length += (size_t)snprintf(text + length, sizeof(text) - length, ",%u5:ptr=0.5/-0.5", i + 1u);
+        check(length < sizeof(text), "the test script fits the text limit");
+        const bool parsed = host_script_parse(text, &script);
+        if (extra == 0)
+            check(parsed && script.pad.count == PAD_STEPS_MAX && script.item_count == HOST_SCRIPT_ITEMS_MAX,
+                  "a script at the step and item limits parses whole");
+        else
+            check(!parsed && script.pad.count == 0 && script.item_count == 0,
+                  "a script over a limit is refused and left empty");
+    }
+}
+
+/** A script with items is refused from HOST_SCRIPT_TEXT_MAX characters on and accepted one character below. */
+static void test_script_text_limit(void) {
+    static const char tail[] = "800,15:ptr=0.5/-0.5";
+    char text[HOST_SCRIPT_TEXT_MAX + 8u];
+    HostScript script;
+    for (uint32_t length = HOST_SCRIPT_TEXT_MAX - 1u; length <= HOST_SCRIPT_TEXT_MAX; length++) {
+        const size_t zeros = length - 3u - (sizeof(tail) - 1u);
+        memcpy(text, "10:", 3);
+        memset(text + 3, '0', zeros);
+        memcpy(text + 3 + zeros, tail, sizeof(tail));
+        check(strlen(text) == length, "the test text has the intended length");
+        check(host_script_parse(text, &script) == (length < HOST_SCRIPT_TEXT_MAX),
+              "a script with items is accepted below the text limit and refused at it");
+    }
+}
+
 /** The optional items: pointer, roll, sticks, triggers, Classic buttons, extension, gestures; invalid items. */
 static void test_script_items(void) {
     HostInput in;
@@ -806,6 +846,8 @@ static void test_gestures(void) {
 int main(void) {
     test_script_compat();
     test_script_items();
+    test_script_limits();
+    test_script_text_limit();
     test_bindings();
     test_written_file();
     test_out_of_memory();

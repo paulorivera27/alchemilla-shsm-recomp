@@ -229,10 +229,10 @@ Environment variables. Rows are grouped by area; the Details section after the t
 **`THAWMERE_PAD`**
 
 - Controller 1 connects when the game registers its controller-1 connect callback as a Wii Remote with a Nunchuk
-  attached and, from each listed retrace (decimal, strictly increasing, at most 64 steps), holds the buttons of the
+  attached and, from each listed retrace (decimal, strictly increasing, at most 256 steps), holds the buttons of the
   hexadecimal mask (no `0x`). An invalid script is reported and ignored as a whole: headless no controller connects; in
   the window mode the live devices drive controller 1 as if no script were set.
-- Optional items may be mixed in as `<retrace>:<name>=<value>` (at most 64, retraces not decreasing; numbers are
+- Optional items may be mixed in as `<retrace>:<name>=<value>` (at most 256, retraces not decreasing, and a script with items under 8192 characters; numbers are
   decimal, pairs are `x/y`). Each takes effect from its retrace on:
 
   | Item | Value | Effect |
