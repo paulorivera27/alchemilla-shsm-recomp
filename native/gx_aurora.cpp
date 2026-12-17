@@ -58,6 +58,11 @@ std::map<std::string, u32> g_log_shown;
 std::mutex g_log_mutex;
 u32 g_peak_draws;
 u64 g_draws;
+std::chrono::steady_clock::time_point g_first_present;
+std::chrono::steady_clock::time_point g_last_present;
+std::chrono::steady_clock::duration g_drain_time;
+std::chrono::steady_clock::duration g_present_time;
+std::chrono::steady_clock::duration g_peak_drain;
 std::string g_shot_dir;
 std::vector<u64> g_shot_retraces;
 size_t g_shot_next;
@@ -262,6 +267,9 @@ void begin_frame() {
 
 /** Decodes the queued bytes, presents the frame, saves a screenshot if one is due and opens the next frame. */
 void present(u64 retrace) {
+    const auto present_start = std::chrono::steady_clock::now();
+    if (g_first_present.time_since_epoch().count() == 0)
+        g_first_present = present_start;
     if (g_frame_open) {
         if (retrace >= g_dump_retrace) {
             g_dump_retrace = ~0ull;
@@ -277,7 +285,11 @@ void present(u64 retrace) {
                 std::fprintf(stderr, "[gx] cannot write %s\n", path.c_str());
         }
         gx_byname_buffer_consumed();
+        const auto drain_start = std::chrono::steady_clock::now();
         aurora::gx::fifo::drain();
+        const auto drain_time = std::chrono::steady_clock::now() - drain_start;
+        g_drain_time += drain_time;
+        g_peak_drain = std::max(g_peak_drain, drain_time);
         bool shot = false;
         while (g_shot_next < g_shot_retraces.size() && g_shot_retraces[g_shot_next] <= retrace) {
             shot = true;
@@ -301,6 +313,8 @@ void present(u64 retrace) {
     pump_events();
     host_sdl_frame();
     begin_frame();
+    g_last_present = std::chrono::steady_clock::now();
+    g_present_time += g_last_present - present_start;
 }
 
 /** Presents the frame once the game's display copy has been written to the pipe. */
@@ -400,6 +414,17 @@ void gx_aurora_report(void) {
                 g_log[LOG_DEBUG], g_log[LOG_INFO], g_log[LOG_WARNING], g_log[LOG_ERROR], g_log[LOG_FATAL]);
     std::printf("Aurora draws  : %" PRIu64 " in all, at most %u in a frame; %u screenshots written\n", g_draws,
                 g_peak_draws, g_shots_written);
+    if (g_first_present.time_since_epoch().count() != 0 && g_last_present > g_first_present) {
+        using seconds = std::chrono::duration<double>;
+        const double wall = seconds(g_last_present - g_first_present).count();
+        const double drain_s = seconds(g_drain_time).count();
+        const double present_s = seconds(g_present_time).count();
+        std::printf(
+            "Frame timing  : drain %.2f s (%.1f%% of %.2f s from first to last present, longest %.1f ms), whole "
+            "present incl. drain %.2f s (%.1f%%)\n",
+            drain_s, 100.0 * drain_s / wall, wall, seconds(g_peak_drain).count() * 1000.0, present_s,
+            100.0 * present_s / wall);
+    }
     static const char* names[kKinds] = {"generic", "fifo", "display list", "vertex array",
                                         "texture", "tlut", "copy dest"};
     std::printf("guest lookups :");
