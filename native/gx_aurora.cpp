@@ -2,6 +2,7 @@
 #include "gx_aurora.h"
 
 extern "C" {
+#include "gx.h"
 #include "gx_hooks.h"
 #include "gxfifo.h"
 #include "hooks.h"
@@ -101,6 +102,11 @@ bool resolve(void*, std::uint32_t address, std::uint32_t size, aurora::gx::recom
     *data = host;
     *available = avail;
     return true;
+}
+
+/** Returns the command bytes queued since the last decode, for the synchronisation statistics. */
+u32 queued_bytes() {
+    return static_cast<u32>(aurora::gx::fifo::get_buffer_size());
 }
 
 /** Counts Aurora's log lines by level and prints the first warnings and errors of each module; the packet peak and
@@ -285,6 +291,7 @@ void present(u64 retrace) {
                 std::fprintf(stderr, "[gx] cannot write %s\n", path.c_str());
         }
         gx_byname_buffer_consumed();
+        gx_hooks_frame_end(queued_bytes());
         const auto drain_start = std::chrono::steady_clock::now();
         aurora::gx::fifo::drain();
         const auto drain_time = std::chrono::steady_clock::now() - drain_start;
@@ -308,6 +315,7 @@ void present(u64 retrace) {
             write_shot(retrace);
     } else {
         gx_byname_buffer_consumed();
+        gx_hooks_frame_end(queued_bytes());
         aurora::gx::fifo::clear_buffer();
     }
     pump_events();
@@ -361,6 +369,7 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     const float scale = render_scale_from_env();
     VISetFrameBufferScale(scale);
     aurora::gx::recomp::set_guest_address_resolver(resolve, nullptr);
+    gx_hooks_set_frame_bytes(queued_bytes);
     gxfifo_enable(on_pipe, nullptr);
     const u32 copy = sym_map_address_of(map, "GXCopyDisp");
     if (copy && hooks_has_handler(copy))

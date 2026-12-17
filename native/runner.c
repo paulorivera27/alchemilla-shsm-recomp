@@ -602,6 +602,8 @@ int main(int argc, char** argv) {
     snprintf(gx_layout_path, sizeof(gx_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.gx-layout", boot.disc_id);
     if (!gx_byname)
         gx_hooks_init(&g_rt.map, gx_layout_bp_sent_not(gx_layout_path));
+    if (gx_aurora && !gx_byname)
+        gx_hooks_count_flushes(&g_rt.map);
     system_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     nand_hooks_init(&g_rt.map);
@@ -687,6 +689,7 @@ int main(int argc, char** argv) {
     hooks_report(&g_rt.map);
     hooks_report_tail(&g_rt.map);
     gx_aurora_report();
+    gx_hooks_report();
     gx_shadow_report();
     host_sdl_stop();
     realtime_stop();
