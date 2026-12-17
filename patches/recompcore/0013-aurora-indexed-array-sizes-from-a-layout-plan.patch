@@ -1,0 +1,116 @@
+--- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+@@ -14,8 +14,10 @@
+ #include <tracy/Tracy.hpp>
+ 
+ #include <algorithm>
++#include <bit>
+ #include <cmath>
+ #include <cstdint>
++#include <cstdlib>
+ #include <cstring>
+ #include <optional>
+ 
+@@ -1756,8 +1758,53 @@
+   return false;
+ }
+ 
+-static void calculate_indexed_array_sizes(GXVtxFmt fmt, u16 vtxCount, const u8* vertices, bool bigEndian,
+-                                          std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
++/** One indexed attribute read of a vertex: the bytes before it, its index width and count, and its array's stride. */
++struct IndexedRead {
++  u32 skip;
++  u32 attr;
++  u32 width;
++  u32 count;
++  u32 stride;
++};
++
++/** The indexed reads of one vertex layout, and the bytes that follow the last of them. */
++struct VertexReadPlan {
++  std::array<IndexedRead, GX_VA_MAX_ATTR> reads;
++  u32 readCount = 0;
++  u32 tailSkip = 0;
++};
++
++/** Describes the current vertex layout of `fmt` as indexed reads separated by byte skips, in attribute order. */
++static VertexReadPlan build_vertex_read_plan(GXVtxFmt fmt) {
++  VertexReadPlan plan;
++  const auto& vtxFmt = g_gxState.vtxFmts[fmt];
++  u32 skip = 0;
++  for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
++    const auto attr = static_cast<GXAttr>(i);
++    const auto desc = g_gxState.vtxDesc[i];
++    if (desc == GX_NONE) {
++      continue;
++    }
++    if (desc == GX_DIRECT) {
++      skip += comp_type_size(attr, vtxFmt.attrs[i].type) * comp_cnt_count(attr, vtxFmt.attrs[i].cnt);
++      continue;
++    }
++    const u32 width = desc == GX_INDEX8 ? 1u : 2u;
++    const u32 count = (i == GX_VA_NRM && vtxFmt.attrs[i].cnt == GX_NRM_NBT3) ? 3u : 1u;
++    if (i < GX_VA_POS) {
++      skip += width * count;
++      continue;
++    }
++    plan.reads[plan.readCount++] = {skip, static_cast<u32>(i), width, count, g_gxState.arrays[i].stride};
++    skip = 0;
++  }
++  plan.tailSkip = skip;
++  return plan;
++}
++
++/** Reference form of calculate_indexed_array_sizes: walks every attribute of every vertex. */
++static void calculate_indexed_array_sizes_reference(GXVtxFmt fmt, u16 vtxCount, const u8* vertices, bool bigEndian,
++                                                    std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
+   arraySizes.fill(0);
+   const auto& vtxFmt = g_gxState.vtxFmts[fmt];
+   const u8* cursor = vertices;
+@@ -1804,6 +1851,46 @@
+     }
+   }
+ }
++
++/**
++ * Bytes of each vertex array that the `vtxCount` vertices at `vertices` read through their indices. The vertex layout
++ * is resolved once per draw, so each vertex costs one step per indexed attribute. With AURORA_ARRAY_SIZE_CHECK set the
++ * result is compared with the attribute-by-attribute walk, a difference stops the run (also in release builds), and
++ * the number of draws compared is reported each time it reaches a power of two.
++ */
++static void calculate_indexed_array_sizes(GXVtxFmt fmt, u16 vtxCount, const u8* vertices, bool bigEndian,
++                                          std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
++  static const bool check = std::getenv("AURORA_ARRAY_SIZE_CHECK") != nullptr;
++  arraySizes.fill(0);
++  const VertexReadPlan plan = build_vertex_read_plan(fmt);
++  const u8* cursor = vertices;
++  if (plan.readCount != 0) {
++    for (u16 v = 0; v < vtxCount; ++v) {
++      for (u32 r = 0; r < plan.readCount; ++r) {
++        const IndexedRead& read = plan.reads[r];
++        cursor += read.skip;
++        for (u32 n = 0; n < read.count; ++n) {
++          const u32 index = read.width == 1 ? *cursor : read_u16(cursor, bigEndian);
++          cursor += read.width;
++          const u32 required = (index + 1u) * read.stride;
++          if (required > arraySizes[read.attr]) {
++            arraySizes[read.attr] = required;
++          }
++        }
++      }
++      cursor += plan.tailSkip;
++    }
++  }
++  if (check) {
++    std::array<u32, GX_VA_MAX_ATTR> expected;
++    calculate_indexed_array_sizes_reference(fmt, vtxCount, vertices, bigEndian, expected);
++    static u64 compared = 0;
++    ASSERT(expected == arraySizes, "indexed array sizes differ from the reference walk");
++    if (std::has_single_bit(++compared)) {
++      Log.warn("array size check: {} draws compared, none differ", compared);
++    }
++  }
++}
+ 
+ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange,
+                                  const std::array<u32, GX_VA_MAX_ATTR>& arraySizes);

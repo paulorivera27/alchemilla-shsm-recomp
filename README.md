@@ -205,7 +205,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
 | `THAWMERE_GX_SHOTS` | `<n,...>` | Saves the frames shown at these retraces as PNG files in `private/shots/` (create the folder first); a file holds the rendered picture at its render size, so with `THAWMERE_RES` other than `auto` it is not stretched to the aspect ratio |
 | `THAWMERE_GX_DUMP` | `<n>` | Writes the graphics command bytes of the frame shown at retrace `n` to `private/shots/` |
 | `THAWMERE_ASPECT` | `16:9\|4:3` | The console's aspect setting reported to the game (default `16:9`); with `THAWMERE_GX=aurora` the picture keeps this aspect ratio, centred in the window |
-| `THAWMERE_RES` | `auto`, `native`, `2x` to `8x`, `480p` to `3840p` | Render size with `THAWMERE_GX=aurora` (default `auto`, the window's size): `native` is the game's own 640x480, `2x` to `8x` are multiples of native (`1x` is native), `480p` to `3840p` are a line count, such as `1080p`; the picture is then scaled to the window |
+| `THAWMERE_RES` | `auto`, `native`, `2x` to `8x`, `480p` to `3840p` | Render size with `THAWMERE_GX=aurora` (default `1080p`, whatever the window's size; `auto` renders at the window's size, which costs a lot in a 4K window): `native` is the game's own 640x480, `2x` to `8x` are multiples of native (`1x` is native), `480p` to `3840p` are a line count, such as `1080p`; the picture is then scaled to the window |
 
 ### Pacing
 

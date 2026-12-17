@@ -42,6 +42,7 @@ constexpr u32 kLogShown = 20u;
 constexpr auto kReadbackWait = std::chrono::seconds(5);
 constexpr unsigned long kMaxScale = 8ul;
 constexpr unsigned long kNativeLines = 480ul;
+constexpr unsigned long kDefaultLines = 1080ul;
 constexpr unsigned long kMaxLines = kNativeLines * kMaxScale;
 
 CPUState* g_cpu;
@@ -107,8 +108,9 @@ void on_log(AuroraLogLevel level, const char* module, const char* message, unsig
         g_log[level]++;
         if (level >= LOG_WARNING) {
             const std::string_view line(message, len);
-            const bool always = level == LOG_FATAL || line.starts_with("staging: ") || line.starts_with("packet peak: ") ||
-                                line.starts_with("texel hashes ") || line.starts_with("texture hash check: ");
+            const bool always = level == LOG_FATAL || line.starts_with("staging: ") ||
+                                line.starts_with("packet peak: ") || line.starts_with("texel hashes ") ||
+                                line.starts_with("texture hash check: ") || line.starts_with("array size check: ");
             if (always || g_log_shown[module ? module : ""]++ < kLogShown)
                 std::fprintf(stderr, "[aurora] %s: %.*s\n", module ? module : "", static_cast<int>(len), message);
         }
@@ -211,13 +213,16 @@ AuroraBackend backend_from_env() {
 }
 
 /**
- * Reads THAWMERE_RES: auto (render at the window's size; the default), native (the game's own framebuffer size), Nx for
- * N times native (1-8) or Np for N lines (480-3840). Returns the scale over native, 0 for auto; any other value is
- * reported and auto is used.
+ * Reads THAWMERE_RES: 1080p when unset or empty, whatever the window's size; auto (render at the window's size), native
+ * (the game's own framebuffer size), Nx for N times native (1-8) or Np for N lines (480-3840). Returns the scale over
+ * native, 0 for auto; any other value is reported and the default is used.
  */
 float render_scale_from_env() {
+    constexpr float kDefaultScale = static_cast<float>(kDefaultLines) / static_cast<float>(kNativeLines);
     const char* text = std::getenv("THAWMERE_RES");
-    if (!text || !*text || std::strcmp(text, "auto") == 0)
+    if (!text || !*text)
+        return kDefaultScale;
+    if (std::strcmp(text, "auto") == 0)
         return 0.f;
     if (std::strcmp(text, "native") == 0)
         return 1.f;
@@ -227,8 +232,8 @@ float render_scale_from_env() {
         return static_cast<float>(value);
     if (end && end[0] == 'p' && end[1] == 0 && value >= kNativeLines && value <= kMaxLines)
         return static_cast<float>(value) / static_cast<float>(kNativeLines);
-    std::fprintf(stderr, "[gx] THAWMERE_RES \"%s\" is not auto, native, 1x-8x or 480p-3840p; using auto\n", text);
-    return 0.f;
+    std::fprintf(stderr, "[gx] THAWMERE_RES \"%s\" is not auto, native, 1x-8x or 480p-3840p; using 1080p\n", text);
+    return kDefaultScale;
 }
 
 /**
