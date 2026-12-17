@@ -27,6 +27,7 @@ static u8 g_cache[LC_SIZE];
 static u32 g_dmau;
 static u32 g_dmal;
 static u32 g_drops;
+static LockedCacheBarrierFn g_write_barrier;
 
 /** Reports a transfer that was clipped or not carried out, for the first few occurrences. */
 static void report_limit(const char* why, u32 memory, u32 cache, u32 bytes) {
@@ -60,6 +61,10 @@ bool locked_cache_write(u32 ea, u64 value, u8 size) {
     return true;
 }
 
+void locked_cache_set_write_barrier(LockedCacheBarrierFn fn) {
+    g_write_barrier = fn;
+}
+
 /** Copies whole 32-byte blocks between guest memory and the locked cache in the direction DMAL selects. */
 static void transfer(CPUState* cpu) {
     const u32 memory = ((g_dmau & DMA_ADDRESS_MASK) & PHYSICAL_MASK) | CACHED_BASE;
@@ -85,6 +90,8 @@ static void transfer(CPUState* cpu) {
         memcpy(g_cache + cache, ram, bytes);
         return;
     }
+    if (g_write_barrier)
+        g_write_barrier();
     memcpy(ram, g_cache + cache, bytes);
     for (u32 offset = 0; offset < bytes; offset += LC_BLOCK)
         clear_matching_reservation(cpu, memory + offset);

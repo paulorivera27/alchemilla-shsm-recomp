@@ -4,6 +4,7 @@
 extern "C" {
 #include "gx.h"
 #include "gx_hooks.h"
+#include "locked_cache.h"
 #include "gxfifo.h"
 #include "hooks.h"
 #include "host_sdl.h"
@@ -59,6 +60,25 @@ std::map<std::string, u32> g_log_shown;
 std::mutex g_log_mutex;
 u32 g_peak_draws;
 u64 g_draws;
+bool g_thread;
+u32 g_frame_submitted;
+
+/** Counts one reason for the game thread to stop for the decoder, and the time it took. */
+struct WaitStat {
+    u64 count;
+    std::chrono::steady_clock::duration time;
+};
+
+u64 g_flush_submits;
+u64 g_token_submits;
+u64 g_stress_submits;
+u32 g_stress_span;
+u32 g_stress_state = 2463534242u;
+WaitStat g_wait_sync;
+WaitStat g_wait_dma;
+constexpr auto kPumpGap = std::chrono::milliseconds(100);
+std::chrono::steady_clock::time_point g_last_pump;
+WaitStat g_wait_pump;
 std::chrono::steady_clock::time_point g_first_present;
 std::chrono::steady_clock::time_point g_last_present;
 std::chrono::steady_clock::duration g_drain_time;
@@ -104,9 +124,72 @@ bool resolve(void*, std::uint32_t address, std::uint32_t size, aurora::gx::recom
     return true;
 }
 
-/** Returns the command bytes queued since the last decode, for the synchronisation statistics. */
+/** Returns the command bytes written for the frame so far, handed to the decode thread or not. */
 u32 queued_bytes() {
-    return static_cast<u32>(aurora::gx::fifo::get_buffer_size());
+    return g_frame_submitted + static_cast<u32>(aurora::gx::fifo::get_buffer_size());
+}
+
+/** Hands the buffered commands to the decode thread and counts the hand-over. Commands may end mid-way: the decoder
+ * keeps the unfinished one until the rest arrives. */
+void submit_buffer(u64& counter) {
+    const u32 size = static_cast<u32>(aurora::gx::fifo::get_buffer_size());
+    if (size == 0 || !g_frame_open)
+        return;
+    g_frame_submitted += size;
+    counter++;
+    aurora::gx::fifo::submit();
+}
+
+/** At GXFlush: hands the buffered commands to the decoder. */
+void flush_to_decoder() {
+    submit_buffer(g_flush_submits);
+}
+
+/** Returns once the decode thread has finished every command written so far; counts the time spent waiting. */
+void wait_for_decoder(WaitStat& stat) {
+    if (!g_frame_open)
+        return;
+    const auto start = std::chrono::steady_clock::now();
+    g_frame_submitted += static_cast<u32>(aurora::gx::fifo::get_buffer_size());
+    aurora::gx::fifo::sync();
+    stat.count++;
+    stat.time += std::chrono::steady_clock::now() - start;
+}
+
+/** At GXDrawDone and a break point: waits for the decoder. */
+void wait_at_sync() {
+    wait_for_decoder(g_wait_sync);
+}
+
+/** Before a locked-cache DMA writes guest memory: waits for the decoder, which may still read what it overwrites. */
+void wait_at_dma() {
+    wait_for_decoder(g_wait_dma);
+}
+
+/**
+ * The draw sync token the decoder has reached. While the reached token trails the one the game set, the buffered
+ * commands go to the decoder so the game never waits for commands nobody decodes; with no frame open the last token set
+ * stands.
+ */
+u32 decoder_token(u32 last_set) {
+    if (!g_frame_open)
+        return last_set;
+    const u32 reached = aurora::gx::fifo::reached_token();
+    if (reached != last_set)
+        submit_buffer(g_token_submits);
+    return reached;
+}
+
+/** Reads THAWMERE_GX_THREAD: on decodes the command stream on its own thread; off (the default) decodes at each
+ * present. */
+bool thread_from_env() {
+    const char* text = std::getenv("THAWMERE_GX_THREAD");
+    if (!text || !*text || std::strcmp(text, "off") == 0)
+        return false;
+    if (std::strcmp(text, "on") == 0)
+        return true;
+    std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD \"%s\" is not on or off; using off\n", text);
+    return false;
 }
 
 /** Counts Aurora's log lines by level and prints the first warnings and errors of each module; the packet peak and
@@ -201,10 +284,51 @@ void write_shot(u64 retrace) {
     }
 }
 
+/** Returns the next number of a fixed pseudo-random sequence, so a stress run repeats exactly. */
+u32 stress_next() {
+    g_stress_state ^= g_stress_state << 13;
+    g_stress_state ^= g_stress_state >> 17;
+    g_stress_state ^= g_stress_state << 5;
+    return g_stress_state;
+}
+
+/** Hands command bytes to the decoder in pieces of 1 to g_stress_span bytes, ending anywhere in a command. */
+void write_in_pieces(const u8* data, u32 size) {
+    u32 position = 0;
+    while (position < size) {
+        const u32 piece = std::min(1u + stress_next() % g_stress_span, size - position);
+        aurora::gx::fifo::write_data(data + position, piece);
+        submit_buffer(g_stress_submits);
+        position += piece;
+    }
+}
+
+/**
+ * Reads THAWMERE_GX_THREAD_STRESS: the longest piece, 1 to 4096 bytes, in which the command bytes are handed to the
+ * decode thread, to prove that a command may be split anywhere. Returns 0 (off) for an unset, empty or invalid value.
+ */
+u32 stress_from_env() {
+    const char* text = std::getenv("THAWMERE_GX_THREAD_STRESS");
+    if (!text || !*text)
+        return 0;
+    char* end = nullptr;
+    const unsigned long value = std::strtoul(text, &end, 10);
+    if (*end || value < 1 || value > 4096) {
+        std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD_STRESS \"%s\" is not a number from 1 to 4096; using off\n", text);
+        return 0;
+    }
+    return static_cast<u32>(value);
+}
+
 /** Passes one pipe store to Aurora's command buffer. */
 void on_pipe(void*, const u8* data, u32 size) {
-    if (!gx_byname_pipe(data, size))
-        aurora::gx::fifo::write_data(data, size);
+    if (!gx_byname_pipe(data, size)) {
+        if (g_stress_span) {
+            write_in_pieces(data, size);
+        } else {
+            aurora::gx::fifo::write_data(data, size);
+        }
+    }
     g_bytes += size;
 }
 
@@ -252,6 +376,7 @@ float render_scale_from_env() {
  * stops the run the way an interrupt does.
  */
 void pump_events() {
+    g_last_pump = std::chrono::steady_clock::now();
     for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++) {
         if (event->type == AURORA_SDL_EVENT)
             host_sdl_event(&event->sdl);
@@ -271,13 +396,16 @@ void begin_frame() {
         g_frames_skipped++;
 }
 
-/** Decodes the queued bytes, presents the frame, saves a screenshot if one is due and opens the next frame. */
+/**
+ * Decodes the queued bytes, presents the frame, saves a screenshot if one is due and opens the next frame. While no
+ * frame can be opened the queued commands are dropped, state writes included.
+ */
 void present(u64 retrace) {
     const auto present_start = std::chrono::steady_clock::now();
     if (g_first_present.time_since_epoch().count() == 0)
         g_first_present = present_start;
     if (g_frame_open) {
-        if (retrace >= g_dump_retrace) {
+        if (retrace >= g_dump_retrace && !g_thread) {
             g_dump_retrace = ~0ull;
             const std::string path = g_shot_dir + "/frame-" + std::to_string(retrace) + ".bin";
             FILE* file = std::fopen(path.c_str(), "wb");
@@ -297,6 +425,7 @@ void present(u64 retrace) {
         const auto drain_time = std::chrono::steady_clock::now() - drain_start;
         g_drain_time += drain_time;
         g_peak_drain = std::max(g_peak_drain, drain_time);
+        g_frame_submitted = 0;
         bool shot = false;
         while (g_shot_next < g_shot_retraces.size() && g_shot_retraces[g_shot_next] <= retrace) {
             shot = true;
@@ -317,6 +446,8 @@ void present(u64 retrace) {
         gx_byname_buffer_consumed();
         gx_hooks_frame_end(queued_bytes());
         aurora::gx::fifo::clear_buffer();
+        if (g_thread)
+            aurora::gx::fifo::set_reached_token(gx_hooks_last_draw_sync());
     }
     pump_events();
     host_sdl_frame();
@@ -369,7 +500,31 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     const float scale = render_scale_from_env();
     VISetFrameBufferScale(scale);
     aurora::gx::recomp::set_guest_address_resolver(resolve, nullptr);
-    gx_hooks_set_frame_bytes(queued_bytes);
+    g_thread = thread_from_env();
+    if (g_thread && gx_byname_requested()) {
+        std::fprintf(stderr,
+                     "[gx] THAWMERE_GX_THREAD=on needs the game's own GX code (no THAWMERE_GX_BYNAME); using off\n");
+        g_thread = false;
+    }
+    if (g_thread && g_dump_retrace != ~0ull) {
+        std::fprintf(stderr, "[gx] THAWMERE_GX_DUMP needs THAWMERE_GX_THREAD=off; no dump is written\n");
+        g_dump_retrace = ~0ull;
+    }
+    GxDecodeOps ops{queued_bytes, nullptr, nullptr, nullptr};
+    if (g_thread) {
+        aurora::gx::fifo::start_worker();
+        ops.flush = flush_to_decoder;
+        ops.wait = wait_at_sync;
+        ops.token = decoder_token;
+        locked_cache_set_write_barrier(wait_at_dma);
+        g_stress_span = stress_from_env();
+        if (g_stress_span)
+            std::printf("[gx] decode stress: command bytes go to the decoder in pieces of 1 to %u bytes\n",
+                        g_stress_span);
+    } else if (std::getenv("THAWMERE_GX_THREAD_STRESS")) {
+        std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD_STRESS needs THAWMERE_GX_THREAD=on; ignored\n");
+    }
+    gx_hooks_set_decode(&ops);
     gxfifo_enable(on_pipe, nullptr);
     const u32 copy = sym_map_address_of(map, "GXCopyDisp");
     if (copy && hooks_has_handler(copy))
@@ -407,13 +562,19 @@ void gx_aurora_frame(u64 retrace) {
         return;
     if (g_copies == 0 && !gx_byname_draw_open())
         present(retrace);
-    else
+    else if (!g_thread || !g_frame_open)
         pump_events();
+    else if (std::chrono::steady_clock::now() - g_last_pump > kPumpGap) {
+        wait_for_decoder(g_wait_pump);
+        pump_events();
+    }
 }
 
 void gx_aurora_report(void) {
     if (!g_open)
         return;
+    if (g_thread && g_frame_open)
+        aurora::gx::fifo::sync();
     std::printf("\nGX (Aurora)   : %" PRIu64 " pipe bytes, %" PRIu64 " frames presented, %" PRIu64
                 " not begun, %" PRIu64 " display copies\n",
                 g_bytes, g_frames, g_frames_skipped, g_copies);
@@ -434,6 +595,15 @@ void gx_aurora_report(void) {
             drain_s, 100.0 * drain_s / wall, wall, seconds(g_peak_drain).count() * 1000.0, present_s,
             100.0 * present_s / wall);
     }
+    if (g_thread)
+        std::printf("GX decode     : own thread; %" PRIu64 " chunks handed over at flushes, %" PRIu64
+                    " at token reads, %" PRIu64 " by the stress mode; waits: %" PRIu64
+                    " at draw done or break point %.2f s, %" PRIu64 " before locked-cache DMA %.2f s, %" PRIu64
+                    " before window events %.2f s\n",
+                    g_flush_submits, g_token_submits, g_stress_submits, g_wait_sync.count,
+                    std::chrono::duration<double>(g_wait_sync.time).count(), g_wait_dma.count,
+                    std::chrono::duration<double>(g_wait_dma.time).count(), g_wait_pump.count,
+                    std::chrono::duration<double>(g_wait_pump.time).count());
     static const char* names[kKinds] = {"generic", "fifo", "display list", "vertex array",
                                         "texture", "tlut", "copy dest"};
     std::printf("guest lookups :");
@@ -445,8 +615,10 @@ void gx_aurora_report(void) {
 void gx_aurora_shutdown(void) {
     if (!g_open)
         return;
+    aurora::gx::fifo::clear_buffer();
+    if (g_thread)
+        aurora::gx::fifo::stop_worker();
     if (g_frame_open) {
-        aurora::gx::fifo::clear_buffer();
         aurora_end_frame();
         g_frame_open = false;
     }

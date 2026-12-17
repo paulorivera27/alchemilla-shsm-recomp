@@ -603,7 +603,7 @@ int main(int argc, char** argv) {
     if (!gx_byname)
         gx_hooks_init(&g_rt.map, gx_layout_bp_sent_not(gx_layout_path));
     if (gx_aurora && !gx_byname)
-        gx_hooks_count_flushes(&g_rt.map);
+        gx_hooks_count_sync_calls(&g_rt.map);
     system_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     nand_hooks_init(&g_rt.map);

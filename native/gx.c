@@ -9,7 +9,6 @@
 #include <string.h>
 
 #define BREAK_PENDING_MAX 4u
-#define SUBMIT_BYTES 16384u
 
 typedef enum SyncKind {
     SYNC_FLUSH,
@@ -17,6 +16,7 @@ typedef enum SyncKind {
     SYNC_SET_DRAW_SYNC,
     SYNC_READ_DRAW_SYNC,
     SYNC_BREAK_POINT,
+    SYNC_GP_STATUS,
     SYNC_KINDS
 } SyncKind;
 
@@ -43,33 +43,32 @@ static u64 g_sync_frames;
 static u64 g_frame_bytes_total;
 static u64 g_blocking_tail_bytes;
 static u32 g_last_blocking_offset;
-static u32 g_last_submit_offset;
-static u64 g_flush_submits;
-static u64 g_blocking_submits;
-static GxFrameBytesFn g_frame_bytes;
+static GxDecodeOps g_ops;
 
 /** Counts one call of a synchronisation kind at the current offset in the frame's command bytes. */
 static void count_sync(SyncKind kind) {
     SyncStat* stat = &g_sync[kind];
-    const u32 offset = g_frame_bytes ? g_frame_bytes() : 0u;
+    const u32 offset = g_ops.frame_bytes ? g_ops.frame_bytes() : 0u;
     stat->calls++;
     stat->frame_calls++;
     stat->frame_offset_sum += offset;
     if (kind == SYNC_DRAW_DONE || kind == SYNC_SET_DRAW_SYNC) {
         g_last_blocking_offset = offset;
-        if (offset > g_last_submit_offset)
-            g_blocking_submits++;
-        g_last_submit_offset = offset;
-    } else if (kind == SYNC_FLUSH && offset >= g_last_submit_offset && offset - g_last_submit_offset >= SUBMIT_BYTES) {
-        g_flush_submits++;
-        g_last_submit_offset = offset;
     }
 }
 
-/** Observes GXFlush, which only counts. */
+/** Observes GXFlush: counts it and lets the decoder take the commands written so far. */
 static void flush_observed(CPUState* cpu) {
     (void)cpu;
     count_sync(SYNC_FLUSH);
+    if (g_ops.flush)
+        g_ops.flush();
+}
+
+/** Observes GXGetGPStatus: counts it; the game's own function still reads the status. */
+static void gp_status_observed(CPUState* cpu) {
+    (void)cpu;
+    count_sync(SYNC_GP_STATUS);
 }
 
 /** Queues the registered break point callback and records it for GXDisableBreakPt; runs after GXEnableBreakPt. */
@@ -93,9 +92,14 @@ static void break_point_reached(CPUState* cpu, void* context) {
     events_post(callback, NULL, 0);
 }
 
-/** GXEnableBreakPt: runs as is, then the command processor is taken to have reached the break point at once. */
+/**
+ * GXEnableBreakPt: first waits for the decoder when it has its own thread, then runs as is; the command processor is
+ * taken to have reached the break point at once.
+ */
 static bool enable_break_point(CPUState* cpu) {
     count_sync(SYNC_BREAK_POINT);
+    if (g_ops.wait)
+        g_ops.wait();
     if (!hooks_after(cpu, break_point_reached, NULL))
         fprintf(stderr, "[gx] too many pending returns, break point callback not queued\n");
     return false;
@@ -116,19 +120,24 @@ static void set_draw_sync(CPUState* cpu) {
     g_draw_sync_token = (u16)hook_arg(cpu, 0);
 }
 
-/** GXReadDrawSync: returns the token most recently set, which the command processor has always reached. */
+/**
+ * GXReadDrawSync: returns the token most recently set, which the command processor has always reached when it decodes
+ * inline; with the decoder on its own thread, the token the decoder has reached.
+ */
 static void read_draw_sync(CPUState* cpu) {
     count_sync(SYNC_READ_DRAW_SYNC);
-    hook_return(cpu, g_draw_sync_token);
+    hook_return(cpu, g_ops.token ? g_ops.token(g_draw_sync_token) : g_draw_sync_token);
 }
 
 /**
- * GXDrawDone: marks the draw done at once and queues the draw-done callback when one is set. The callback runs after
- * GXDrawDone returns, not before as it would on the console. Called before the graphics state exists, it leaves the
- * state alone.
+ * GXDrawDone: waits for the decoder when it has its own thread, marks the draw done and queues the draw-done callback
+ * when one is set. The callback runs after GXDrawDone returns, not before as it would on the console. Called before the
+ * graphics state exists, it leaves the state alone.
  */
 static void draw_done(CPUState* cpu) {
     count_sync(SYNC_DRAW_DONE);
+    if (g_ops.wait)
+        g_ops.wait();
     const u32 gx_data = mem_read32(cpu, g_gx_data_pointer);
     if (gx_data && g_bp_sent_not >= 0)
         mem_write16(cpu, gx_data + (u32)g_bp_sent_not, 0);
@@ -137,13 +146,15 @@ static void draw_done(CPUState* cpu) {
     hook_return(cpu, 0);
 }
 
-void gx_hooks_set_frame_bytes(GxFrameBytesFn fn) {
-    g_frame_bytes = fn;
+void gx_hooks_set_decode(const GxDecodeOps* ops) {
+    g_ops = *ops;
 }
 
-void gx_hooks_count_flushes(const SymMap* map) {
+void gx_hooks_count_sync_calls(const SymMap* map) {
     if (!hooks_observe(map, "GXFlush", flush_observed))
         fprintf(stderr, "[gx] GXFlush not found in the map, flushes not counted\n");
+    if (!hooks_observe(map, "GXGetGPStatus", gp_status_observed))
+        fprintf(stderr, "[gx] GXGetGPStatus not found in the map, its calls not counted\n");
 }
 
 void gx_hooks_frame_end(u32 frame_bytes) {
@@ -164,17 +175,20 @@ void gx_hooks_frame_end(u32 frame_bytes) {
         stat->frame_offset_sum = 0;
     }
     g_last_blocking_offset = 0;
-    g_last_submit_offset = 0;
+}
+
+u16 gx_hooks_last_draw_sync(void) {
+    return g_draw_sync_token;
 }
 
 void gx_hooks_report(void) {
     if (g_sync_frames == 0 || g_sync[SYNC_FLUSH].calls + g_sync[SYNC_DRAW_DONE].calls +
                                       g_sync[SYNC_SET_DRAW_SYNC].calls + g_sync[SYNC_READ_DRAW_SYNC].calls +
-                                      g_sync[SYNC_BREAK_POINT].calls ==
+                                      g_sync[SYNC_BREAK_POINT].calls + g_sync[SYNC_GP_STATUS].calls ==
                                   0)
         return;
-    static const char* const names[SYNC_KINDS] = {"GXFlush", "GXDrawDone", "GXSetDrawSync", "GXReadDrawSync",
-                                                  "GXEnableBreakPt"};
+    static const char* const names[SYNC_KINDS] = {"GXFlush",        "GXDrawDone",      "GXSetDrawSync",
+                                                  "GXReadDrawSync", "GXEnableBreakPt", "GXGetGPStatus"};
     printf("GX sync calls : %" PRIu64 " frames, %.0f command bytes a frame\n", g_sync_frames,
            (double)g_frame_bytes_total / (double)g_sync_frames);
     for (u32 k = 0; k < SYNC_KINDS; k++) {
@@ -184,12 +198,8 @@ void gx_hooks_report(void) {
                names[k], stat->calls, (double)stat->calls / (double)g_sync_frames, stat->frames_with,
                stat->max_per_frame, stat->calls ? stat->fraction_sum / (double)stat->calls : 0.0);
     }
-    printf("  bytes after the last draw done or draw sync: %.1f%% of all; %.2f submits a frame at a flush with %u "
-           "bytes buffered,"
-           " %.2f more at the syncs\n",
-           g_frame_bytes_total ? 100.0 * (double)g_blocking_tail_bytes / (double)g_frame_bytes_total : 0.0,
-           (double)g_flush_submits / (double)g_sync_frames, SUBMIT_BYTES,
-           (double)g_blocking_submits / (double)g_sync_frames);
+    printf("  bytes after the last draw done or draw sync: %.1f%% of all\n",
+           g_frame_bytes_total ? 100.0 * (double)g_blocking_tail_bytes / (double)g_frame_bytes_total : 0.0);
 }
 
 void gx_hooks_init(const SymMap* map, s32 bp_sent_not) {

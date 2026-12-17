@@ -17,17 +17,30 @@ extern "C" {
  */
 void gx_hooks_init(const SymMap* map, s32 bp_sent_not);
 
-/** Source of the command bytes queued for the frame being written, used to place each synchronisation call in it. */
-typedef u32 (*GxFrameBytesFn)(void);
+/**
+ * What the command decoder offers the synchronisation replacements. frame_bytes gives the command bytes queued for the
+ * frame being written (the position of a call in it). The others are set only while the decoder runs on its own thread:
+ * flush is called at each GXFlush; wait returns once every command written so far is decoded; token gives the draw sync
+ * token the decoder has reached, last_set being the token the game set most recently.
+ */
+typedef struct GxDecodeOps {
+    u32 (*frame_bytes)(void);
+    void (*flush)(void);
+    void (*wait)(void);
+    u32 (*token)(u32 last_set);
+} GxDecodeOps;
 
-/** Sets the frame byte source; without one every call counts at offset 0. */
-void gx_hooks_set_frame_bytes(GxFrameBytesFn fn);
+/** Sets the decoder operations (copied); without them every call counts at offset 0 and nothing waits. */
+void gx_hooks_set_decode(const GxDecodeOps* ops);
 
 /**
- * Counts GXFlush calls in the synchronisation statistics. Only for the mode in which no other handler takes GXFlush;
- * the shadow and by-name modes hook it themselves.
+ * Counts GXFlush and GXGetGPStatus calls in the synchronisation statistics. Only for the mode in which no other handler
+ * takes them; the shadow and by-name modes hook GXFlush themselves.
  */
-void gx_hooks_count_flushes(const SymMap* map);
+void gx_hooks_count_sync_calls(const SymMap* map);
+
+/** Returns the draw sync token the game set most recently. */
+u16 gx_hooks_last_draw_sync(void);
 
 /** Closes a frame of the synchronisation statistics; frame_bytes is the command bytes the frame wrote. */
 void gx_hooks_frame_end(u32 frame_bytes);

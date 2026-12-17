@@ -20,6 +20,13 @@ bool locked_cache_spr_write(CPUState* cpu, u16 spr, u32 value);
 /** Stores the value of a locked cache DMA register into out. Returns false for other registers. */
 bool locked_cache_spr_read(u16 spr, u32* out);
 
+/** Called before a DMA from the locked cache writes guest memory, so a consumer of that memory can finish with it
+ * first. */
+typedef void (*LockedCacheBarrierFn)(void);
+
+/** Sets the write barrier; NULL removes it. */
+void locked_cache_set_write_barrier(LockedCacheBarrierFn fn);
+
 #ifdef __cplusplus
 }
 #endif
