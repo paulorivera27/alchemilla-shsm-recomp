@@ -28,7 +28,10 @@ extern "C" {
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -50,7 +53,8 @@ u64 g_copies;
 u64 g_frames_skipped;
 u64 g_bytes;
 u64 g_log[LOG_FATAL + 1];
-u32 g_log_shown;
+std::map<std::string, u32> g_log_shown;
+std::mutex g_log_mutex;
 u32 g_peak_draws;
 u64 g_draws;
 std::string g_shot_dir;
@@ -93,14 +97,20 @@ bool resolve(void*, std::uint32_t address, std::uint32_t size, aurora::gx::recom
     return true;
 }
 
-/** Counts Aurora's log lines by level and prints the first warnings and errors. */
+/** Counts Aurora's log lines by level and prints the first warnings and errors of each module; the packet peak and
+ * staging lines are always printed. */
 void on_log(AuroraLogLevel level, const char* module, const char* message, unsigned int len) {
     if (level < LOG_DEBUG || level > LOG_FATAL)
         return;
-    g_log[level]++;
-    if (level >= LOG_WARNING && (g_log_shown < kLogShown || level == LOG_FATAL)) {
-        g_log_shown++;
-        std::fprintf(stderr, "[aurora] %s: %.*s\n", module ? module : "", static_cast<int>(len), message);
+    {
+        std::lock_guard<std::mutex> lock(g_log_mutex);
+        g_log[level]++;
+        if (level >= LOG_WARNING) {
+            const std::string_view line(message, len);
+            const bool always = level == LOG_FATAL || line.starts_with("staging: ") || line.starts_with("packet peak: ");
+            if (always || g_log_shown[module ? module : ""]++ < kLogShown)
+                std::fprintf(stderr, "[aurora] %s: %.*s\n", module ? module : "", static_cast<int>(len), message);
+        }
     }
     if (level == LOG_FATAL)
         std::abort();
@@ -378,6 +388,7 @@ void gx_aurora_report(void) {
     std::printf("\nGX (Aurora)   : %" PRIu64 " pipe bytes, %" PRIu64 " frames presented, %" PRIu64
                 " not begun, %" PRIu64 " display copies\n",
                 g_bytes, g_frames, g_frames_skipped, g_copies);
+    std::lock_guard<std::mutex> lock(g_log_mutex);
     std::printf("Aurora log    : %" PRIu64 " debug, %" PRIu64 " info, %" PRIu64 " warning, %" PRIu64 " error, %" PRIu64
                 " fatal\n",
                 g_log[LOG_DEBUG], g_log[LOG_INFO], g_log[LOG_WARNING], g_log[LOG_ERROR], g_log[LOG_FATAL]);
