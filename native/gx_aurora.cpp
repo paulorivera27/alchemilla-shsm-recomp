@@ -107,7 +107,8 @@ void on_log(AuroraLogLevel level, const char* module, const char* message, unsig
         g_log[level]++;
         if (level >= LOG_WARNING) {
             const std::string_view line(message, len);
-            const bool always = level == LOG_FATAL || line.starts_with("staging: ") || line.starts_with("packet peak: ");
+            const bool always = level == LOG_FATAL || line.starts_with("staging: ") || line.starts_with("packet peak: ") ||
+                                line.starts_with("texel hashes ") || line.starts_with("texture hash check: ");
             if (always || g_log_shown[module ? module : ""]++ < kLogShown)
                 std::fprintf(stderr, "[aurora] %s: %.*s\n", module ? module : "", static_cast<int>(len), message);
         }
