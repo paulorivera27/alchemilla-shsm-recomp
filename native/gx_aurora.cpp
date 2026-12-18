@@ -24,6 +24,7 @@ extern "C" {
 #include <png.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cinttypes>
 #include <csignal>
@@ -88,6 +89,8 @@ std::string g_shot_dir;
 std::vector<u64> g_shot_retraces;
 size_t g_shot_next;
 u64 g_dump_retrace = ~0ull;
+u64 g_drawlog_retrace = ~0ull;
+u32 g_drawlog_copy = UINT32_MAX;
 u32 g_shots_written;
 constexpr u32 kKinds = 7u;
 u64 g_resolved[kKinds];
@@ -248,17 +251,38 @@ void parse_shots() {
     std::sort(g_shot_retraces.begin(), g_shot_retraces.end());
 }
 
-/** Reads THAWMERE_GX_DUMP, a retrace number; any other value is reported and nothing is dumped. */
-void parse_dump() {
-    const char* text = std::getenv("THAWMERE_GX_DUMP");
+/** Reads the number in the environment variable name into out; any other value is reported and ignored. */
+void parse_number(const char* name, u64& out) {
+    const char* text = std::getenv(name);
     if (!text || !*text)
         return;
     char* end = nullptr;
-    const unsigned long long retrace = std::strtoull(text, &end, 10);
-    if (*text >= '0' && *text <= '9' && !*end)
-        g_dump_retrace = retrace;
+    errno = 0;
+    const unsigned long long value = std::strtoull(text, &end, 10);
+    if (*text >= '0' && *text <= '9' && !*end && errno != ERANGE)
+        out = value;
     else
-        std::fprintf(stderr, "[gx] THAWMERE_GX_DUMP \"%s\" is not a retrace number; ignored\n", text);
+        std::fprintf(stderr, "[gx] %s \"%s\" is not a number; ignored\n", name, text);
+}
+
+/**
+ * Reads THAWMERE_GX_DUMP (write the frame's command bytes), THAWMERE_GX_DRAWLOG (log its copies and draws) and
+ * THAWMERE_GX_DRAWLOG_COPY (the logged frame's shot shows that copy, counted from 0, instead of the picture).
+ */
+void parse_dump() {
+    parse_number("THAWMERE_GX_DUMP", g_dump_retrace);
+    parse_number("THAWMERE_GX_DRAWLOG", g_drawlog_retrace);
+    u64 copy = ~0ull;
+    parse_number("THAWMERE_GX_DRAWLOG_COPY", copy);
+    if (copy == ~0ull)
+        return;
+    if (copy >= UINT32_MAX)
+        std::fprintf(stderr, "[gx] THAWMERE_GX_DRAWLOG_COPY %llu is too large; ignored\n",
+                     static_cast<unsigned long long>(copy));
+    else if (g_drawlog_retrace == ~0ull)
+        std::fprintf(stderr, "[gx] THAWMERE_GX_DRAWLOG_COPY needs THAWMERE_GX_DRAWLOG; ignored\n");
+    else
+        g_drawlog_copy = static_cast<u32>(copy);
 }
 
 /** Waits for the framebuffer readback requested for this frame and writes it to the shot folder. */
@@ -420,8 +444,23 @@ void present(u64 retrace) {
         }
         gx_byname_buffer_consumed();
         gx_hooks_frame_end(queued_bytes());
+        const bool drawlog = retrace >= g_drawlog_retrace && !g_thread;
+        if (drawlog) {
+            g_drawlog_retrace = ~0ull;
+            std::fprintf(stderr, "[drawlog] retrace %" PRIu64 "\n", retrace);
+            u32 copy = g_drawlog_copy;
+            const bool shot_due = g_shot_next < g_shot_retraces.size() && g_shot_retraces[g_shot_next] <= retrace;
+            if (copy != UINT32_MAX && !shot_due) {
+                std::fprintf(stderr, "[gx] no shot is due at retrace %" PRIu64 "; copy %u is not read back\n", retrace,
+                             copy);
+                copy = UINT32_MAX;
+            }
+            aurora::gx::fifo::set_draw_log(true, copy);
+        }
         const auto drain_start = std::chrono::steady_clock::now();
         aurora::gx::fifo::drain();
+        if (drawlog)
+            aurora::gx::fifo::set_draw_log(false);
         const auto drain_time = std::chrono::steady_clock::now() - drain_start;
         g_drain_time += drain_time;
         g_peak_drain = std::max(g_peak_drain, drain_time);
@@ -509,6 +548,10 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     if (g_thread && g_dump_retrace != ~0ull) {
         std::fprintf(stderr, "[gx] THAWMERE_GX_DUMP needs THAWMERE_GX_THREAD=off; no dump is written\n");
         g_dump_retrace = ~0ull;
+    }
+    if (g_thread && g_drawlog_retrace != ~0ull) {
+        std::fprintf(stderr, "[gx] THAWMERE_GX_DRAWLOG needs THAWMERE_GX_THREAD=off; nothing is logged\n");
+        g_drawlog_retrace = ~0ull;
     }
     GxDecodeOps ops{queued_bytes, nullptr, nullptr, nullptr};
     if (g_thread) {

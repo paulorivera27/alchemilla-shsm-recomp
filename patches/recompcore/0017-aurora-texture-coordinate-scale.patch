@@ -1,0 +1,114 @@
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+@@ -287,6 +287,8 @@
+   struct CopyTextureRef {
+     gfx::TextureHandle handle;
+     u32 revision = 0;
++    u32 width = 0;
++    u32 height = 0;
+ 
+     operator bool() const noexcept { return handle.operator bool(); }
+   };
+--- a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -59,6 +59,8 @@
+     it = g_gxState.copyTextureCache.emplace(key, GXState::CopyTextureRef{.handle = handle, .revision = 0}).first;
+   }
+   auto& handle = it->second;
++  handle.width = g_gxState.texCopyDstWidth;
++  handle.height = g_gxState.texCopyDstHeight;
+ 
+   if (g_gxState.alphaUpdate && g_gxState.dstAlpha != UINT32_MAX) {
+     if (!clear) {
+--- a/GXRuntime/graphics/aurora/lib/gfx/texture.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/texture.hpp
+@@ -141,6 +141,9 @@
+ struct TextureBind {
+   TextureHandle ref;
+   GXTexObj_ texObj;
++  /** Size in texels of the bound data when it differs from the object's: an EFB copy smaller than its object. */
++  u32 texelWidth = 0;
++  u32 texelHeight = 0;
+ 
+   TextureBind() noexcept = default;
+   TextureBind(const GXTexObj_& obj, TextureHandle handle) noexcept : ref(std::move(handle)), texObj(obj) {}
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -647,6 +647,10 @@
+ 
+     obj.mFormat = resolved_format_for_handle(handle);
+     textureBind = gfx::TextureBind{obj, std::move(handle)};
++    if (copyRef != nullptr) {
++      textureBind.texelWidth = copyRef->width;
++      textureBind.texelHeight = copyRef->height;
++    }
+   }
+ }
+ 
+--- a/GXRuntime/graphics/aurora/lib/gx/shader_info.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/shader_info.cpp
+@@ -1,5 +1,6 @@
+ #include "shader_info.hpp"
+ 
++#include <algorithm>
+ #include <cmath>
+ 
+ #include <tracy/Tracy.hpp>
+@@ -14,8 +15,8 @@
+ bool is_alpha_bump_channel(GXChannelID id) { return id == GX_ALPHA_BUMP || id == GX_ALPHA_BUMPN; }
+ 
+ Vec4<float> texture_size_bias(const gfx::TextureBind& tex) {
+-  auto width = static_cast<float>(tex.texObj.width());
+-  auto height = static_cast<float>(tex.texObj.height());
++  auto width = static_cast<float>(std::max(tex.texelWidth != 0 ? tex.texelWidth : tex.texObj.width(), 1u));
++  auto height = static_cast<float>(std::max(tex.texelHeight != 0 ? tex.texelHeight : tex.texObj.height(), 1u));
+   float vpBias = 0.f;
+   if (enableLodBias && tex.ref && tex.ref->hasArbitraryMips) {
+     const float viewportScale =
+--- a/GXRuntime/graphics/aurora/lib/gx/shader.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/shader.cpp
+@@ -80,6 +80,16 @@
+   }
+ }
+ 
++/**
++ * WGSL expression for the normalised coordinate that samples map `map` through coordinate `coord`: the coordinate is
++ * scaled to texels by the coordinate's SU size and back by the map's texel size, and left as it is when the two match.
++ */
++static std::string texel_scaled_uv(u32 coord, u32 map) {
++  return fmt::format("select(tex{0}_uv * (ubuf.texcoord_scale[{0}].xy / ubuf.tex{1}_size_bias.xy), tex{0}_uv, "
++                     "ubuf.texcoord_scale[{0}].xy == ubuf.tex{1}_size_bias.xy)",
++                     coord, map);
++}
++
+ static bool uses_texture_sample(const TevStage& stage) noexcept {
+   const auto& c = stage.colorPass;
+   const auto& a = stage.alphaPass;
+@@ -1401,7 +1411,8 @@
+       }
+ 
+       // Don't convert to/from texel space if we can avoid it
+-      const bool useSimpleCoords = stage.indTexMtxId == GX_ITM_OFF && !stage.indTexAddPrev;
++      const bool useSimpleCoords = stage.indTexMtxId == GX_ITM_OFF && !stage.indTexAddPrev &&
++                                   stage.indTexWrapS == GX_ITW_OFF && stage.indTexWrapT == GX_ITW_OFF;
+ 
+       // Wrap base coord and combine with the indirect translation.
+       auto wrap_comp = [](GXIndTexWrap wrap, std::string&& coord) -> std::string {
+@@ -1428,7 +1439,7 @@
+       if (hasBaseCoord) {
+         u32 texCoordId = underlying(stage.texCoordId);
+         if (useSimpleCoords) {
+-          baseCoordExpr = fmt::format("tex{}_uv", texCoordId);
++          baseCoordExpr = texel_scaled_uv(texCoordId, underlying(stage.texMapId));
+         } else {
+           fragmentFnPre +=
+               fmt::format("\n    var ind{0}_texel = tex{1}_uv * ubuf.texcoord_scale[{1}].xy;", i, texCoordId);
+@@ -1476,7 +1487,7 @@
+     CHECK(stage.texCoordId != GX_TEXCOORD_NULL, "unmapped texcoord for stage {}", i);
+     if (uvIn.empty()) {
+       // No indirect texturing
+-      uvIn = fmt::format("tex{0}_uv", underlying(stage.texCoordId));
++      uvIn = texel_scaled_uv(underlying(stage.texCoordId), underlying(stage.texMapId));
+     }
+     fragmentFnPre +=
+         fmt::format("\n    var sampled{0} = textureSampleBias(tex{1}, tex{1}_samp, {2}, ubuf.tex{1}_size_bias.z);", i,
