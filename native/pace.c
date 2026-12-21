@@ -49,9 +49,17 @@ uint64_t pace_now_ns(void) {
     return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
 }
 
+static uint64_t g_slept_ns;
+
 void pace_sleep_ns(uint64_t ns) {
     if (!ns)
         return;
+    const uint64_t start = pace_now_ns();
     struct timespec left = {(time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull)};
     while (nanosleep(&left, &left) != 0 && errno == EINTR) {}
+    g_slept_ns += pace_now_ns() - start;
+}
+
+uint64_t pace_slept_ns(void) {
+    return g_slept_ns;
 }

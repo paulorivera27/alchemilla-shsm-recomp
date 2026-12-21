@@ -21,6 +21,9 @@ bool dvd_read(u64 offset, u8* dst, u32 length);
 /** Registers the native disc replacements. */
 void dvd_hooks_init(const SymMap* map);
 
+/** Stores the number of disc reads served so far in reads and their total size in bytes. */
+void dvd_read_totals(u64* reads, u64* bytes);
+
 /** Prints read statistics and any disc commands that reached the SDK's own drive queue. */
 void dvd_report(const SymMap* map);
 

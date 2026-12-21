@@ -2,6 +2,8 @@
 #include "gx_aurora.h"
 
 extern "C" {
+#include "dvd.h"
+#include "pace.h"
 #include "gx.h"
 #include "gx_hooks.h"
 #include "locked_cache.h"
@@ -91,6 +93,19 @@ size_t g_shot_next;
 u64 g_dump_retrace = ~0ull;
 u64 g_drawlog_retrace = ~0ull;
 u32 g_drawlog_copy = UINT32_MAX;
+/** THAWMERE_HITCH: the threshold, the running totals each frame is measured against, and the slow frames seen. */
+struct Hitch {
+    u64 threshold_ms = 0;
+    u64 reads = 0;
+    u64 read_bytes = 0;
+    u64 slept_ns = 0;
+    std::chrono::steady_clock::duration waits{};
+    u32 pipelines = 0;
+    u64 count = 0;
+    u64 worst_retrace = 0;
+    std::chrono::steady_clock::duration worst{};
+};
+Hitch g_hitch;
 u32 g_shots_written;
 constexpr u32 kKinds = 7u;
 u64 g_resolved[kKinds];
@@ -285,6 +300,67 @@ void parse_dump() {
         g_drawlog_copy = static_cast<u32>(copy);
 }
 
+/**
+ * Measures the frame that ends with this present: from the end of the previous present to end. When it took longer than
+ * THAWMERE_HITCH milliseconds, prints one [hitch] line: the frame time split into the time between presents (the game,
+ * less the sleeps and waits that follow), the pacing and audio-queue sleeps, with the decode thread its waits at syncs,
+ * locked-cache DMA and window events, then the decode (with the decode thread: the wait for it at the present) and the
+ * rest of the present; then the disc reads and bytes of the interval, the pipelines Aurora finished building in it and
+ * those still queued, and the draws, textures created, texture upload bytes and guest texel bytes hashed of the frame
+ * (none for a skipped frame, which is marked). The line is printed after end, so its cost falls in the next frame.
+ */
+void note_hitch(u64 retrace, bool skipped, std::chrono::steady_clock::time_point start,
+                std::chrono::steady_clock::time_point end, std::chrono::steady_clock::duration drain) {
+    u64 reads = 0;
+    u64 read_bytes = 0;
+    dvd_read_totals(&reads, &read_bytes);
+    const u64 slept_ns = pace_slept_ns();
+    const auto waits = g_wait_sync.time + g_wait_dma.time + g_wait_pump.time;
+    const AuroraStats* stats = aurora_get_stats();
+    const u32 pipelines = stats ? __atomic_load_n(&stats->createdPipelines, __ATOMIC_RELAXED) : 0;
+    const u32 queued = stats ? __atomic_load_n(&stats->queuedPipelines, __ATOMIC_RELAXED) : 0;
+    const u64 new_reads = reads - g_hitch.reads;
+    const u64 new_read_bytes = read_bytes - g_hitch.read_bytes;
+    const u64 new_slept_ns = slept_ns - g_hitch.slept_ns;
+    const auto new_waits = waits - g_hitch.waits;
+    const u32 new_pipelines = pipelines - g_hitch.pipelines;
+    g_hitch.reads = reads;
+    g_hitch.read_bytes = read_bytes;
+    g_hitch.slept_ns = slept_ns;
+    g_hitch.waits = waits;
+    g_hitch.pipelines = pipelines;
+    const auto game_start = g_last_present;
+    const auto frame = end - game_start;
+    if (g_hitch.threshold_ms == 0 || game_start.time_since_epoch().count() == 0 ||
+        frame <= std::chrono::milliseconds(g_hitch.threshold_ms))
+        return;
+    g_hitch.count++;
+    if (frame > g_hitch.worst) {
+        g_hitch.worst = frame;
+        g_hitch.worst_retrace = retrace;
+    }
+    using ms = std::chrono::duration<double, std::milli>;
+    const double sleep_ms = static_cast<double>(new_slept_ns) / 1e6;
+    const double wait_ms = ms(new_waits).count();
+    std::fprintf(stderr,
+                 "[hitch] r%" PRIu64 " frame %.1f ms: between presents %.1f, pacing and audio-queue sleeps %.1f",
+                 retrace, ms(frame).count(), ms(start - game_start).count() - sleep_ms - wait_ms, sleep_ms);
+    if (g_thread)
+        std::fprintf(stderr, ", decode-thread waits %.1f", wait_ms);
+    std::fprintf(stderr,
+                 ", %s %.1f, present %.1f; disc reads %" PRIu64 " (%" PRIu64 " bytes), pipelines built %u, queued %u",
+                 g_thread ? "decode wait" : "decode", ms(drain).count(), ms(end - start - drain).count(), new_reads,
+                 new_read_bytes, new_pipelines, queued);
+    if (skipped) {
+        std::fprintf(stderr, "; skipped frame\n");
+        return;
+    }
+    const AuroraFrameTotals* totals = aurora_get_frame_totals();
+    std::fprintf(
+        stderr, "; draws %u, textures created %u, texture upload %" PRIu64 " bytes, texels hashed %" PRIu64 " bytes\n",
+        totals->drawCallCount, totals->createdTextureCount, totals->textureUploadBytes, totals->texelHashBytes);
+}
+
 /** Waits for the framebuffer readback requested for this frame and writes it to the shot folder. */
 void write_shot(u64 retrace) {
     const uint8_t* rgba = nullptr;
@@ -426,6 +502,8 @@ void begin_frame() {
  */
 void present(u64 retrace) {
     const auto present_start = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration drain_time{};
+    const bool rendered = g_frame_open;
     if (g_first_present.time_since_epoch().count() == 0)
         g_first_present = present_start;
     if (g_frame_open) {
@@ -461,7 +539,7 @@ void present(u64 retrace) {
         aurora::gx::fifo::drain();
         if (drawlog)
             aurora::gx::fifo::set_draw_log(false);
-        const auto drain_time = std::chrono::steady_clock::now() - drain_start;
+        drain_time = std::chrono::steady_clock::now() - drain_start;
         g_drain_time += drain_time;
         g_peak_drain = std::max(g_peak_drain, drain_time);
         g_frame_submitted = 0;
@@ -491,7 +569,9 @@ void present(u64 retrace) {
     pump_events();
     host_sdl_frame();
     begin_frame();
-    g_last_present = std::chrono::steady_clock::now();
+    const auto present_end = std::chrono::steady_clock::now();
+    note_hitch(retrace, !rendered, present_start, present_end, drain_time);
+    g_last_present = present_end;
     g_present_time += g_last_present - present_start;
 }
 
@@ -515,6 +595,11 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     g_shot_dir = shot_dir;
     parse_shots();
     parse_dump();
+    parse_number("THAWMERE_HITCH", g_hitch.threshold_ms);
+    if (g_hitch.threshold_ms > 60000) {
+        std::fprintf(stderr, "[gx] THAWMERE_HITCH %" PRIu64 " is over 60000 ms; ignored\n", g_hitch.threshold_ms);
+        g_hitch.threshold_ms = 0;
+    }
     AuroraConfig config{};
     config.appName = "Thawmere";
     config.desiredBackend = backend_from_env();
@@ -638,6 +723,10 @@ void gx_aurora_report(void) {
             drain_s, 100.0 * drain_s / wall, wall, seconds(g_peak_drain).count() * 1000.0, present_s,
             100.0 * present_s / wall);
     }
+    if (g_hitch.threshold_ms != 0)
+        std::printf("Hitches       : %" PRIu64 " frames over %" PRIu64 " ms, longest %.1f ms at retrace %" PRIu64 "\n",
+                    g_hitch.count, g_hitch.threshold_ms,
+                    std::chrono::duration<double, std::milli>(g_hitch.worst).count(), g_hitch.worst_retrace);
     if (g_thread)
         std::printf("GX decode     : own thread; %" PRIu64 " chunks handed over at flushes, %" PRIu64
                     " at token reads, %" PRIu64 " by the stress mode; waits: %" PRIu64

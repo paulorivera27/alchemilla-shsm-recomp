@@ -384,6 +384,11 @@ void dvd_hooks_init(const SymMap* map) {
     hooks_observe(map, "__DVDPushWaitingQueue", observe_queue_push);
 }
 
+void dvd_read_totals(u64* reads, u64* bytes) {
+    *reads = g_reads;
+    *bytes = g_read_bytes;
+}
+
 void dvd_report(const SymMap* map) {
     printf("\ndisc reads    : %" PRIu64 " (%" PRIu64 " bytes, %" PRIu64 " failed)\n", g_reads, g_read_bytes,
            g_read_misses);

@@ -54,6 +54,9 @@ uint64_t pace_now_ns(void);
 /** Sleeps for ns nanoseconds; returns at once for 0. */
 void pace_sleep_ns(uint64_t ns);
 
+/** Returns the nanoseconds pace_sleep_ns has spent sleeping so far, measured on the monotonic clock. */
+uint64_t pace_slept_ns(void);
+
 #ifdef __cplusplus
 }
 #endif
