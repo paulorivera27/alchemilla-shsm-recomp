@@ -22,6 +22,7 @@ add_executable(thawmere-native
   gx_sync.c
   gxfifo.c
   hooks.c
+  inflate_hooks.c
   interp.c
   ios_info.c
   locked_cache.c
@@ -196,4 +197,6 @@ target_include_directories(thawmere-host-sdl-test PRIVATE
 target_sources(thawmere-native PRIVATE gx_aurora.cpp gx_hooks.cpp gx_layout.cpp gx_shadow.cpp realtime.c host_sdl.c)
 target_compile_features(thawmere-native PRIVATE cxx_std_20)
 target_include_directories(thawmere-native PRIVATE "${GXR}/graphics/aurora/lib")
-target_link_libraries(thawmere-native PRIVATE aurora::core aurora::gx aurora::vi PNG::PNG xxhash ${AURORA_SDL3_TARGET})
+target_link_libraries(thawmere-native PRIVATE aurora::core aurora::gx aurora::vi PNG::PNG ZLIB::ZLIB xxhash ${AURORA_SDL3_TARGET})
+thawmere_add_test(inflate CORE inflate/inflate_test.c inflate_hooks.c)
+target_link_libraries(thawmere-inflate-test PRIVATE ZLIB::ZLIB)

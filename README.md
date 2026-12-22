@@ -163,6 +163,12 @@ Environment variables. Rows are grouped by area; the Details section after the t
 | `THAWMERE_NAND` | `<dir>` | Folder that holds the console's save storage (the native NAND library); see Details |
 | `THAWMERE_NAND_LOG` | `1` | Adds one line per call with its arguments and result, and the folder's path |
 
+### Compressed data
+
+| Variable | Values | Effect |
+|---|---|---|
+| `THAWMERE_ZLIB` | `native\|check\|game` | The game's zlib decompression: `native` (the default) runs each stream on the system's zlib, `check` lets the game's own zlib run and compares the system's zlib with every call (the report counts mismatches), `game` leaves it to the game; a stream that cannot be bound (table full, stream outside memory) stays with the game's zlib. Any other value is reported and the default used |
+
 ### Audio
 
 | Variable | Values | Effect |

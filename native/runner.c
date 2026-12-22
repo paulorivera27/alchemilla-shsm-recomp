@@ -16,6 +16,7 @@
 #include "gxfifo.h"
 #include "hooks.h"
 #include "host_sdl.h"
+#include "inflate_hooks.h"
 #include "interp.h"
 #include "kpad_hooks.h"
 #include "kpadprobe.h"
@@ -607,6 +608,7 @@ int main(int argc, char** argv) {
     system_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     nand_hooks_init(&g_rt.map);
+    inflate_hooks_init(&g_rt.map, getenv("THAWMERE_ZLIB"));
     char kpad_layout_path[4400];
     if (!kpad_layout_arg) {
         snprintf(kpad_layout_path, sizeof(kpad_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.kpad-layout",
@@ -685,6 +687,7 @@ int main(int argc, char** argv) {
     realtime_report();
     dvd_report(&g_rt.map);
     nand_report();
+    inflate_hooks_report();
     threads_report(&cpu, &g_rt.map);
     hooks_report(&g_rt.map);
     hooks_report_tail(&g_rt.map);

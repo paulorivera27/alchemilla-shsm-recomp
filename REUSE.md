@@ -52,5 +52,7 @@ files, which were then changed here:
   libraries: SDL3 (Zlib), libxxhash
   (BSD-2-Clause), GoogleTest (BSD-3-Clause), abseil (Apache-2.0), zlib (Zlib), libpng (libpng-2.0), FreeType (used
   under the FTL), SQLite (public domain) and zstd (used under BSD-3-Clause).
+- The runner itself also links the installed zlib (Zlib licence) for its native replacement of the game's zlib
+  decompression (`native/inflate_hooks.c`); no zlib code is copied into the tree.
 - `tools/sdk_symbols` reads symbol maps from public decompilation projects checked out by the user, outside the
   repository, as references for names and layout. No code or data from them is copied into the tree.
