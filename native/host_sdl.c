@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host_sdl.h"
 
-#include "system.h"
+#include "sc.h"
 #include "wpad.h"
 
 #include <SDL3/SDL.h>
@@ -215,7 +215,7 @@ static void mouse_moved(HostInput* input, SDL_WindowID window_id, float x, float
     int w = 0, h = 0;
     if (!window || !SDL_GetWindowSize(window, &w, &h) || w <= 0 || h <= 0)
         return;
-    const float aspect = system_aspect_wide() ? 16.0f / 9.0f : 4.0f / 3.0f;
+    const float aspect = sc_aspect_wide() ? 16.0f / 9.0f : 4.0f / 3.0f;
     float pw = (float)w, ph = (float)h;
     if (pw / ph > aspect)
         pw = ph * aspect;

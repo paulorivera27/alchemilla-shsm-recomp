@@ -10,7 +10,7 @@ extern "C" {
 #include "gxfifo.h"
 #include "hooks.h"
 #include "host_sdl.h"
-#include "system.h"
+#include "sc.h"
 #include "timers.h"
 }
 
@@ -748,7 +748,7 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     }
     g_open = true;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
-    const bool wide = system_aspect_wide();
+    const bool wide = sc_aspect_wide();
     VILockAspectRatio(wide ? 16 : 4, wide ? 9 : 3);
     const float scale = render_scale_from_env();
     VISetFrameBufferScale(scale);

@@ -43,6 +43,7 @@ add_executable(thawmere-native
   rvlax_dsp.c
   rvlax_hooks.c
   rvlax_layout.c
+  sc.c
   sym_map.c
   system.c
   threads.c
@@ -125,7 +126,8 @@ function(thawmere_add_test name)
 endfunction()
 
 thawmere_add_test(dvd CORE dvd/read_test.c)
-thawmere_add_test(nand CORE nand/nand_test.c nand.c system.c)
+thawmere_add_test(nand CORE nand/nand_test.c nand.c sc.c)
+thawmere_add_test(sc CORE sc/sc_test.c sc.c nand.c)
 thawmere_add_test(pad CORE pad/pad_test.c pad_script.c)
 thawmere_add_test(wpad CORE wpad/wpad_test.c wpad.c pad_script.c host_input.c speaker.c)
 thawmere_add_test(kpad-tuning kpad_tuning/kpad_tuning_test.c kpad_tuning.c sym_map.c)
@@ -140,7 +142,7 @@ thawmere_add_test(ai CORE ai/ai_test.c)
 thawmere_add_test(gx CORE gx/gx_test.c)
 thawmere_add_test(gx-sync CORE gx/sync_test.c gx_sync.c gxfifo.c)
 thawmere_add_test(locked-cache CORE locked_cache/locked_cache_test.c locked_cache.c)
-thawmere_add_test(report CORE system/report_test.c system.c nand.c)
+thawmere_add_test(report CORE system/report_test.c system.c)
 thawmere_add_test(gx-shadow gx_shadow/shadow_test.cpp gx_shadow.cpp)
 thawmere_add_test(gx-layout gx_hooks/layout_test.cpp gx_layout.cpp)
 thawmere_add_test(gx-indices gx/primitive_indices_test.cpp)

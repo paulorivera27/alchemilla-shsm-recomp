@@ -2,29 +2,16 @@
 #include "system.h"
 
 #include "hooks.h"
-#include "nand.h"
 
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define SC_STATUS_OK 0u
-#define SC_ASPECT_4_3 0u
-#define SC_ASPECT_16_9 1u
-#define SC_LANGUAGE_ENGLISH 1u
-#define SC_PROGRESSIVE_OFF 0u
-#define SC_PRODUCT_AREA_USA 1u
-#define SC_GAME_REGION_USA 1u
-
 #define REPORT_TEXT_MAX 1024u
 #define SPEC_DIGITS_MAX 3u
-#define SC_MISS_MAX 16u
 
-static u32 g_sc_missed[SC_MISS_MAX];
-static u32 g_sc_missed_count;
 static u64 g_reports;
-static u32 g_sc_aspect = SC_ASPECT_16_9;
 
 static u32 g_stm_ready;
 static u32 g_stm_event_hook_registered;
@@ -37,25 +24,6 @@ static void return_zero(CPUState* cpu) {
     hook_return(cpu, 0);
 }
 
-/**
- * SCInit: there is no settings file to load, so it returns 0. It also initialises the native NAND library, as the
- * console's start-up does before the game runs; a native settings library that replaces this stand-in must keep
- * doing so.
- */
-static void sc_init(CPUState* cpu) {
-    nand_init_startup();
-    hook_return(cpu, 0);
-}
-
-/** Remembers a configuration item the game asked for that the runner does not provide. */
-static void sc_note_missing(u32 item) {
-    for (u32 i = 0; i < g_sc_missed_count; i++)
-        if (g_sc_missed[i] == item)
-            return;
-    if (g_sc_missed_count < SC_MISS_MAX)
-        g_sc_missed[g_sc_missed_count++] = item;
-}
-
 /** __OSInitSTM: leaves the state the function leaves after opening STM and arming its event hook. */
 static void stm_init(CPUState* cpu) {
     mem_write32(cpu, g_stm_power_callback, g_default_power_callback);
@@ -63,53 +31,6 @@ static void stm_init(CPUState* cpu) {
     mem_write32(cpu, g_stm_event_hook_registered, 1);
     mem_write32(cpu, g_stm_ready, 1);
     hook_return(cpu, 1);
-}
-
-/** SCFindU8Item, SCFindS8Item, SCFindU32Item and SCFindByteArrayItem: no item is stored. */
-static void sc_find_none(CPUState* cpu) {
-    sc_note_missing(hook_arg(cpu, 1));
-    hook_return(cpu, 0);
-}
-
-static void sc_aspect_ratio(CPUState* cpu) {
-    hook_return(cpu, g_sc_aspect);
-}
-
-/** Reads THAWMERE_ASPECT: 16:9 (the default) or 4:3. Any other value is reported and 16:9 is used. */
-static void parse_aspect(void) {
-    const char* text = getenv("THAWMERE_ASPECT");
-    if (!text || !*text || strcmp(text, "16:9") == 0)
-        g_sc_aspect = SC_ASPECT_16_9;
-    else if (strcmp(text, "4:3") == 0)
-        g_sc_aspect = SC_ASPECT_4_3;
-    else {
-        fprintf(stderr, "[system] THAWMERE_ASPECT \"%s\" is not 16:9 or 4:3; using 16:9\n", text);
-        g_sc_aspect = SC_ASPECT_16_9;
-    }
-}
-
-bool system_aspect_wide(void) {
-    return g_sc_aspect == SC_ASPECT_16_9;
-}
-
-static void sc_language(CPUState* cpu) {
-    hook_return(cpu, SC_LANGUAGE_ENGLISH);
-}
-
-static void sc_progressive_mode(CPUState* cpu) {
-    hook_return(cpu, SC_PROGRESSIVE_OFF);
-}
-
-static void sc_check_status(CPUState* cpu) {
-    hook_return(cpu, SC_STATUS_OK);
-}
-
-static void sc_product_area(CPUState* cpu) {
-    hook_return(cpu, SC_PRODUCT_AREA_USA);
-}
-
-static void sc_game_region(CPUState* cpu) {
-    hook_return(cpu, SC_GAME_REGION_USA);
 }
 
 /** Reads the next variadic integer argument of a guest call, from r4-r10 and then the caller's stack area. */
@@ -265,26 +186,8 @@ void system_hooks_init(const SymMap* map) {
     hooks_register(map, "__OSInitNet", return_zero);
     hooks_register(map, "__OSInitPlayTime", return_zero);
     hooks_register(map, "__OSStartPlayRecord", return_zero);
-    hooks_register(map, "SCInit", sc_init);
-    hooks_register(map, "SCCheckStatus", sc_check_status);
-    hooks_register(map, "SCFindU8Item", sc_find_none);
-    hooks_register(map, "SCFindS8Item", sc_find_none);
-    parse_aspect();
-    hooks_register(map, "SCGetAspectRatio", sc_aspect_ratio);
-    hooks_register(map, "SCGetLanguage", sc_language);
-    hooks_register(map, "SCGetProgressiveMode", sc_progressive_mode);
-    hooks_register(map, "SCFindU32Item", sc_find_none);
-    hooks_register(map, "SCFindByteArrayItem", sc_find_none);
-    hooks_register(map, "SCGetProductArea", sc_product_area);
-    hooks_register(map, "SCGetProductGameRegion", sc_game_region);
 }
 
 void system_report(void) {
     printf("\ngame reports  : %" PRIu64 "\n", g_reports);
-    if (g_sc_missed_count) {
-        printf("configuration items asked for and not provided:");
-        for (u32 i = 0; i < g_sc_missed_count; i++)
-            printf(" 0x%02x", g_sc_missed[i]);
-        printf("\n");
-    }
 }

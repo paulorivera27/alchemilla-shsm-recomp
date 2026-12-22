@@ -6,8 +6,8 @@
 #include "events.h"
 #include "hooks.h"
 #include "nand.h"
+#include "sc.h"
 #include "sym_map.h"
-#include "system.h"
 #include "test_sym.h"
 #include "test_util.h"
 
@@ -1046,7 +1046,7 @@ static void test_startup(void) {
     setenv("THAWMERE_NAND", host("r-st4"), 1);
     nand_setup("ZZZZ01", false);
     hooks_init(&g_map);
-    system_hooks_init(&g_map);
+    sc_hooks_init(&g_map);
     nand_hooks_init(&g_map);
     mark = log_mark();
     check(create("a") == FATAL, "N41a a call before the SCInit stand-in gives FATAL_ERROR");

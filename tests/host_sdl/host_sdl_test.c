@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host_sdl.h"
-#include "system.h"
+#include "sc.h"
 #include "test_util.h"
 #include "wpad.h"
 
@@ -101,7 +101,7 @@ bool SDL_GetWindowSize(SDL_Window* window, int* w, int* h) {
 }
 
 /** A 4:3 console. */
-bool system_aspect_wide(void) {
+bool sc_aspect_wide(void) {
     return false;
 }
 

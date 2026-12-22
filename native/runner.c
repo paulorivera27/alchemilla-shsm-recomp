@@ -26,6 +26,7 @@
 #include "os.h"
 #include "realtime.h"
 #include "rvlax_hooks.h"
+#include "sc.h"
 #include "sym_map.h"
 #include "system.h"
 #include "threads.h"
@@ -606,6 +607,7 @@ int main(int argc, char** argv) {
     if (gx_aurora && !gx_byname)
         gx_hooks_count_sync_calls(&g_rt.map);
     system_hooks_init(&g_rt.map);
+    sc_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     nand_hooks_init(&g_rt.map);
     inflate_hooks_init(&g_rt.map, getenv("THAWMERE_ZLIB"));
@@ -677,6 +679,7 @@ int main(int argc, char** argv) {
     const RunStop stop = run(&cpu);
     report(&cpu, stop);
     system_report();
+    sc_report();
     wpad_report();
     kpad_hooks_report();
     kpadprobe_report();

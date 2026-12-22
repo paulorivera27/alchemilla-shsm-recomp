@@ -134,8 +134,8 @@ Environment variables. Rows are grouped by area; the Details section after the t
 - A number in a controller setting (`THAWMERE_WPAD_*`, `THAWMERE_KPAD_DUMP`) is plain decimal digits: a blank, a sign
   or anything after the number makes the value invalid, which is reported and the default used.
   `THAWMERE_WPAD_REST` states its own format.
-- `THAWMERE_RVLAX_DUMP`, `THAWMERE_WPAD_STAGE1` and `THAWMERE_GX_BYNAME` are switches: `1` is on; unset or `0` is off
-  (for `THAWMERE_WPAD_STAGE1` also empty); any other value is reported and off is used.
+- `THAWMERE_RVLAX_DUMP`, `THAWMERE_WPAD_STAGE1`, `THAWMERE_GX_BYNAME` and `THAWMERE_SC_LOG` are switches: `1` is on;
+  unset or `0` is off (for `THAWMERE_WPAD_STAGE1` also empty); any other value is reported and off is used.
 - `THAWMERE_GX`, `THAWMERE_ASPECT`, `THAWMERE_PACE` and `THAWMERE_RES` list their values: any other value is reported
   and the default is used.
 - A file named by `THAWMERE_AUDIO_SINK_FILE`, `THAWMERE_AXPROBE` or `THAWMERE_KPADPROBE` must lie inside `private/`.
@@ -162,6 +162,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
 |---|---|---|
 | `THAWMERE_NAND` | `<dir>` | Folder that holds the console's save storage (the native NAND library); see Details |
 | `THAWMERE_NAND_LOG` | `1` | Adds one line per call with its arguments and result, and the folder's path |
+| `THAWMERE_SC_LOG` | `1` | Adds one line per call of the console settings library with its arguments and answer; the Bluetooth device arrays log only their size and result |
 
 ### Compressed data
 
@@ -217,7 +218,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
 | `THAWMERE_GX_DRAWLOG` | `<n>` | Without the decode thread (see `THAWMERE_GX_THREAD`): writes one `[drawlog]` line to stderr for every texture copy and draw of the frame shown at retrace `n` (render pass, viewport, scissor, blend, update masks, projection type, projected bounds in EFB pixels, the texture coordinate and map of each TEV and indirect stage, and each sampled texture with its address, size, coordinate scale and whether it comes from a copy); a value that is not a number is reported and ignored |
 | `THAWMERE_GX_DRAWLOG_COPY` | `<n>` | With `THAWMERE_GX_DRAWLOG`: the shot of the logged frame shows texture copy `n` of the log, counted from 0, as it is at the end of that frame, instead of the picture. Only RGBA8 colour copies can be shown; for any other copy, for a logged frame at which no `THAWMERE_GX_SHOTS` shot is due, for a number past the frame's last copy, and for a value without `THAWMERE_GX_DRAWLOG`, a line is printed and the shot is the normal picture |
 | `THAWMERE_HITCH` | `<ms>` | Writes one `[hitch]` line to stderr for every frame that takes longer than `ms` milliseconds, measured from the end of one present to the end of the next, with the game's retraces signalled since the previous present (a count, not wall time) and the end time in seconds of the monotonic clock (the clock of `perf record -k CLOCK_MONOTONIC`). The frame time is split into the time between presents (the game, less the sleeps and waits that follow), the pacing and audio-queue sleeps, (with the decode thread) its waits at syncs, locked-cache DMA and window events, the decode (with the decode thread: the wait for it at the present) and the rest of the present. Then come the interval's disc reads and bytes, the pipelines Aurora finished building in it and those still queued, and the frame's draws, textures created, texture upload bytes and guest texel bytes hashed (left out, with the frame marked skipped, when no frame could be opened). The run report adds the count and the longest frame. 0 or unset is off; a value that is not a number, or over 60000, is reported and ignored |
-| `THAWMERE_ASPECT` | `16:9\|4:3` | The console's aspect setting reported to the game (default `16:9`); with `THAWMERE_GX=aurora` the picture keeps this aspect ratio, centred in the window |
+| `THAWMERE_ASPECT` | `16:9\|4:3` | The console's aspect setting reported to the game; when it is unset or empty the stored setting (see Details, `SYSCONF`) is used if it holds a valid one, else `16:9`; with `THAWMERE_GX=aurora` the picture keeps this aspect ratio, centred in the window |
 | `THAWMERE_RES` | `auto`, `native`, `2x` to `8x`, `480p` to `3840p` | Render size with `THAWMERE_GX=aurora` (default `1080p`, whatever the window's size; `auto` renders at the window's size, which costs a lot in a 4K window): `native` is the game's own 640x480, `2x` to `8x` are multiples of native (`1x` is native), `480p` to `3840p` are a line count, such as `1080p`; the picture is then scaled to the window |
 
 ### Pacing
@@ -238,6 +239,18 @@ Environment variables. Rows are grouped by area; the Details section after the t
   `$XDG_DATA_HOME/Thawmere/nand` when `XDG_DATA_HOME` is absolute, else `~/.local/share/Thawmere/nand` (made with mode
   0700 when missing); any other run gets no saves.
 - Writes are allowed only inside the game's own folder; the start line says where the folder came from, never its path.
+
+**`SYSCONF`**
+
+- The console settings library is native. It looks for the file `shared2/sys/SYSCONF` under the `THAWMERE_NAND` folder
+  once, at start-up, and reads it only: nothing is ever written to it or to any other file.
+- Without the file, or when it cannot be read or is not a valid settings file of exactly 16384 bytes, every answer is
+  the library's default (English, 16:9, screen saver off, stereo, no display offset) and the run goes on; the start
+  line and the end report say which case it is, never the folder's path.
+- With a valid file the stored language, aspect ratio, screen saver, sound mode, display offset, counter bias and Wii
+  Remote settings are answered, each when its value is in the valid range and of the expected type; any other item is
+  answered with its default and reported once. `THAWMERE_ASPECT` wins over the stored aspect ratio.
+- Settings the game stores during a run stay in memory for that run only.
 
 **`THAWMERE_PAD`**
 
