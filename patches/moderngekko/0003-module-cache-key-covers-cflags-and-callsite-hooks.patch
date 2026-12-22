@@ -1,0 +1,56 @@
+--- a/tools/moderngekko_port.cpp
++++ b/tools/moderngekko_port.cpp
+@@ -453,11 +453,12 @@
+ 
+ std::string DolRecompCodegenIdentity()
+ {
+-  constexpr std::array<const char*, 8> names = {
++  constexpr std::array<const char*, 9> names = {
+       "DOLRECOMP_C_CHUNK_INSTRUCTIONS", "DOLRECOMP_LLVM_CHUNK_INSTRUCTIONS",
+       "DOLRECOMP_LLVM_CPU",             "DOLRECOMP_LLVM_FEATURES",
+       "DOLRECOMP_LLVM_TARGET",          "DOLRECOMP_DISPATCH_LOOKUP",
+-      "DOLRECOMP_UNSAFE_DIRECT_CALLS", "DOLRECOMP_LLVM_WRITE_JOURNAL"};
++      "DOLRECOMP_UNSAFE_DIRECT_CALLS", "DOLRECOMP_LLVM_WRITE_JOURNAL",
++      "DOLRECOMP_CALLSITE_HOOKS"};
+   std::string identity;
+   for (const char* name : names)
+   {
+@@ -709,6 +710,8 @@
+       pgo_compile_flags += " -Werror=profile-instr-out-of-date";
+   }
+ 
++  const char* cflags_value = std::getenv("CFLAGS");
++  const std::string cflags = cflags_value ? cflags_value : "";
+   const std::string runtime_fingerprint = RuntimeSourceFingerprint(source_root);
+   if (runtime_fingerprint.empty())
+   {
+@@ -720,7 +723,8 @@
+       std::to_string(MODERNGEKKO_MODULE_ABI_VERSION) + "|cpu-abi=" +
+       std::to_string(MODERNGEKKO_CPU_ABI_VERSION) + "|" + compiler_identity + "|" +
+       std::string(architecture) + "|" + flags + "|backend=" + options.backend +
+-      "|patches=" + patches.fingerprint + "|runtime_sources=" + runtime_fingerprint + "|dolrecomp_binary=" +
++      "|patches=" + patches.fingerprint + "|runtime_sources=" + runtime_fingerprint +
++      "|cflags=" + cflags + "|dolrecomp_binary=" +
+       *dolrecomp_hash + "|" + moderngekko::pgo::PgoCacheIdentity(options.pgo) +
+       DolRecompCodegenIdentity();
+   std::ostringstream key_tail;
+@@ -756,7 +760,8 @@
+              << "flags=" << flags << '\n'
+              << "backend=" << options.backend << '\n'
+              << "patches=" << patches.fingerprint << '\n'
+-             << "runtime_sources=" << runtime_fingerprint << '\n';
++             << "runtime_sources=" << runtime_fingerprint << '\n'
++             << "cflags=" << cflags << '\n';
+     if (options.pgo.mode != moderngekko::pgo::PgoMode::Off)
+       manifest << moderngekko::pgo::FormatPgoManifest(options.pgo, options.pgo_facts);
+     manifest.close();
+@@ -853,7 +858,8 @@
+       " -DCHASSIS_ABI_DIR=" +
+       Quote(source_root / "vendor/dolphin/Source/Core/Core/PowerPC/StaticRecomp");
+   if (!pgo_compile_flags.empty())
+-    configure += " -DCMAKE_C_FLAGS=" + QuoteText(pgo_compile_flags) +
++    configure += " -DCMAKE_C_FLAGS=" +
++                 QuoteText(cflags.empty() ? pgo_compile_flags : cflags + " " + pgo_compile_flags) +
+                  " -DCMAKE_SHARED_LINKER_FLAGS=" + QuoteText(pgo_compile_flags);
+   if (!RunCommand(configure) ||
+       !RunCommand("cmake --build " + Quote(module_build) + " -j" +

@@ -13,6 +13,9 @@
 #                       is recorded); "0" alone for a faster first build, "0 3" for both
 #   TOOLCHAIN=clang     compiler for the game module; clang adds link-time optimisation, gcc does not
 #   TARGETS=...         cmake targets to build (default: moderngekko-port thawmere-native)
+#   KEEP_MODULES=2      game module builds kept per level after a build: the active one and the newest others; older
+#                       ones (each keeps its whole build tree) are removed; other folders there (such as the profile
+#                       workspace) are never touched
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -24,6 +27,10 @@ if [ -n "$OPT_LEVEL" ]; then
   echo "error: OPT_LEVEL is no longer a setting; use MODULES (MODULES=0 for a faster first build)" >&2
   exit 1
 fi
+KEEP_MODULES=${KEEP_MODULES:-2}
+case "$KEEP_MODULES" in
+  '' | *[!0-9]* | 0*) echo "error: KEEP_MODULES takes a number of 1 or more without leading zeros, not '$KEEP_MODULES'" >&2; exit 1 ;;
+esac
 set -f
 for LEVEL in ${MODULES:-3}; do
   case "$LEVEL" in
@@ -67,3 +74,23 @@ for LEVEL in ${MODULES:-3}; do
     --opt-level "$LEVEL" --output "$OUT/$DIR"
 done
 set +f
+
+for LEVEL in ${MODULES:-3}; do
+  DIR=modules
+  [ "$LEVEL" = 3 ] && DIR=modules-o3
+  ACTIVE=$(cat "$OUT/$DIR/$DISC_ID/active-module.txt" 2>/dev/null || true)
+  [ -n "$ACTIVE" ] && [ -f "$ACTIVE" ] || continue
+  ACTIVE_DIR=$(cd "$(dirname "$ACTIVE")" && pwd)
+  KEPT=1
+  for d in $(ls -1td "$OUT/$DIR/$DISC_ID"/*/); do
+    d=$(cd "$d" && pwd)
+    printf '%s\n' "${d##*/}" | grep -Eq '^[0-9a-f]{64}-[0-9a-f]{16}$' && [ -f "$d/manifest.txt" ] || continue
+    [ "$d" = "$ACTIVE_DIR" ] && continue
+    if [ "$KEPT" -lt "$KEEP_MODULES" ]; then
+      KEPT=$((KEPT + 1))
+      continue
+    fi
+    echo "removing old game module build $d"
+    rm -rf "$d"
+  done
+done
