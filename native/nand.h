@@ -48,6 +48,15 @@ bool nand_root_valid(void);
  */
 s32 nand_init_startup(void);
 
+/**
+ * Opens a NAND file for reading on behalf of a runner library (never a game call). path is an absolute NAND path,
+ * validated as the game's paths are but without the private-area, read and write rules. Needs a usable root, not the
+ * first init. Returns a host descriptor (0 or more) open read only at position 0, owned by the caller, or a negative
+ * NAND result: FATAL_ERROR (no usable root), INVALID, MAXDEPTH, NOEXISTS, ACCESS (a link in the path, or the final
+ * entry is not a regular file), or the mapping of another host error. Never creates anything and takes no handle.
+ */
+int nand_host_open_read(const char* path);
+
 /** Registers the native NAND library; a name missing from the map is reported once and left to game code. */
 void nand_hooks_init(const SymMap* map);
 

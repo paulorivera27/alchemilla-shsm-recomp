@@ -176,6 +176,8 @@ static const struct {
 #define RESULT_KINDS (sizeof(g_result_names) / sizeof(g_result_names[0]))
 #define CALL_STARTUP CALL_COUNT
 #define STARTUP_LABEL "init (start-up)"
+#define CALL_HOST_READ (CALL_COUNT + 1u)
+#define HOST_READ_LABEL "host read (system)"
 
 typedef enum PathUse { USE_READ, USE_WRITE } PathUse;
 
@@ -228,7 +230,7 @@ static Handle g_handles[NAND_HANDLE_MAX];
 static Meta* g_meta;
 static u32 g_meta_count;
 static u32 g_meta_capacity;
-static u64 g_counts[CALL_COUNT + 1u][RESULT_KINDS];
+static u64 g_counts[CALL_COUNT + 2u][RESULT_KINDS];
 static bool g_setup_done;
 static u64 g_cleaned;
 static NandSpaceFn g_space_query;
@@ -1368,6 +1370,91 @@ s32 nand_init_startup(void) {
     return NAND_RESULT_OK;
 }
 
+/** Copies path for a report line: at most 63 characters, anything not printable shown as '?', "(null)" for NULL. */
+static void host_read_shown(const char* path, char* shown) {
+    if (!path) {
+        snprintf(shown, NAND_PATH_MAX, "(null)");
+        return;
+    }
+    u32 i = 0;
+    for (; i + 1u < NAND_PATH_MAX && path[i]; i++)
+        shown[i] = ((unsigned char)path[i] < 0x20u || (unsigned char)path[i] > 0x7Eu) ? '?' : path[i];
+    shown[i] = 0;
+}
+
+/**
+ * Counts a host read under its own label, prints the report line for a failure other than NOEXISTS and the log line
+ * with logging on; returns result.
+ */
+static s32 host_read_done(const char* path, s32 result, const char* reason) {
+    char shown[NAND_PATH_MAX];
+    host_read_shown(path, shown);
+    g_counts[CALL_HOST_READ][result_index(result)]++;
+    if (result < 0 && result != NAND_RESULT_NOEXISTS)
+        fprintf(stderr, "[nand] " HOST_READ_LABEL " path=\"%s\" -> %s (%s)\n", shown, result_name(result),
+                reason[0] ? reason : "refused");
+    if (g_log)
+        fprintf(stderr, "[nand] call " HOST_READ_LABEL "(path=\"%s\") -> %d %s\n", shown, result < 0 ? result : 0,
+                result_name(result));
+    return result;
+}
+
+int nand_host_open_read(const char* path) {
+    Call c;
+    memset(&c, 0, sizeof(c));
+    if (!g_root_valid || g_root_fd < 0) {
+        set_reason(&c, "invalid root");
+        return host_read_done(path, NAND_RESULT_FATAL_ERROR, c.reason);
+    }
+    if (!path || path[0] != '/') {
+        set_reason(&c, "not an absolute path");
+        return host_read_done(path, NAND_RESULT_INVALID, c.reason);
+    }
+    c.path_too_long = strnlen(path, NAND_PATH_MAX) >= NAND_PATH_MAX;
+    snprintf(c.input, sizeof(c.input), "%s", path);
+    NandPath p;
+    s32 result = resolve(&c, &p);
+    if (result != NAND_RESULT_OK)
+        return host_read_done(path, result, c.reason);
+    if (p.count == 0) {
+        set_reason(&c, "not a regular file");
+        return host_read_done(path, NAND_RESULT_ACCESS, c.reason);
+    }
+    int dir = -1;
+    result = open_parent(&c, &p, &dir);
+    if (result != NAND_RESULT_OK)
+        return host_read_done(path, result, c.reason);
+    const int fd = openat(dir, leaf_of(&p), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    const int error = errno;
+    close(dir);
+    if (fd < 0) {
+        if (error == ELOOP) {
+            set_reason(&c, "symbolic link in the path");
+            return host_read_done(path, NAND_RESULT_ACCESS, c.reason);
+        }
+        if (error == ENXIO || error == ENODEV || error == EOPNOTSUPP) {
+            set_reason(&c, "not a regular file");
+            return host_read_done(path, NAND_RESULT_ACCESS, c.reason);
+        }
+        result = host_failure(&c, error);
+        return host_read_done(path, result, c.reason);
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        set_reason(&c, "not a regular file");
+        return host_read_done(path, NAND_RESULT_ACCESS, c.reason);
+    }
+    const int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) != 0) {
+        const int flag_error = errno;
+        close(fd);
+        result = host_failure(&c, flag_error);
+        return host_read_done(path, result, c.reason);
+    }
+    return host_read_done(path, fd, "");
+}
+
 /** Creates every missing directory of an absolute host path with mode 0700; returns false on failure. */
 static bool make_dirs(char* path) {
     for (char* s = path + 1;; s++) {
@@ -1605,15 +1692,22 @@ void nand_hooks_init(const SymMap* map) {
             fprintf(stderr, "[nand] %s is not in the map; left to game code\n", g_calls[i].name);
 }
 
+/** Returns the report label of count row i: a call name, or the label of a library entry point. */
+static const char* count_label(u32 i) {
+    if (i == CALL_HOST_READ)
+        return HOST_READ_LABEL;
+    return i == CALL_STARTUP ? STARTUP_LABEL : g_calls[i].name;
+}
+
 void nand_report(void) {
     fprintf(stderr, "\nNAND calls    : root %s\n", g_root_status);
-    for (u32 i = 0; i <= CALL_STARTUP; i++) {
+    for (u32 i = 0; i <= CALL_HOST_READ; i++) {
         bool any = false;
         for (u32 r = 0; r < RESULT_KINDS; r++) {
             if (!g_counts[i][r])
                 continue;
             if (!any)
-                fprintf(stderr, "  %-26s", i == CALL_STARTUP ? STARTUP_LABEL : g_calls[i].name);
+                fprintf(stderr, "  %-26s", count_label(i));
             fprintf(stderr, "%s%s %" PRIu64, any ? ", " : " ", g_result_names[r].name, g_counts[i][r]);
             any = true;
         }

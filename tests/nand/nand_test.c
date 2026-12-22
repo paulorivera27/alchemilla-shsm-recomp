@@ -17,7 +17,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #define FN_BASE 0x80100000u
@@ -1057,6 +1059,214 @@ static void test_startup(void) {
     nand_shutdown();
 }
 
+/** Reads up to size bytes from a descriptor returned by the host accessor into text; returns the count or -1. */
+static long read_fd(int fd, char* text, size_t size) {
+    const ssize_t n = read(fd, text, size - 1u);
+    if (n >= 0)
+        text[n] = 0;
+    return (long)n;
+}
+
+/** Returns true when the descriptor came back as a read-only, close-on-exec, blocking descriptor at position 0. */
+static bool plain_read_fd(int fd) {
+    const int flags = fcntl(fd, F_GETFL);
+    char byte = 'x';
+    return fd >= 0 && (flags & O_ACCMODE) == O_RDONLY && !(flags & O_NONBLOCK) &&
+           (fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0 && lseek(fd, 0, SEEK_CUR) == 0 && write(fd, &byte, 1) < 0 &&
+           errno == EBADF;
+}
+
+/** Binds a Unix socket at the host path, leaving the socket file in place; returns false on failure. */
+static bool make_socket(const char* path) {
+    struct sockaddr_un address;
+    memset(&address, 0, sizeof(address));
+    address.sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof(address.sun_path))
+        return false;
+    memcpy(address.sun_path, path, strlen(path));
+    const int sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    const bool bound = sock >= 0 && bind(sock, (struct sockaddr*)&address, sizeof(address)) == 0;
+    if (sock >= 0)
+        close(sock);
+    return bound;
+}
+
+static void test_host_read(void) {
+    char text[64];
+    start_root("r-hr1", "ZZZZ01", false);
+    const char* root = host("r-hr1");
+    mkdir(host("r-hr1/shared2"), 0700);
+    mkdir(host("r-hr1/shared2/sys"), 0700);
+    put_file(host("r-hr1/shared2/sys/CONF"), "abcdef");
+    long mark = log_mark();
+    int fd = nand_host_open_read("/shared2/sys/CONF");
+    check(plain_read_fd(fd),
+          "H7a the descriptor is read only, close-on-exec, blocking, at position 0 and a write fails");
+    check(fd >= 0 && read_fd(fd, text, sizeof(text)) == 6 && strcmp(text, "abcdef") == 0,
+          "H1a a file under /shared2 planted in the root is readable, bytes equal, before any init");
+    if (fd >= 0)
+        close(fd);
+    check(!exists(host("r-hr1/title")), "H2a a host read before the first init creates no home chain");
+    check(create("x") == FATAL, "H2b a host read leaves the library uninitialised");
+    check(call(F_INIT, 0, 0, 0, 0, 0, 0, 0) == OK && is_dir(g_home_host),
+          "H2c the first init still makes the home chain");
+    check(popen_("/shared2/sys/CONF", 0, A_READ) == NOEXISTS,
+          "H1b NANDPrivateOpen of the same path still gives NOEXISTS: the read rule is unchanged");
+    check(open_("/shared2/sys/CONF", 0, A_READ) == ACCESS, "H1c the public open of the same path still gives ACCESS");
+    fd = nand_host_open_read("/shared2/sys/CONF");
+    check(fd >= 0 && read_fd(fd, text, sizeof(text)) == 6, "H2d a host read after the first init works the same");
+    if (fd >= 0)
+        close(fd);
+    put_file(in_home("own"), "mine");
+    fd = nand_host_open_read(nand_home("own"));
+    check(fd >= 0 && read_fd(fd, text, sizeof(text)) == 4 && strcmp(text, "mine") == 0,
+          "H1d a file inside the home directory is readable too");
+    if (fd >= 0)
+        close(fd);
+
+    check(nand_host_open_read("shared2/sys/CONF") == INVALID && nand_host_open_read("") == INVALID &&
+              nand_host_open_read(NULL) == INVALID,
+          "H4a a relative, empty or null path gives INVALID");
+    check(nand_host_open_read("/aaaaaaaaaaa/bbbbbbbbbbb/ccccccccccc/ddddddddddd/eeeeeeeeeee/ab") == NOEXISTS,
+          "H4b a path of 63 characters (64 bytes with the NUL) is accepted");
+    check(nand_host_open_read("/aaaaaaaaaaa/bbbbbbbbbbb/ccccccccccc/ddddddddddd/eeeeeeeeeee/abc") == INVALID,
+          "H4c a path of 64 characters (65 bytes with the NUL) gives INVALID");
+    check(nand_host_open_read("/a/b/c/d/e/f/g/h/i") == MAXDEPTH, "H4d depth 9 gives MAXDEPTH");
+    put_file(host("hr-outside"), "secret");
+    check(nand_host_open_read("/../hr-outside") == INVALID && nand_host_open_read("/shared2/../x") == INVALID &&
+              nand_host_open_read("/shared2/./sys/CONF") == INVALID && nand_host_open_read("//shared2") == INVALID &&
+              nand_host_open_read("/shared2/") == INVALID,
+          "H4e a .., ., empty or trailing-slash component gives INVALID");
+    check(nand_host_open_read("/shared2/sys/CONF\x01") == INVALID &&
+              nand_host_open_read("/shared2/s\xc3\xa9") == INVALID,
+          "H4f a non-printable byte gives INVALID");
+    check(nand_host_open_read("/shared2/abcdefghijklm") == INVALID, "H4g a 13-character component gives INVALID");
+    check(nand_host_open_read("/shared2/abcdefghijkl") == NOEXISTS, "H4h a 12-character component is accepted");
+
+    check(nand_host_open_read("/shared2/sys/none") == NOEXISTS && nand_host_open_read("/none/x") == NOEXISTS,
+          "H5a a missing file or a missing middle component gives NOEXISTS");
+    check(nand_host_open_read("/shared2/sys") == ACCESS && nand_host_open_read("/") == ACCESS,
+          "H5b a directory at the final name, and the root itself, give ACCESS");
+    if (symlink(host("hr-outside"), host("r-hr1/shared2/link")) != 0)
+        exit(2);
+    check(nand_host_open_read("/shared2/link") == ACCESS, "H5c a symbolic link at the final name gives ACCESS");
+    if (mkfifo(host("r-hr1/shared2/fifo"), 0600) != 0)
+        exit(2);
+    alarm(20);
+    check(nand_host_open_read("/shared2/fifo") == ACCESS, "H5d a FIFO at the final name gives ACCESS and returns");
+    alarm(0);
+    check(make_socket(host("r-hr1/shared2/sock")) && nand_host_open_read("/shared2/sock") == ACCESS,
+          "H5f a Unix socket at the final name gives ACCESS");
+
+    if (symlink(host("r-hr1/shared2"), host("r-hr1/dirlink")) != 0)
+        exit(2);
+    check(nand_host_open_read("/dirlink/sys/CONF") == ACCESS, "H6a a symbolic link at a middle component gives ACCESS");
+    mkdir(host("elsewhere2"), 0700);
+    put_file(host("elsewhere2/CONF"), "far");
+    if (symlink(host("elsewhere2"), host("r-hr1/shared2/sys2")) != 0)
+        exit(2);
+    check(nand_host_open_read("/shared2/sys2/CONF") == ACCESS,
+          "H6b a link to a directory outside the root is not followed");
+    check(nand_host_open_read("/shared2/sys/CONF/more") == NOEXISTS,
+          "H6c a regular file at a middle component gives NOEXISTS");
+
+    fd = nand_host_open_read("/shared2/fifo2");
+    check(fd == NOEXISTS, "H5e a name that does not exist gives NOEXISTS");
+    check(logged_since(mark, "[nand] host read (system) path=\"/shared2/sys\" -> ACCESS (") &&
+              logged_since(mark, "[nand] host read (system) path=\"/shared2/link\" -> ACCESS (") &&
+              logged_since(mark, "[nand] host read (system) path=\"shared2/sys/CONF\" -> INVALID ("),
+          "H9a a failure other than NOEXISTS prints one report line with the label, the NAND path and the result");
+    check(!logged_since(mark, "host read (system) path=\"/shared2/sys/none\"") && !logged_since(mark, root) &&
+              !logged_since(mark, g_base),
+          "H9b NOEXISTS prints no line and no host path reaches the log");
+
+    nand_shutdown();
+
+    start_root("r-hr3", "ZZZZ01", true);
+    put_file(host("r-hr3/CONF"), "k");
+    fd = nand_host_open_read("/CONF");
+    check(fd >= 0 && read_fd(fd, text, sizeof(text)) == 1, "H8a a host read works and its descriptor stays open");
+    bool all_open = true;
+    for (u32 i = 0; i < 16u; i++) {
+        char name[16];
+        snprintf(name, sizeof(name), "g%u", i);
+        put_file(in_home(name), "q");
+        all_open = all_open && open_(name, i, A_READ) == OK;
+    }
+    check(all_open, "H8b the host read took no game handle: sixteen game opens still succeed alongside it");
+    check(open_("g0", 16, A_READ) == MAXFD, "H8c the seventeenth game open still gives MAXFD");
+    int more = nand_host_open_read("/CONF");
+    check(more >= 0 && more != fd, "H8d a host read still works with sixteen game handles open");
+    if (more >= 0)
+        close(more);
+    if (fd >= 0)
+        close(fd);
+    for (u32 i = 0; i < 16u; i++)
+        close_(i);
+    check(open_("g0", 0, A_READ) == OK, "H8e closing the game handles frees them");
+    close_(0);
+    nand_shutdown();
+
+    start_root("r-hr4", "ZZZZ01", false);
+    put_file(host("r-hr4/CONF"), "k");
+    mark = log_mark();
+    int a = nand_host_open_read("/CONF");
+    int b = nand_host_open_read("/CONF");
+    int m1 = nand_host_open_read("/missing");
+    int m2 = nand_host_open_read("/missing2");
+    int m3 = nand_host_open_read("/missing3");
+    int bad = nand_host_open_read("rel");
+    int deep = nand_host_open_read("/a/b/c/d/e/f/g/h/i");
+    int dir = nand_host_open_read("/");
+    nand_report();
+    check(a >= 0 && b >= 0 && m1 == NOEXISTS && m2 == NOEXISTS && m3 == NOEXISTS && bad == INVALID &&
+              deep == MAXDEPTH && dir == ACCESS,
+          "H9d prepare: two reads, three misses, a relative path, a path too deep and the root");
+    check(counted(mark, "host read (system)", "OK 2, ACCESS 1, INVALID 1, NOEXISTS 3, MAXDEPTH 1"),
+          "H9e the report counts the host reads under their own label with each result");
+    check(!logged_since(mark, "  NANDOpen "), "H9f a host read is not counted as a game call");
+    if (a >= 0)
+        close(a);
+    if (b >= 0)
+        close(b);
+    nand_shutdown();
+
+    mark = log_mark();
+    setenv("THAWMERE_NAND_LOG", "1", 1);
+    start_root("r-hr5", "ZZZZ01", false);
+    put_file(host("r-hr5/CONF"), "k");
+    fd = nand_host_open_read("/CONF");
+    check(logged_since(mark, "[nand] call host read (system)(path=\"/CONF\") -> 0 OK"),
+          "H9g THAWMERE_NAND_LOG=1 adds one line per host read");
+    if (fd >= 0)
+        close(fd);
+    unsetenv("THAWMERE_NAND_LOG");
+    nand_shutdown();
+
+    unsetenv("THAWMERE_NAND");
+    nand_setup("ZZZZ01", false);
+    mark = log_mark();
+    check(nand_host_open_read("/CONF") == FATAL, "H3a an invalid root gives FATAL_ERROR");
+    nand_report();
+    check(counted(mark, "host read (system)", "FATAL_ERROR 1") &&
+              logged_since(mark, "[nand] host read (system) path=\"/CONF\" -> FATAL_ERROR ("),
+          "H3f a refused host read is counted and reported with its result");
+    nand_shutdown();
+    check(nand_host_open_read("/CONF") == FATAL, "H3b no root chosen yet gives FATAL_ERROR");
+    mkdir(host("r-hr6"), 0700);
+    put_file(host("r-hr6/title"), "x");
+    put_file(host("r-hr6/CONF"), "k");
+    start_root("r-hr6", "ZZZZ01", false);
+    fd = nand_host_open_read("/CONF");
+    check(fd >= 0, "H3c a valid root that the first init will invalidate still serves reads before it");
+    if (fd >= 0)
+        close(fd);
+    check(call(F_INIT, 0, 0, 0, 0, 0, 0, 0) == OK && !nand_root_valid(),
+          "H3d the first init finds no home chain possible");
+    check(nand_host_open_read("/CONF") == FATAL, "H3e a root that became invalid at the first init gives FATAL_ERROR");
+    nand_shutdown();
+}
+
 static void test_log(void) {
     long mark = log_mark();
     const char* roots[] = {"r-", "rel", "xdg/", "home/", "rootf", "rootl", "plainfile", "missing-dir"};
@@ -1124,6 +1334,7 @@ int main(void) {
     test_r13_usage();
     test_startup();
     test_log();
+    test_host_read();
 
     fflush(stderr);
     dup2(saved_stderr, 2);
