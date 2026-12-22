@@ -91,6 +91,21 @@ int main(void) {
     gxfifo_write(&cpu, PI_FIFO_END, FIFO_PHYS + 96u, 4);
     check(gxfifo_redirects() == 2u, "a new base and a new end are counted");
 
+    while (gxfifo_bytes() % 32u)
+        gxfifo_write(&cpu, WGPIPE, 0, 1);
+    gxfifo_write(&cpu, PI_FIFO_BASE, FIFO_PHYS, 4);
+    gxfifo_write(&cpu, PI_FIFO_END, FIFO_PHYS + 64u, 4);
+    gxfifo_write(&cpu, PI_FIFO_WPTR, FIFO_PHYS, 4);
+    burst(&cpu, 0x03000000u, 7);
+    g_seen_size = 0;
+    check(gxfifo_write(&cpu, WGPIPE, 0x1122334455667788ull, 8), "a doubleword store is taken");
+    check(g_seen_size == 8u && g_seen[0] == 0x11u && g_seen[3] == 0x44u && g_seen[4] == 0x55u && g_seen[7] == 0x88u,
+          "the sink gets a doubleword most significant first");
+    check(mem_read32(&cpu, FIFO_VIRT + 28u) == 0x11223344u, "a store across a burst end completes the first burst");
+    burst(&cpu, 0x04000000u, 7);
+    check(mem_read32(&cpu, FIFO_VIRT + 32u) == 0x55667788u && mem_read32(&cpu, FIFO_VIRT + 36u) == 0x04000000u,
+          "the rest of that store starts the next burst");
+
     cpu_free(&cpu);
     return test_finish("gxfifo test passed");
 }
