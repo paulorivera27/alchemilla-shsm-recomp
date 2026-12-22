@@ -101,6 +101,7 @@ struct Hitch {
     u64 slept_ns = 0;
     std::chrono::steady_clock::duration waits{};
     u32 pipelines = 0;
+    u64 retrace = 0;
     u64 count = 0;
     u64 worst_retrace = 0;
     std::chrono::steady_clock::duration worst{};
@@ -210,8 +211,9 @@ bool thread_from_env() {
     return false;
 }
 
-/** Counts Aurora's log lines by level and prints the first warnings and errors of each module; the packet peak and
- * staging lines are always printed. */
+/** Counts Aurora's log lines by level and prints the first warnings and errors of each module; the packet peak,
+ * staging, texel hash, hash check, array size check and skipped strip or fan lines are always printed (the last matched
+ * by the wording of Aurora patch 0021's warning, which must stay in step). */
 void on_log(AuroraLogLevel level, const char* module, const char* message, unsigned int len) {
     if (level < LOG_DEBUG || level > LOG_FATAL)
         return;
@@ -222,7 +224,8 @@ void on_log(AuroraLogLevel level, const char* module, const char* message, unsig
             const std::string_view line(message, len);
             const bool always = level == LOG_FATAL || line.starts_with("staging: ") ||
                                 line.starts_with("packet peak: ") || line.starts_with("texel hashes ") ||
-                                line.starts_with("texture hash check: ") || line.starts_with("array size check: ");
+                                line.starts_with("texture hash check: ") || line.starts_with("array size check: ") ||
+                                line.find(" makes no triangle; ") != std::string_view::npos;
             if (always || g_log_shown[module ? module : ""]++ < kLogShown)
                 std::fprintf(stderr, "[aurora] %s: %.*s\n", module ? module : "", static_cast<int>(len), message);
         }
@@ -302,12 +305,14 @@ void parse_dump() {
 
 /**
  * Measures the frame that ends with this present: from the end of the previous present to end. When it took longer than
- * THAWMERE_HITCH milliseconds, prints one [hitch] line: the frame time split into the time between presents (the game,
- * less the sleeps and waits that follow), the pacing and audio-queue sleeps, with the decode thread its waits at syncs,
- * locked-cache DMA and window events, then the decode (with the decode thread: the wait for it at the present) and the
- * rest of the present; then the disc reads and bytes of the interval, the pipelines Aurora finished building in it and
- * those still queued, and the draws, textures created, texture upload bytes and guest texel bytes hashed of the frame
- * (none for a skipped frame, which is marked). The line is printed after end, so its cost falls in the next frame.
+ * THAWMERE_HITCH milliseconds, prints one [hitch] line: the frame time, the game's retraces signalled since the
+ * previous present (a count, not wall time), the end time in seconds of the monotonic clock (the clock of `perf record
+ * -k CLOCK_MONOTONIC`), then that time split into the time between presents (the game, less the sleeps and waits that
+ * follow), the pacing and audio-queue sleeps, with the decode thread its waits at syncs, locked-cache DMA and window
+ * events, then the decode (with the decode thread: the wait for it at the present) and the rest of the present; then
+ * the disc reads and bytes of the interval, the pipelines Aurora finished building in it and those still queued, and
+ * the draws, textures created, texture upload bytes and guest texel bytes hashed of the frame (none for a skipped
+ * frame, which is marked). The line is printed after end, so its cost falls in the next frame.
  */
 void note_hitch(u64 retrace, bool skipped, std::chrono::steady_clock::time_point start,
                 std::chrono::steady_clock::time_point end, std::chrono::steady_clock::duration drain) {
@@ -329,6 +334,8 @@ void note_hitch(u64 retrace, bool skipped, std::chrono::steady_clock::time_point
     g_hitch.slept_ns = slept_ns;
     g_hitch.waits = waits;
     g_hitch.pipelines = pipelines;
+    const u64 retraces = retrace - g_hitch.retrace;
+    g_hitch.retrace = retrace;
     const auto game_start = g_last_present;
     const auto frame = end - game_start;
     if (g_hitch.threshold_ms == 0 || game_start.time_since_epoch().count() == 0 ||
@@ -343,8 +350,10 @@ void note_hitch(u64 retrace, bool skipped, std::chrono::steady_clock::time_point
     const double sleep_ms = static_cast<double>(new_slept_ns) / 1e6;
     const double wait_ms = ms(new_waits).count();
     std::fprintf(stderr,
-                 "[hitch] r%" PRIu64 " frame %.1f ms: between presents %.1f, pacing and audio-queue sleeps %.1f",
-                 retrace, ms(frame).count(), ms(start - game_start).count() - sleep_ms - wait_ms, sleep_ms);
+                 "[hitch] r%" PRIu64 " frame %.1f ms, game retraces %" PRIu64
+                 ", ends at %.3f s: between presents %.1f, pacing and audio-queue sleeps %.1f",
+                 retrace, ms(frame).count(), retraces, std::chrono::duration<double>(end.time_since_epoch()).count(),
+                 ms(start - game_start).count() - sleep_ms - wait_ms, sleep_ms);
     if (g_thread)
         std::fprintf(stderr, ", decode-thread waits %.1f", wait_ms);
     std::fprintf(stderr,
