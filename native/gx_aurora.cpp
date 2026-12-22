@@ -93,6 +93,10 @@ size_t g_shot_next;
 u64 g_dump_retrace = ~0ull;
 u64 g_drawlog_retrace = ~0ull;
 u32 g_drawlog_copy = UINT32_MAX;
+u64 g_skip_first = ~0ull;
+u64 g_skip_last = 0;
+u64 g_frames_forced;
+u64 g_skip_token_mismatches;
 /** THAWMERE_HITCH: the threshold, the running totals each frame is measured against, and the slow frames seen. */
 struct Hitch {
     u64 threshold_ms = 0;
@@ -152,7 +156,7 @@ u32 queued_bytes() {
  * keeps the unfinished one until the rest arrives. */
 void submit_buffer(u64& counter) {
     const u32 size = static_cast<u32>(aurora::gx::fifo::get_buffer_size());
-    if (size == 0 || !g_frame_open)
+    if (size == 0)
         return;
     g_frame_submitted += size;
     counter++;
@@ -167,8 +171,6 @@ void flush_to_decoder() {
 
 /** Returns once the decode thread has finished every command written so far; counts the time spent waiting. */
 void wait_for_decoder(WaitStat& stat) {
-    if (!g_frame_open)
-        return;
     const auto start = std::chrono::steady_clock::now();
     g_frame_submitted += static_cast<u32>(aurora::gx::fifo::get_buffer_size());
     aurora::gx::fifo::set_retrace(timers_retraces());
@@ -189,12 +191,9 @@ void wait_at_dma() {
 
 /**
  * The draw sync token the decoder has reached. While the reached token trails the one the game set, the buffered
- * commands go to the decoder so the game never waits for commands nobody decodes; with no frame open the last token set
- * stands.
+ * commands go to the decoder so the game never waits for commands nobody decodes.
  */
 u32 decoder_token(u32 last_set) {
-    if (!g_frame_open)
-        return last_set;
     const u32 reached = aurora::gx::fifo::reached_token();
     if (reached != last_set)
         submit_buffer(g_token_submits);
@@ -303,6 +302,33 @@ void parse_dump() {
         std::fprintf(stderr, "[gx] THAWMERE_GX_DRAWLOG_COPY needs THAWMERE_GX_DRAWLOG; ignored\n");
     else
         g_drawlog_copy = static_cast<u32>(copy);
+}
+
+/**
+ * Reads THAWMERE_GX_SKIP, a retrace or a range of retraces "first-last": the frames that follow the presents at those
+ * retraces are not begun, as when no frame can be opened (a test of state-only decoding).
+ */
+void parse_skip() {
+    const char* text = std::getenv("THAWMERE_GX_SKIP");
+    if (!text || !*text)
+        return;
+    char* end = nullptr;
+    errno = 0;
+    const unsigned long long first = std::strtoull(text, &end, 10);
+    unsigned long long last = first;
+    bool valid = *text >= '0' && *text <= '9' && end != text && errno != ERANGE;
+    if (valid && *end == '-') {
+        const char* second = end + 1;
+        last = std::strtoull(second, &end, 10);
+        valid = *second >= '0' && *second <= '9' && errno != ERANGE && last >= first;
+    }
+    if (!valid || *end) {
+        std::fprintf(stderr, "[gx] THAWMERE_GX_SKIP \"%s\" is not a retrace or a range first-last; ignored\n", text);
+        return;
+    }
+    g_skip_first = first;
+    g_skip_last = last;
+    std::printf("[gx] frames after the presents at retraces %llu to %llu are not begun\n", first, last);
 }
 
 /**
@@ -499,17 +525,35 @@ void pump_events() {
     }
 }
 
-/** Opens the next frame if none is open. */
-void begin_frame() {
-    if (!g_frame_open)
+/**
+ * Opens the next frame if none is open, unless THAWMERE_GX_SKIP names the retrace of the present before it. Without a
+ * frame the decoder runs in state-only mode until the next present.
+ */
+void begin_frame(u64 retrace) {
+    if (!g_frame_open && retrace >= g_skip_first && retrace <= g_skip_last)
+        g_frames_forced++;
+    else if (!g_frame_open)
         g_frame_open = aurora_begin_frame();
     if (!g_frame_open)
         g_frames_skipped++;
+    aurora::gx::fifo::set_state_only(!g_frame_open);
+}
+
+/** Decodes every queued command, stamped with the retrace, and adds the time it took to the drain totals. */
+std::chrono::steady_clock::duration timed_drain(u64 retrace) {
+    const auto start = std::chrono::steady_clock::now();
+    aurora::gx::fifo::set_retrace(retrace);
+    aurora::gx::fifo::drain();
+    const auto time = std::chrono::steady_clock::now() - start;
+    g_drain_time += time;
+    g_peak_drain = std::max(g_peak_drain, time);
+    return time;
 }
 
 /**
  * Decodes the queued bytes, presents the frame, saves a screenshot if one is due and opens the next frame. While no
- * frame can be opened the queued commands are dropped, state writes included.
+ * frame is open the queued bytes are decoded in state-only mode: register state, tokens and invalidations apply, draws
+ * and copies are skipped.
  */
 void present(u64 retrace) {
     const auto present_start = std::chrono::steady_clock::now();
@@ -546,14 +590,9 @@ void present(u64 retrace) {
             }
             aurora::gx::fifo::set_draw_log(true, copy);
         }
-        const auto drain_start = std::chrono::steady_clock::now();
-        aurora::gx::fifo::set_retrace(retrace);
-        aurora::gx::fifo::drain();
+        drain_time = timed_drain(retrace);
         if (drawlog)
             aurora::gx::fifo::set_draw_log(false);
-        drain_time = std::chrono::steady_clock::now() - drain_start;
-        g_drain_time += drain_time;
-        g_peak_drain = std::max(g_peak_drain, drain_time);
         g_frame_submitted = 0;
         bool shot = false;
         while (g_shot_next < g_shot_retraces.size() && g_shot_retraces[g_shot_next] <= retrace) {
@@ -574,13 +613,14 @@ void present(u64 retrace) {
     } else {
         gx_byname_buffer_consumed();
         gx_hooks_frame_end(queued_bytes());
-        aurora::gx::fifo::clear_buffer();
-        if (g_thread)
-            aurora::gx::fifo::set_reached_token(gx_hooks_last_draw_sync());
+        drain_time = timed_drain(retrace);
+        g_frame_submitted = 0;
+        if (aurora::gx::fifo::reached_token() != gx_hooks_last_draw_sync())
+            g_skip_token_mismatches++;
     }
     pump_events();
     host_sdl_frame();
-    begin_frame();
+    begin_frame(retrace);
     const auto present_end = std::chrono::steady_clock::now();
     note_hitch(retrace, !rendered, present_start, present_end, drain_time);
     g_last_present = present_end;
@@ -607,6 +647,7 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     g_shot_dir = shot_dir;
     parse_shots();
     parse_dump();
+    parse_skip();
     parse_number("THAWMERE_HITCH", g_hitch.threshold_ms);
     if (g_hitch.threshold_ms > 60000) {
         std::fprintf(stderr, "[gx] THAWMERE_HITCH %" PRIu64 " is over 60000 ms; ignored\n", g_hitch.threshold_ms);
@@ -672,7 +713,7 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     else if (!hooks_filter(map, "GXCopyDisp", copy_display))
         std::fprintf(stderr, "[gx] GXCopyDisp is not in the map; frames are presented at each retrace\n");
     pump_events();
-    begin_frame();
+    begin_frame(0);
     if (scale > 0.f)
         std::printf("gx: Aurora started (backend %d, picture %s, render scale %.3g)\n", static_cast<int>(info.backend),
                     wide ? "16:9" : "4:3", static_cast<double>(scale));
@@ -702,7 +743,7 @@ void gx_aurora_frame(u64 retrace) {
         return;
     if (g_copies == 0 && !gx_byname_draw_open())
         present(retrace);
-    else if (!g_thread || !g_frame_open)
+    else if (!g_thread)
         pump_events();
     else if (std::chrono::steady_clock::now() - g_last_pump > kPumpGap) {
         wait_for_decoder(g_wait_pump);
@@ -713,13 +754,19 @@ void gx_aurora_frame(u64 retrace) {
 void gx_aurora_report(void) {
     if (!g_open)
         return;
-    if (g_thread && g_frame_open) {
+    if (g_thread) {
         aurora::gx::fifo::set_retrace(timers_retraces());
         aurora::gx::fifo::sync();
     }
     std::printf("\nGX (Aurora)   : %" PRIu64 " pipe bytes, %" PRIu64 " frames presented, %" PRIu64
                 " not begun, %" PRIu64 " display copies\n",
                 g_bytes, g_frames, g_frames_skipped, g_copies);
+    const aurora::gx::fifo::StateOnlyCounts state_only = aurora::gx::fifo::state_only_counts();
+    std::printf("Without frame : %" PRIu64 " not begun by THAWMERE_GX_SKIP; skipped %" PRIu64 " draws, %" PRIu64
+                " copies, %" PRIu64 " Aurora commands; %" PRIu64 " presents without frame where the reached token differs from "
+                "the last set\n",
+                g_frames_forced, state_only.draws, state_only.copies, state_only.auroraCommands,
+                g_skip_token_mismatches);
     std::printf("Guest memory  : MEM1 host base %p, MEM2 host base %p\n", static_cast<const void*>(g_cpu->ram),
                 static_cast<const void*>(g_cpu->exram));
     std::lock_guard<std::mutex> lock(g_log_mutex);
