@@ -212,8 +212,8 @@ bool thread_from_env() {
 }
 
 /** Counts Aurora's log lines by level and prints the first warnings and errors of each module; the packet peak,
- * staging, texel hash, hash check, array size check and skipped strip or fan lines are always printed (the last matched
- * by the wording of Aurora patch 0021's warning, which must stay in step). */
+ * staging, texel hash, hash check, array size check and skipped short draw lines are always printed (the last matched
+ * by the wording of Aurora patch 0022's warning, which must stay in step). */
 void on_log(AuroraLogLevel level, const char* module, const char* message, unsigned int len) {
     if (level < LOG_DEBUG || level > LOG_FATAL)
         return;
@@ -225,7 +225,7 @@ void on_log(AuroraLogLevel level, const char* module, const char* message, unsig
             const bool always = level == LOG_FATAL || line.starts_with("staging: ") ||
                                 line.starts_with("packet peak: ") || line.starts_with("texel hashes ") ||
                                 line.starts_with("texture hash check: ") || line.starts_with("array size check: ") ||
-                                line.find(" makes no triangle; ") != std::string_view::npos;
+                                line.find(" draws nothing; skipped ") != std::string_view::npos;
             if (always || g_log_shown[module ? module : ""]++ < kLogShown)
                 std::fprintf(stderr, "[aurora] %s: %.*s\n", module ? module : "", static_cast<int>(len), message);
         }
