@@ -79,6 +79,9 @@ u32 g_stress_span;
 u32 g_stress_state = 2463534242u;
 WaitStat g_wait_sync;
 WaitStat g_wait_dma;
+bool g_token_wait;
+WaitStat g_wait_token;
+u64 g_token_short;
 constexpr auto kPumpGap = std::chrono::milliseconds(100);
 std::chrono::steady_clock::time_point g_last_pump;
 WaitStat g_wait_pump;
@@ -191,12 +194,22 @@ void wait_at_dma() {
 
 /**
  * The draw sync token the decoder has reached. While the reached token trails the one the game set, the buffered
- * commands go to the decoder so the game never waits for commands nobody decodes.
+ * commands go to the decoder so the game never waits for commands nobody decodes; with THAWMERE_GX_TOKEN_WAIT the game
+ * then waits until the decoder has decoded every command written so far, and a read still short of the token set after
+ * that wait is counted.
  */
 u32 decoder_token(u32 last_set) {
     const u32 reached = aurora::gx::fifo::reached_token();
-    if (reached != last_set)
-        submit_buffer(g_token_submits);
+    if (reached == last_set)
+        return reached;
+    if (g_token_wait) {
+        wait_for_decoder(g_wait_token);
+        const u32 after = aurora::gx::fifo::reached_token();
+        if (after != last_set)
+            g_token_short++;
+        return after;
+    }
+    submit_buffer(g_token_submits);
     return reached;
 }
 
@@ -373,11 +386,11 @@ void parse_skip() {
  * THAWMERE_HITCH milliseconds, prints one [hitch] line: the frame time, the game's retraces signalled since the
  * previous present (a count, not wall time), the end time in seconds of the monotonic clock (the clock of `perf record
  * -k CLOCK_MONOTONIC`), then that time split into the time between presents (the game, less the sleeps and waits that
- * follow), the pacing and audio-queue sleeps, with the decode thread its waits at syncs, locked-cache DMA and window
- * events, then the decode (with the decode thread: the wait for it at the present) and the rest of the present; then
- * the disc reads and bytes of the interval, the pipelines Aurora finished building in it and those still queued, and
- * the draws, textures created, texture upload bytes and guest texel bytes hashed of the frame (none for a skipped
- * frame, which is marked). The line is printed after end, so its cost falls in the next frame.
+ * follow), the pacing and audio-queue sleeps, with the decode thread its waits at syncs, locked-cache DMA, window
+ * events and token reads, then the decode (with the decode thread: the wait for it at the present) and the rest of the
+ * present; then the disc reads and bytes of the interval, the pipelines Aurora finished building in it and those still
+ * queued, and the draws, textures created, texture upload bytes and guest texel bytes hashed of the frame (none for a
+ * skipped frame, which is marked). The line is printed after end, so its cost falls in the next frame.
  */
 void note_hitch(u64 retrace, bool skipped, std::chrono::steady_clock::time_point start,
                 std::chrono::steady_clock::time_point end, std::chrono::steady_clock::duration drain) {
@@ -385,7 +398,7 @@ void note_hitch(u64 retrace, bool skipped, std::chrono::steady_clock::time_point
     u64 read_bytes = 0;
     dvd_read_totals(&reads, &read_bytes);
     const u64 slept_ns = pace_slept_ns();
-    const auto waits = g_wait_sync.time + g_wait_dma.time + g_wait_pump.time;
+    const auto waits = g_wait_sync.time + g_wait_dma.time + g_wait_pump.time + g_wait_token.time;
     const AuroraStats* stats = aurora_get_stats();
     const u32 pipelines = stats ? __atomic_load_n(&stats->createdPipelines, __ATOMIC_RELAXED) : 0;
     const u32 queued = stats ? __atomic_load_n(&stats->queuedPipelines, __ATOMIC_RELAXED) : 0;
@@ -475,6 +488,31 @@ void write_in_pieces(const u8* data, u32 size) {
         submit_buffer(g_stress_submits);
         position += piece;
     }
+}
+
+/**
+ * Whether the environment variable name asks for a test mode: set, not empty and not "0".
+ */
+bool env_asks(const char* name) {
+    const char* text = std::getenv(name);
+    return text && *text && std::strcmp(text, "0") != 0;
+}
+
+/**
+ * Reads THAWMERE_GX_TOKEN_WAIT: 1 makes a draw sync token read wait for the decoder while the token it has reached
+ * trails the one the game set, so the game sees the token as it does without the decode thread; 0, unset or empty is
+ * off; any other value is reported and ignored.
+ */
+bool token_wait_from_env() {
+    const char* text = std::getenv("THAWMERE_GX_TOKEN_WAIT");
+    if (!text || !*text || std::strcmp(text, "0") == 0)
+        return false;
+    if (std::strcmp(text, "1") == 0) {
+        std::printf("[gx] draw sync token reads wait for the decoder\n");
+        return true;
+    }
+    std::fprintf(stderr, "[gx] THAWMERE_GX_TOKEN_WAIT \"%s\" is not 0 or 1; ignored\n", text);
+    return false;
 }
 
 /**
@@ -642,8 +680,9 @@ void present(u64 retrace) {
         g_frame_open = false;
         g_frames++;
         if (const AuroraStats* stats = aurora_get_stats()) {
-            g_peak_draws = std::max(g_peak_draws, stats->drawCallCount);
-            g_draws += stats->drawCallCount;
+            const u32 draws = __atomic_load_n(&stats->drawCallCount, __ATOMIC_RELAXED);
+            g_peak_draws = std::max(g_peak_draws, draws);
+            g_draws += draws;
         }
         if (shot)
             write_shot(retrace);
@@ -722,12 +761,16 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
         ops.wait = wait_at_sync;
         ops.token = decoder_token;
         locked_cache_set_write_barrier(wait_at_dma);
+        g_token_wait = token_wait_from_env();
         g_stress_span = stress_from_env();
         if (g_stress_span)
             std::printf("[gx] decode stress: command bytes go to the decoder in pieces of 1 to %u bytes\n",
                         g_stress_span);
-    } else if (std::getenv("THAWMERE_GX_THREAD_STRESS")) {
-        std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD_STRESS needs the decode thread; ignored\n");
+    } else {
+        if (env_asks("THAWMERE_GX_THREAD_STRESS"))
+            std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD_STRESS needs the decode thread; ignored\n");
+        if (env_asks("THAWMERE_GX_TOKEN_WAIT"))
+            std::fprintf(stderr, "[gx] THAWMERE_GX_TOKEN_WAIT needs the decode thread; ignored\n");
     }
     gx_hooks_set_decode(&ops);
     gxfifo_enable(on_pipe, nullptr);
@@ -826,11 +869,13 @@ void gx_aurora_report(void) {
         std::printf("GX decode     : own thread; %" PRIu64 " chunks handed over at flushes, %" PRIu64
                     " at token reads, %" PRIu64 " by the stress mode; waits: %" PRIu64
                     " at draw done or break point %.2f s, %" PRIu64 " before locked-cache DMA %.2f s, %" PRIu64
-                    " before window events %.2f s\n",
+                    " before window events %.2f s, %" PRIu64 " at token reads %.2f s (%" PRIu64
+                    " still short of the token set)\n",
                     g_flush_submits, g_token_submits, g_stress_submits, g_wait_sync.count,
                     std::chrono::duration<double>(g_wait_sync.time).count(), g_wait_dma.count,
                     std::chrono::duration<double>(g_wait_dma.time).count(), g_wait_pump.count,
-                    std::chrono::duration<double>(g_wait_pump.time).count());
+                    std::chrono::duration<double>(g_wait_pump.time).count(), g_wait_token.count,
+                    std::chrono::duration<double>(g_wait_token.time).count(), g_token_short);
     static const char* names[kKinds] = {"generic", "fifo", "display list", "vertex array",
                                         "texture", "tlut", "copy dest"};
     std::printf("guest lookups :");
