@@ -200,16 +200,53 @@ u32 decoder_token(u32 last_set) {
     return reached;
 }
 
-/** Reads THAWMERE_GX_THREAD: on decodes the command stream on its own thread; off (the default) decodes at each
- * present. */
-bool thread_from_env() {
+/** The decode thread as THAWMERE_GX_THREAD asks for it: the default (unset, empty or not understood), on or off. */
+enum class ThreadChoice { Default, On, Off };
+
+/** Reads THAWMERE_GX_THREAD: on decodes the command stream on its own thread, off decodes at each present; unset, empty
+ * or any other value (reported) is the default, the thread. */
+ThreadChoice thread_from_env() {
     const char* text = std::getenv("THAWMERE_GX_THREAD");
-    if (!text || !*text || std::strcmp(text, "off") == 0)
-        return false;
+    if (!text || !*text)
+        return ThreadChoice::Default;
+    if (std::strcmp(text, "off") == 0)
+        return ThreadChoice::Off;
     if (std::strcmp(text, "on") == 0)
-        return true;
-    std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD \"%s\" is not on or off; using off\n", text);
-    return false;
+        return ThreadChoice::On;
+    std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD \"%s\" is not on or off; using the default\n", text);
+    return ThreadChoice::Default;
+}
+
+/** Decides whether the decode thread runs: the default gives way to by-name mode, a dump and a draw log, which need the
+ * decode at the present; an explicit on gives way to by-name mode only and drops the dump and the draw log. */
+bool thread_decided(ThreadChoice choice) {
+    if (choice == ThreadChoice::Off)
+        return false;
+    const bool explicit_on = choice == ThreadChoice::On;
+    if (gx_byname_requested()) {
+        if (explicit_on)
+            std::fprintf(
+                stderr, "[gx] THAWMERE_GX_THREAD=on needs the game's own GX code (no THAWMERE_GX_BYNAME); using off\n");
+        else
+            std::printf("[gx] THAWMERE_GX_BYNAME: commands are decoded at the present, without the decode thread\n");
+        return false;
+    }
+    if (!explicit_on && (g_dump_retrace != ~0ull || g_drawlog_retrace != ~0ull)) {
+        const bool both = g_dump_retrace != ~0ull && g_drawlog_retrace != ~0ull;
+        std::printf("[gx] %s: commands are decoded at the present, without the decode thread\n",
+                    both ? "THAWMERE_GX_DUMP and THAWMERE_GX_DRAWLOG"
+                         : (g_dump_retrace != ~0ull ? "THAWMERE_GX_DUMP" : "THAWMERE_GX_DRAWLOG"));
+        return false;
+    }
+    if (g_dump_retrace != ~0ull) {
+        std::fprintf(stderr, "[gx] THAWMERE_GX_DUMP needs THAWMERE_GX_THREAD=off; no dump is written\n");
+        g_dump_retrace = ~0ull;
+    }
+    if (g_drawlog_retrace != ~0ull) {
+        std::fprintf(stderr, "[gx] THAWMERE_GX_DRAWLOG needs THAWMERE_GX_THREAD=off; nothing is logged\n");
+        g_drawlog_retrace = ~0ull;
+    }
+    return true;
 }
 
 /** Counts Aurora's log lines by level and prints the first warnings and errors of each module; the packet peak,
@@ -677,20 +714,7 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     const float scale = render_scale_from_env();
     VISetFrameBufferScale(scale);
     aurora::gx::recomp::set_guest_address_resolver(resolve, nullptr);
-    g_thread = thread_from_env();
-    if (g_thread && gx_byname_requested()) {
-        std::fprintf(stderr,
-                     "[gx] THAWMERE_GX_THREAD=on needs the game's own GX code (no THAWMERE_GX_BYNAME); using off\n");
-        g_thread = false;
-    }
-    if (g_thread && g_dump_retrace != ~0ull) {
-        std::fprintf(stderr, "[gx] THAWMERE_GX_DUMP needs THAWMERE_GX_THREAD=off; no dump is written\n");
-        g_dump_retrace = ~0ull;
-    }
-    if (g_thread && g_drawlog_retrace != ~0ull) {
-        std::fprintf(stderr, "[gx] THAWMERE_GX_DRAWLOG needs THAWMERE_GX_THREAD=off; nothing is logged\n");
-        g_drawlog_retrace = ~0ull;
-    }
+    g_thread = thread_decided(thread_from_env());
     GxDecodeOps ops{queued_bytes, nullptr, nullptr, nullptr};
     if (g_thread) {
         aurora::gx::fifo::start_worker();
@@ -703,7 +727,7 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
             std::printf("[gx] decode stress: command bytes go to the decoder in pieces of 1 to %u bytes\n",
                         g_stress_span);
     } else if (std::getenv("THAWMERE_GX_THREAD_STRESS")) {
-        std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD_STRESS needs THAWMERE_GX_THREAD=on; ignored\n");
+        std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD_STRESS needs the decode thread; ignored\n");
     }
     gx_hooks_set_decode(&ops);
     gxfifo_enable(on_pipe, nullptr);
@@ -762,11 +786,11 @@ void gx_aurora_report(void) {
                 " not begun, %" PRIu64 " display copies\n",
                 g_bytes, g_frames, g_frames_skipped, g_copies);
     const aurora::gx::fifo::StateOnlyCounts state_only = aurora::gx::fifo::state_only_counts();
-    std::printf("Without frame : %" PRIu64 " not begun by THAWMERE_GX_SKIP; skipped %" PRIu64 " draws, %" PRIu64
-                " copies, %" PRIu64 " Aurora commands; %" PRIu64 " presents without frame where the reached token differs from "
-                "the last set\n",
-                g_frames_forced, state_only.draws, state_only.copies, state_only.auroraCommands,
-                g_skip_token_mismatches);
+    std::printf(
+        "Without frame : %" PRIu64 " not begun by THAWMERE_GX_SKIP; skipped %" PRIu64 " draws, %" PRIu64
+        " copies, %" PRIu64 " Aurora commands; %" PRIu64 " presents without frame where the reached token differs from "
+        "the last set\n",
+        g_frames_forced, state_only.draws, state_only.copies, state_only.auroraCommands, g_skip_token_mismatches);
     std::printf("Guest memory  : MEM1 host base %p, MEM2 host base %p\n", static_cast<const void*>(g_cpu->ram),
                 static_cast<const void*>(g_cpu->exram));
     std::lock_guard<std::mutex> lock(g_log_mutex);
