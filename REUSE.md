@@ -11,6 +11,7 @@ project licence or that of the code they patch. This file records only licence a
 | `lib/ModernGekko` (submodule, pinned by the superproject commit) | ModernGekko, with the DolRecomp and Dolphin runtime pieces it vendors | GPL-3.0-or-later (nested projects keep their own notices) |
 | `native/ios_info.[ch]` | Table of IOS versions derived from Dolphin's IOS version-info source; the file header keeps the Dolphin copyright and states the derivation | GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
 | `patches/` | Changes against ModernGekko, DolRecomp and the Aurora copy in the vendored runtime, applied to the local checkout by `scripts/apply-patches.sh` | Same licence as the code they patch |
+| `tests/fpu/madd_test.c` (the `ref_*` functions) | Copies, changed only by formatting, of `ni_madd_msub`, `ppc_fmadd_op`, `ppc_ps_madd_op`, `ppc_ps_madds0` and `ppc_ps_madds1` from `GXRuntime/src/core/cpu_interpreter_float.c` in `lib/ModernGekko` (GXRuntime's `THIRD_PARTY.md` says its PPC core follows Dolphin's interpreter, GPL-2.0-or-later), kept as the reference the live code is compared with; the file header states the derivation | GPL-3.0-or-later |
 
 ## Code from the author's earlier project
 

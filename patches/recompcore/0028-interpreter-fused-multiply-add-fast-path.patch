@@ -1,0 +1,100 @@
+--- a/GXRuntime/src/core/cpu_interpreter_float.c
++++ b/GXRuntime/src/core/cpu_interpreter_float.c
+@@ -475,7 +475,22 @@
+     return result;
+ }
+ 
+-FPRes ni_madd_msub(CPUState* cpu, f64 a, f64 c, f64 b, bool sub, bool single) {
++#if defined(_MSC_VER)
++#define MADD_INLINE __forceinline
++#define MADD_NOINLINE __declspec(noinline)
++#elif defined(__GNUC__) || defined(__clang__)
++#define MADD_INLINE inline __attribute__((always_inline))
++#define MADD_NOINLINE __attribute__((noinline))
++#else
++#define MADD_INLINE inline
++#define MADD_NOINLINE
++#endif
++
++/*
++ * Fused multiply-add with every case: the single even-tie correction, NaN results with their FPSCR exceptions, and
++ * infinite operands.
++ */
++static MADD_NOINLINE FPRes madd_msub_full(CPUState* cpu, f64 a, f64 c, f64 b, bool sub, bool single) {
+     FPRes result = {0.0, 0};
+ 
+     if (!single) {
+@@ -523,6 +538,27 @@
+     return result;
+ }
+ 
++/*
++ * Fused multiply-add (a * c + b, or a * c - b with sub; c rounded to 25 bits when single). A finite result off the
++ * single even-tie pattern is returned at once: it is not a NaN and no operand is infinite, so madd_msub_full would
++ * return the same value without touching FPSCR. Every other result goes through madd_msub_full.
++ */
++static MADD_INLINE FPRes madd_msub(CPUState* cpu, f64 a, f64 c, f64 b, bool sub, bool single) {
++    const f64 value = single ? fma(a, force_25bit_c(c), sub ? -b : b) : fma(a, c, sub ? -b : b);
++    const u64 bits = f64_bits(value);
++    const bool finite = (bits & 0x7FF0000000000000ull) != 0x7FF0000000000000ull;
++    if (finite && (!single || (bits & 0x000000001FFFFFFFull) != 0x0000000010000000ull))
++        return (FPRes){value, 0};
++    return madd_msub_full(cpu, a, c, b, sub, single);
++}
++
++#undef MADD_INLINE
++#undef MADD_NOINLINE
++
++FPRes ni_madd_msub(CPUState* cpu, f64 a, f64 c, f64 b, bool sub, bool single) {
++    return madd_msub(cpu, a, c, b, sub, single);
++}
++
+ bool fp_invalid_gated(const CPUState* cpu, const FPRes* res) {
+     return (cpu->fpscr & FPSCR_VE_BIT) != 0 && (res->exception & FPSCR_VX_ANY_MASK) != 0;
+ }
+@@ -597,8 +633,8 @@
+ 
+ void ppc_fmadd_op(CPUState* cpu, u8 d, u8 a, u8 c, u8 b,
+                   bool single, bool subtract, bool negative) {
+-    FPRes product = ni_madd_msub(cpu, cpu->fpr[a], cpu->fpr[c], cpu->fpr[b],
+-                                 subtract, single);
++    FPRes product = madd_msub(cpu, cpu->fpr[a], cpu->fpr[c], cpu->fpr[b],
++                              subtract, single);
+     if (fp_invalid_gated(cpu, &product))
+         return;
+ 
+@@ -768,9 +804,9 @@
+ void ppc_ps_madd_op(CPUState* cpu, u8 d, u8 a, u8 c, u8 b,
+                     bool subtract, bool negative) {
+     f32 tmp0 = force_single(
+-        cpu, ni_madd_msub(cpu, cpu->fpr[a], cpu->fpr[c], cpu->fpr[b], subtract, true).value);
++        cpu, madd_msub(cpu, cpu->fpr[a], cpu->fpr[c], cpu->fpr[b], subtract, true).value);
+     f32 tmp1 = force_single(
+-        cpu, ni_madd_msub(cpu, cpu->ps1[a], cpu->ps1[c], cpu->ps1[b], subtract, true).value);
++        cpu, madd_msub(cpu, cpu->ps1[a], cpu->ps1[c], cpu->ps1[b], subtract, true).value);
+     f32 ps0 = (negative && !isnan(tmp0)) ? -tmp0 : tmp0;
+     f32 ps1 = (negative && !isnan(tmp1)) ? -tmp1 : tmp1;
+     ps_write_both(cpu, d, ps0, ps1);
+@@ -779,18 +815,18 @@
+ 
+ void ppc_ps_madds0(CPUState* cpu, u8 d, u8 a, u8 c, u8 b) {
+     f32 ps0 = force_single(
+-        cpu, ni_madd_msub(cpu, cpu->fpr[a], cpu->fpr[c], cpu->fpr[b], false, true).value);
++        cpu, madd_msub(cpu, cpu->fpr[a], cpu->fpr[c], cpu->fpr[b], false, true).value);
+     f32 ps1 = force_single(
+-        cpu, ni_madd_msub(cpu, cpu->ps1[a], cpu->fpr[c], cpu->ps1[b], false, true).value);
++        cpu, madd_msub(cpu, cpu->ps1[a], cpu->fpr[c], cpu->ps1[b], false, true).value);
+     ps_write_both(cpu, d, ps0, ps1);
+     set_fprf(cpu, classify_f32(ps0));
+ }
+ 
+ void ppc_ps_madds1(CPUState* cpu, u8 d, u8 a, u8 c, u8 b) {
+     f32 ps0 = force_single(
+-        cpu, ni_madd_msub(cpu, cpu->fpr[a], cpu->ps1[c], cpu->fpr[b], false, true).value);
++        cpu, madd_msub(cpu, cpu->fpr[a], cpu->ps1[c], cpu->fpr[b], false, true).value);
+     f32 ps1 = force_single(
+-        cpu, ni_madd_msub(cpu, cpu->ps1[a], cpu->ps1[c], cpu->ps1[b], false, true).value);
++        cpu, madd_msub(cpu, cpu->ps1[a], cpu->ps1[c], cpu->ps1[b], false, true).value);
+     ps_write_both(cpu, d, ps0, ps1);
+     set_fprf(cpu, classify_f32(ps0));
+ }
