@@ -142,6 +142,8 @@ thawmere_add_test(locked-cache CORE locked_cache/locked_cache_test.c locked_cach
 thawmere_add_test(report CORE system/report_test.c system.c nand.c)
 thawmere_add_test(gx-shadow gx_shadow/shadow_test.cpp gx_shadow.cpp)
 thawmere_add_test(gx-layout gx_hooks/layout_test.cpp gx_layout.cpp)
+thawmere_add_test(gx-indices gx/primitive_indices_test.cpp)
+target_include_directories(thawmere-gx-indices-test PRIVATE "${GXR}/graphics/aurora/include" "${GXR}/graphics/aurora/lib")
 thawmere_add_test(gxfifo CORE gxfifo/gxfifo_test.c gxfifo.c)
 thawmere_add_test(rvlax rvlax/core_test.c rvlax.c rvlax_dsp.c rvlax_layout.c)
 target_compile_options(thawmere-rvlax-test PRIVATE

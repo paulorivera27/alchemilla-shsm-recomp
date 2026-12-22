@@ -721,6 +721,14 @@ void gx_aurora_report(void) {
                 g_log[LOG_DEBUG], g_log[LOG_INFO], g_log[LOG_WARNING], g_log[LOG_ERROR], g_log[LOG_FATAL]);
     std::printf("Aurora draws  : %" PRIu64 " in all, at most %u in a frame; %u screenshots written\n", g_draws,
                 g_peak_draws, g_shots_written);
+    const aurora::gx::fifo::DrawGuardCounts guards = aurora::gx::fifo::draw_guard_counts();
+    std::printf("Short draws   : skipped quads %" PRIu64 ", triangles %" PRIu64 ", strips %" PRIu64 ", fans %" PRIu64
+                ", lines %" PRIu64 ", line strips %" PRIu64 ", points %" PRIu64 ", other %" PRIu64 "; %" PRIu64
+                " lists with %" PRIu64 " leftover vertices; merges refused: %" PRIu64 " for 16-bit indices, %" PRIu64
+                " after a line or point draw\n",
+                guards.skippedQuads, guards.skippedTriangles, guards.skippedStrips, guards.skippedFans,
+                guards.skippedLines, guards.skippedLineStrips, guards.skippedPoints, guards.skippedOther,
+                guards.leftoverDraws, guards.leftoverVertices, guards.mergesRefused, guards.mergesRefusedAfterLines);
     if (g_first_present.time_since_epoch().count() != 0 && g_last_present > g_first_present) {
         using seconds = std::chrono::duration<double>;
         const double wall = seconds(g_last_present - g_first_present).count();
