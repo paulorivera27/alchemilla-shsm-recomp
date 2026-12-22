@@ -564,7 +564,11 @@ static void test_v17a_loss(void) {
     hs[3] = at(0.5f);
     hs[3].roll = -0.2f;
     hs[3].dist = 0.75f;
-    seq(&core, hs, on, 4, out);
+    hs[4] = hs[3];
+    hs[4].pointer = false;
+    hs[5] = at(0.4f);
+    hs[5].roll = 3.14159265358979323846f;
+    seq(&core, hs, on, 6, out);
     check(near(out[1].horizon[0], cos(0.3)) && near(out[1].horizon[1], -sin(0.3)) && out[1].horizon_speed > 0.0f &&
               out[1].dist_speed > 0.0f,
           "V17a valid records follow the host roll and distance");
@@ -578,6 +582,8 @@ static void test_v17a_loss(void) {
               out[3].horizon_vec[0] == 0.0f && out[3].horizon_vec[1] == 0.0f && out[3].horizon_speed == 0.0f &&
               out[3].dist_vec == 0.0f && out[3].dist_speed == 0.0f,
           "V17a the first valid record sets pos, horizon and dist, every vec and speed 0");
+    check(out[5].pointer_valid == 2 && near(out[5].horizon[0], -1.0) && near(out[5].horizon[1], 0.0),
+          "V29 a first valid record with the host roll at 180 degrees has the horizon (-1, 0)");
 }
 
 static void test_v18_format(void) {

@@ -308,7 +308,14 @@ Environment variables. Rows are grouped by area; the Details section after the t
   (`none`, `nunchuk` or `classic`; default `nunchuk`), `pointer` (`mouse`, `rstick`, `lstick` or `none`; default `mouse`
   for a keyboard profile and a Classic Controller gamepad profile, `rstick` for any other gamepad profile), `filter`
   (`console`, the console's smoothing, or `direct`), `pointer_speed` (picture widths per second at full deflection, 0.05
-  to 10, default 1), `rumble` (`on` or `off`, gamepad profiles only, default `on`).
+  to 10, default 1), `roll_max` (the largest roll angle in degrees on either side of level, a decimal number from 1 to
+  180, fractions allowed, default 90), `rumble` (`on` or `off`, gamepad profiles only, default `on`).
+- Roll: `roll.left` and `roll.right` turn the roll angle and stop at the profile's `roll_max`; a stick bound to `roll`
+  gives `roll_max` times its deflection (full deflection the maximum, half deflection half of it). When several present
+  profiles feed one controller's roll, the largest `roll_max` among them bounds the combined angle, so to lower it set
+  it in every profile on that controller (the keyboard profile is always present in the window mode). The twist gesture
+  is added on top of the angle and is not limited by `roll_max`; the scripted controller's `roll` item is not either.
+  A `roll_max` that is not a number from 1 to 180 is reported and 90 is used.
 - Gamepad slots: a gamepad takes the lowest free slot when it is added and keeps it until it is removed. After an unplug
   the others do not move up, so `gamepad = 2` means slot 2, not the second gamepad still connected. stderr says which
   slot each gamepad got.

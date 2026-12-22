@@ -9,7 +9,9 @@
 #include <strings.h>
 
 #define PI_F 3.14159265f
-#define ROLL_MAX (PI_F / 4.0f)
+#define ROLL_MAX_DEFAULT_DEG 90.0f
+#define ROLL_MAX_MIN_DEG 1.0f
+#define ROLL_MAX_MAX_DEG 180.0f
 #define ROLL_RATE 2.0f
 #define ROLL_RETURN_RATE 6.0f
 #define ROLL_AXIS_DEAD 0.05f
@@ -389,6 +391,7 @@ static void profile_defaults(HostProfile* p, const char* name, HostDeviceKind de
     p->direct = false;
     p->rumble = true;
     p->pointer_speed = POINTER_SPEED_DEFAULT;
+    p->roll_max_deg = ROLL_MAX_DEFAULT_DEG;
     default_binds(p);
 }
 
@@ -537,6 +540,13 @@ static bool apply_profile_setting(HostProfile* p, const ConfigLine* l, FILE* rep
             p->pointer_speed = f;
         else
             complain(report, problems, l->number, "pointer_speed is not a number from 0.05 to 10", v);
+    } else if (strcmp(k, "roll_max") == 0) {
+        if (parse_float(v, ROLL_MAX_MIN_DEG, ROLL_MAX_MAX_DEG, &f)) {
+            p->roll_max_deg = f;
+        } else {
+            p->roll_max_deg = ROLL_MAX_DEFAULT_DEG;
+            complain(report, problems, l->number, "roll_max is not a number of degrees from 1 to 180", v);
+        }
     } else {
         return false;
     }
@@ -545,8 +555,8 @@ static bool apply_profile_setting(HostProfile* p, const ConfigLine* l, FILE* rep
 
 /** Returns whether key names a profile setting rather than a binding. */
 static bool is_setting(const char* key) {
-    static const char* const names[] = {"device",  "channel",       "gamepad", "extension",
-                                        "pointer", "pointer_speed", "filter",  "rumble"};
+    static const char* const names[] = {"device",        "channel", "gamepad", "extension", "pointer",
+                                        "pointer_speed", "filter",  "rumble",  "roll_max"};
     return find_name(names, (int)(sizeof(names) / sizeof(names[0])), key) >= 0;
 }
 
@@ -849,9 +859,9 @@ void host_config_write(const HostConfig* config, FILE* out) {
                 p->device == HOST_DEVICE_KEYBOARD ? "keyboard" : "gamepad", p->channel + 1u);
         if (p->device == HOST_DEVICE_GAMEPAD)
             fprintf(out, "#gamepad = %u\n#rumble = %s\n", p->pad + 1u, p->rumble ? "on" : "off");
-        fprintf(out, "#extension = %s\n#pointer = %s\n#filter = %s\n#pointer_speed = %g\n",
+        fprintf(out, "#extension = %s\n#pointer = %s\n#filter = %s\n#pointer_speed = %g\n#roll_max = %g\n",
                 g_extension_names[p->extension < 3u ? p->extension : 0], g_pointer_names[p->pointer],
-                p->direct ? "direct" : "console", (double)p->pointer_speed);
+                p->direct ? "direct" : "console", (double)p->pointer_speed, (double)p->roll_max_deg);
         write_binding(p, "layer", out);
         for (size_t t = 0; t < TARGET_COUNT; t++)
             write_binding(p, g_targets[t].name, out);
@@ -1451,6 +1461,11 @@ static void apply_roll(KpadHostSample* out, float r) {
     out->acc[1] += 1.0f - cosf(r);
 }
 
+/** Returns degrees converted to radians. */
+static float degrees_to_radians(float degrees) {
+    return degrees * PI_F / 180.0f;
+}
+
 /** Clamps v to -1..1. */
 static float unit(float v) {
     return v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v;
@@ -1505,6 +1520,7 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
     float triggers[2] = {0};
     float roll_dir = 0;
     float roll_axis = 0;
+    float roll_max_deg = 0;
     bool held[HOST_GESTURE_COUNT] = {false};
     PointerCandidate best = {false, {0, 0}, 0, false};
     bool have_pointer = false;
@@ -1512,6 +1528,7 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
         HostProfile* p = &input->config.profiles[pi];
         if (p->channel != channel || !profile_present(input, p))
             continue;
+        roll_max_deg = fmaxf(roll_max_deg, p->roll_max_deg);
         for (uint32_t i = 0; i < p->bind_count; i++) {
             HostBind* b = &p->binds[i];
             const Target* t = &g_targets[b->target];
@@ -1600,11 +1617,12 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
         out->pos[1] = best.pos[1];
         out->direct = best.direct;
     }
+    const float roll_max = degrees_to_radians(roll_max_deg);
     if (fabsf(roll_axis) > ROLL_AXIS_DEAD) {
-        c->roll = unit(roll_axis) * ROLL_MAX;
+        c->roll = unit(roll_axis) * roll_max;
     } else if (roll_dir != 0.0f) {
         c->roll += unit(roll_dir) * ROLL_RATE * input->dt;
-        c->roll = c->roll > ROLL_MAX ? ROLL_MAX : c->roll < -ROLL_MAX ? -ROLL_MAX : c->roll;
+        c->roll = c->roll > roll_max ? roll_max : c->roll < -roll_max ? -roll_max : c->roll;
     } else {
         const float back = ROLL_RETURN_RATE * input->dt;
         c->roll = fabsf(c->roll) <= back ? 0.0f : c->roll - (c->roll > 0 ? back : -back);

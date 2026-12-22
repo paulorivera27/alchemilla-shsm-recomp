@@ -116,6 +116,7 @@ typedef struct HostProfile {
     bool direct;
     bool rumble;
     float pointer_speed;
+    float roll_max_deg;
     bool has_layer;
     HostBind layer;
     HostBind binds[HOST_BINDS_MAX];
