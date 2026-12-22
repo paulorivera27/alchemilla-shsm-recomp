@@ -1,0 +1,167 @@
+--- a/GXRuntime/graphics/aurora/lib/gx/fifo.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/fifo.hpp
+@@ -157,6 +157,9 @@
+ /** The number of texture cache invalidation commands the decoder has reached. */
+ uint64_t texture_invalidations();
+ 
++/** Whether the decode thread is running. */
++bool worker_running();
++
+ // Internal buffer inspection
+ const uint8_t* get_buffer_data();
+ uint32_t get_buffer_size();
+--- a/GXRuntime/graphics/aurora/lib/gx/fifo.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/fifo.cpp
+@@ -258,6 +258,8 @@
+ 
+ uint64_t texture_invalidations() { return sTextureInvalidations.load(std::memory_order_relaxed); }
+ 
++bool worker_running() { return sWorkerRunning; }
++
+ const uint8_t* get_buffer_data() { return detail::sBufferData; }
+ uint32_t get_buffer_size() { return detail::sBufferSize; }
+ void clear_buffer() {
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+@@ -407,6 +407,9 @@
+ void clear_static_texture_cache() noexcept;
+ /** Forgets the guest texel hashes; call before decoding commands the game queued since the last decode. */
+ void clear_texel_hashes() noexcept;
++/** Forgets the guest texel hashes at a texture cache invalidation command, after which the game's texels may have
++ * changed; only needed while the decode thread runs, since inline decoding forgets them at every drain. */
++void clear_texel_hashes_at_invalidation() noexcept;
+ void clear_copy_texture_cache() noexcept;
+ void evict_copy_texture(const void* dest) noexcept;
+ void evict_texture_object(u32 texObjId) noexcept;
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -129,6 +129,10 @@
+ 
+ absl::flat_hash_map<std::pair<const void*, size_t>, MemoTexelHash> s_texelHashes;
+ 
++/** With AURORA_TEXTURE_HASH_CHECK: the hashes as if only a synchronisation point forgot them, not a texture cache
++ * invalidation, to count the reuses the invalidation clear prevents. Unused without the check. */
++absl::flat_hash_map<std::pair<const void*, size_t>, MemoTexelHash> s_epochTexelHashes;
++
+ /** The hash last computed at one address and size, and whether it has ever differed. */
+ struct PreviousTexelHash {
+   u64 hash = 0;
+@@ -161,11 +165,34 @@
+ }
+ 
+ /**
++ * With AURORA_TEXTURE_HASH_CHECK: records `hash` in the epoch-only memo and counts it as stale without the invalidation
++ * clear when the primary memo was emptied by an invalidation (`inserted`) and the epoch memo held another hash.
++ */
++void note_epoch_texel_hash(const void* data, size_t size, u64 hash, bool inserted, const MemoTexelHash& now) {
++  const auto [it, epochInserted] = s_epochTexelHashes.try_emplace({data, size});
++  if (inserted && !epochInserted && hash != it->second.hash) {
++    const u64 prevented = ++gfx::g_invalidationClearedTexelHashes;
++    if (prevented <= 16) {
++      Log.warn(
++          "texture hash check: hash {} would have been stale without the invalidation clear: data {}, {} bytes, "
++          "retrace {} (hashed at {}), {} invalidations since, token {} (was {})",
++          prevented, data, size, now.retrace, it->second.retrace, now.invalidations - it->second.invalidations,
++          now.token, it->second.token);
++    }
++  }
++  if (epochInserted || hash != it->second.hash) {
++    it->second = now;
++  }
++}
++
++/**
+  * Hash of the `size` bytes of guest texels at `data`, computed once per epoch: the stretch of commands between two
+- * synchronisation points (clear_texel_hashes() starts the next one afresh). Inline, the game does not run while the
+- * commands of an epoch are decoded. On the decode thread it does, so a texture the game rewrites between two
+- * synchronisation points, with no sync of its own, can be hashed from before the rewrite. With AURORA_TEXTURE_HASH_CHECK
+- * set every lookup hashes again, and a reused hash that no longer matches is replaced and reported.
++ * synchronisation points and, with the decode thread, texture cache invalidations (clear_texel_hashes() and
++ * clear_texel_hashes_at_invalidation() start the next one afresh). Inline, the game does not run while the commands of
++ * an epoch are decoded. On the decode thread it does, so a texture the game rewrites between two synchronisation
++ * points is hashed afresh only if it invalidates the texture cache after the rewrite, as the hardware needs. With
++ * AURORA_TEXTURE_HASH_CHECK set every lookup hashes again: a reused hash that no longer matches is replaced and
++ * reported as stale, and one that an invalidation made unusable is counted and its first reports printed.
+  */
+ u64 guest_texel_hash(const void* data, size_t size) {
+   static const bool check = std::getenv("AURORA_TEXTURE_HASH_CHECK") != nullptr;
+@@ -184,6 +211,9 @@
+   const u64 retrace = fifo::decoding_retrace();
+   const u64 invalidations = fifo::texture_invalidations();
+   const u32 token = fifo::reached_token();
++  if (check) {
++    note_epoch_texel_hash(data, size, hash, inserted, {hash, retrace, invalidations, token});
++  }
+   if (!inserted && hash != it->second.hash) {
+     const u64 stale = ++gfx::g_staleTexelHashes;
+     if (stale <= 16) {
+@@ -581,7 +611,12 @@
+ 
+ void clear_static_texture_cache() noexcept { s_staticTextureCacheClearPending.store(true, std::memory_order_release); }
+ 
+-void clear_texel_hashes() noexcept { s_texelHashes.clear(); }
++void clear_texel_hashes() noexcept {
++  s_texelHashes.clear();
++  s_epochTexelHashes.clear();
++}
++
++void clear_texel_hashes_at_invalidation() noexcept { s_texelHashes.clear(); }
+ 
+ void evict_copy_texture(const void* dest) noexcept {
+   absl::flat_hash_set<const void*> sourceIdentities;
+--- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+@@ -704,6 +704,9 @@
+     }
+     if (regId == 0x66) {
+       fifo::note_texture_invalidation();
++      if (fifo::worker_running()) {
++        clear_texel_hashes_at_invalidation();
++      }
+     }
+     if (g_gxState.bpRegCache[regId] == value && regId != 0x52 && regId != 0x65)
+       return;
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+@@ -6,6 +6,7 @@
+ #include "../internal.hpp"
+ #include "../webgpu/gpu.hpp"
+ #include "../webgpu/gpu_prof.hpp"
++#include "../gx/fifo.hpp"
+ #include "../gx/pipeline.hpp"
+ #ifdef AURORA_ENABLE_GXCORE
+ #include "gxcore_draw.hpp"
+@@ -170,6 +171,7 @@
+ uint32_t g_texelHashCount = 0;
+ uint64_t g_texelHashBytes = 0;
+ uint64_t g_staleTexelHashes = 0;
++uint64_t g_invalidationClearedTexelHashes = 0;
+ TexelHashStats g_texelHashStats;
+ static uint64_t g_totalTexelHashLookups = 0;
+ static uint64_t g_totalTexelHashCount = 0;
+@@ -1155,9 +1157,12 @@
+   g_uniformBindGroup = {};
+   g_uniformBindGroupLayout = {};
+   g_inOffscreen = false;
+-  Log.warn("texel hashes in all: {} of {} lookups, {} bytes, {} stale", g_totalTexelHashCount + g_texelHashCount,
+-           g_totalTexelHashLookups + g_texelHashLookups, g_totalTexelHashBytes + g_texelHashBytes,
+-           g_staleTexelHashes);
++  Log.warn(
++      "texel hashes in all: {} of {} lookups, {} bytes, {} stale, {} stale without the invalidation clear, {} "
++      "texture cache invalidations",
++      g_totalTexelHashCount + g_texelHashCount, g_totalTexelHashLookups + g_texelHashLookups,
++      g_totalTexelHashBytes + g_texelHashBytes, g_staleTexelHashes, g_invalidationClearedTexelHashes,
++      gx::fifo::texture_invalidations());
+   if (g_texelHashStats.keys != 0) {
+     Log.warn("texel hash stats: new {} ({} bytes), unchanged {} ({} bytes), changed {} ({} bytes), {} of {} addresses "
+              "changed",
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.hpp
+@@ -192,6 +192,7 @@
+ extern uint32_t g_texelHashCount;
+ extern uint64_t g_texelHashBytes;
+ extern uint64_t g_staleTexelHashes;
++extern uint64_t g_invalidationClearedTexelHashes;
+ /** Guest texel hashes by outcome against the hash last seen at the same address and size (AURORA_TEXTURE_HASH_STATS). */
+ struct TexelHashStats {
+   uint64_t newHashes = 0;

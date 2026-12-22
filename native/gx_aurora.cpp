@@ -156,6 +156,7 @@ void submit_buffer(u64& counter) {
         return;
     g_frame_submitted += size;
     counter++;
+    aurora::gx::fifo::set_retrace(timers_retraces());
     aurora::gx::fifo::submit();
 }
 
@@ -170,6 +171,7 @@ void wait_for_decoder(WaitStat& stat) {
         return;
     const auto start = std::chrono::steady_clock::now();
     g_frame_submitted += static_cast<u32>(aurora::gx::fifo::get_buffer_size());
+    aurora::gx::fifo::set_retrace(timers_retraces());
     aurora::gx::fifo::sync();
     stat.count++;
     stat.time += std::chrono::steady_clock::now() - start;
@@ -545,6 +547,7 @@ void present(u64 retrace) {
             aurora::gx::fifo::set_draw_log(true, copy);
         }
         const auto drain_start = std::chrono::steady_clock::now();
+        aurora::gx::fifo::set_retrace(retrace);
         aurora::gx::fifo::drain();
         if (drawlog)
             aurora::gx::fifo::set_draw_log(false);
@@ -710,11 +713,15 @@ void gx_aurora_frame(u64 retrace) {
 void gx_aurora_report(void) {
     if (!g_open)
         return;
-    if (g_thread && g_frame_open)
+    if (g_thread && g_frame_open) {
+        aurora::gx::fifo::set_retrace(timers_retraces());
         aurora::gx::fifo::sync();
+    }
     std::printf("\nGX (Aurora)   : %" PRIu64 " pipe bytes, %" PRIu64 " frames presented, %" PRIu64
                 " not begun, %" PRIu64 " display copies\n",
                 g_bytes, g_frames, g_frames_skipped, g_copies);
+    std::printf("Guest memory  : MEM1 host base %p, MEM2 host base %p\n", static_cast<const void*>(g_cpu->ram),
+                static_cast<const void*>(g_cpu->exram));
     std::lock_guard<std::mutex> lock(g_log_mutex);
     std::printf("Aurora log    : %" PRIu64 " debug, %" PRIu64 " info, %" PRIu64 " warning, %" PRIu64 " error, %" PRIu64
                 " fatal\n",
