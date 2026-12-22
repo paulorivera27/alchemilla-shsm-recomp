@@ -874,6 +874,41 @@ static void test_report(void) {
     check(!logged_since(mark, g_base), "S17e no start-up or default line holds a host path");
 }
 
+static void test_exports(void) {
+    Builder b;
+    full_file(&b);
+    start_builder("t-exp1", &b);
+    check(sc_display_offset_h() == -16 && sc_screen_saver_mode() == 1,
+          "S18a the exports give the stored display offset and screen saver mode");
+    check(strstr(report_text(), "SC calls      : SCGetDisplayOffsetH 1, SCGetScreenSaverMode 1\n") != NULL,
+          "S18b the exports count under the getters' names");
+    check((s8)get(F_DH) == sc_display_offset_h() && get(F_SSV) == sc_screen_saver_mode(),
+          "S18c the exports and the getters agree");
+    check(strstr(report_text(), "SC calls      : SCGetDisplayOffsetH 3, SCGetScreenSaverMode 3\n") != NULL,
+          "S18d the calls of both kinds add up");
+
+    b_begin(&b);
+    start_builder("t-exp2", &b);
+    long mark = log_mark();
+    const s8 offset = sc_display_offset_h();
+    const u8 saver = sc_screen_saver_mode();
+    check(offset == (s8)get(F_DH) && saver == get(F_SSV), "S18e missing items give the getters' defaults");
+    check(logged_since(mark, "IPL.DH: missing; the default is answered") &&
+              logged_since(mark, "IPL.SSV: missing; the default is answered"),
+          "S18f a missing item is reported as the getters report it");
+    check(strstr(report_text(), "SC defaults   : IPL.DH IPL.SSV\n") != NULL, "S18g the default lines list both names");
+
+    b_begin(&b);
+    b_byte(&b, "IPL.SSV", 7);
+    b_byte(&b, "IPL.DH", 0x80);
+    start_builder("t-exp3", &b);
+    mark = log_mark();
+    check(sc_screen_saver_mode() == get(F_SSV), "S18h a rejected screen saver value gives the getter's default");
+    check(logged_since(mark, "IPL.SSV: out of range; the default is answered"),
+          "S18i a rejected value is reported as the getter reports it");
+    check(sc_display_offset_h() == -128, "S18j the display offset is a signed byte");
+}
+
 int main(void) {
     snprintf(g_base, sizeof(g_base), "/tmp/thawmere-sc-test-XXXXXX");
     if (!mkdtemp(g_base)) {
@@ -924,6 +959,7 @@ int main(void) {
     test_log();
     test_map();
     test_report();
+    test_exports();
 
     fflush(stderr);
     dup2(saved_stderr, 2);

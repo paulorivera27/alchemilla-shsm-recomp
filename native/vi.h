@@ -19,32 +19,37 @@ typedef struct {
 /** Receives the TV mode and embedded frame buffer size of a render mode the game configures. */
 typedef void (*ViConfigureFn)(u32 tv_mode, u32 fb_width, u32 efb_height);
 
-/** One native video function: the SDK function name it hooks and its handler. */
-typedef struct {
-    const char* name;
-    HookFilterFn fn;
-} ViHook;
-
 /**
- * Prepares the native video functions of the by-name mode: forgets the configured mode and the counts, and keeps the
- * render mode offsets and the function that receives each configured mode (NULL for none). The retrace they answer
- * from is the tick of timers.h; the caller starts watching VIInit for it with timers_watch_vi_init.
+ * Replaces the console's whole video library by name with native code, for a run that shows the picture through Aurora.
+ * map is the symbol map and verified the verified map: a function is replaced only when it is in both at the same
+ * address and has no handler yet. layout gives the render mode offsets (NULL when the layout has none) and configure
+ * receives each accepted render mode (NULL for none). The wait queue is eight bytes of guest memory taken with
+ * boot_reserve, or at queue_address when that is not 0. Native state starts here: retrace count 0, interlaced scan, the
+ * TV format of the low-memory word, black on, no callbacks. The retrace tick is a native source of timers.h that starts
+ * when the game first calls VIInit; call this after timers_hooks_init and instead of timers_watch_vi_init.
+ *
+ * Every video function of the game's code is replaced: the retrace and timing functions (VIInit starts the tick and
+ * lets the OS deliver the video interrupt; VIWaitForRetrace sleeps the calling thread on the wait queue until the next
+ * retrace, with external interrupts held off until it sleeps; callbacks run at each retrace; the field, line, TV format
+ * and scan mode are answered from the native state and the tick), the display settings (a render mode applies at once
+ * and reaches configure; pan, frame buffer and black become current at the first retrace after VIFlush; none of them
+ * changes the picture) and the encoder setters, which do nothing. The video library's internal functions are replaced
+ * by reporting stubs that return 0. THAWMERE_VI_LOG=1 prints one stderr line per call.
+ *
+ * Returns false, after one stderr line per reason and with nothing hooked, when a function is not usable, the layout is
+ * missing, the wait queue cannot be reserved, or OSSleepThread, OSWakeupThread or __OSUnmaskInterrupts is missing or
+ * __OSUnmaskInterrupts already has a handler. An internal function that is not usable is reported and skipped. The one
+ * exception is a failure of the hook registry itself (a full hook table) after the checks passed: it is reported, and
+ * the names hooked until then, with the native retrace source, stay in place; the caller must not run on.
  */
-void vi_native_init(const ViRenderModeLayout* layout, ViConfigureFn configure);
+bool vi_native_register(CPUState* cpu, const SymMap* map, const SymMap* verified, const ViRenderModeLayout* layout,
+                        ViConfigureFn configure, u32 queue_address);
 
-/**
- * Returns the hooks and their number. VIConfigure lets the game's function run and passes on the TV mode and the size
- * of a render mode with a known scan mode and a size from 1x1 to 640x528; others are counted and not passed on. The
- * other three replace the game's functions, which read video registers: VIGetNextField returns 0 or 1, alternating with
- * each retrace period (1 before the tick starts); VIGetCurrentLine returns the line the beam would be on within the
- * current period, 0 to 262 for a field or 0 to 524 in progressive mode (0 before the tick starts); VIGetScanMode
- * returns the scan mode of the last configured render mode (0, interlaced, before one). The tick (60000/1001 Hz) and
- * the line count are NTSC timing whatever the TV format, and a configured scan mode applies at once, not at the next
- * flushed retrace.
+/** Returns the black state in force (VISetBlack applies at the first retrace after VIFlush); true before any change. */
+bool vi_native_black(void);
+
+/** Prints the calls per name, the settings and the retrace state; prints nothing when native video is not registered.
  */
-const ViHook* vi_native_hooks(u32* count);
-
-/** Prints the calls per hook and the last configured mode. */
 void vi_native_report(void);
 
 #ifdef __cplusplus

@@ -499,14 +499,19 @@ static void hook_aspect(CPUState* cpu) {
     hook_return(cpu, value);
 }
 
-/** Answers a getter of one number row; the byte of the display offset is returned sign-extended. */
-static void answer_scalar(CPUState* cpu, Fn fn, Row row) {
+/** Counts a call of a getter of one number row, logs it and returns the answer; the display offset is sign-extended. */
+static u32 scalar_answer(Fn fn, Row row) {
     g_calls[fn]++;
     u32 value = scalar(row);
     if (row == ROW_DISPLAY_OFFSET)
         value = (u32)(s32)(s8)(u8)value;
     log_call(fn, "() = %d", (s32)value);
-    hook_return(cpu, value);
+    return value;
+}
+
+/** Answers a getter of one number row. */
+static void answer_scalar(CPUState* cpu, Fn fn, Row row) {
+    hook_return(cpu, scalar_answer(fn, row));
 }
 
 static void hook_display_offset(CPUState* cpu) {
@@ -781,6 +786,14 @@ void sc_hooks_init(const SymMap* map) {
 
 bool sc_aspect_wide(void) {
     return g_aspect_wide;
+}
+
+s8 sc_display_offset_h(void) {
+    return (s8)scalar_answer(FN_DISPLAY_OFFSET, ROW_DISPLAY_OFFSET);
+}
+
+u8 sc_screen_saver_mode(void) {
+    return (u8)scalar_answer(FN_SCREEN_SAVER, ROW_SCREEN_SAVER);
 }
 
 /** Prints the SYSCONF names whose default was answered for the given reasons, in first-use order. */

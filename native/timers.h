@@ -22,16 +22,35 @@ extern u64 g_timers_due;
 
 /**
  * Resets the native tick and resolves what a retrace tick needs from the map: OSWakeupThread and the video library's
- * retrace count, retrace queue and pre- and post-retrace callback slots. Hooks nothing.
+ * retrace count, retrace queue and pre- and post-retrace callback slots. Hooks and prints nothing.
  */
 void timers_hooks_init(const SymMap* map);
+
+/** Does the work of one signalled retrace of a native source: count, flush, callbacks and waking the waiting threads.
+ */
+typedef void (*TimersRetraceWorkFn)(CPUState* cpu);
+
+/** Returns the retrace count a native source keeps, for the report. */
+typedef u32 (*TimersRetraceCountFn)(void);
 
 /**
  * Hooks VIInit so that a retrace tick of 60000/1001 Hz starts when it returns, and __OSUnmaskInterrupts to deliver a
  * retrace held while the video interrupt was masked. Call after timers_hooks_init, once. Returns false, with no tick,
- * when the retrace state or VIInit is not in the map or VIInit cannot be hooked.
+ * when the retrace state or VIInit is not in the map or VIInit cannot be hooked; a missing retrace state is reported.
  */
 bool timers_watch_vi_init(const SymMap* map);
+
+/**
+ * Makes the retrace tick a native source instead of the guest-slot one: at each signalled retrace work runs where the
+ * guest slots' work would, and the report prints count's value as the native count. Hooks __OSUnmaskInterrupts to
+ * deliver a retrace held while the video interrupt was masked, as timers_watch_vi_init does. The tick stays off until
+ * timers_native_start. Call after timers_hooks_init, once, instead of timers_watch_vi_init, and before the run starts.
+ * Returns false and changes nothing when work or count is NULL or __OSUnmaskInterrupts cannot be hooked.
+ */
+bool timers_native_setup(const SymMap* map, TimersRetraceWorkFn work, TimersRetraceCountFn count);
+
+/** Starts the retrace tick of a native source at the current timebase; does nothing when it runs or is not set up. */
+void timers_native_start(CPUState* cpu);
 
 /**
  * For a running retrace tick, fills the number of whole retrace periods between its start and timebase, the ticks of

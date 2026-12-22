@@ -99,7 +99,7 @@ Without options the runner takes these. `<disc ID>` is the game's disc ID.
 | Symbol map | `private/maps/<disc ID>.map` | `--map` | `address size name` per line, built on your machine with `tools/sdk_symbols` |
 | Verified map | `private/maps/<disc ID>.verified.map` | `--verified-map` | Same format; overrides the symbol map |
 | Audio layout descriptor | `private/maps/<disc ID>.ax-layout` | `--ax-layout` | Required: when it is missing, a check of the native audio library fails or the native AI library cannot start, the runner stops with exit code 2 and the reason |
-| Graphics layout descriptor | `private/maps/<disc ID>.gx-layout` | none | Required with `THAWMERE_GX=shadow`, and with `THAWMERE_GX=aurora` when `THAWMERE_GX_BYNAME=1`; the other modes read only its `bp_sent_not` offset and run without it, with a report line |
+| Graphics layout descriptor | `private/maps/<disc ID>.gx-layout` | none | Required with `THAWMERE_GX=shadow` and with `THAWMERE_GX=aurora` (the native video library needs its three render mode keys, and the by-name mode more); the headless run reads only its `bp_sent_not` offset and runs without it, with a report line |
 | Controller tuning layout | `private/maps/<disc ID>.kpad-layout` | `--kpad-layout` | Read when the controller library starts; format below |
 
 ### Controller tuning layout
@@ -134,8 +134,9 @@ Environment variables. Rows are grouped by area; the Details section after the t
 - A number in a controller setting (`THAWMERE_WPAD_*`, `THAWMERE_KPAD_DUMP`) is plain decimal digits: a blank, a sign
   or anything after the number makes the value invalid, which is reported and the default used.
   `THAWMERE_WPAD_REST` states its own format.
-- `THAWMERE_RVLAX_DUMP`, `THAWMERE_WPAD_STAGE1`, `THAWMERE_GX_BYNAME` and `THAWMERE_SC_LOG` are switches: `1` is on;
-  unset or `0` is off (for `THAWMERE_WPAD_STAGE1` also empty); any other value is reported and off is used.
+- `THAWMERE_RVLAX_DUMP`, `THAWMERE_WPAD_STAGE1`, `THAWMERE_GX_BYNAME`, `THAWMERE_SC_LOG` and `THAWMERE_VI_LOG` are
+  switches: `1` is on; unset or `0` is off (for `THAWMERE_WPAD_STAGE1` also empty); any other value is reported and off
+  is used.
 - `THAWMERE_GX`, `THAWMERE_ASPECT`, `THAWMERE_PACE` and `THAWMERE_RES` list their values: any other value is reported
   and the default is used.
 - A file named by `THAWMERE_AUDIO_SINK_FILE`, `THAWMERE_AXPROBE` or `THAWMERE_KPADPROBE` must lie inside `private/`.
@@ -163,6 +164,12 @@ Environment variables. Rows are grouped by area; the Details section after the t
 | `THAWMERE_NAND` | `<dir>` | Folder that holds the console's save storage (the native NAND library); see Details |
 | `THAWMERE_NAND_LOG` | `1` | Adds one line per call with its arguments and result, and the folder's path |
 | `THAWMERE_SC_LOG` | `1` | Adds one line per call of the console settings library with its arguments and answer; the Bluetooth device arrays log only their size and result |
+
+### Video
+
+| Variable | Values | Effect |
+|---|---|---|
+| `THAWMERE_VI_LOG` | `1` | With `THAWMERE_GX=aurora`: adds one line per call of the console video library with its arguments and answer; the per-frame getters (`VIGetTvFormat`, `VIGetRetraceCount`) and the retrace wait log only their first 16 calls |
 
 ### Compressed data
 
@@ -464,13 +471,6 @@ Environment variables. Rows are grouped by area; the Details section after the t
     of the headless stand-ins for them, and sends the write-gather pipe's bytes only to Aurora (no FIFO registers, no
     copy in memory); it refuses to start when the layout lacks the six FIFO object keys, when `GXBegin` or
     `GXCallDisplayList` ends up not replaced, or when one of these functions cannot be hooked.
-  - It also hooks the video functions: each configured render mode's embedded frame buffer size goes to Aurora while
-    the game's `VIConfigure` still runs; instead of reading video registers, the next-field and current-line getters
-    answer from the native retrace tick and the scan-mode getter from the last configured render mode; the tick, as in
-    the other modes, starts when the game's `VIInit` returns. It refuses to start when the layout lacks the three
-    render mode keys, when the map lacks the retrace state the tick needs, or when `VIInit`, `VIConfigure` or one of
-    the three getters cannot be hooked (the game's other video functions still run, and their register writes and the
-    A/V encoder set-up are ignored and reported).
 - With `THAWMERE_GX=shadow`: the by-name check, which compares that command stream with the game's at draws and
   display-list calls, each texture copy field by field (source, destination, format, size, clear; display copies are
   counted), each replaced `GXBegin`'s vertex byte count with the game's, sorts the game's CP vertex descriptor and
@@ -483,6 +483,23 @@ Environment variables. Rows are grouped by area; the Details section after the t
   word outside `fifo_object_size`, or a render mode key set that is incomplete or misaligned, in the layout stops
   `THAWMERE_GX=shadow` from starting, and `THAWMERE_GX=aurora` when `THAWMERE_GX_BYNAME=1`, which also refuses a
   `byname_replace` naming `GXBegin` without `dirty_state`.
+
+**Video**
+
+- With `THAWMERE_GX=aurora` (with or without `THAWMERE_GX_BYNAME`) the console's video library is native: every one of
+  its functions the game calls is replaced by name, and the runner stops, with one line per reason on stderr, when one
+  cannot be: a name missing from the symbol map, missing from the verified map at the same address or already handled,
+  the layout without its three render mode keys, `OSSleepThread`, `OSWakeupThread` or `__OSUnmaskInterrupts` missing
+  (or the last already handled), or no guest memory for the wait queue. The headless, shadow and
+  by-name-check runs keep the game's own video code and its retrace tick.
+- The tick is NTSC, 60000/1001 Hz, whatever the TV format. It starts when the game first calls the video
+  initialisation, and the native library then lets the OS deliver the video interrupt.
+- The render mode's frame buffer size reaches Aurora's window when the game configures it. Every other video setting
+  (pan, frame buffer, black, gamma, the horizontal display offset and screen saver of the settings file) is kept and
+  reported but does not change the picture; the encoder setters do nothing.
+- The report lists the calls per function, the current settings and the retrace state; an internal function of the
+  replaced library being entered, a retrace wait without its guard, or a wait before the first video initialisation is
+  reported as it happens and counted.
 
 **`THAWMERE_PACE`**
 

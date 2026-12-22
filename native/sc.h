@@ -23,6 +23,18 @@ void sc_hooks_init(const SymMap* map);
  */
 bool sc_aspect_wide(void);
 
+/**
+ * Returns what the game's SCGetDisplayOffsetH returns: the stored horizontal display offset, or the default when it
+ * is missing or invalid, with the same report lines. Counts as a call of that name.
+ */
+s8 sc_display_offset_h(void);
+
+/**
+ * Returns what the game's SCGetScreenSaverMode returns: the stored screen saver mode, or the default when it is
+ * missing or invalid, with the same report lines. Counts as a call of that name.
+ */
+u8 sc_screen_saver_mode(void);
+
 /** Prints the settings file's state, the aspect source, the calls per name and the answers given by default. */
 void sc_report(void);
 

@@ -238,6 +238,32 @@ int main() {
     write_file(path, std::string(kGood) + "rm_tv_mode = 0x10\nrm_fb_width = 0x22\nrm_efb_height = 0x31\n");
     check(!gx_layout::load(path.c_str(), &layout, &error), "an odd height offset fails");
 
+    uint32_t tv = 7;
+    uint32_t width = 7;
+    uint32_t height = 7;
+    write_file(path, "rm_tv_mode = 0x10\nrm_fb_width = 0x22\nrm_efb_height = 0x30\n");
+    check(gx_layout::load_render_mode(path.c_str(), &tv, &width, &height, &error) && tv == 0x10 && width == 0x22 &&
+              height == 0x30,
+          "the render mode keys load alone, whatever the other keys");
+    write_file(path, "rm_tv_mode = 0x10\nrm_fb_width = 0x22\n");
+    error.clear();
+    check(!gx_layout::load_render_mode(path.c_str(), &tv, &width, &height, &error) && !error.empty() && tv == 0x10,
+          "two render mode keys fail and leave the outputs");
+    write_file(path, "rm_tv_mode = 0x12\nrm_fb_width = 0x22\nrm_efb_height = 0x30\n");
+    check(!gx_layout::load_render_mode(path.c_str(), &tv, &width, &height, &error),
+          "a misaligned TV mode offset fails");
+    write_file(path, "rm_tv_mode = 0x10\nrm_fb_width = 0x23\nrm_efb_height = 0x30\n");
+    check(!gx_layout::load_render_mode(path.c_str(), &tv, &width, &height, &error), "an odd width offset fails");
+    write_file(path, "rm_tv_mode = 0x10\nrm_fb_width = 0x22\nrm_efb_height = 0x10000\n");
+    check(!gx_layout::load_render_mode(path.c_str(), &tv, &width, &height, &error), "an offset above 0xffff fails");
+    write_file(path, kGood);
+    error.clear();
+    check(!gx_layout::load_render_mode(path.c_str(), &tv, &width, &height, &error) &&
+              error.find("no render mode keys") != std::string::npos,
+          "a layout with no render mode keys says so");
+    std::filesystem::remove(path);
+    check(!gx_layout::load_render_mode(path.c_str(), &tv, &width, &height, &error), "a missing layout file fails");
+
     write_file(path, std::string(kGood) + "dirty_state = -4\n");
     check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("dirty_state") != std::string::npos,
           "a negative dirty-word offset fails and is named");

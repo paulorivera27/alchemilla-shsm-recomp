@@ -31,6 +31,7 @@
 #include "system.h"
 #include "threads.h"
 #include "timers.h"
+#include "vi.h"
 #include "wpad.h"
 
 #include <dlfcn.h>
@@ -438,6 +439,24 @@ static bool default_game(char* out, size_t size) {
 }
 
 /**
+ * Registers the native video library for an Aurora run: the render mode offsets come from the graphics layout, the
+ * verified map is the file the runner loaded. Returns false, after the reasons are on stderr, when it refuses.
+ */
+static bool start_native_vi(CPUState* cpu, const char* layout_path, const char* verified_path) {
+    ViRenderModeLayout layout;
+    const bool has_layout = gx_layout_render_mode(layout_path, &layout.tv_mode, &layout.fb_width, &layout.efb_height);
+    SymMap verified = {0};
+    if (verified_path)
+        sym_map_load(&verified, verified_path);
+    const bool started =
+        vi_native_register(cpu, &g_rt.map, &verified, has_layout ? &layout : NULL, gx_aurora_configure, 0);
+    sym_map_free(&verified);
+    if (!started)
+        fprintf(stderr, "error: the native video library cannot start (reasons above); stopping\n");
+    return started;
+}
+
+/**
  * Stops the start-up after cpu_init succeeded: closes any capture, releases the disc files, the symbol map, the
  * module (when handle is set), MEM2 and the CPU, whichever exist so far, and returns code.
  */
@@ -627,8 +646,12 @@ int main(int argc, char** argv) {
     } else if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"), WPAD_MODE_STAGE1))
         return stop_before_run(&cpu, handle, 2);
     timers_hooks_init(&g_rt.map);
-    if (!gx_byname)
+    if (gx_aurora) {
+        if (!start_native_vi(&cpu, gx_layout_path, verified_arg))
+            return stop_before_run(&cpu, handle, 1);
+    } else {
         timers_watch_vi_init(&g_rt.map);
+    }
     axprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
     if (wpad_stage1)
         kpadprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private", verified_arg, kpad_layout_arg);
@@ -697,6 +720,7 @@ int main(int argc, char** argv) {
     gx_aurora_report();
     gx_hooks_report();
     gx_shadow_report();
+    vi_native_report();
     host_sdl_stop();
     realtime_stop();
     gx_aurora_shutdown();

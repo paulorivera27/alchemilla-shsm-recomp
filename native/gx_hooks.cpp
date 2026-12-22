@@ -14,7 +14,6 @@ extern "C" {
 #include "gxfifo.h"
 #include "hooks.h"
 #include "timers.h"
-#include "vi.h"
 }
 
 #include <dolphin/gx.h>
@@ -1805,48 +1804,6 @@ bool register_sync_hooks(const SymMap* map, const std::map<std::string, uint32_t
     return all;
 }
 
-/**
- * Registers the native video hooks and the retrace tick through the verified map. Returns false, after reporting the
- * problem, when the layout has no render mode keys, or unless the tick can be watched at VIInit and every video hook
- * could be hooked.
- */
-bool register_vi_hooks(const SymMap* map, const std::map<std::string, uint32_t>& verified) {
-    if (!g_layout.has_render_mode) {
-        std::fprintf(stderr, "[vi] the layout has no render mode keys; the by-name mode needs them\n");
-        return false;
-    }
-    const ViRenderModeLayout mode = {g_layout.rm_tv_mode, g_layout.rm_fb_width, g_layout.rm_efb_height};
-    vi_native_init(&mode, gx_aurora_configure);
-    const auto usable = [&](const char* name) {
-        const auto known = verified.find(name);
-        const u32 address = sym_map_address_of(map, name);
-        const char* problem = nullptr;
-        if (!address)
-            problem = "is not in the symbol map";
-        else if (known == verified.end() || address != known->second)
-            problem = "is not in the verified map at the address of the symbol map";
-        else if (hooks_has_handler(address))
-            problem = "already has a handler";
-        if (problem)
-            std::fprintf(stderr, "[vi] %s %s; the by-name mode needs it\n", name, problem);
-        return !problem;
-    };
-    bool all = usable("VIInit") && timers_watch_vi_init(map);
-    if (!all)
-        std::fprintf(stderr, "[vi] no retrace tick; the by-name mode needs it\n");
-    u32 count = 0;
-    const ViHook* hooks = vi_native_hooks(&count);
-    for (u32 i = 0; i < count; i++) {
-        if (!usable(hooks[i].name)) {
-            all = false;
-        } else if (!hooks_filter(map, hooks[i].name, hooks[i].fn)) {
-            std::fprintf(stderr, "[vi] %s could not be hooked; the by-name mode needs it\n", hooks[i].name);
-            all = false;
-        }
-    }
-    return all;
-}
-
 /** Prints the names that could not be hooked. */
 void report_unhooked() {
     for (const std::string& name : g_refused)
@@ -1891,6 +1848,21 @@ s32 gx_layout_bp_sent_not(const char* layout_path) {
     if (!gx_layout::load_bp_sent_not(layout_path, &has, &offset, &error))
         std::fprintf(stderr, "[gx] bp_sent_not: %s\n", error.c_str());
     return has ? static_cast<s32>(offset) : -1;
+}
+
+bool gx_layout_render_mode(const char* layout_path, u32* tv_mode, u32* fb_width, u32* efb_height) {
+    uint32_t tv = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    std::string error;
+    if (!gx_layout::load_render_mode(layout_path, &tv, &width, &height, &error)) {
+        std::fprintf(stderr, "[vi] %s\n", error.c_str());
+        return false;
+    }
+    *tv_mode = tv;
+    *fb_width = width;
+    *efb_height = height;
+    return true;
 }
 
 bool gx_byname_requested(void) {
@@ -1939,7 +1911,7 @@ bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
             g_layout.replace.erase(name);
     note_replaced_starts(map);
     note_tlut_callback(map, verified);
-    if (!register_sync_hooks(map, verified) || !register_vi_hooks(map, verified))
+    if (!register_sync_hooks(map, verified))
         return false;
     gxfifo_sink_only();
     std::printf("[gx] by-name mode, %u of %u listed GX functions replaced, GXInit hooked to start Aurora's GX state\n",
@@ -2053,7 +2025,6 @@ void gx_shadow_report(void) {
         std::printf("\n");
         report_byname_checks();
         gx_sync_report();
-        vi_native_report();
         std::printf("TLUT registers: %" PRIu64 " sent from the game's TLUT regions, %" PRIu64
                     " colour-index loads without one\n",
                     g_tlut_sent, g_tlut_unresolved);

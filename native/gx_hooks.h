@@ -28,6 +28,13 @@ bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
 s32 gx_layout_bp_sent_not(const char* layout_path);
 
 /**
+ * Reads the render mode offsets of a graphics layout file (rm_tv_mode, rm_fb_width and rm_efb_height, validated as the
+ * layout loader does). Returns false, after reporting the problem on stderr, when the file cannot be read or the three
+ * keys are not all present and valid; the other keys are not checked.
+ */
+bool gx_layout_render_mode(const char* layout_path, u32* tv_mode, u32* fb_width, u32* efb_height);
+
+/**
  * Returns whether THAWMERE_GX_BYNAME asks for the by-name mode: 1 on; unset, empty or 0 off; any other value is
  * reported and off.
  */
@@ -46,12 +53,10 @@ bool gx_byname_requested(void);
  * GXAbortFrame and counted when set. GXInit, GXSetMisc, GXLoadTlut, GXClearBoundingBox, GXSetScissorBoxOffset and
  * GXSetZTexture are never replaced. The synchronisation and FIFO functions are replaced by the native ones of gx_sync.h
  * (the runner then registers none of the gx.h stand-ins), and the write-gather pipe only feeds Aurora
- * (gxfifo_sink_only). The video hooks of vi.h are registered, with the render mode offsets of the layout, and pass each
- * configured mode to Aurora; the retrace tick is watched from here, so the runner does not watch it. Returns false when
- * a file cannot be read, a layout key is wrong, GXBegin is listed without dirty_state, GXInit cannot be hooked, the
- * layout has no FIFO object keys, GXBegin or GXCallDisplayList ends up not replaced, a native synchronisation or FIFO
- * function cannot be hooked, the layout has no render mode keys, the map lacks the retrace state the tick needs, or
- * VIInit or a video hook cannot be hooked.
+ * (gxfifo_sink_only). The video library is not registered here: the runner registers the native one of vi.h in every
+ * Aurora run. Returns false when a file cannot be read, a layout key is wrong, GXBegin is listed without dirty_state,
+ * GXInit cannot be hooked, the layout has no FIFO object keys, GXBegin or GXCallDisplayList ends up not replaced, or a
+ * native synchronisation or FIFO function cannot be hooked.
  */
 bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_path, const char* layout_path);
 

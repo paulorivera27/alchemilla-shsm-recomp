@@ -71,6 +71,14 @@ struct Layout {
 bool load(const char* path, Layout* out, std::string* error);
 
 /**
+ * Reads only the three render mode keys of a layout file, whatever the state of its other keys, and checks them as
+ * load does. Returns false and describes the problem when the file cannot be read, a key is not a number from 0 to
+ * 0xffff, the keys are not all present (a file with none says so) or they are misaligned.
+ */
+bool load_render_mode(const char* path, uint32_t* tv_mode, uint32_t* fb_width, uint32_t* efb_height,
+                      std::string* error);
+
+/**
  * Reads only the bp_sent_not key of a layout file, whatever the state of its other keys. Returns false and describes
  * the problem when the file cannot be read or the key is not a number from 0 to 0xffff; a file without the key gives
  * true with has false.

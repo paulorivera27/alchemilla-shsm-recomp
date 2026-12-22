@@ -60,8 +60,9 @@ bool hooks_replaced(u32 address);
 typedef void (*HookReturnFn)(CPUState* cpu, void* context);
 
 /**
- * From a filter handler that lets the original run: runs fn when that call returns, by pointing the
- * return address at a trap. Returns false when too many returns are pending.
+ * From a filter handler that lets the original run, or from a replacement that continues at another function by
+ * setting the program counter itself (a tail call): runs fn when that call returns, by pointing the return address at
+ * a trap. Returns false when too many returns are pending or when the return address already is the trap.
  */
 bool hooks_after(CPUState* cpu, HookReturnFn fn, void* context);
 

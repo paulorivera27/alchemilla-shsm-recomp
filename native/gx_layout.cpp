@@ -62,7 +62,43 @@ bool read_offset(const std::map<std::string, std::string>& values, const char* k
     return true;
 }
 
+/** Returns true when the three render mode offsets are aligned for the words they name. */
+bool render_mode_aligned(uint32_t tv_mode, uint32_t fb_width, uint32_t efb_height) {
+    return tv_mode % 4 == 0 && fb_width % 2 == 0 && efb_height % 2 == 0;
+}
+
+/** Returns the error text for render mode keys that are partly present or misaligned in the file at path. */
+std::string render_mode_error(const char* path) {
+    return std::string("the render mode keys in ") + path +
+           " must all be present, with rm_tv_mode a multiple of 4 and the others even, or all be absent";
+}
+
 } // namespace
+
+bool load_render_mode(const char* path, uint32_t* tv_mode, uint32_t* fb_width, uint32_t* efb_height,
+                      std::string* error) {
+    std::map<std::string, std::string> values;
+    if (!read_values(path, &values, error))
+        return false;
+    bool has[3] = {};
+    uint32_t offsets[3] = {};
+    static const char* const keys[3] = {"rm_tv_mode", "rm_fb_width", "rm_efb_height"};
+    for (int i = 0; i < 3; i++)
+        if (!read_offset(values, keys[i], path, &has[i], &offsets[i], error))
+            return false;
+    if (!has[0] && !has[1] && !has[2]) {
+        *error = std::string("the layout file ") + path + " has no render mode keys";
+        return false;
+    }
+    if (!(has[0] && has[1] && has[2]) || !render_mode_aligned(offsets[0], offsets[1], offsets[2])) {
+        *error = render_mode_error(path);
+        return false;
+    }
+    *tv_mode = offsets[0];
+    *fb_width = offsets[1];
+    *efb_height = offsets[2];
+    return true;
+}
 
 bool load_bp_sent_not(const char* path, bool* has, uint32_t* value, std::string* error) {
     *has = false;
@@ -178,9 +214,8 @@ bool load(const char* path, Layout* out, std::string* error) {
     out->has_fifo = fifo_keys == 6;
     const int mode_keys = mode_present[0] + mode_present[1] + mode_present[2];
     if (mode_keys != 0 &&
-        (mode_keys != 3 || out->rm_tv_mode % 4 != 0 || out->rm_fb_width % 2 != 0 || out->rm_efb_height % 2 != 0)) {
-        *error = std::string("the render mode keys in ") + path +
-                 " must all be present, with rm_tv_mode a multiple of 4 and the others even, or all be absent";
+        (mode_keys != 3 || !render_mode_aligned(out->rm_tv_mode, out->rm_fb_width, out->rm_efb_height))) {
+        *error = render_mode_error(path);
         return false;
     }
     out->has_render_mode = mode_keys == 3;

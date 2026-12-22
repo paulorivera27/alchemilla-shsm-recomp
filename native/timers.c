@@ -50,6 +50,9 @@ static void (*g_retrace_observer)(u64 retrace);
 static u64 g_retraces_held;
 static bool g_retrace_held;
 static bool g_retrace_released;
+static bool g_native_source;
+static TimersRetraceWorkFn g_native_work;
+static TimersRetraceCountFn g_native_count;
 
 static bool g_tick_running;
 static u64 g_tick_next;
@@ -95,9 +98,8 @@ static u64 retrace_time(u64 n) {
     return g_retrace_start + n * RETRACE_TICKS_PER_TWO / 2u;
 }
 
-/** Starts the retrace tick once VIInit has returned. */
-static void vi_init_done(CPUState* cpu, void* context) {
-    (void)context;
+/** Starts the retrace tick at the current timebase unless it runs. */
+static void start_retrace_tick(CPUState* cpu) {
     if (g_retrace_state == RETRACE_RUNNING)
         return;
     g_retrace_state = RETRACE_RUNNING;
@@ -105,6 +107,12 @@ static void vi_init_done(CPUState* cpu, void* context) {
     g_next_slot = 1;
     g_next_retrace = retrace_time(1);
     refresh_due();
+}
+
+/** Starts the retrace tick once VIInit has returned. */
+static void vi_init_done(CPUState* cpu, void* context) {
+    (void)context;
+    start_retrace_tick(cpu);
 }
 
 /** Lets VIInit run and arranges for the tick to start when it returns. */
@@ -145,6 +153,9 @@ void timers_hooks_init(const SymMap* map) {
     g_clock_handled = 0;
     g_clock_skipped = 0;
     g_input_observer = NULL;
+    g_native_source = false;
+    g_native_work = NULL;
+    g_native_count = NULL;
     g_wakeup_thread = sym_map_address_of(map, "OSWakeupThread");
     g_retrace_count = sym_map_address_of(map, "vi_retrace_count");
     g_retrace_queue = sym_map_address_of(map, "vi_retrace_queue");
@@ -153,17 +164,35 @@ void timers_hooks_init(const SymMap* map) {
     g_retrace_state = RETRACE_UNMAPPED;
     refresh_due();
     g_retrace_mapped = g_wakeup_thread && g_retrace_count && g_retrace_queue && g_pre_callback && g_post_callback;
-    if (!g_retrace_mapped)
-        fprintf(stderr, "[timers] retrace state not in the map; no retrace tick\n");
 }
 
 bool timers_watch_vi_init(const SymMap* map) {
-    if (!g_retrace_mapped || !sym_map_address_of(map, "VIInit"))
+    if (!g_retrace_mapped) {
+        fprintf(stderr, "[timers] retrace state not in the map; no retrace tick\n");
+        return false;
+    }
+    if (!sym_map_address_of(map, "VIInit"))
         return false;
     g_retrace_state = hooks_filter(map, "VIInit", vi_init) ? RETRACE_WAITING : RETRACE_UNHOOKED;
     if (!hooks_filter(map, "__OSUnmaskInterrupts", unmask_interrupts))
         fprintf(stderr, "[timers] __OSUnmaskInterrupts not hooked; a held retrace waits for the next timer poll\n");
     return g_retrace_state == RETRACE_WAITING;
+}
+
+bool timers_native_setup(const SymMap* map, TimersRetraceWorkFn work, TimersRetraceCountFn count) {
+    if (!work || !count || !hooks_filter(map, "__OSUnmaskInterrupts", unmask_interrupts))
+        return false;
+    g_native_source = true;
+    g_native_work = work;
+    g_native_count = count;
+    g_retrace_state = RETRACE_WAITING;
+    refresh_due();
+    return true;
+}
+
+void timers_native_start(CPUState* cpu) {
+    if (g_native_source)
+        start_retrace_tick(cpu);
 }
 
 bool timers_retrace_phase(u64 timebase, u64* periods, u64* into, u64* length) {
@@ -288,13 +317,18 @@ static bool vi_interrupt_masked(CPUState* cpu) {
 /**
  * Does what the video library's retrace interrupt does for the threads and callbacks of the game: counts the
  * retrace, runs the pre- and post-retrace callbacks with the new count and wakes the threads waiting for a retrace.
+ * With a native source, the native retrace work does all of that instead of the guest's slots.
  */
 static void signal_retrace(CPUState* cpu) {
-    const u32 count = mem_read32(cpu, g_retrace_count) + 1u;
-    mem_write32(cpu, g_retrace_count, count);
-    events_post_timer(mem_read32(cpu, g_pre_callback), &count, 1);
-    events_post_timer(mem_read32(cpu, g_post_callback), &count, 1);
-    events_post_timer(g_wakeup_thread, &g_retrace_queue, 1);
+    if (g_native_source) {
+        g_native_work(cpu);
+    } else {
+        const u32 count = mem_read32(cpu, g_retrace_count) + 1u;
+        mem_write32(cpu, g_retrace_count, count);
+        events_post_timer(mem_read32(cpu, g_pre_callback), &count, 1);
+        events_post_timer(mem_read32(cpu, g_post_callback), &count, 1);
+        events_post_timer(g_wakeup_thread, &g_retrace_queue, 1);
+    }
     g_retraces++;
     if (g_input_observer)
         g_input_observer(g_retraces);
@@ -362,14 +396,18 @@ void timers_report(CPUState* cpu) {
         printf("retraces      : off (VIInit could not be hooked)\n");
         break;
     case RETRACE_WAITING:
-        printf("retraces      : off (VIInit has not returned)\n");
+        if (g_native_source)
+            printf("retraces      : off (VIInit has not been called)\n");
+        else
+            printf("retraces      : off (VIInit has not returned)\n");
         break;
     case RETRACE_UNWATCHED:
         printf("retraces      : off (the VIInit return could not be watched)\n");
         break;
     case RETRACE_RUNNING:
-        printf("retraces      : %" PRIu64 " signalled, %" PRIu64 " held while masked%s (guest count %u)\n", g_retraces,
-               g_retraces_held, g_retrace_held ? ", one pending" : "", mem_read32(cpu, g_retrace_count));
+        printf("retraces      : %" PRIu64 " signalled, %" PRIu64 " held while masked%s (%s count %u)\n", g_retraces,
+               g_retraces_held, g_retrace_held ? ", one pending" : "", g_native_source ? "native" : "guest",
+               g_native_source ? g_native_count() : mem_read32(cpu, g_retrace_count));
         break;
     }
 }
