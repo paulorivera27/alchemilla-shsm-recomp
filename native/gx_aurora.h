@@ -33,6 +33,9 @@ void gx_aurora_configure(u32 tv_mode, u32 fb_width, u32 efb_height);
 /** Counts a display copy and presents the frame; for a GXCopyDisp replaced by name. */
 void gx_aurora_display_copied(void);
 
+/** Returns whether a frame capture (the F9 key, or THAWMERE_GX_DRAWLOG with the decode thread) is open. */
+bool gx_aurora_capturing(void);
+
 /**
  * At a retrace: handles window events, and presents the frame while no display copy has been seen and no by-name draw
  * is receiving vertex bytes.

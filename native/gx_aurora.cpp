@@ -97,6 +97,8 @@ std::chrono::steady_clock::duration g_drain_time;
 std::chrono::steady_clock::duration g_present_time;
 std::chrono::steady_clock::duration g_peak_drain;
 std::string g_shot_dir;
+bool g_capture_requested;
+bool g_capture_open;
 std::vector<u64> g_shot_retraces;
 size_t g_shot_next;
 u64 g_dump_retrace = ~0ull;
@@ -288,7 +290,7 @@ ThreadChoice thread_from_env() {
 }
 
 /** Decides whether the decode thread runs: the default gives way to a dump and a draw log, which need the decode at
- * the present; an explicit on drops the dump and the draw log. */
+ * the present; an explicit on drops the dump and turns the draw log into a capture of the frame after its retrace. */
 bool thread_decided(ThreadChoice choice) {
     if (choice == ThreadChoice::Off)
         return false;
@@ -304,10 +306,10 @@ bool thread_decided(ThreadChoice choice) {
         std::fprintf(stderr, "[gx] THAWMERE_GX_DUMP needs THAWMERE_GX_THREAD=off; no dump is written\n");
         g_dump_retrace = ~0ull;
     }
-    if (g_drawlog_retrace != ~0ull) {
-        std::fprintf(stderr, "[gx] THAWMERE_GX_DRAWLOG needs THAWMERE_GX_THREAD=off; nothing is logged\n");
-        g_drawlog_retrace = ~0ull;
-    }
+    if (g_drawlog_retrace != ~0ull)
+        std::printf(
+            "[gx] THAWMERE_GX_DRAWLOG with the decode thread: the frame after that retrace is captured, without "
+            "a copy readback\n");
     return true;
 }
 
@@ -653,14 +655,22 @@ float render_scale_from_env() {
     return kDefaultScale;
 }
 
+/** Returns whether an SDL event is the press of the capture key, F9. */
+bool is_capture_key(const SDL_Event& event) {
+    return event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.scancode == SDL_SCANCODE_F9;
+}
+
 /**
- * Handles pending window events: keyboard, mouse and gamepad events go to the host input layer; closing the window
- * stops the run the way an interrupt does.
+ * Handles pending window events: keyboard, mouse and gamepad events go to the host input layer, except the capture key,
+ * which asks for a capture of the next frame; closing the window stops the run the way an interrupt does.
  */
 void pump_events() {
     g_last_pump = std::chrono::steady_clock::now();
     for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++) {
-        if (event->type == AURORA_SDL_EVENT)
+        if (event->type == AURORA_SDL_EVENT && is_capture_key(event->sdl)) {
+            g_capture_requested = true;
+            std::printf("[capture] requested at retrace %" PRIu64 "\n", timers_retraces());
+        } else if (event->type == AURORA_SDL_EVENT)
             host_sdl_event(&event->sdl);
         if (event->type == AURORA_EXIT && !g_closed) {
             g_closed = true;
@@ -668,6 +678,33 @@ void pump_events() {
             std::raise(SIGINT);
         }
     }
+}
+
+/**
+ * Starts a capture asked for by the capture key (or, with the decode thread, by THAWMERE_GX_DRAWLOG) once a frame is
+ * open: the decoder is idle after the present, so the draw log is switched on for the whole next frame, which the next
+ * present logs to stderr and saves as a screenshot.
+ */
+void start_capture(u64 retrace) {
+    if (g_thread && retrace >= g_drawlog_retrace) {
+        g_drawlog_retrace = ~0ull;
+        g_capture_requested = true;
+    }
+    if (!g_capture_requested || !g_frame_open)
+        return;
+    g_capture_requested = false;
+    g_capture_open = true;
+    std::fprintf(stderr, "[drawlog] capture of the frame after retrace %" PRIu64 "\n", retrace);
+    aurora::gx::fifo::set_draw_log(true);
+}
+
+/** Ends a capture after the present's decode: switches the draw log off; returns whether a capture was open. */
+bool end_capture() {
+    if (!g_capture_open)
+        return false;
+    g_capture_open = false;
+    aurora::gx::fifo::set_draw_log(false);
+    return true;
 }
 
 /**
@@ -740,7 +777,7 @@ void present(u64 retrace) {
         if (drawlog)
             aurora::gx::fifo::set_draw_log(false);
         g_frame_submitted = 0;
-        bool shot = false;
+        bool shot = end_capture();
         while (g_shot_next < g_shot_retraces.size() && g_shot_retraces[g_shot_next] <= retrace) {
             shot = true;
             g_shot_next++;
@@ -769,6 +806,7 @@ void present(u64 retrace) {
     pump_events();
     host_sdl_frame();
     begin_frame(retrace);
+    start_capture(retrace);
     const auto present_end = std::chrono::steady_clock::now();
     note_hitch(retrace, !rendered, present_start, present_end, drain_time);
     g_last_present = present_end;
@@ -836,8 +874,8 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
         locked_cache_set_write_barrier(wait_at_dma);
         g_token_wait = token_wait_from_env();
         g_stress_span = stress_from_env();
-        if (g_stress_span && gx_byname_requested()) {
-            std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD_STRESS needs the game's own GX code (no THAWMERE_GX_BYNAME); "
+        if (g_stress_span && gx_byname_active()) {
+            std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD_STRESS needs the game's own GX code (THAWMERE_GX_BYNAME=0); "
                                  "ignored\n");
             g_stress_span = 0;
         }
@@ -882,6 +920,10 @@ void gx_aurora_configure(u32 tv_mode, u32 fb_width, u32 efb_height) {
 void gx_aurora_display_copied(void) {
     if (g_open)
         display_copied(nullptr, nullptr);
+}
+
+bool gx_aurora_capturing(void) {
+    return g_capture_open;
 }
 
 void gx_aurora_frame(u64 retrace) {

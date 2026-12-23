@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "gx_copies.hpp"
+#include "test_util.h"
+
+#include <dolphin/gx/GXEnum.h>
+#include <xxhash.h>
+
+#include <cstdint>
+#include <vector>
+
+int main() {
+    check(gx_copies::byte_size(640, 640, 480, GX_TF_RGBA8) == 640u * 480u * 4u,
+          "a 32-bit copy takes 4 bytes per texel");
+    check(gx_copies::byte_size(320, 320, 240, GX_TF_RGB565) == 320u * 240u * 2u,
+          "a 16-bit copy takes 2 bytes per texel");
+    check(gx_copies::byte_size(64, 64, 64, GX_CTF_R8) == 64u * 64u, "an 8-bit copy takes 1 byte per texel");
+    check(gx_copies::byte_size(64, 64, 64, GX_CTF_R4) == 64u * 64u / 2u, "a 4-bit copy takes half a byte per texel");
+    check(gx_copies::byte_size(5, 5, 3, GX_TF_RGBA8) == 2u * 1u * 64u, "32-bit copies round up to whole 4x4 tiles");
+    check(gx_copies::byte_size(9, 9, 5, GX_CTF_A8) == 2u * 2u * 32u, "8-bit copies round up to whole 8x4 tiles");
+    check(gx_copies::byte_size(9, 9, 9, GX_TF_I4) == 2u * 2u * 32u, "4-bit copies round up to whole 8x8 tiles");
+    check(gx_copies::byte_size(128, 64, 8, GX_TF_RGB565) == (32u + 16u) * 32u,
+          "a stride wider than the copy ends at the written width of the last row");
+    check(gx_copies::byte_size(32, 64, 8, GX_TF_RGB565) == (8u + 16u) * 32u,
+          "a stride narrower than the copy gives overlapping rows");
+    check(gx_copies::byte_size(64, 64, 64, GX_TF_CMPR) == 0, "a format no copy writes has no size");
+    check(gx_copies::byte_size(64, 0, 64, GX_TF_RGBA8) == 0 && gx_copies::byte_size(64, 64, 0, GX_TF_RGBA8) == 0,
+          "an empty copy has no size");
+
+    std::vector<uint8_t> ram(640 * 480 * 4, 0x5A);
+    const uint32_t big = static_cast<uint32_t>(ram.size());
+    const uint64_t before = gx_copies::fingerprint(ram.data(), big);
+    ram[0] ^= 1;
+    check(gx_copies::fingerprint(ram.data(), big) != before, "a change in the first byte changes the fingerprint");
+    ram[0] ^= 1;
+    ram[big - 1] ^= 1;
+    check(gx_copies::fingerprint(ram.data(), big) != before, "a change in the last byte changes the fingerprint");
+    ram[big - 1] ^= 1;
+    check(gx_copies::fingerprint(ram.data(), big) == before, "the same bytes give the same fingerprint");
+    std::vector<uint8_t> small(100, 1);
+    const uint64_t small_print = gx_copies::fingerprint(small.data(), 100);
+    small[57] = 2;
+    check(gx_copies::fingerprint(small.data(), 100) != small_print, "a small range is fingerprinted whole");
+    check(gx_copies::fingerprint(small.data(), 100) == XXH3_64bits(small.data(), 100),
+          "a range up to the whole limit is fingerprinted as its XXH3 hash");
+
+    gx_copies::Tracker tracker;
+    const uint32_t size = gx_copies::byte_size(640, 640, 480, GX_TF_RGBA8);
+    check(!tracker.holds(0x1000) && tracker.covered(0x1000) == 0, "an address with no copy holds none");
+    tracker.copied(0x1000, size, ram.data());
+    check(tracker.holds(0x1000) && tracker.covered(0x1000) == size && tracker.size() == 1, "a copy is held");
+    check(!tracker.drop_if_rewritten(0x1000, ram.data()) && tracker.holds(0x1000),
+          "a copy whose memory is unchanged stays");
+    check(!tracker.drop_if_rewritten(0x1000, nullptr) && tracker.holds(0x1000), "a copy without memory to read stays");
+    for (uint8_t& byte : ram)
+        byte = static_cast<uint8_t>(&byte - ram.data());
+    check(tracker.drop_if_rewritten(0x1000, ram.data()) && !tracker.holds(0x1000) && tracker.size() == 0,
+          "a copy whose memory was rewritten is dropped");
+    check(!tracker.drop_if_rewritten(0x1000, ram.data()), "a dropped copy is not dropped twice");
+
+    tracker.copied(0x2000, size, ram.data());
+    ram[size / 2] ^= 0xFF;
+    tracker.copied(0x2000, size, ram.data());
+    check(!tracker.drop_if_rewritten(0x2000, ram.data()), "a new copy takes a new fingerprint");
+    tracker.copied(0x3000, 0, ram.data());
+    ram.assign(ram.size(), 0);
+    check(!tracker.drop_if_rewritten(0x3000, ram.data()) && tracker.holds(0x3000),
+          "a copy of unknown size stays until the next copy there");
+    tracker.copied(0x4000, size, nullptr);
+    check(tracker.covered(0x4000) == 0 && tracker.holds(0x4000), "a copy without readable memory has no fingerprint");
+
+    return test_finish("gx copies tests passed");
+}

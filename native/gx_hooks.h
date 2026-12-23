@@ -35,10 +35,13 @@ s32 gx_layout_bp_sent_not(const char* layout_path);
 bool gx_layout_render_mode(const char* layout_path, u32* tv_mode, u32* fb_width, u32* efb_height);
 
 /**
- * Returns whether THAWMERE_GX_BYNAME asks for the by-name mode: 1 on; unset, empty or 0 off; any other value is
- * reported and off.
+ * Returns whether THAWMERE_GX_BYNAME asks for the by-name mode: 1 on, 0 off; unset or empty gives fallback (on for
+ * THAWMERE_GX=aurora, off for shadow); any other value is reported and gives fallback.
  */
-bool gx_byname_requested(void);
+bool gx_byname_requested(bool fallback);
+
+/** Returns whether the GX library runs by name (the by-name mode of THAWMERE_GX=aurora). */
+bool gx_byname_active(void);
 
 /**
  * Starts the by-name mode next to the Aurora window; call it before gx_aurora_init so that a replaced GXCopyDisp

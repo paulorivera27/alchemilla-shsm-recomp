@@ -614,7 +614,7 @@ int main(int argc, char** argv) {
         audio_sink_to_wav(THAWMERE_SOURCE_DIR "/private", capture);
     const char* gx_mode = getenv("THAWMERE_GX");
     const bool gx_aurora = gx_mode && strcmp(gx_mode, "aurora") == 0;
-    const bool gx_byname = gx_aurora && gx_byname_requested();
+    const bool gx_byname = gx_aurora && gx_byname_requested(true);
     nand_setup(boot.disc_id, nand_play_session(gx_aurora, limit_given));
     const char* pace = getenv("THAWMERE_PACE");
     if (!gx_aurora && pace && *pace)
@@ -673,7 +673,7 @@ int main(int argc, char** argv) {
     } else {
         if (gx_mode && *gx_mode)
             fprintf(stderr, "THAWMERE_GX=%s is not a mode (use aurora or shadow); running headless\n", gx_mode);
-        if (gx_byname_requested())
+        if (gx_byname_requested(false))
             fprintf(stderr, "THAWMERE_GX_BYNAME needs THAWMERE_GX=aurora or shadow; ignored\n");
     }
     events_set_runner(guest_call);

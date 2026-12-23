@@ -4,6 +4,7 @@
 // in the verified map.
 #include "gx_hooks.h"
 
+#include "gx_copies.hpp"
 #include "gx_layout.hpp"
 #include "gx_shadow.hpp"
 
@@ -43,6 +44,7 @@ namespace {
 
 constexpr float kZMax = 16777215.0f;
 constexpr int kKept = -2;
+constexpr int kUnresolved = -3;
 
 enum class Mode { Shadow, Check, ByName };
 
@@ -99,6 +101,7 @@ u64 g_proj_checked;
 u64 g_proj_mismatch;
 
 std::unordered_map<u32, const char*> g_replaced_starts;
+bool g_store_origin_byname;
 std::map<std::string, u64> g_stores_in_replaced;
 u64 g_stores_checked;
 
@@ -118,7 +121,12 @@ u64 g_truncated_game;
 u64 g_truncated_aurora;
 u64 g_after_draw_bytes;
 u64 g_after_draw_copies_unchecked;
-std::unordered_map<const char*, u64> g_calls;
+struct CallStat {
+    u64 calls = 0;
+    int flag = kUnresolved;
+};
+std::unordered_map<const char*, CallStat> g_calls;
+CallStat* g_call_stat;
 std::unordered_map<const char*, u64> g_pipe_bytes;
 std::vector<std::string> g_refused;
 std::vector<std::string> g_clashes;
@@ -135,12 +143,15 @@ struct TexVersion {
     u64 frame = ~0ull;
     u64 invalidation = 0;
     u32 version = 0;
+    u64 sample = 0;
 };
 std::map<TexKey, u32> g_tex_ids;
 std::map<u32, TexVersion> g_tex_versions;
-std::set<u32> g_copy_dests;
+gx_copies::Tracker g_copies;
+u64 g_copies_dropped;
 u64 g_tex_loads;
 u64 g_tex_hashes;
+u64 g_tex_rechecks;
 u64 g_tex_rewrites;
 u64 g_list_skipped;
 u64 g_light_skipped;
@@ -630,7 +641,8 @@ bool enter(CPUState* c, const char* name, bool compare) {
         close_begin();
         g_call = name;
         g_frame = timers_retraces();
-        g_calls[name]++;
+        g_call_stat = &g_calls[name];
+        g_call_stat->calls++;
         return true;
     }
     const bool replaced = replace_flag(name) != kKept;
@@ -657,7 +669,7 @@ bool enter(CPUState* c, const char* name, bool compare) {
         g_enter_args[i] = c->gpr[3 + i];
     g_call = name;
     g_call_compare = compare;
-    g_calls[name]++;
+    g_calls[name].calls++;
     if (g_mode == Mode::Check) {
         if (!replaced)
             return false;
@@ -670,13 +682,15 @@ u32 state_block();
 
 /**
  * Ends a hooked call. The game's function runs, except in by-name mode, where it is replaced: the halfword the game's
- * function would store at bp_sent_not is stored instead, so the game's later draws send the same bytes, and the call
- * returns to its caller.
+ * function would store at bp_sent_not is stored instead (looked up once per name), so the game's later draws send the
+ * same bytes, and the call returns to its caller.
  */
 bool leave() {
     if (g_mode != Mode::ByName)
         return false;
-    const int flag = replace_flag(g_call);
+    if (g_call_stat->flag == kUnresolved)
+        g_call_stat->flag = replace_flag(g_call);
+    const int flag = g_call_stat->flag;
     if (flag >= 0)
         mem_write16(g_cpu, state_block() + g_layout.bp_sent_not, static_cast<u16>(flag));
     g_cpu->pc = g_cpu->lr;
@@ -741,21 +755,34 @@ void apply_viewport() {
 }
 
 /**
- * Returns a stable Aurora texture identity for a guest texture, or 0 for EFB copy destinations. The contents are
- * hashed once per displayed frame and again after each texture cache invalidation, and the hash is stored in *version,
- * so a texture rewritten in place is uploaded again.
+ * Returns a stable Aurora texture identity for a guest texture, or 0 for a copy in force there. The contents are
+ * hashed at the first load of each displayed frame and the hash is stored in *version, so a texture rewritten in place
+ * is uploaded again. After a texture cache invalidation within the frame, a sampled fingerprint (gx_copies) is compared
+ * first and the contents are hashed again only when it changed.
  */
 u32 texture_identity(u32 phys, u32 image0, u32 format, u32 size, const u8* data, u32* version) {
     *version = 0;
-    if (g_copy_dests.count(phys))
+    if (g_copies.holds(phys))
         return 0;
     const TexKey key{phys, image0 & 0xFFFFFFu, format, size};
     auto it = g_tex_ids.find(key);
     if (it == g_tex_ids.end())
         it = g_tex_ids.emplace(key, static_cast<u32>(g_tex_ids.size() + 1)).first;
     TexVersion& v = g_tex_versions[it->second];
-    if (v.frame != g_frame || v.invalidation != g_tex_invalidations) {
+    const bool new_frame = v.frame != g_frame;
+    bool sampled = false;
+    u64 sample = 0;
+    if (!new_frame && v.invalidation != g_tex_invalidations) {
+        sample = gx_copies::fingerprint(data, size);
+        sampled = true;
+        if (sample == v.sample) {
+            v.invalidation = g_tex_invalidations;
+            g_tex_rechecks++;
+        }
+    }
+    if (new_frame || v.invalidation != g_tex_invalidations) {
         const u64 h = XXH3_64bits(data, size);
+        v.sample = size <= gx_copies::kWholeLimit ? h : sampled ? sample : gx_copies::fingerprint(data, size);
         const u32 stamp = static_cast<u32>(h ^ (h >> 32)) | 1u;
         if (v.version && v.version != stamp)
             g_tex_rewrites++;
@@ -766,6 +793,23 @@ u32 texture_identity(u32 phys, u32 image0, u32 format, u32 size, const u8* data,
     }
     *version = v.version;
     return it->second;
+}
+
+/**
+ * Drops the copy to phys from the copies in force, here and in Aurora, when the guest memory it covers was written
+ * after the copy, so a texture there is read from that memory as the hardware would.
+ */
+void drop_rewritten_copy(u32 phys) {
+    if (!g_copies.holds(phys))
+        return;
+    const u32 covered = g_copies.covered(phys);
+    const u8* now = covered && avail_at(phys) >= covered ? host_at(phys, covered) : nullptr;
+    if (g_copies.drop_if_rewritten(phys, now)) {
+        GXDestroyCopyTex(host_at(phys, 1));
+        if (g_copies_dropped++ < 8 || gx_aurora_capturing())
+            std::printf("[gx] copy at %08x dropped at retrace %" PRIu64 ": its memory was written after the copy\n",
+                        phys, timers_retraces());
+    }
 }
 
 /**
@@ -825,6 +869,7 @@ void load_texobj(u32 obj, u32 id) {
             std::printf("[gx] unresolved texture obj %08x image0 %08x image3 %08x format %u size %u\n", obj, t.image0,
                         t.image3, t.mFormat, size);
     } else {
+        drop_rewritten_copy(phys);
         t.data = data;
         t.texObjId = texture_identity(phys, t.image0, t.mFormat, size, data, &t.texDataVersion);
         if (!t.texObjId)
@@ -1053,18 +1098,24 @@ H(GXCopyDisp) {
     return leave();
 }
 
+/** Returns the width and height a texture copy writes: the copy source, halved and rounded up with the box filter. */
+void copy_written_size(u32* width, u32* height) {
+    *width = g_copy_box ? (g_copy_src_width + 1u) / 2u : g_copy_src_width;
+    *height = g_copy_box ? (g_copy_src_height + 1u) / 2u : g_copy_src_height;
+}
+
 /**
- * Sends Aurora a copy destination of the size the copy writes: the copy source, halved and rounded up with the box
- * filter, as Aurora's raw command decoder derives it. The hardware has no destination height and takes only the row
- * stride from the destination width, so a destination declared larger than the source
- * would otherwise give Aurora a texture larger than the one the copy fills. Counts copies whose declared width differs
- * from the written width.
+ * Sends Aurora a copy destination of the size the copy writes, as Aurora's raw command decoder derives it. The
+ * hardware has no destination height and takes only the row stride from the destination width, so a destination
+ * declared larger than the source would otherwise give Aurora a texture larger than the
+ * one the copy fills. Counts copies whose declared width differs from the written width.
  */
 void size_copy_destination() {
     if (!g_copy_src_valid || !g_copy_dst_valid)
         return;
-    const u32 width = g_copy_box ? (g_copy_src_width + 1u) / 2u : g_copy_src_width;
-    const u32 height = g_copy_box ? (g_copy_src_height + 1u) / 2u : g_copy_src_height;
+    u32 width = 0;
+    u32 height = 0;
+    copy_written_size(&width, &height);
     if (width != g_copy_dst_width)
         g_copy_width_differs++;
     GXSetTexCopyDst(static_cast<u16>(width), static_cast<u16>(height), static_cast<GXTexFmt>(g_copy_format),
@@ -1072,9 +1123,30 @@ void size_copy_destination() {
     g_copy_resized++;
 }
 
+/**
+ * Records a texture copy to phys with a fingerprint of the guest memory it covers: the written width and height, rows
+ * the declared stride apart. Without a known source, destination or format, the copy is
+ * recorded without one and stays in force until the next copy there. During a frame capture the copy is logged.
+ */
+void record_copy(u32 phys) {
+    u32 bytes = 0;
+    if (g_copy_src_valid && g_copy_dst_valid) {
+        u32 width = 0;
+        u32 height = 0;
+        copy_written_size(&width, &height);
+        bytes = gx_copies::byte_size(g_copy_dst_width, width, height, g_copy_format);
+    }
+    const u8* data = bytes && avail_at(phys) >= bytes ? host_at(phys, bytes) : nullptr;
+    g_copies.copied(phys, bytes, data);
+    if (gx_aurora_capturing())
+        std::fprintf(stderr, "[drawlog] by-name copy to %08x source %ux%u stride %u format %u box %u covers %u bytes\n",
+                     phys, g_copy_src_width, g_copy_src_height, g_copy_dst_width, g_copy_format, g_copy_box ? 1u : 0u,
+                     bytes);
+}
+
 H(GXCopyTex) {
     ENTER(GXCopyTex, true);
-    g_copy_dests.insert(to_physical(A(0)));
+    record_copy(to_physical(A(0)));
     size_copy_destination();
     GXCopyTex(host_at(A(0), 1), static_cast<GXBool>(A(1)));
     return leave();
@@ -1505,14 +1577,14 @@ H(GXGetProjectionv) {
     std::memcpy(g_proj_expect, p, sizeof g_proj_expect);
     const u32 out = A(0);
     if (g_mode == Mode::ByName) {
-        g_calls["GXGetProjectionv"]++;
+        g_calls["GXGetProjectionv"].calls++;
         for (u32 i = 0; i < 7; i++)
             mem_write32(c, out + 4 * i, g_proj_expect[i]);
         c->pc = c->lr;
         return true;
     }
     if (from_outside(c) && !(replace_flag("GXGetProjectionv") != kKept && g_replaced_depth))
-        g_calls["GXGetProjectionv"]++;
+        g_calls["GXGetProjectionv"].calls++;
     g_proj_out = out;
     if (!hooks_after(c, projection_returned, nullptr))
         g_trap_failures++;
@@ -1672,6 +1744,14 @@ std::map<std::string, u64> by_name(const std::unordered_map<const char*, u64>& c
     std::map<std::string, u64> out;
     for (const auto& [name, n] : counts)
         out[name] += n;
+    return out;
+}
+
+/** Sums the call counts keyed by name pointers into one entry per name, ordered by name. */
+std::map<std::string, u64> by_name(const std::unordered_map<const char*, CallStat>& stats) {
+    std::map<std::string, u64> out;
+    for (const auto& [name, stat] : stats)
+        out[name] += stat.calls;
     return out;
 }
 
@@ -1843,7 +1923,8 @@ void report_unhooked() {
 bool gx_byname_pipe(const u8* data, u32 size) {
     if (g_mode != Mode::ByName)
         return false;
-    note_store_origin();
+    if (g_store_origin_byname)
+        note_store_origin();
     to_aurora(data, size);
     return true;
 }
@@ -1888,14 +1969,21 @@ bool gx_layout_render_mode(const char* layout_path, u32* tv_mode, u32* fb_width,
     return true;
 }
 
-bool gx_byname_requested(void) {
+bool gx_byname_requested(bool fallback) {
     const char* text = std::getenv("THAWMERE_GX_BYNAME");
-    if (!text || !*text || std::strcmp(text, "0") == 0)
+    if (!text || !*text)
+        return fallback;
+    if (std::strcmp(text, "0") == 0)
         return false;
     if (std::strcmp(text, "1") == 0)
         return true;
-    std::fprintf(stderr, "[gx] THAWMERE_GX_BYNAME=%s is not 0 or 1; the by-name mode stays off\n", text);
-    return false;
+    std::fprintf(stderr, "[gx] THAWMERE_GX_BYNAME=%s is not 0 or 1; the by-name mode is %s\n", text,
+                 fallback ? "on" : "off");
+    return fallback;
+}
+
+bool gx_byname_active(void) {
+    return g_mode == Mode::ByName;
 }
 
 bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_path, const char* layout_path) {
@@ -1904,6 +1992,7 @@ bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
     if (!load_files(verified_map_path, layout_path, &verified))
         return false;
     g_mode = Mode::ByName;
+    g_store_origin_byname = parse_setting("THAWMERE_GX_STORE_ORIGIN", 0, 1) == 1;
     check_replace_list();
     if (g_layout.replace.count("GXBegin") && !g_layout.has_dirty_state) {
         std::fprintf(stderr, "[gx] byname_replace lists GXBegin, which needs the layout key dirty_state\n");
@@ -1981,7 +2070,7 @@ bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
     std::map<std::string, uint32_t> verified;
     if (!load_files(verified_map_path, layout_path, &verified))
         return false;
-    if (gx_byname_requested()) {
+    if (gx_byname_requested(false)) {
         g_mode = Mode::Check;
         check_replace_list();
         aurora::gx::fifo::init();
@@ -2027,6 +2116,10 @@ void report_byname_checks() {
     if (g_mode == Mode::Check)
         std::printf("; %" PRIu64 " sizes compared with the game's vertex registers, %" PRIu64 " differ",
                     g_begin_size_checked, g_begin_size_mismatch);
+    if (g_mode == Mode::ByName && !g_store_origin_byname) {
+        std::printf("\nstore origin  : not counted (THAWMERE_GX_STORE_ORIGIN=1 counts it)\n");
+        return;
+    }
     std::printf("\nstore origin  : %" PRIu64 " pipe stores checked, from inside replaced functions:", g_stores_checked);
     u64 inside = 0;
     for (const auto& [name, n] : g_stores_in_replaced) {
@@ -2053,11 +2146,14 @@ void gx_shadow_report(void) {
                     " colour-index loads without one\n",
                     g_tlut_sent, g_tlut_unresolved);
         std::printf("copies        : %" PRIu64 " texture copies sized from their source, %" PRIu64
-                    " with a declared width other than the written one\n",
-                    g_copy_resized, g_copy_width_differs);
+                    " with a declared width other than the written one; %zu in force, %" PRIu64
+                    " dropped after their memory was rewritten\n",
+                    g_copy_resized, g_copy_width_differs, g_copies.size(), g_copies_dropped);
         std::printf("textures      : %" PRIu64 " loads, %zu identities, %" PRIu64 " hashes, %" PRIu64
-                    " rewritten, %" PRIu64 " unresolved, %" PRIu64 " texture cache invalidations\n",
-                    g_tex_loads, g_tex_ids.size(), g_tex_hashes, g_tex_rewrites, g_tex_unresolved, g_tex_invalidations);
+                    " rewritten, %" PRIu64 " unresolved, %" PRIu64 " texture cache invalidations (%" PRIu64
+                    " loads after one found the sampled texels unchanged)\n",
+                    g_tex_loads, g_tex_ids.size(), g_tex_hashes, g_tex_rewrites, g_tex_unresolved, g_tex_invalidations,
+                    g_tex_rechecks);
         std::printf("tripwire      : %" PRIu64 " times a guest dirty flag was found set (%s)\n", g_trip_hits,
                     g_layout.has_dirty_state
                         ? "checked at GXBegin, GXFlush, GXCallDisplayList, GXSetDrawSync, GXDrawDone, GXAbortFrame"
@@ -2092,10 +2188,10 @@ void gx_shadow_report(void) {
                 " unknown Aurora commands, %" PRIu64 "/%" PRIu64 " truncated game/Aurora\n",
                 g_draw_header_mismatch, g_unknown_game, g_unknown_aurora, g_truncated_game, g_truncated_aurora);
     std::printf("textures      : %" PRIu64 " loads, %zu identities, %" PRIu64 " hashes, %" PRIu64 " rewritten, %" PRIu64
-                " unresolved, %zu copy destinations, %" PRIu64 " copies sized from their source (%" PRIu64
-                " with a declared width other than the written one)\n",
-                g_tex_loads, g_tex_ids.size(), g_tex_hashes, g_tex_rewrites, g_tex_unresolved, g_copy_dests.size(),
-                g_copy_resized, g_copy_width_differs);
+                " unresolved, %zu copies in force (%" PRIu64 " dropped after their memory was rewritten), %" PRIu64
+                " copies sized from their source (%" PRIu64 " with a declared width other than the written one)\n",
+                g_tex_loads, g_tex_ids.size(), g_tex_hashes, g_tex_rewrites, g_tex_unresolved, g_copies.size(),
+                g_copies_dropped, g_copy_resized, g_copy_width_differs);
     std::printf("skipped       : %" PRIu64 " display-list calls (no host memory), %" PRIu64 " light loads (id 0)\n",
                 g_list_skipped, g_light_skipped);
     std::printf("TLUT registers: %" PRIu64 " sent from the game's TLUT regions, %" PRIu64
