@@ -532,13 +532,34 @@ u32 stress_from_env() {
     return static_cast<u32>(value);
 }
 
+/** Appends one pipe store to Aurora's command buffer, with a constant length for the store sizes so the copy inlines. */
+void write_pipe(const u8* data, u32 size) {
+    switch (size) {
+    case 1:
+        aurora::gx::fifo::write_data(data, 1);
+        break;
+    case 2:
+        aurora::gx::fifo::write_data(data, 2);
+        break;
+    case 4:
+        aurora::gx::fifo::write_data(data, 4);
+        break;
+    case 8:
+        aurora::gx::fifo::write_data(data, 8);
+        break;
+    default:
+        aurora::gx::fifo::write_data(data, size);
+        break;
+    }
+}
+
 /** Passes one pipe store to Aurora's command buffer. */
 void on_pipe(void*, const u8* data, u32 size) {
     if (!gx_byname_pipe(data, size)) {
         if (g_stress_span) {
             write_in_pieces(data, size);
         } else {
-            aurora::gx::fifo::write_data(data, size);
+            write_pipe(data, size);
         }
     }
     g_bytes += size;

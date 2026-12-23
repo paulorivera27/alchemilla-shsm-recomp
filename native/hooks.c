@@ -346,12 +346,16 @@ bool hooks_replaced(u32 address) {
     return hook && hook->fn && !hook->observe;
 }
 
-bool hooks_dispatch(CPUState* cpu, u32 address) {
-    const bool boundary = g_at_boundary;
-    g_at_boundary = false;
+/** Whether address may have a hook: its filter bit is set or every call is wanted. */
+static bool filter_hit(u32 address) {
+    return g_full_dispatch || (g_filter[filter_bit(address) / 64u] & (1ull << (filter_bit(address) % 64u)));
+}
+
+/** The rest of hooks_dispatch for a call that reaches the range watch or passes the filter. */
+static __attribute__((noinline)) bool dispatch_slow(CPUState* cpu, u32 address, bool boundary) {
     if (address - g_range_lo < g_range_span && !find_hook(address))
         g_range_fn(cpu, address, boundary);
-    if (!g_full_dispatch && !(g_filter[filter_bit(address) / 64u] & (1ull << (filter_bit(address) % 64u))))
+    if (!filter_hit(address))
         return false;
     if (boundary && g_passed_count && take_repeat(cpu, address))
         return false;
@@ -378,6 +382,14 @@ bool hooks_dispatch(CPUState* cpu, u32 address) {
     if (handled)
         g_handled_total++;
     return handled;
+}
+
+bool hooks_dispatch(CPUState* cpu, u32 address) {
+    const bool boundary = g_at_boundary;
+    g_at_boundary = false;
+    if (address - g_range_lo < g_range_span || filter_hit(address))
+        return dispatch_slow(cpu, address, boundary);
+    return false;
 }
 
 u64 hooks_handled(void) {

@@ -181,6 +181,8 @@ static u64 external_read(CPUState* cpu, u32 ea, u8 size) {
 }
 
 static void external_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
+    if (gxfifo_write(cpu, ea, value, size))
+        return;
     u8* ram = physical_ram(cpu, ea, size);
     if (ram) {
         g_rt.physical_accesses++;
@@ -201,8 +203,6 @@ static void external_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
         return;
     }
     if (locked_cache_write(ea, value, size))
-        return;
-    if (gxfifo_write(cpu, ea, value, size))
         return;
     mmio_record(cpu, ea, size, true, value);
 }
