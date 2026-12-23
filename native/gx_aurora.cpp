@@ -99,6 +99,10 @@ std::chrono::steady_clock::duration g_peak_drain;
 std::string g_shot_dir;
 bool g_capture_requested;
 bool g_capture_open;
+u64 g_burst_count = 1;
+u64 g_burst_stride = 1;
+u64 g_burst_left;
+u64 g_burst_wait;
 std::vector<u64> g_shot_retraces;
 size_t g_shot_next;
 u64 g_dump_retrace = ~0ull;
@@ -385,11 +389,28 @@ void parse_number(const char* name, u64& out) {
         std::fprintf(stderr, "[gx] %s \"%s\" is not a number; ignored\n", name, text);
 }
 
+/** Returns value when it is 1 to 240; otherwise reports it for the variable name and returns 1. */
+u64 clamp_burst_setting(const char* name, u64 value) {
+    if (value >= 1 && value <= 240)
+        return value;
+    std::fprintf(stderr, "[gx] %s %" PRIu64 " is out of range 1 to 240; using 1\n", name, value);
+    return 1;
+}
+
 /**
- * Reads THAWMERE_GX_DUMP (write the frame's command bytes), THAWMERE_GX_DRAWLOG (log its copies and draws) and
- * THAWMERE_GX_DRAWLOG_COPY (the logged frame's shot shows that copy, counted from 0, instead of the picture).
+ * Reads THAWMERE_GX_DUMP (write the frame's command bytes), THAWMERE_GX_DRAWLOG (log its copies and draws),
+ * THAWMERE_GX_DRAWLOG_COPY (the logged frame's shot shows that copy, counted from 0, instead of the picture) and
+ * THAWMERE_GX_CAPTURE_BURST / THAWMERE_GX_CAPTURE_STRIDE (captures per trigger, 1 to 240, and the gap between them in
+ * presents; a value out of range is reported and falls back to 1). The trigger is the capture key or
+ * THAWMERE_GX_DRAWLOG with the decode thread; THAWMERE_GX_DRAWLOG without the thread captures one frame.
  */
 void parse_dump() {
+    u64 burst = 1;
+    u64 stride = 1;
+    parse_number("THAWMERE_GX_CAPTURE_BURST", burst);
+    parse_number("THAWMERE_GX_CAPTURE_STRIDE", stride);
+    g_burst_count = clamp_burst_setting("THAWMERE_GX_CAPTURE_BURST", burst);
+    g_burst_stride = clamp_burst_setting("THAWMERE_GX_CAPTURE_STRIDE", stride);
     parse_number("THAWMERE_GX_DUMP", g_dump_retrace);
     parse_number("THAWMERE_GX_DRAWLOG", g_drawlog_retrace);
     u64 copy = ~0ull;
@@ -662,13 +683,16 @@ bool is_capture_key(const SDL_Event& event) {
 
 /**
  * Handles pending window events: keyboard, mouse and gamepad events go to the host input layer, except the capture key,
- * which asks for a capture of the next frame; closing the window stops the run the way an interrupt does.
+ * which asks for a capture of the next frame (and of the frames of a burst); closing the window stops the run the way
+ * an interrupt does.
  */
 void pump_events() {
     g_last_pump = std::chrono::steady_clock::now();
     for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++) {
         if (event->type == AURORA_SDL_EVENT && is_capture_key(event->sdl)) {
             g_capture_requested = true;
+            g_burst_left = g_burst_count - 1;
+            g_burst_wait = 0;
             std::printf("[capture] requested at retrace %" PRIu64 "\n", timers_retraces());
         } else if (event->type == AURORA_SDL_EVENT)
             host_sdl_event(&event->sdl);
@@ -683,17 +707,26 @@ void pump_events() {
 /**
  * Starts a capture asked for by the capture key (or, with the decode thread, by THAWMERE_GX_DRAWLOG) once a frame is
  * open: the decoder is idle after the present, so the draw log is switched on for the whole next frame, which the next
- * present logs to stderr and saves as a screenshot.
+ * present logs to stderr and saves as a screenshot. A burst (THAWMERE_GX_CAPTURE_BURST captures, one every
+ * THAWMERE_GX_CAPTURE_STRIDE presents, skipped frames counted) repeats the capture after the trigger; a new key press
+ * or trigger restarts it.
  */
 void start_capture(u64 retrace) {
+    if (g_burst_left > 0 && g_burst_wait > 0 && !g_capture_requested && --g_burst_wait == 0) {
+        g_burst_left--;
+        g_capture_requested = true;
+    }
     if (g_thread && retrace >= g_drawlog_retrace) {
         g_drawlog_retrace = ~0ull;
         g_capture_requested = true;
+        g_burst_left = g_burst_count - 1;
+        g_burst_wait = 0;
     }
     if (!g_capture_requested || !g_frame_open)
         return;
     g_capture_requested = false;
     g_capture_open = true;
+    g_burst_wait = g_burst_left > 0 ? g_burst_stride : 0;
     std::fprintf(stderr, "[drawlog] capture of the frame after retrace %" PRIu64 "\n", retrace);
     aurora::gx::fifo::set_draw_log(true);
 }
