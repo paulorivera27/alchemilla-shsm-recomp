@@ -91,6 +91,7 @@ bool g_sent_held;
 u64 g_sent_holds;
 
 u64 g_trip_hits;
+u64 g_tex_invalidations;
 
 u32 g_proj_out;
 u32 g_proj_expect[7];
@@ -132,6 +133,7 @@ struct TexKey {
 };
 struct TexVersion {
     u64 frame = ~0ull;
+    u64 invalidation = 0;
     u32 version = 0;
 };
 std::map<TexKey, u32> g_tex_ids;
@@ -740,8 +742,8 @@ void apply_viewport() {
 
 /**
  * Returns a stable Aurora texture identity for a guest texture, or 0 for EFB copy destinations. The contents are
- * hashed once per displayed frame and the hash is stored in *version, so a texture rewritten in place is uploaded
- * again.
+ * hashed once per displayed frame and again after each texture cache invalidation, and the hash is stored in *version,
+ * so a texture rewritten in place is uploaded again.
  */
 u32 texture_identity(u32 phys, u32 image0, u32 format, u32 size, const u8* data, u32* version) {
     *version = 0;
@@ -752,13 +754,14 @@ u32 texture_identity(u32 phys, u32 image0, u32 format, u32 size, const u8* data,
     if (it == g_tex_ids.end())
         it = g_tex_ids.emplace(key, static_cast<u32>(g_tex_ids.size() + 1)).first;
     TexVersion& v = g_tex_versions[it->second];
-    if (v.frame != g_frame) {
+    if (v.frame != g_frame || v.invalidation != g_tex_invalidations) {
         const u64 h = XXH3_64bits(data, size);
         const u32 stamp = static_cast<u32>(h ^ (h >> 32)) | 1u;
         if (v.version && v.version != stamp)
             g_tex_rewrites++;
         v.version = stamp;
         v.frame = g_frame;
+        v.invalidation = g_tex_invalidations;
         g_tex_hashes++;
     }
     *version = v.version;
@@ -968,6 +971,7 @@ H(GXFlush) {
     ENTER(GXFlush, false);
     tripwire(c, "GXFlush");
     GXFlush();
+    gx_sync_flush();
     return leave();
 }
 
@@ -1804,6 +1808,25 @@ bool register_sync_hooks(const SymMap* map, const std::map<std::string, uint32_t
     return all;
 }
 
+/** Counts a texture cache invalidation, after which every texture is hashed again at its next load. */
+void texture_cache_invalidated(CPUState*) {
+    g_tex_invalidations++;
+}
+
+/**
+ * Observes GXInvalidateTexAll when it is in the verified map at the symbol map's address and has no other handler;
+ * otherwise reports that rewritten textures are found once per frame only.
+ */
+void observe_texture_invalidation(const SymMap* map, const std::map<std::string, uint32_t>& verified) {
+    const char* name = "GXInvalidateTexAll";
+    const auto known = verified.find(name);
+    const u32 address = sym_map_address_of(map, name);
+    if (known == verified.end() || !address || address != known->second || hooks_has_handler(address) ||
+        !hooks_observe(map, name, texture_cache_invalidated))
+        std::fprintf(stderr, "[gx] %s is not observed; a texture rewritten within a frame is found at the next frame\n",
+                     name);
+}
+
 /** Prints the names that could not be hooked. */
 void report_unhooked() {
     for (const std::string& name : g_refused)
@@ -1913,6 +1936,7 @@ bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
     note_tlut_callback(map, verified);
     if (!register_sync_hooks(map, verified))
         return false;
+    observe_texture_invalidation(map, verified);
     gxfifo_sink_only();
     std::printf("[gx] by-name mode, %u of %u listed GX functions replaced, GXInit hooked to start Aurora's GX state\n",
                 replaced, g_table_size);
@@ -2031,6 +2055,9 @@ void gx_shadow_report(void) {
         std::printf("copies        : %" PRIu64 " texture copies sized from their source, %" PRIu64
                     " with a declared width other than the written one\n",
                     g_copy_resized, g_copy_width_differs);
+        std::printf("textures      : %" PRIu64 " loads, %zu identities, %" PRIu64 " hashes, %" PRIu64
+                    " rewritten, %" PRIu64 " unresolved, %" PRIu64 " texture cache invalidations\n",
+                    g_tex_loads, g_tex_ids.size(), g_tex_hashes, g_tex_rewrites, g_tex_unresolved, g_tex_invalidations);
         std::printf("tripwire      : %" PRIu64 " times a guest dirty flag was found set (%s)\n", g_trip_hits,
                     g_layout.has_dirty_state
                         ? "checked at GXBegin, GXFlush, GXCallDisplayList, GXSetDrawSync, GXDrawDone, GXAbortFrame"

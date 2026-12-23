@@ -37,6 +37,11 @@ static u32 g_call_count;
 static u32 g_checks;
 static const char* g_check_name;
 static u64 g_sink_bytes;
+static u32 g_waits;
+static u32 g_flushes;
+static u32 g_token_asked;
+static u32 g_token_sent;
+static u32 g_tokens_sent;
 
 /** Records each delivered callback instead of running guest code. */
 static bool record_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
@@ -64,6 +69,28 @@ static void count_check(CPUState* cpu, const char* name) {
     (void)cpu;
     g_checks++;
     g_check_name = name;
+}
+
+/** Counts a decoder wait. */
+static void count_wait(void) {
+    g_waits++;
+}
+
+/** Counts a hand-over to the decoder. */
+static void count_flush(void) {
+    g_flushes++;
+}
+
+/** Answers a token read as a decoder two tokens behind would, recording the token the game set. */
+static u32 trailing_token(u32 last_set) {
+    g_token_asked = last_set;
+    return last_set - 2u;
+}
+
+/** Records a token sent to the decoder. */
+static void record_token(u32 token) {
+    g_token_sent = token;
+    g_tokens_sent++;
 }
 
 /** Counts the bytes the pipe sink receives. */
@@ -240,6 +267,29 @@ int main(void) {
     check(mem_read32(&cpu, FAKE_SAVED + 0x24) == FAKE_FIFO_RAM + 0x40, "a FIFO of size 0 keeps its write pointer");
     call(&cpu, "GXSetCPUFifo", 0, 0, 0, 0, 0);
     check(call(&cpu, "GXSaveCPUFifo", FAKE_SAVED, 0, 0, 0, 0) == 0, "a null object detaches the CPU FIFO");
+
+    gx_sync_flush();
+    check(g_flushes == 0, "with no decoder operations a flush does nothing");
+    check(g_tokens_sent == 0, "with no decoder operations no token is sent");
+    const GxDecodeOps ops = {NULL, count_flush, count_wait, trailing_token, record_token};
+    gx_sync_set_decode(&ops);
+    mem_write32(&cpu, FAKE_SYNC_SLOT, 0);
+    call(&cpu, "GXSetDrawSync", 20, 0, 0, 0, 0);
+    check(g_tokens_sent == 1 && g_token_sent == 20, "with a decode thread the token set is sent to the decoder");
+    check(call(&cpu, "GXReadDrawSync", 0, 0, 0, 0, 0) == 18 && g_token_asked == 20,
+          "with a decode thread the token read is the one the decoder reached, asked with the token set");
+    g_waits = 0;
+    mem_write32(&cpu, FAKE_DONE_SLOT, 0);
+    call(&cpu, "GXDrawDone", 0, 0, 0, 0, 0);
+    check(g_waits == 1, "draw done waits for the decoder");
+    mem_write32(&cpu, FAKE_BREAK_SLOT, 0);
+    call(&cpu, "GXEnableBreakPt", 0, 0, 0, 0, 0);
+    check(g_waits == 2, "a break point waits for the decoder");
+    gx_sync_flush();
+    check(g_flushes == 1, "a flush hands the commands to the decoder");
+    const GxDecodeOps none = {NULL, NULL, NULL, NULL, NULL};
+    gx_sync_set_decode(&none);
+    check(call(&cpu, "GXReadDrawSync", 0, 0, 0, 0, 0) == 20, "without a decode thread the token set is read back");
 
     free(map.entries);
     free(partial.entries);

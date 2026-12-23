@@ -39,6 +39,7 @@ static u8 g_cpu_fifo[FIFO_OBJECT_MAX];
 static u64 g_bytes_at_attach;
 static u64 g_calls[CALL_KINDS];
 static void (*g_check)(CPUState* cpu, const char* name);
+static GxDecodeOps g_ops;
 
 /** Returns the big-endian word at offset of the recorded CPU FIFO object. */
 static u32 fifo_word(u32 offset) {
@@ -127,9 +128,14 @@ static bool get_gp_status(CPUState* cpu) {
     return done(cpu);
 }
 
-/** GXEnableBreakPt: queues the registered break point callback and records it for GXDisableBreakPt. */
+/**
+ * GXEnableBreakPt: waits for the decoder when it has its own thread, then queues the registered break point callback
+ * and records it for GXDisableBreakPt.
+ */
 static bool enable_break_point(CPUState* cpu) {
     g_calls[CALL_ENABLE_BREAK]++;
+    if (g_ops.wait)
+        g_ops.wait();
     const u32 callback = mem_read32(cpu, g_break_slot);
     if (callback) {
         bool known = false;
@@ -156,27 +162,40 @@ static bool disable_break_point(CPUState* cpu) {
     return done(cpu);
 }
 
-/** GXSetDrawSync: runs the check, records the token and queues the draw-sync callback with it. */
+/**
+ * GXSetDrawSync: runs the check, records the token, sends it to the decoder when it has its own thread and queues the
+ * draw-sync callback with it.
+ */
 static bool set_draw_sync(CPUState* cpu) {
     g_calls[CALL_SET_DRAW_SYNC]++;
     run_check(cpu, "GXSetDrawSync");
     g_token = (u16)hook_arg(cpu, 0);
+    if (g_ops.send_token)
+        g_ops.send_token(g_token);
     const u32 argument = g_token;
     events_post(mem_read32(cpu, g_sync_slot), &argument, 1);
     return done(cpu);
 }
 
-/** GXReadDrawSync: returns the last token, which is always reached. */
+/**
+ * GXReadDrawSync: returns the last token, which is always reached when the commands are decoded at the present; with
+ * the decoder on its own thread, the token the decoder has reached.
+ */
 static bool read_draw_sync(CPUState* cpu) {
     g_calls[CALL_READ_DRAW_SYNC]++;
-    hook_return(cpu, g_token);
+    hook_return(cpu, g_ops.token ? g_ops.token(g_token) : g_token);
     return true;
 }
 
-/** GXDrawDone: runs the check, sets the draw-done flag, queues the draw-done callback and returns at once. */
+/**
+ * GXDrawDone: runs the check, waits for the decoder when it has its own thread, sets the draw-done flag, queues the
+ * draw-done callback and returns.
+ */
 static bool draw_done(CPUState* cpu) {
     g_calls[CALL_DRAW_DONE]++;
     run_check(cpu, "GXDrawDone");
+    if (g_ops.wait)
+        g_ops.wait();
     mem_write8(cpu, g_done_flag, 1);
     events_post(mem_read32(cpu, g_done_slot), NULL, 0);
     return done(cpu);
@@ -247,6 +266,15 @@ const GxSyncHook* gx_sync_hooks(u32* count) {
 
 void gx_sync_set_check(void (*check)(CPUState* cpu, const char* name)) {
     g_check = check;
+}
+
+void gx_sync_set_decode(const GxDecodeOps* ops) {
+    g_ops = *ops;
+}
+
+void gx_sync_flush(void) {
+    if (g_ops.flush)
+        g_ops.flush();
 }
 
 void gx_sync_report(void) {

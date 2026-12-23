@@ -21,13 +21,15 @@ void gx_hooks_init(const SymMap* map, s32 bp_sent_not);
  * What the command decoder offers the synchronisation replacements. frame_bytes gives the command bytes queued for the
  * frame being written (the position of a call in it). The others are set only while the decoder runs on its own thread:
  * flush is called at each GXFlush; wait returns once every command written so far is decoded; token gives the draw sync
- * token the decoder has reached, last_set being the token the game set most recently.
+ * token the decoder has reached, last_set being the token the game set most recently; send_token puts a draw sync token
+ * into the command stream, for replacements whose game code would have written it.
  */
 typedef struct GxDecodeOps {
     u32 (*frame_bytes)(void);
     void (*flush)(void);
     void (*wait)(void);
     u32 (*token)(u32 last_set);
+    void (*send_token)(u32 token);
 } GxDecodeOps;
 
 /** Sets the decoder operations (copied); without them every call counts at offset 0 and nothing waits. */

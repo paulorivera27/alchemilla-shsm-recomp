@@ -212,9 +212,9 @@ Environment variables. Rows are grouped by area; the Details section after the t
 |---|---|---|
 | `THAWMERE_GX` | `aurora\|shadow` | `aurora` opens a window and renders with Aurora; `shadow` stays headless and compares with Aurora's graphics API; any other value is reported and the run stays headless; see Details |
 | `THAWMERE_GX_BYNAME` | `1` | Replaces the game's graphics functions named in the layout by Aurora's graphics API (`aurora`), or checks that against the game (`shadow`); see Details |
-| `THAWMERE_GX_THREAD` | `on\|off` | With `THAWMERE_GX=aurora`: `on` (the default) decodes the graphics commands on their own thread, `off` decodes them at each present on the game's thread. Thread on takes the decoding off the game's thread but is not repeatable to the pixel, because the game reacts to how far the decoder has got; compare pictures between `off` runs, or between runs with `THAWMERE_GX_TOKEN_WAIT=1`. Without the setting, `THAWMERE_GX_BYNAME`, `THAWMERE_GX_DUMP` and `THAWMERE_GX_DRAWLOG` turn the thread off; with `on`, `THAWMERE_GX_BYNAME` turns it off and the dump and the draw log are dropped. Any other value is reported and the default used |
+| `THAWMERE_GX_THREAD` | `on\|off` | With `THAWMERE_GX=aurora`: `on` (the default) decodes the graphics commands on their own thread, `off` decodes them at each present on the game's thread. Thread on takes the decoding off the game's thread but is not repeatable to the pixel, because the game reacts to how far the decoder has got; compare pictures between `off` runs, or between runs with `THAWMERE_GX_TOKEN_WAIT=1`. Without the setting, `THAWMERE_GX_DUMP` and `THAWMERE_GX_DRAWLOG` turn the thread off; with `on`, the dump and the draw log are dropped. `THAWMERE_GX_BYNAME` works with either. Any other value is reported and the default used |
 | `THAWMERE_GX_TOKEN_WAIT` | `0\|1` | Test mode with `THAWMERE_GX=aurora` and the decode thread: `1` makes the game's draw sync token reads wait until the decoder reaches the token, so the game sees the same token as with `THAWMERE_GX_THREAD=off` (in the runs measured, the pictures then matched `off` and each other to the pixel), at the cost of the waits; reads still short of the token after the wait are counted in the report; any other value is reported and ignored |
-| `THAWMERE_GX_THREAD_STRESS` | `<n>`, 1 to 4096 | Test mode with `THAWMERE_GX=aurora` and the decode thread: the command bytes go to the decoder in pieces of 1 to `n` bytes; an invalid value is reported and ignored |
+| `THAWMERE_GX_THREAD_STRESS` | `<n>`, 1 to 4096 | Test mode with `THAWMERE_GX=aurora` and the decode thread, without `THAWMERE_GX_BYNAME` (with it the setting is reported and ignored): the command bytes go to the decoder in pieces of 1 to `n` bytes; an invalid value is reported and ignored |
 | `THAWMERE_GX_SKIP` | `<first>[-<last>]` | Test mode with `THAWMERE_GX=aurora`: no frame is begun after the presents at these retraces, as when the window cannot be drawn to; the commands of those frames are decoded for their state only. A malformed value is reported and ignored |
 | `THAWMERE_GX_OMIT` | `<name,...>` | With `THAWMERE_GX=shadow`: leaves these hooks out (a name that is not a hook is reported); `GXInit` cannot be left out |
 | `THAWMERE_GX_DUMP_AT` | `<n>` | With `THAWMERE_GX=shadow`: prints both command streams and the differing compare points from compare point `n` - 3; a value that is not a number is reported and ignored |
@@ -467,6 +467,12 @@ Environment variables. Rows are grouped by area; the Details section after the t
   - A replaced `GXCopyTex` gives Aurora a destination of the size the copy writes (the copy source, halved with the box
     filter), not the declared destination size.
   - A replaced `GXGetProjectionv` answers from Aurora's projection.
+  - With the decode thread, the commands go to the decoder at the same points as without by-name, except while a
+    replaced `GXBegin` is still receiving vertex bytes: a hand-over then waits for the draw to close, a wait covers only
+    the commands already handed over, and a draw sync token is held until the next hand-over; each is counted.
+  - A texture loaded by a replaced function is hashed once per frame and, when `GXInvalidateTexAll` can be observed
+    (otherwise a warning is printed), again after each of its calls, so one the game rewrites in place is uploaded
+    again.
   - The layout's `dirty_state` word and `dirty_vat` byte are watched where the game's code would send the dirty state,
     and the report counts each time one is found set.
   - A colour-index texture loaded by a replaced function gets the TLUT register the game would send, read from the
@@ -474,10 +480,12 @@ Environment variables. Rows are grouped by area; the Details section after the t
   - `GXInit` is hooked in every graphics mode: its hook starts Aurora's state, and the by-name mode refuses to start
     without it.
   - It also replaces the graphics synchronisation and FIFO functions (FIFO set-up, save and status, break point, draw
-    sync, draw done, abort) with native ones that treat every command as consumed once Aurora has it, registers none
-    of the headless stand-ins for them, and sends the write-gather pipe's bytes only to Aurora (no FIFO registers, no
-    copy in memory); it refuses to start when the layout lacks the six FIFO object keys, when `GXBegin` or
-    `GXCallDisplayList` ends up not replaced, or when one of these functions cannot be hooked.
+    sync, draw done, abort) with native ones that treat every command as consumed once Aurora has it (with the decode
+    thread, draw done and the break point first wait for the decoder, draw sync sends its token into the command
+    stream and draw sync token reads return the token the decoder has reached), registers none of the headless
+    stand-ins for them, and sends the write-gather pipe's bytes only to Aurora (no FIFO registers, no copy in memory);
+    it refuses to start when the layout lacks the six FIFO object keys, when `GXBegin` or `GXCallDisplayList` ends up
+    not replaced, or when one of these functions cannot be hooked.
 - With `THAWMERE_GX=shadow`: the by-name check, which compares that command stream with the game's at draws and
   display-list calls, each texture copy field by field (source, destination, format, size, clear; display copies are
   counted), each replaced `GXBegin`'s vertex byte count with the game's, sorts the game's CP vertex descriptor and

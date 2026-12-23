@@ -6,6 +6,7 @@ extern "C" {
 #include "pace.h"
 #include "gx.h"
 #include "gx_hooks.h"
+#include "gx_sync.h"
 #include "locked_cache.h"
 #include "gxfifo.h"
 #include "hooks.h"
@@ -85,6 +86,11 @@ u64 g_token_short;
 constexpr auto kPumpGap = std::chrono::milliseconds(100);
 std::chrono::steady_clock::time_point g_last_pump;
 WaitStat g_wait_pump;
+u64 g_submits_in_draw;
+u64 g_waits_in_draw;
+u64 g_tokens_held;
+bool g_token_held;
+u32 g_held_token;
 std::chrono::steady_clock::time_point g_first_present;
 std::chrono::steady_clock::time_point g_last_present;
 std::chrono::steady_clock::duration g_drain_time;
@@ -155,12 +161,49 @@ u32 queued_bytes() {
     return g_frame_submitted + static_cast<u32>(aurora::gx::fifo::get_buffer_size());
 }
 
-/** Hands the buffered commands to the decode thread and counts the hand-over. Commands may end mid-way: the decoder
- * keeps the unfinished one until the rest arrives. */
-void submit_buffer(u64& counter) {
-    const u32 size = static_cast<u32>(aurora::gx::fifo::get_buffer_size());
-    if (size == 0)
+/** Writes a draw sync token into Aurora's command buffer as the pixel engine token register write (BP 0x48). */
+void write_token(u32 token) {
+    const u8 bytes[5] = {0x61, 0x48, 0, static_cast<u8>(token >> 8), static_cast<u8>(token)};
+    aurora::gx::fifo::write_data(bytes, sizeof bytes);
+}
+
+/** Writes the token send_token held back inside a by-name draw, if there is one. */
+void write_held_token() {
+    if (g_token_held) {
+        g_token_held = false;
+        write_token(g_held_token);
+    }
+}
+
+/**
+ * Sends a draw sync token to the decoder. Inside a by-name draw, whose vertex bytes it would split, the token is held
+ * (a later one replaces it), counted, and written at the next hand-over or wait outside a draw.
+ */
+void send_token(u32 token) {
+    if (gx_byname_draw_open()) {
+        g_held_token = token;
+        g_token_held = true;
+        g_tokens_held++;
         return;
+    }
+    g_token_held = false;
+    write_token(token);
+}
+
+/** Hands the buffered commands to the decode thread and counts the hand-over. Commands may end mid-way: the decoder
+ * keeps the unfinished one until the rest arrives. While a by-name draw is open the buffer stays (Aurora's GXEnd
+ * measures the draw in it) and the deferral is counted; otherwise a held token is written and the by-name mode first
+ * decodes the bytes it sent. */
+void submit_buffer(u64& counter) {
+    if (aurora::gx::fifo::get_buffer_size() == 0 && !g_token_held)
+        return;
+    if (gx_byname_draw_open()) {
+        g_submits_in_draw++;
+        return;
+    }
+    write_held_token();
+    gx_byname_buffer_consumed();
+    const u32 size = static_cast<u32>(aurora::gx::fifo::get_buffer_size());
     g_frame_submitted += size;
     counter++;
     aurora::gx::fifo::set_retrace(timers_retraces());
@@ -172,14 +215,27 @@ void flush_to_decoder() {
     submit_buffer(g_flush_submits);
 }
 
-/** Returns once the decode thread has finished every command written so far; counts the time spent waiting. */
-void wait_for_decoder(WaitStat& stat) {
+/**
+ * Returns once the decode thread has finished every command written so far and returns true; counts the time spent
+ * waiting. While a by-name draw is open the buffer stays (see submit_buffer): it waits only for the commands already
+ * handed over, counts the call and returns false.
+ */
+bool wait_for_decoder(WaitStat& stat) {
     const auto start = std::chrono::steady_clock::now();
+    if (gx_byname_draw_open()) {
+        g_waits_in_draw++;
+        aurora::gx::fifo::wait_submitted();
+        stat.time += std::chrono::steady_clock::now() - start;
+        return false;
+    }
+    write_held_token();
+    gx_byname_buffer_consumed();
     g_frame_submitted += static_cast<u32>(aurora::gx::fifo::get_buffer_size());
     aurora::gx::fifo::set_retrace(timers_retraces());
     aurora::gx::fifo::sync();
     stat.count++;
     stat.time += std::chrono::steady_clock::now() - start;
+    return true;
 }
 
 /** At GXDrawDone and a break point: waits for the decoder. */
@@ -196,14 +252,15 @@ void wait_at_dma() {
  * The draw sync token the decoder has reached. While the reached token trails the one the game set, the buffered
  * commands go to the decoder so the game never waits for commands nobody decodes; with THAWMERE_GX_TOKEN_WAIT the game
  * then waits until the decoder has decoded every command written so far, and a read still short of the token set after
- * that wait is counted.
+ * that wait is counted (a wait cut short inside a by-name draw is counted as such, not as short).
  */
 u32 decoder_token(u32 last_set) {
     const u32 reached = aurora::gx::fifo::reached_token();
     if (reached == last_set)
         return reached;
     if (g_token_wait) {
-        wait_for_decoder(g_wait_token);
+        if (!wait_for_decoder(g_wait_token))
+            return aurora::gx::fifo::reached_token();
         const u32 after = aurora::gx::fifo::reached_token();
         if (after != last_set)
             g_token_short++;
@@ -230,20 +287,12 @@ ThreadChoice thread_from_env() {
     return ThreadChoice::Default;
 }
 
-/** Decides whether the decode thread runs: the default gives way to by-name mode, a dump and a draw log, which need the
- * decode at the present; an explicit on gives way to by-name mode only and drops the dump and the draw log. */
+/** Decides whether the decode thread runs: the default gives way to a dump and a draw log, which need the decode at
+ * the present; an explicit on drops the dump and the draw log. */
 bool thread_decided(ThreadChoice choice) {
     if (choice == ThreadChoice::Off)
         return false;
     const bool explicit_on = choice == ThreadChoice::On;
-    if (gx_byname_requested()) {
-        if (explicit_on)
-            std::fprintf(
-                stderr, "[gx] THAWMERE_GX_THREAD=on needs the game's own GX code (no THAWMERE_GX_BYNAME); using off\n");
-        else
-            std::printf("[gx] THAWMERE_GX_BYNAME: commands are decoded at the present, without the decode thread\n");
-        return false;
-    }
     if (!explicit_on && (g_dump_retrace != ~0ull || g_drawlog_retrace != ~0ull)) {
         const bool both = g_dump_retrace != ~0ull && g_drawlog_retrace != ~0ull;
         std::printf("[gx] %s: commands are decoded at the present, without the decode thread\n",
@@ -532,7 +581,7 @@ u32 stress_from_env() {
     return static_cast<u32>(value);
 }
 
-/** Appends one pipe store to Aurora's command buffer, with a constant length for the store sizes so the copy inlines. */
+/** Appends one pipe store to Aurora's command buffer, with constant lengths for the store sizes so the copy inlines. */
 void write_pipe(const u8* data, u32 size) {
     switch (size) {
     case 1:
@@ -647,9 +696,9 @@ std::chrono::steady_clock::duration timed_drain(u64 retrace) {
 }
 
 /**
- * Decodes the queued bytes, presents the frame, saves a screenshot if one is due and opens the next frame. While no
- * frame is open the queued bytes are decoded in state-only mode: register state, tokens and invalidations apply, draws
- * and copies are skipped.
+ * Decodes the queued bytes (a draw sync token held inside a by-name draw is written first), presents the frame, saves a
+ * screenshot if one is due and opens the next frame. While no frame is open the queued bytes are decoded in state-only
+ * mode: register state, tokens and invalidations apply, draws and copies are skipped.
  */
 void present(u64 retrace) {
     const auto present_start = std::chrono::steady_clock::now();
@@ -671,6 +720,7 @@ void present(u64 retrace) {
             else
                 std::fprintf(stderr, "[gx] cannot write %s\n", path.c_str());
         }
+        write_held_token();
         gx_byname_buffer_consumed();
         gx_hooks_frame_end(queued_bytes());
         const bool drawlog = retrace >= g_drawlog_retrace && !g_thread;
@@ -708,6 +758,7 @@ void present(u64 retrace) {
         if (shot)
             write_shot(retrace);
     } else {
+        write_held_token();
         gx_byname_buffer_consumed();
         gx_hooks_frame_end(queued_bytes());
         drain_time = timed_drain(retrace);
@@ -775,15 +826,21 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     VISetFrameBufferScale(scale);
     aurora::gx::recomp::set_guest_address_resolver(resolve, nullptr);
     g_thread = thread_decided(thread_from_env());
-    GxDecodeOps ops{queued_bytes, nullptr, nullptr, nullptr};
+    GxDecodeOps ops{queued_bytes, nullptr, nullptr, nullptr, nullptr};
     if (g_thread) {
         aurora::gx::fifo::start_worker();
         ops.flush = flush_to_decoder;
         ops.wait = wait_at_sync;
         ops.token = decoder_token;
+        ops.send_token = send_token;
         locked_cache_set_write_barrier(wait_at_dma);
         g_token_wait = token_wait_from_env();
         g_stress_span = stress_from_env();
+        if (g_stress_span && gx_byname_requested()) {
+            std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD_STRESS needs the game's own GX code (no THAWMERE_GX_BYNAME); "
+                                 "ignored\n");
+            g_stress_span = 0;
+        }
         if (g_stress_span)
             std::printf("[gx] decode stress: command bytes go to the decoder in pieces of 1 to %u bytes\n",
                         g_stress_span);
@@ -794,6 +851,7 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
             std::fprintf(stderr, "[gx] THAWMERE_GX_TOKEN_WAIT needs the decode thread; ignored\n");
     }
     gx_hooks_set_decode(&ops);
+    gx_sync_set_decode(&ops);
     gxfifo_enable(on_pipe, nullptr);
     const u32 copy = sym_map_address_of(map, "GXCopyDisp");
     if (copy && hooks_has_handler(copy))
@@ -833,8 +891,7 @@ void gx_aurora_frame(u64 retrace) {
         present(retrace);
     else if (!g_thread)
         pump_events();
-    else if (std::chrono::steady_clock::now() - g_last_pump > kPumpGap) {
-        wait_for_decoder(g_wait_pump);
+    else if (std::chrono::steady_clock::now() - g_last_pump > kPumpGap && wait_for_decoder(g_wait_pump)) {
         pump_events();
     }
 }
@@ -843,8 +900,9 @@ void gx_aurora_report(void) {
     if (!g_open)
         return;
     if (g_thread) {
-        aurora::gx::fifo::set_retrace(timers_retraces());
-        aurora::gx::fifo::sync();
+        WaitStat last{};
+        if (!wait_for_decoder(last))
+            std::fprintf(stderr, "[gx] the run ended inside a by-name draw; its commands were not decoded\n");
     }
     std::printf("\nGX (Aurora)   : %" PRIu64 " pipe bytes, %" PRIu64 " frames presented, %" PRIu64
                 " not begun, %" PRIu64 " display copies\n",
@@ -891,12 +949,14 @@ void gx_aurora_report(void) {
                     " at token reads, %" PRIu64 " by the stress mode; waits: %" PRIu64
                     " at draw done or break point %.2f s, %" PRIu64 " before locked-cache DMA %.2f s, %" PRIu64
                     " before window events %.2f s, %" PRIu64 " at token reads %.2f s (%" PRIu64
-                    " still short of the token set)\n",
+                    " still short of the token set); inside a by-name draw: %" PRIu64 " hand-overs deferred, %" PRIu64
+                    " waits for the handed-over commands only, %" PRIu64 " tokens held until the draw closed\n",
                     g_flush_submits, g_token_submits, g_stress_submits, g_wait_sync.count,
                     std::chrono::duration<double>(g_wait_sync.time).count(), g_wait_dma.count,
                     std::chrono::duration<double>(g_wait_dma.time).count(), g_wait_pump.count,
                     std::chrono::duration<double>(g_wait_pump.time).count(), g_wait_token.count,
-                    std::chrono::duration<double>(g_wait_token.time).count(), g_token_short);
+                    std::chrono::duration<double>(g_wait_token.time).count(), g_token_short, g_submits_in_draw,
+                    g_waits_in_draw, g_tokens_held);
     static const char* names[kKinds] = {"generic", "fifo", "display list", "vertex array",
                                         "texture", "tlut", "copy dest"};
     std::printf("guest lookups :");

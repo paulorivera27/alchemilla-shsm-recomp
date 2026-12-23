@@ -48,15 +48,17 @@ bool gx_byname_requested(void);
  * is stored instead when the list gives one. GXInit is hooked to start Aurora's GX state before the game's GXInit runs.
  * A replaced GXBegin is closed with Aurora's GXEnd after the last byte of its vertices (count times the vertex size the
  * CP vertex registers decoded from the bytes sent to Aurora give, or Aurora's API state while that decode is held or
- * stopped). A replaced GXGetProjectionv answers from Aurora's projection. The layout's
- * dirty_state word and dirty_vat byte are checked at GXBegin, GXFlush, GXCallDisplayList, GXSetDrawSync, GXDrawDone and
- * GXAbortFrame and counted when set. GXInit, GXSetMisc, GXLoadTlut, GXClearBoundingBox, GXSetScissorBoxOffset and
- * GXSetZTexture are never replaced. The synchronisation and FIFO functions are replaced by the native ones of gx_sync.h
- * (the runner then registers none of the gx.h stand-ins), and the write-gather pipe only feeds Aurora
- * (gxfifo_sink_only). The video library is not registered here: the runner registers the native one of vi.h in every
- * Aurora run. Returns false when a file cannot be read, a layout key is wrong, GXBegin is listed without dirty_state,
- * GXInit cannot be hooked, the layout has no FIFO object keys, GXBegin or GXCallDisplayList ends up not replaced, or a
- * native synchronisation or FIFO function cannot be hooked.
+ * stopped). A replaced GXGetProjectionv answers from Aurora's projection. The layout's dirty_state word and dirty_vat
+ * byte are checked at GXBegin, GXFlush, GXCallDisplayList, GXSetDrawSync, GXDrawDone and GXAbortFrame and counted when
+ * set. GXInit, GXSetMisc, GXLoadTlut, GXClearBoundingBox, GXSetScissorBoxOffset and GXSetZTexture are never replaced.
+ * GXInvalidateTexAll is observed (when it is in the verified map at the symbol map's address and has no other handler)
+ * so that textures are hashed again after it; otherwise a warning says rewritten textures are found once per frame. The
+ * synchronisation and FIFO functions are replaced by the native ones of gx_sync.h (the runner then registers none of
+ * the gx.h stand-ins), and the write-gather pipe only feeds Aurora (gxfifo_sink_only). The video library is not
+ * registered here: the runner registers the native one of vi.h in every Aurora run. Returns false when a file cannot be
+ * read, a layout key is wrong, GXBegin is listed without dirty_state, GXInit cannot be hooked, the layout has no FIFO
+ * object keys, GXBegin or GXCallDisplayList ends up not replaced, or a native synchronisation or FIFO function cannot
+ * be hooked.
  */
 bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_path, const char* layout_path);
 
@@ -67,10 +69,10 @@ bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
 bool gx_byname_pipe(const u8* data, u32 size);
 
 /**
- * Called before Aurora's command buffer is consumed or emptied: in by-name mode decodes the bytes not yet decoded and
- * starts the next decode at the start of the buffer. A buffer consumed while a GXBegin is still receiving vertex bytes
- * is counted and holds the decode for the rest of the run: the decoded registers would miss that buffer's writes, so
- * replaced GXBegins are then sized from Aurora's API state.
+ * Called before Aurora's command buffer is consumed, emptied or handed to the decode thread: in by-name mode decodes
+ * the bytes not yet decoded and starts the next decode at the start of the buffer. A buffer consumed while a GXBegin is
+ * still receiving vertex bytes is counted and holds the decode for the rest of the run: the decoded registers would
+ * miss that buffer's writes, so replaced GXBegins are then sized from Aurora's API state.
  */
 void gx_byname_buffer_consumed(void);
 
@@ -79,18 +81,19 @@ bool gx_byname_draw_open(void);
 
 /**
  * Prints the hook, compare and mismatch counts, or in by-name mode the calls replaced per name, the vertex-count and
- * store-origin counters and the tripwire count. With THAWMERE_GX_BYNAME=1 the shadow mode becomes the by-name check:
- * Aurora's GXInit runs before the game's, the replaced names pass their calls to Aurora's API while the game's function
- * still runs, its pipe bytes reach only the game's stream, and every other pipe byte reaches both. In both by-name
- * modes a replaced GXBegin is closed after the vertex bytes that the CP vertex registers decoded from the bytes sent to
- * Aurora give, and counts where Aurora's API state gives another size. The check also compares each replaced GXBegin's
- * vertex byte count with the one the game's vertex registers give, and counts pipe stores made from inside replaced
- * functions (the game's functions run there, so the count is not zero). Every mode but by-name compares each
- * GXGetProjectionv result with Aurora's projection and parses each call's game stream after its first draw header too,
- * counting the game bytes parsed there; the check also parses Aurora's stream there and compares the texture copies
- * found, while the plain shadow mode, whose Aurora stream has no vertex bytes, only counts the game's copies there.
- * The shadow and check modes also list the calls per hooked name made from outside the GX library code range and the
- * hooked names with none; the check does not count a call made while a replaced call is still open.
+ * store-origin counters, the texture counters (texture cache invalidations included) and the tripwire count. With
+ * THAWMERE_GX_BYNAME=1 the shadow mode becomes the by-name check: Aurora's GXInit runs before the game's, the replaced
+ * names pass their calls to Aurora's API while the game's function still runs, its pipe bytes reach only the game's
+ * stream, and every other pipe byte reaches both. In both by-name modes a replaced GXBegin is closed after the vertex
+ * bytes that the CP vertex registers decoded from the bytes sent to Aurora give, and counts where Aurora's API state
+ * gives another size. The check also compares each replaced GXBegin's vertex byte count with the one the game's vertex
+ * registers give, and counts pipe stores made from inside replaced functions (the game's functions run there, so the
+ * count is not zero). Every mode but by-name compares each GXGetProjectionv result with Aurora's projection and parses
+ * each call's game stream after its first draw header too, counting the game bytes parsed there; the check also parses
+ * Aurora's stream there and compares the texture copies found, while the plain shadow mode, whose Aurora stream has no
+ * vertex bytes, only counts the game's copies there. The shadow and check modes also list the calls per hooked name
+ * made from outside the GX library code range and the hooked names with none; the check does not count a call made
+ * while a replaced call is still open.
  */
 void gx_shadow_report(void);
 
