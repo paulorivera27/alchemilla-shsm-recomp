@@ -5,6 +5,7 @@
 #include <dolphin/gx/GXEnum.h>
 #include <xxhash.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -67,6 +68,31 @@ int main() {
           "a copy of unknown size stays until the next copy there");
     tracker.copied(0x4000, size, nullptr);
     check(tracker.covered(0x4000) == 0 && tracker.holds(0x4000), "a copy without readable memory has no fingerprint");
+
+    gx_copies::Tracker layouts;
+    const gx_copies::Layout outer{320, GX_TF_RGBA8, 320, 240};
+    const uint32_t outer_size = gx_copies::byte_size(320, 320, 240, GX_TF_RGBA8);
+    check(layouts.fit(0x5000, outer) == gx_copies::Fit::none, "an address with no copy has nothing to fit into");
+    layouts.copied(0x5000, outer_size, ram.data(), outer);
+    check(layouts.fit(0x5000, outer) == gx_copies::Fit::same, "a copy of the same layout is the same copy again");
+    check(layouts.fit(0x5000, gx_copies::Layout{320, GX_TF_RGBA8, 320, 120}) == gx_copies::Fit::inside,
+          "a copy smaller in one side lands inside");
+    check(layouts.fit(0x5000, gx_copies::Layout{320, GX_TF_RGBA8, 160, 120}) == gx_copies::Fit::inside,
+          "a smaller copy with the same stride lands inside");
+    check(layouts.fit(0x5000, gx_copies::Layout{160, GX_TF_RGBA8, 160, 120}) == gx_copies::Fit::inside_other_stride,
+          "a smaller copy packed at its own width lies another stride apart");
+    check(layouts.fit(0x5000, gx_copies::Layout{0, GX_TF_RGBA8, 160, 120}) == gx_copies::Fit::inside_other_stride,
+          "a smaller copy of unknown stride is not composed");
+    check(layouts.fit(0x5000, gx_copies::Layout{640, GX_TF_RGBA8, 640, 36}) == gx_copies::Fit::replaces,
+          "a wider copy replaces");
+    check(layouts.fit(0x5000, gx_copies::Layout{320, GX_TF_RGB565, 160, 120}) == gx_copies::Fit::replaces,
+          "a copy of another format replaces");
+    const uint32_t inner_size = gx_copies::byte_size(320, 160, 120, GX_TF_RGBA8);
+    layouts.copied(0x5000, std::max(inner_size, outer_size), ram.data(), gx_copies::Layout{320, GX_TF_RGBA8, 160, 120});
+    check(layouts.covered(0x5000) == outer_size, "a composed copy keeps the larger coverage");
+    check(layouts.fit(0x5000, outer) == gx_copies::Fit::same, "a composed copy keeps the outer layout");
+    layouts.copied(0x5000, inner_size, ram.data(), gx_copies::Layout{640, GX_TF_RGBA8, 640, 36});
+    check(layouts.fit(0x5000, outer) == gx_copies::Fit::replaces, "a replacing copy takes its own layout");
 
     return test_finish("gx copies tests passed");
 }

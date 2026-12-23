@@ -73,10 +73,25 @@ uint64_t fingerprint(const uint8_t* data, uint32_t size) {
     return print;
 }
 
-void Tracker::copied(uint32_t phys, uint32_t size, const uint8_t* data) {
+Fit Tracker::fit(uint32_t phys, const Layout& layout) const {
+    const auto it = entries_.find(phys);
+    if (it == entries_.end())
+        return Fit::none;
+    const Layout& outer = it->second.layout;
+    if (layout.format != outer.format || layout.width > outer.width || layout.height > outer.height)
+        return Fit::replaces;
+    if (layout.stride == 0 || layout.stride != outer.stride)
+        return Fit::inside_other_stride;
+    return layout.width == outer.width && layout.height == outer.height ? Fit::same : Fit::inside;
+}
+
+void Tracker::copied(uint32_t phys, uint32_t size, const uint8_t* data, const Layout& layout) {
+    const bool inside = fit(phys, layout) == Fit::inside;
     Entry& entry = entries_[phys];
     entry.size = data ? size : 0;
     entry.print = entry.size ? fingerprint(data, entry.size) : 0;
+    if (!inside)
+        entry.layout = layout;
 }
 
 bool Tracker::holds(uint32_t phys) const {

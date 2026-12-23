@@ -24,6 +24,24 @@ constexpr uint32_t kWholeLimit = 2048;
  */
 uint64_t fingerprint(const uint8_t* data, uint32_t size);
 
+/** The memory layout of a texture copy: row stride in texels, copy format, written width and height; stride 0 is
+ * unknown. */
+struct Layout {
+    uint32_t stride = 0;
+    uint32_t format = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+};
+
+/** How a new copy relates to the copy in force at its address. */
+enum class Fit {
+    none,
+    same,
+    inside,
+    inside_other_stride,
+    replaces,
+};
+
 /**
  * Keeps, per guest address, the last texture copy made to it and a fingerprint of the guest memory the copy covers at
  * the time of the copy. Copies stay on the host, so the guest memory still holds what was there before; once it no
@@ -32,8 +50,22 @@ uint64_t fingerprint(const uint8_t* data, uint32_t size);
  */
 class Tracker {
   public:
-    /** Records a copy to phys covering size bytes at data; size 0 or no data records it without a fingerprint. */
-    void copied(uint32_t phys, uint32_t size, const uint8_t* data);
+    /**
+     * Returns how a copy of layout to phys relates to the copy in force there: none without one; same for the same
+     * layout; inside when it is no larger in both sides and smaller in one, of the same format and stride, so it lands
+     * in the top-left corner of the same memory;
+     * inside_other_stride when it is no larger and of the same format but its rows lie another stride apart (or a
+     * stride is unknown); replaces otherwise.
+     */
+    Fit fit(uint32_t phys, const Layout& layout) const;
+
+    /**
+     * Records a copy of layout to phys covering size bytes at data; size 0 or no data records it without a
+     * fingerprint. A copy that fits inside the one in force keeps that copy's layout, and size should then cover the
+     * larger of the two (Aurora may still replace it when the scaled size does not fit its texture; the check then
+     * covers more memory than the copy, which only makes a drop more likely).
+     */
+    void copied(uint32_t phys, uint32_t size, const uint8_t* data, const Layout& layout = {});
 
     /** Returns whether the last copy to phys is still in force. */
     bool holds(uint32_t phys) const;
@@ -54,6 +86,7 @@ class Tracker {
     struct Entry {
         uint32_t size = 0;
         uint64_t print = 0;
+        Layout layout;
     };
     std::unordered_map<uint32_t, Entry> entries_;
 };
