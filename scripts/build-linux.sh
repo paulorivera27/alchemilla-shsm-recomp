@@ -16,12 +16,16 @@
 #   KEEP_MODULES=2      game module builds kept per level after a build: the active one and the newest others; older
 #                       ones (each keeps its whole build tree) are removed; other folders there (such as the profile
 #                       workspace) are never touched
+# The game module always carries line tables (clang -gline-tables-only, gcc -g1), so profiles map its code to the
+# generated source lines.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 OUT=build/linux-$(uname -m)
 MARCH=${MARCH:-native}
 TOOLCHAIN=${TOOLCHAIN:-clang}
+LINE_TABLES=-gline-tables-only
+[ "$TOOLCHAIN" = gcc ] && LINE_TABLES=-g1
 export CC=${CC:-clang} CXX=${CXX:-clang++}
 if [ -n "$OPT_LEVEL" ]; then
   echo "error: OPT_LEVEL is no longer a setting; use MODULES (MODULES=0 for a faster first build)" >&2
@@ -69,7 +73,7 @@ set -f
 for LEVEL in ${MODULES:-3}; do
   DIR=modules
   [ "$LEVEL" = 3 ] && DIR=modules-o3
-  DOLRECOMP_CALLSITE_HOOKS=1 CFLAGS="-march=$MARCH" \
+  DOLRECOMP_CALLSITE_HOOKS=1 CFLAGS="-march=$MARCH $LINE_TABLES" \
     "$OUT/lib/ModernGekko/moderngekko-port" build "$GAME" --backend c --toolchain "$TOOLCHAIN" \
     --opt-level "$LEVEL" --output "$OUT/$DIR"
 done
