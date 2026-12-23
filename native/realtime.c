@@ -108,8 +108,18 @@ void realtime_start(void) {
 }
 
 void realtime_retrace(uint64_t retrace) {
-    if (g_started && g_paced)
-        pace_sleep_ns(pace_retrace(&g_pace, retrace, pace_now_ns()));
+    if (!g_started || !g_paced)
+        return;
+    const uint64_t rebases = g_pace.rebases;
+    pace_sleep_ns(pace_retrace(&g_pace, retrace, pace_now_ns()));
+    if (g_pace.rebases != rebases) {
+        char queued[48] = "no audio";
+        if (g_stream)
+            snprintf(queued, sizeof(queued), "%" PRIu64 " ms of audio queued", queued_ns() / 1000000ull);
+        fprintf(stderr,
+                "[pace] r%" PRIu64 " restart, %" PRIu64 " ms behind, %s, %" PRIu64 " waits for a full queue so far\n",
+                retrace, g_pace.last_late_ns / 1000000ull, queued, g_guard_waits);
+    }
 }
 
 void realtime_stop(void) {

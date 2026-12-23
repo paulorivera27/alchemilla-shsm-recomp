@@ -27,6 +27,7 @@ int main(void) {
           "P7 exactly the late bound behind is not a restart");
     const uint64_t late = START + pace_retrace_offset_ns(5) + PACE_LATE_NS + 1;
     check(pace_retrace(&pace, 15, late) == 0 && pace.rebases == 1, "P8 past the late bound restarts");
+    check(pace.last_late_ns == PACE_LATE_NS + 1, "P8b the restart keeps how far behind the retrace was");
     check(pace_retrace(&pace, 16, late) == 16683333ull, "P9 after a restart the next retrace waits a full period");
     check(pace_retrace(&pace, 3, late + MS) == 0 && pace.base_retrace == 3, "P10 a retrace count going back restarts");
 

@@ -16,7 +16,7 @@ extern "C" {
  */
 void realtime_start(void);
 
-/** Waits, when paced, until retrace's place on the wall clock. For the retrace observer. */
+/** Waits, when paced, until retrace's place on the wall clock and logs each restart. For the retrace observer. */
 void realtime_retrace(uint64_t retrace);
 
 /** Removes the live output and closes the device; safe to call when nothing was started. Call before SDL shuts down. */

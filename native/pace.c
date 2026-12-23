@@ -26,6 +26,7 @@ uint64_t pace_retrace(Pace* pace, uint64_t retrace, uint64_t now_ns) {
     }
     const uint64_t target = pace->base_ns + pace_retrace_offset_ns(retrace - pace->base_retrace);
     if (now_ns > target && now_ns - target > PACE_LATE_NS) {
+        pace->last_late_ns = now_ns - target;
         pace->base_retrace = retrace;
         pace->base_ns = now_ns;
         pace->rebases++;
