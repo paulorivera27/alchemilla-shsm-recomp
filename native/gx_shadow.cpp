@@ -95,6 +95,8 @@ long aurora_payload(uint16_t sub, const uint8_t* p, size_t avail) {
         return 8;
     case 0x3A:
         return 0;
+    case 0x3B:
+        return 16;
     case 0x1000:
         return 20;
     default:

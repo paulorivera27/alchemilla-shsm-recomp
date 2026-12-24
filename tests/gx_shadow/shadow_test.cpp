@@ -293,6 +293,11 @@ void test_aurora_sized() {
     s.push_back(0x22);
     s.push_back(0x00);
     s.push_back(0x00);
+    s.push_back(0x50);
+    s.push_back(0x00);
+    s.push_back(0x3B);
+    for (uint32_t value : {40u, 20u, 512u, 256u})
+        put32(s, value);
     bp(s, 0x47000005u);
     gx_shadow::RegFile f;
     gx_shadow::ParseResult r;

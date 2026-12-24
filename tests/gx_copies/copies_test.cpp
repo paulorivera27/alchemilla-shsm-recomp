@@ -9,7 +9,42 @@
 #include <cstdint>
 #include <vector>
 
+/** Copies that land inside a texture loaded before are placed in it. */
+static void test_parts() {
+    constexpr uint32_t kBase = 0x100000;
+    constexpr uint32_t kRow = 512 * 4 * 4;
+    const gx_copies::Layout piece{512, GX_TF_RGBA8, 64, 128};
+    const uint32_t at = kBase + 5 * kRow + 10 * 64;
+    gx_copies::Textures textures;
+    check(!textures.part_of(at, piece, 8), "without a texture a copy is no part");
+    textures.loaded(kBase, 512, 256, GX_TF_RGBA8, 7);
+    const auto part = textures.part_of(at, piece, 8);
+    check(part && part->base == kBase && part->left == 40 && part->top == 20 && part->width == 512 &&
+              part->height == 256,
+          "a copy inside a texture gets its place from the tiled layout");
+    check(!textures.part_of(kBase, piece, 8), "a copy at the texture's own address is no part");
+    check(!textures.part_of(at + 32, piece, 8), "a copy that starts inside a tile is no part");
+    check(!textures.part_of(at, {256, GX_TF_RGBA8, 64, 128}, 8), "another row stride is no part");
+    check(!textures.part_of(at, {512, GX_TF_RGB565, 64, 128}, 8), "another format is no part");
+    check(!textures.part_of(at, {512, GX_TF_RGBA8, 476, 128}, 8), "a copy past the right edge is no part");
+    check(!textures.part_of(at, {512, GX_TF_RGBA8, 64, 240}, 8), "a copy past the bottom edge is no part");
+    check(textures.part_of(at, {512, GX_TF_RGBA8, 472, 236}, 8).has_value(), "a copy that ends at the edges is a part");
+    textures.loaded(at, 64, 128, GX_TF_RGBA8, 7);
+    check(!textures.part_of(at, piece, 8), "a texture of its own loaded later makes the copy no part");
+    textures.loaded(kBase, 512, 256, GX_TF_RGBA8, 7);
+    check(textures.part_of(at, piece, 8).has_value(), "the larger texture loaded again takes the copy");
+    textures.loaded(kBase - kRow, 512, 256, GX_TF_RGBA8, 7);
+    check(textures.part_of(at, piece, 8)->base == kBase - kRow, "of two textures the last loaded one takes the copy");
+
+    check(!textures.part_of(at, piece, 9), "a texture last loaded two frames ago is no longer looked at");
+
+    gx_copies::Tracker tracker;
+    tracker.copied(at, 0, nullptr, piece);
+    check(tracker.forget(at) && !tracker.holds(at) && !tracker.forget(at), "a forgotten copy is no longer in force");
+}
+
 int main() {
+    test_parts();
     check(gx_copies::byte_size(640, 640, 480, GX_TF_RGBA8) == 640u * 480u * 4u,
           "a 32-bit copy takes 4 bytes per texel");
     check(gx_copies::byte_size(320, 320, 240, GX_TF_RGB565) == 320u * 240u * 2u,

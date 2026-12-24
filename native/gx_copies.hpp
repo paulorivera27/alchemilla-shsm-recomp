@@ -3,6 +3,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <optional>
 #include <unordered_map>
 
 namespace gx_copies {
@@ -98,6 +100,9 @@ class Tracker {
      */
     bool drop_if_rewritten(uint32_t phys, const uint8_t* data);
 
+    /** Forgets the copy to phys; returns whether there was one. */
+    bool forget(uint32_t phys);
+
     /**
      * Returns whether data, the guest memory at phys over covered(phys) bytes, no longer matches the fingerprint of the
      * copy to phys; false without a copy, a fingerprint or data.
@@ -114,6 +119,41 @@ class Tracker {
         Layout layout;
     };
     std::unordered_map<uint32_t, Entry> entries_;
+};
+
+/** The place of a copy inside a larger texture: the texture's address and size, and the copy's first texel in it. */
+struct Part {
+    uint32_t base = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t left = 0;
+    uint32_t top = 0;
+};
+
+/** Remembers the last texture loaded from each guest address, to find the texture a copy lands inside. */
+class Textures {
+  public:
+    /** Records a load of the texture at phys in frame frame: size in texels and texture format. */
+    void loaded(uint32_t phys, uint32_t width, uint32_t height, uint32_t format, uint64_t frame);
+
+    /**
+     * Returns the place of a colour copy of layout to phys in the most recently loaded texture of the same format and
+     * row stride that holds the whole copy, starts before it and was loaded in frame frame or the one before, or
+     * nothing: also when the texture that starts at phys itself was loaded later than that one, or when the copy does
+     * not start on a tile of it.
+     */
+    std::optional<Part> part_of(uint32_t phys, const Layout& layout, uint64_t frame) const;
+
+  private:
+    struct Entry {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint32_t format = 0;
+        uint64_t order = 0;
+        uint64_t frame = 0;
+    };
+    std::map<uint32_t, Entry> entries_;
+    uint64_t loads_ = 0;
 };
 
 } // namespace gx_copies

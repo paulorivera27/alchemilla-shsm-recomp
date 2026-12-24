@@ -1,0 +1,294 @@
+diff --git a/GXRuntime/graphics/aurora/include/dolphin/gx/GXAurora.h b/GXRuntime/graphics/aurora/include/dolphin/gx/GXAurora.h
+index ff5f52c..a66eef0 100644
+--- a/GXRuntime/graphics/aurora/include/dolphin/gx/GXAurora.h
++++ b/GXRuntime/graphics/aurora/include/dolphin/gx/GXAurora.h
+@@ -73,6 +73,12 @@ extern "C" {
+ 
+ #define GX_AURORA_END_OFFSCREEN 0x003A
+ 
++/**
++ * Makes the next texture copy a part of a larger texture at the copy's destination address. Must be followed by the u32
++ * left and top texel of the part and the u32 width and height of the whole texture. A width of 0 makes it a plain copy.
++ */
++#define GX_AURORA_LOAD_COPY_PART 0x003B
++
+ /**
+  * Draw primitives with the vertex count derived from a byte length, as written by
+  * GXBegin(prim, fmt, GX_AUTO). Must be followed by a u8 draw opcode (vtxfmt|prim),
+diff --git a/GXRuntime/graphics/aurora/include/dolphin/gx/GXExtra.h b/GXRuntime/graphics/aurora/include/dolphin/gx/GXExtra.h
+index 27713aa..d59cecf 100644
+--- a/GXRuntime/graphics/aurora/include/dolphin/gx/GXExtra.h
++++ b/GXRuntime/graphics/aurora/include/dolphin/gx/GXExtra.h
+@@ -19,6 +19,11 @@ typedef struct {
+ void GXDestroyTexObj(GXTexObj* obj);
+ void GXDestroyTlutObj(GXTlutObj* obj);
+ void GXDestroyCopyTex(void* dest);
++/**
++ * Writes the next GXCopyTex into the texture of wholeWidth x wholeHeight texels at its destination address, left and top
++ * texels from the corner, and keeps the rest of that texture.
++ */
++void GXSetTexCopyDstPart(u16 left, u16 top, u16 wholeWidth, u16 wholeHeight);
+ 
+ void GXColor4f32(float r, float g, float b, float a);
+ 
+diff --git a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXExtra.cpp b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXExtra.cpp
+index a508d2a..a9a2849 100644
+--- a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXExtra.cpp
++++ b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXExtra.cpp
+@@ -27,4 +27,12 @@ void GXDestroyCopyTex(void* dest) {
+     GX_WRITE_U64(reinterpret_cast<u64>(dest));
+   }
+ }
++
++void GXSetTexCopyDstPart(u16 left, u16 top, u16 wholeWidth, u16 wholeHeight) {
++  GX_WRITE_AURORA(GX_AURORA_LOAD_COPY_PART);
++  GX_WRITE_U32(left);
++  GX_WRITE_U32(top);
++  GX_WRITE_U32(wholeWidth);
++  GX_WRITE_U32(wholeHeight);
++}
+ }
+diff --git a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
+index c096b7f..c893297 100644
+--- a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -139,7 +139,7 @@ static gfx::CopyWriteback copy_writeback_target(const void* dest, GXTexFmt fmt,
+ }
+ 
+ /**
+- * Writes a copy into dstRect, the top-left part of the copy in force at dest, and counts a new revision of it, both in
++ * Writes a copy into dstRect, a part of the copy in force at dest, and counts a new revision of it, both in
+  * force and in the copy cache.
+  */
+ static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const gfx::ClipRect& rect,
+@@ -158,11 +158,85 @@ static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const
+   }
+ }
+ 
++/**
++ * Returns the copy texture of logical size width x height, scaled size scaledWidth x scaledHeight and format fmt for
++ * dest from the copy cache, created when there is none.
++ */
++static GXState::CopyTextureRef& cached_copy_texture(const void* dest, u32 width, u32 height, u32 scaledWidth,
++                                                    u32 scaledHeight, GXTexFmt fmt) noexcept {
++  const GXState::CopyTextureKey key{
++      .dest = dest,
++      .width = scaledWidth,
++      .height = scaledHeight,
++      .format = fmt,
++  };
++  auto it = g_gxState.copyTextureCache.find(key);
++  if (it == g_gxState.copyTextureCache.end()) {
++    gfx::TextureHandle handle;
++    if (gfx::tex_copy_conv::needs_conversion(fmt)) {
++      handle = gfx::new_conv_texture(scaledWidth, scaledHeight, fmt, "Copy Conv Texture");
++    } else {
++      // Configure the texture swizzle to use alpha 1.0 if targeting RGB565 or EFB doesn't have alpha
++      const auto textureFmt = fmt == GX_TF_RGB565 || g_gxState.pixelFmt == GX_PF_RGB8_Z24 ||
++                                      g_gxState.pixelFmt == GX_PF_RGB565_Z16
++                                  ? GX_TF_RGB565
++                                  : GX_TF_RGBA8;
++      handle = gfx::new_render_texture(scaledWidth, scaledHeight, textureFmt, "Resolved Texture");
++    }
++    it = g_gxState.copyTextureCache.emplace(key, GXState::CopyTextureRef{.handle = handle, .revision = 0}).first;
++  }
++  auto& ref = it->second;
++  ref.width = width;
++  ref.height = height;
++  ref.format = fmt;
++  ref.stride = g_gxState.texCopyStride;
++  return ref;
++}
++
++gfx::ClipRect copy_part_rect(int32_t left, int32_t top, u32 width, u32 height, u32 wholeWidth, u32 wholeHeight,
++                             float scaleX, float scaleY) noexcept {
++  const auto place = [](int32_t start, u32 extent, u32 whole, float scale) {
++    const auto scaled = std::max(edge_end(static_cast<float>(start) * scale), 0);
++    return std::min(scaled, static_cast<int32_t>(whole - std::min(extent, whole)));
++  };
++  return {place(left, width, wholeWidth, scaleX), place(top, height, wholeHeight, scaleY),
++          static_cast<int32_t>(std::min(width, wholeWidth)), static_cast<int32_t>(std::min(height, wholeHeight))};
++}
++
++/**
++ * Returns the scaled rect of the copy texture of the whole texture at dest that the next copy, a part of it, fills with
++ * dstWidth x dstHeight scaled texels, and puts a copy texture of the whole size in force there when there is none.
++ */
++static gfx::ClipRect place_copy_part(const void* dest, u32 dstWidth, u32 dstHeight, GXTexFmt fmt) noexcept {
++  const auto& part = g_gxState.texCopyPart;
++  const auto width = static_cast<u32>(part.width);
++  const auto height = static_cast<u32>(part.height);
++  const auto [wholeWidth, wholeHeight] = scale_copy_dst(width, height);
++  const auto it = g_gxState.copyTextures.find(dest);
++  if (it == g_gxState.copyTextures.end() || !it->second.handle || it->second.format != fmt ||
++      it->second.width != width || it->second.height != height || it->second.handle->size.width != wholeWidth ||
++      it->second.handle->size.height != wholeHeight) {
++    g_gxState.copyTextures[dest] = cached_copy_texture(dest, width, height, wholeWidth, wholeHeight, fmt);
++  }
++  return copy_part_rect(part.x, part.y, dstWidth, dstHeight, wholeWidth, wholeHeight,
++                        static_cast<float>(wholeWidth) / static_cast<float>(width),
++                        static_cast<float>(wholeHeight) / static_cast<float>(height));
++}
++
+ void copy_tex(const void* dest, GXBool clear) noexcept {
+   const auto rect = map_logical_scissor(g_gxState.texCopySrc);
+   const auto [dstWidth, dstHeight] = scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
+   const auto texCopyFmt = g_gxState.texCopyFmt;
+   const auto filled = filled_copy_dst(rect, dstWidth, dstHeight);
++  if (g_gxState.texCopyPart.width > 0 && g_gxState.texCopyPart.height > 0) {
++    auto dstRect = place_copy_part(dest, dstWidth, dstHeight, texCopyFmt);
++    if (filled.width > 0) {
++      dstRect.width = std::min(dstRect.width, filled.width);
++      dstRect.height = std::min(dstRect.height, filled.height);
++    }
++    compose_copy(dest, g_gxState.copyTextures[dest], rect, dstRect, dstWidth, dstHeight, clear);
++    return;
++  }
+   if (auto* outer = copy_to_compose_into(dest, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight, dstWidth,
+                                          dstHeight, texCopyFmt)) {
+     compose_copy(dest, *outer, rect,
+@@ -173,36 +247,12 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
+     return;
+   }
+ 
+-  const GXState::CopyTextureKey key{
+-      .dest = dest,
+-      .width = dstWidth,
+-      .height = dstHeight,
+-      .format = texCopyFmt,
+-  };
+-  auto it = g_gxState.copyTextureCache.find(key);
+-  if (it == g_gxState.copyTextureCache.end()) {
+-    gfx::TextureHandle handle;
+-    if (gfx::tex_copy_conv::needs_conversion(texCopyFmt)) {
+-      handle = gfx::new_conv_texture(dstWidth, dstHeight, texCopyFmt, "Copy Conv Texture");
+-    } else {
+-      // Configure the texture swizzle to use alpha 1.0 if targeting RGB565 or EFB doesn't have alpha
+-      const auto fmt = texCopyFmt == GX_TF_RGB565 || g_gxState.pixelFmt == GX_PF_RGB8_Z24 ||
+-                               g_gxState.pixelFmt == GX_PF_RGB565_Z16
+-                           ? GX_TF_RGB565
+-                           : GX_TF_RGBA8;
+-      handle = gfx::new_render_texture(dstWidth, dstHeight, fmt, "Resolved Texture");
+-    }
+-    it = g_gxState.copyTextureCache.emplace(key, GXState::CopyTextureRef{.handle = handle, .revision = 0}).first;
+-  }
+-  auto& handle = it->second;
+-  handle.width = g_gxState.texCopyDstWidth;
+-  handle.height = g_gxState.texCopyDstHeight;
+-  handle.format = texCopyFmt;
+-  handle.stride = g_gxState.texCopyStride;
+-  resolve_copy(handle.handle, rect, clear, texCopyFmt, filled,
++  auto& ref = cached_copy_texture(dest, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight, dstWidth, dstHeight,
++                                  texCopyFmt);
++  resolve_copy(ref.handle, rect, clear, texCopyFmt, filled,
+                copy_writeback_target(dest, texCopyFmt, filled, dstWidth, dstHeight));
+-  ++handle.revision;
+-  g_gxState.copyTextures[dest] = handle;
++  ++ref.revision;
++  g_gxState.copyTextures[dest] = ref;
+ }
+ } // namespace aurora::gx
+ 
+diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+index 3a53ae6..97cc6d3 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+@@ -450,6 +450,7 @@ static u32 stream_aurora_length(const u8* data, u32 pos, u32 size, bool bigEndia
+     return 3 + 24;
+   case GX_AURORA_LOAD_SCISSOR_RENDER:
+   case GX_AURORA_LOAD_COPY_SRC:
++  case GX_AURORA_LOAD_COPY_PART:
+     return 3 + 16;
+   case GX_AURORA_LOAD_TEXOBJ:
+     return 3 + 34;
+@@ -1131,6 +1132,7 @@ static void handle_bp(u32 value, bool bigEndian) {
+       resolve_tex_copy_destination_from_bp(value);
+       if (s_stateOnly) {
+         s_stateOnlyCopies.fetch_add(1, std::memory_order_relaxed);
++        g_gxState.texCopyPart = {};
+         break;
+       }
+       const u32 pass = gfx::current_render_pass_index();
+@@ -1139,6 +1141,7 @@ static void handle_bp(u32 value, bool bigEndian) {
+       } else {
+         Log.warn("Skipping GXCopyTex with unresolved destination");
+       }
++      g_gxState.texCopyPart = {};
+       if (s_drawLog)
+         UNLIKELY { draw_log_copy(value, clear, pass); }
+     }
+@@ -2695,6 +2698,13 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+     g_gxState.texCopyDest = reinterpret_cast<const void*>(read_u64(data + pos, bigEndian));
+     g_gxState.texCopyDestPhysical = UINT32_MAX;
+     pos += 8;
++  } else if (subCmd == GX_AURORA_LOAD_COPY_PART) {
++    CHECK(pos + 16 <= size, "GX_AURORA_LOAD_COPY_PART read overrun");
++    g_gxState.texCopyPart = {static_cast<int32_t>(read_u32(data + pos, bigEndian)),
++                             static_cast<int32_t>(read_u32(data + pos + 4, bigEndian)),
++                             static_cast<int32_t>(read_u32(data + pos + 8, bigEndian)),
++                             static_cast<int32_t>(read_u32(data + pos + 12, bigEndian))};
++    pos += 16;
+   } else if (subCmd == GX_AURORA_REQUEST_DEPTH_SNAPSHOT) {
+     if (s_stateOnly) {
+       s_stateOnlyAurora.fetch_add(1, std::memory_order_relaxed);
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.hpp b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+index 0c56a7c..7b80a17 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+@@ -359,6 +359,8 @@ struct GXState {
+   u32 texCopyDstHeight = 0;
+   u32 texCopyStride = 0;
+   bool texCopyDstWide = false;
++  /** Place of the next copy in a larger texture (left, top) and that texture's size; width 0 for a plain copy. */
++  gfx::ClipRect texCopyPart{};
+   const void* texCopyDest = nullptr;
+   u32 texCopyDestPhysical = UINT32_MAX;
+   struct CopyTextureKey {
+@@ -434,6 +436,12 @@ void set_render_viewport(const gfx::Viewport& viewport) noexcept;
+ void set_logical_scissor(const gfx::ClipRect& scissor) noexcept;
+ void set_render_scissor(const gfx::ClipRect& scissor) noexcept;
+ void copy_tex(const void* dest, GXBool clear) noexcept;
++/**
++ * Returns where a part of width x height scaled texels, left and top logical texels into a texture, lies in that
++ * texture's scaled size wholeWidth x wholeHeight, moved back inside where rounding would take it past the edge.
++ */
++gfx::ClipRect copy_part_rect(int32_t left, int32_t top, u32 width, u32 height, u32 wholeWidth, u32 wholeHeight,
++                             float scaleX, float scaleY) noexcept;
+ const gfx::TextureBind& get_texture(GXTexMapID id) noexcept;
+ void resolve_sampled_textures(const ShaderInfo& info) noexcept;
+ 
+diff --git a/GXRuntime/graphics/aurora/tests/gx_fifo_test.cpp b/GXRuntime/graphics/aurora/tests/gx_fifo_test.cpp
+index 3b7732f..e0e9df9 100644
+--- a/GXRuntime/graphics/aurora/tests/gx_fifo_test.cpp
++++ b/GXRuntime/graphics/aurora/tests/gx_fifo_test.cpp
+@@ -3310,6 +3310,30 @@ TEST_F(GXFifoTest, Composite_TevSetup) {
+ 
+ // --- Aurora commands in a streamed FIFO (decode thread) ---
+ 
++TEST_F(GXFifoTest, CopyPart_DecodesAndEndsWithTheCopy) {
++  GXSetTexCopyDstPart(40, 20, 512, 256);
++  const auto bytes = capture_fifo();
++  reset_gx_state();
++  EXPECT_EQ(aurora::gx::fifo::process_stream(bytes.data(), static_cast<u32>(bytes.size() - 1), true), 0u);
++  decode_fifo(bytes);
++  EXPECT_TRUE((gxState().texCopyPart == aurora::gfx::ClipRect{40, 20, 512, 256}));
++
++  aurora::gx::fifo::set_state_only(true);
++  GXCopyTex(nullptr, GX_FALSE);
++  decode_fifo(capture_fifo());
++  aurora::gx::fifo::set_state_only(false);
++  EXPECT_TRUE(gxState().texCopyPart == aurora::gfx::ClipRect{});
++}
++
++TEST(CopyPartRect, ScalesThePlaceAndStaysInside) {
++  using aurora::gfx::ClipRect;
++  using aurora::gx::copy_part_rect;
++  EXPECT_TRUE((copy_part_rect(40, 20, 64, 128, 512, 256, 1.f, 1.f) == ClipRect{40, 20, 64, 128}));
++  EXPECT_TRUE((copy_part_rect(40, 20, 144, 288, 1152, 576, 2.25f, 2.25f) == ClipRect{90, 45, 144, 288}));
++  EXPECT_TRUE((copy_part_rect(300, 0, 46, 540, 720, 540, 2.25f, 2.25f) == ClipRect{674, 0, 46, 540}));
++  EXPECT_TRUE((copy_part_rect(0, 0, 800, 600, 720, 540, 2.25f, 2.25f) == ClipRect{0, 0, 720, 540}));
++}
++
+ TEST_F(GXFifoTest, StreamedFifo_AuroraCommandsSplitAtEveryByte) {
+   alignas(32) u8 image[64]{};
+   alignas(32) u8 positions[96]{};

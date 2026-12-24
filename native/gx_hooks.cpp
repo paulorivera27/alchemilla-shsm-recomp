@@ -35,6 +35,7 @@ extern "C" {
 #include <cstring>
 #include <initializer_list>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -149,6 +150,9 @@ struct TexVersion {
 std::map<TexKey, u32> g_tex_ids;
 std::map<u32, TexVersion> g_tex_versions;
 gx_copies::Tracker g_copies;
+gx_copies::Textures g_textures;
+u64 g_display_copies;
+u64 g_copies_placed;
 u64 g_copies_dropped;
 u64 g_copies_composed;
 u64 g_copies_restrided;
@@ -880,6 +884,8 @@ void load_texobj(u32 obj, u32 id) {
                         t.image3, t.mFormat, size);
     } else {
         drop_rewritten_copy(phys);
+        g_textures.loaded(phys, (t.image0 & 0x3FFu) + 1u, (t.image0 >> 10 & 0x3FFu) + 1u, t.image0 >> 20 & 0xFu,
+                          g_display_copies);
         t.data = data;
         t.texObjId = texture_identity(phys, t.image0, t.mFormat, size, data, &t.texDataVersion);
         if (!t.texObjId)
@@ -1098,8 +1104,10 @@ H(GXSetDispCopyGamma) {
 
 H(GXCopyDisp) {
     const bool pass = enter(c, "GXCopyDisp", true);
-    if (from_outside(c))
+    if (from_outside(c)) {
         g_frame++;
+        g_display_copies++;
+    }
     if (!pass)
         return false;
     GXCopyDisp(host_at(A(0), 1), static_cast<GXBool>(A(1)));
@@ -1139,9 +1147,11 @@ void size_copy_destination() {
  * recorded without one and stays in force until the next copy there. A copy that fits inside the copy in force there
  * with the same row stride lands in its top-left corner, as Aurora composes it, and the fingerprint covers the larger
  * copy; one that would fit but lies another stride apart drops Aurora's copy first, so Aurora replaces it as the
- * memory does. During a frame capture the copy is logged.
+ * memory does. By name, a copy that lands inside a texture the game loaded is sent as a part of that texture and
+ * recorded as a copy of the whole texture. During a frame capture the copy is logged. Returns the address Aurora's copy
+ * goes to: phys, or that of the texture the copy is a part of.
  */
-void record_copy(u32 phys) {
+u32 record_copy(u32 phys) {
     u32 bytes = 0;
     gx_copies::Layout layout;
     if (g_copy_src_valid && g_copy_dst_valid) {
@@ -1149,6 +1159,25 @@ void record_copy(u32 phys) {
         layout.stride = g_copy_dst_width;
         layout.format = g_copy_format;
         bytes = gx_copies::byte_size(g_copy_dst_width, layout.width, layout.height, g_copy_format);
+    }
+    if (const auto part = g_mode == Mode::ByName ? g_textures.part_of(phys, layout, g_display_copies) : std::nullopt) {
+        if (g_copies.forget(phys))
+            GXDestroyCopyTex(host_at(phys, 1));
+        GXSetTexCopyDstPart(static_cast<u16>(part->left), static_cast<u16>(part->top), static_cast<u16>(part->width),
+                            static_cast<u16>(part->height));
+        g_copies_placed++;
+        if (gx_aurora_capturing())
+            std::fprintf(stderr, "[drawlog] by-name copy to %08x is a part of the %ux%u texture at %08x, at %u,%u\n",
+                         phys, part->width, part->height, part->base, part->left, part->top);
+        phys = part->base;
+        layout.width = part->width;
+        layout.height = part->height;
+        bytes = gx_copies::byte_size(layout.stride, layout.width, layout.height, layout.format);
+        const gx_copies::Layout* there = g_copies.layout(phys);
+        if (there && (there->width > layout.width || there->height > layout.height)) {
+            g_copies.forget(phys);
+            GXDestroyCopyTex(host_at(phys, 1));
+        }
     }
     const gx_copies::Fit fit = g_copies.fit(phys, layout);
     if (fit == gx_copies::Fit::inside_other_stride) {
@@ -1164,13 +1193,14 @@ void record_copy(u32 phys) {
         std::fprintf(stderr, "[drawlog] by-name copy to %08x source %ux%u stride %u format %u box %u covers %u bytes\n",
                      phys, g_copy_src_width, g_copy_src_height, g_copy_dst_width, g_copy_format, g_copy_box ? 1u : 0u,
                      bytes);
+    return phys;
 }
 
 H(GXCopyTex) {
     ENTER(GXCopyTex, true);
-    record_copy(to_physical(A(0)));
+    const u32 dest = record_copy(to_physical(A(0)));
     size_copy_destination();
-    GXCopyTex(host_at(A(0), 1), static_cast<GXBool>(A(1)));
+    GXCopyTex(host_at(dest, 1), static_cast<GXBool>(A(1)));
     return leave();
 }
 
@@ -2222,9 +2252,11 @@ void gx_shadow_report(void) {
         std::printf("copies        : %" PRIu64 " texture copies sized from their source, %" PRIu64
                     " with a declared width other than the written one; %zu in force, %" PRIu64
                     " dropped after their memory was rewritten, %" PRIu64
-                    " written into a larger copy at their address, %" PRIu64 " replacing one of another row stride\n",
+                    " written into a larger copy at their address, %" PRIu64
+                    " written into their place in a texture loaded before, %" PRIu64
+                    " replacing one of another row stride\n",
                     g_copy_resized, g_copy_width_differs, g_copies.size(), g_copies_dropped, g_copies_composed,
-                    g_copies_restrided);
+                    g_copies_placed, g_copies_restrided);
         std::printf("textures      : %" PRIu64 " loads, %zu identities, %" PRIu64 " hashes, %" PRIu64
                     " rewritten, %" PRIu64 " unresolved, %" PRIu64 " texture cache invalidations (%" PRIu64
                     " loads after one found the sampled texels unchanged)\n",
