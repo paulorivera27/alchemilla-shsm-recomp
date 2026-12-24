@@ -34,6 +34,7 @@ static int g_hook_index[HOOK_HASH];
 static u32 g_range_lo;
 static u32 g_range_span;
 static HookRangeFn g_range_fn;
+static HookModuleFn g_module;
 
 static CallRecord g_log[LOG_MAX];
 static u32 g_log_count;
@@ -182,6 +183,7 @@ void hooks_init(const SymMap* map) {
     g_range_lo = 0;
     g_range_span = 0;
     g_range_fn = NULL;
+    g_module = NULL;
     g_map = map;
 }
 
@@ -228,6 +230,7 @@ static u32 g_passed_count;
 static PassedCall g_let_through;
 static bool g_let_through_set;
 static bool g_at_boundary;
+static bool g_handler_ran;
 
 /** True when the call site's arguments, return address and stack pointer match a record. */
 static bool same_call(const PassedCall* p, const CPUState* cpu, u32 address) {
@@ -355,8 +358,32 @@ static bool filter_hit(u32 address) {
     return g_full_dispatch || (g_filter[filter_bit(address) / 64u] & (1ull << (filter_bit(address) % 64u)));
 }
 
+void hooks_set_module(HookModuleFn fn) {
+    g_module = fn;
+}
+
+/**
+ * Runs the function at address, whose return a handler has just trapped, from its call site and takes the trap when it
+ * returns to it. When the function stops earlier the trap stays pending and the caller unwinds to the run loop, as it
+ * would without the trap. The module asks the hooks about the address once more before it runs it; g_handler_ran
+ * answers that. Returns false when the module cannot run it.
+ */
+static bool run_trapped(CPUState* cpu, u32 address) {
+    g_handler_ran = true;
+    const bool ran = g_module(cpu, address);
+    g_handler_ran = false;
+    if (!ran)
+        return false;
+    hooks_return(cpu);
+    return true;
+}
+
 /** The rest of hooks_dispatch for a call that reaches the range watch or passes the filter. */
 static __attribute__((noinline)) bool dispatch_slow(CPUState* cpu, u32 address, bool boundary) {
+    if (g_handler_ran) {
+        g_handler_ran = false;
+        return false;
+    }
     if (address - g_range_lo < g_range_span && !find_hook(address))
         g_range_fn(cpu, address, boundary);
     if (!filter_hit(address))
@@ -364,6 +391,7 @@ static __attribute__((noinline)) bool dispatch_slow(CPUState* cpu, u32 address, 
     if (boundary && g_passed_count && take_repeat(cpu, address))
         return false;
     const HookEntry* hook = find_hook(address);
+    const u32 lr = cpu->lr;
     bool handled = hook && !hook->observe;
     if (hook && hook->filter)
         handled = hook->filter(cpu);
@@ -381,11 +409,17 @@ static __attribute__((noinline)) bool dispatch_slow(CPUState* cpu, u32 address, 
         return false;
     if (hook->fn)
         hook->fn(cpu);
-    if (handled)
+    if (handled) {
         g_handled_total++;
-    else if (!boundary)
-        note_let_through(cpu, address);
-    return handled;
+        return true;
+    }
+    if (boundary)
+        return false;
+    const bool trapped = lr != HOOKS_RETURN_TRAP && cpu->lr == HOOKS_RETURN_TRAP;
+    if (trapped && g_module && cpu->downcount > -cpu->cycle_budget && run_trapped(cpu, address))
+        return true;
+    note_let_through(cpu, address);
+    return false;
 }
 
 bool hooks_dispatch(CPUState* cpu, u32 address) {

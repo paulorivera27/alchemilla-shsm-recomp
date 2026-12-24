@@ -307,6 +307,115 @@ static void test_returns(CPUState* cpu, const SymMap* map) {
     check(hooks_returns_mark() == 0, "T15 dropping to zero empties the table");
 }
 
+static u32 g_module_calls;
+static bool g_module_reran;
+static u32 g_module_stop;
+static int g_module_result;
+
+/** Stands in for the module: asks the hooks about address first, as its dispatch does, then stops at g_module_stop. */
+static int module_stub(CPUState* cpu, u32 address) {
+    g_module_calls++;
+    g_module_reran = hooks_dispatch(cpu, address) || g_filter_calls != 1;
+    if (g_module_result)
+        cpu->pc = g_module_stop;
+    return g_module_result;
+}
+
+/** Forgets a call to fn_a that was let through and its trapped return. */
+static void forget_call(CPUState* cpu) {
+    hooks_drop_returns(0);
+    hooks_module_left(cpu);
+    hooks_mark_boundary();
+    hooks_dispatch(cpu, FN_A);
+}
+
+/** Filter on fn_b that watches the return of its own call. */
+static bool watching_inner(CPUState* cpu) {
+    hooks_after(cpu, after, &g_module_stop);
+    return false;
+}
+
+/** Stands in for the module: fn_a makes a trapped call to fn_b, and both return. */
+static int nesting_module(CPUState* cpu, u32 address) {
+    g_module_calls++;
+    g_module_reran = hooks_dispatch(cpu, address) || g_module_reran;
+    if (address == FN_A) {
+        call_site(cpu, CALLER + 0x40u, 0x0F00, 0);
+        if (!hooks_dispatch(cpu, FN_B) || cpu->pc != CALLER + 0x40u)
+            g_module_reran = true;
+        cpu->gpr[1] = 0x1000;
+    }
+    cpu->pc = HOOKS_RETURN_TRAP;
+    return 1;
+}
+
+/** Makes a trapped call to fn_a from a call site with a cycle budget, with a module that stops at stop. */
+static bool trapped_call(CPUState* cpu, u32 stop, int result) {
+    reset_counters();
+    g_module_calls = 0;
+    g_module_reran = false;
+    g_module_stop = stop;
+    g_module_result = result;
+    cpu->downcount = 0;
+    cpu->cycle_budget = 100;
+    call_site(cpu, CALLER, 0x1000, 0);
+    cpu->pc = FN_A;
+    return hooks_dispatch(cpu, FN_A);
+}
+
+/** Tests running a trapped function from its call site. */
+static void test_trapped_calls(CPUState* cpu, const SymMap* map) {
+    hooks_init(map);
+    hooks_filter(map, "fn_a", watching);
+    check(!trapped_call(cpu, HOOKS_RETURN_TRAP, 1) && !g_module_calls, "M1 without a module the call site goes on");
+    forget_call(cpu);
+
+    hooks_init(map);
+    hooks_filter(map, "fn_a", watching);
+    hooks_set_module(module_stub);
+    const u64 handled = hooks_handled();
+    check(trapped_call(cpu, HOOKS_RETURN_TRAP, 1) && cpu->pc == CALLER && g_module_calls == 1 && g_after_calls == 1,
+          "M2 a trapped function runs from its call site and returns to it");
+    check(!g_module_reran && hooks_returns_mark() == 0, "M3 the handler runs once and no return stays pending");
+    check(hooks_handled() == handled, "M4 the call does not count as replaced");
+
+    check(trapped_call(cpu, FN_B, 1) && cpu->pc == FN_B && !g_after_calls && hooks_returns_mark() == 1u,
+          "M5 a function that stops early keeps its return pending");
+    cpu->pc = HOOKS_RETURN_TRAP;
+    check(hooks_return(cpu) && cpu->pc == CALLER && g_after_calls == 1, "M6 its return is taken later");
+
+    check(!trapped_call(cpu, 0, 0) && g_module_calls == 1 && !g_module_reran && hooks_returns_mark() == 1u,
+          "M7 a function the module does not have is left to the call site");
+    hooks_drop_returns(0);
+
+    reset_counters();
+    g_module_calls = 0;
+    cpu->downcount = -100;
+    call_site(cpu, CALLER, 0x1000, 0);
+    check(!hooks_dispatch(cpu, FN_A) && !g_module_calls, "M8 with the cycle budget used up the call site goes on");
+    hooks_drop_returns(0);
+
+    reset_counters();
+    cpu->downcount = 0;
+    call_site(cpu, CALLER, 0x1000, 0);
+    hooks_mark_boundary();
+    check(!hooks_dispatch(cpu, FN_A) && !g_module_calls && g_filter_calls == 1,
+          "M9 at a dispatch boundary the run loop goes on");
+    hooks_drop_returns(0);
+
+    hooks_filter(map, "fn_b", watching_inner);
+    hooks_set_module(nesting_module);
+    reset_counters();
+    g_module_calls = 0;
+    g_module_reran = false;
+    cpu->cycle_budget = 100;
+    call_site(cpu, CALLER, 0x1000, 0);
+    check(hooks_dispatch(cpu, FN_A) && cpu->pc == CALLER && g_module_calls == 2 && g_after_calls == 2 &&
+              g_filter_calls == 1 && !g_module_reran && hooks_returns_mark() == 0,
+          "M10 a trapped function can make a trapped call; both return in order");
+    cpu->cycle_budget = 0;
+}
+
 /** Tests the range watch. */
 static void test_range_watch(CPUState* cpu, const SymMap* map) {
     hooks_init(map);
@@ -506,6 +615,7 @@ int main(void) {
     test_dispatch(&cpu, &map);
     test_boundary(&cpu, &map);
     test_returns(&cpu, &map);
+    test_trapped_calls(&cpu, &map);
     test_range_watch(&cpu, &map);
     test_lists(&cpu, &map);
     test_table_limit(&map);

@@ -220,8 +220,10 @@ static void test_tick(void) {
           "the unmask filter watches the return while a retrace is held");
     mem_write32(&g_cpu, PREV_INTERRUPT_MASK, 0);
     g_cpu.pc = g_cpu.lr;
+    g_cpu.cycle_budget = 100;
     check(hooks_return(&g_cpu) && g_cpu.pc == FAKE_CALLER, "the unmask returns to its caller");
-    check(g_timers_due == 0, "the held retrace is due at once after the unmask");
+    check(g_timers_due == 0 && g_cpu.cycle_budget == 0,
+          "the held retrace is due at once after the unmask and ends the module's direct calls");
     poll_at(retrace_at(3) + 10u);
     check(g_work_calls == 3 && g_timers_due == retrace_at(4), "the held retrace runs the work once on the grid");
 }

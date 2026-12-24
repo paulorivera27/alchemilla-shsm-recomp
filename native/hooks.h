@@ -56,7 +56,10 @@ bool hooks_has_handler(u32 address);
 /** Returns true when address has a replacement, so the original does not run (an observer or filter is not one). */
 bool hooks_replaced(u32 address);
 
-/** Native work run when a hooked function returns. */
+/**
+ * Native work run when a hooked function returns. It can run inside the module, whose call site then resumes at once,
+ * so one that gives the run loop work (a due timer) must end the cycle budget; posting an event does that by itself.
+ */
 typedef void (*HookReturnFn)(CPUState* cpu, void* context);
 
 /**
@@ -65,6 +68,19 @@ typedef void (*HookReturnFn)(CPUState* cpu, void* context);
  * a trap. Returns false when too many returns are pending or when the return address already is the trap.
  */
 bool hooks_after(CPUState* cpu, HookReturnFn fn, void* context);
+
+/** Runs the module's code at address, as its dispatch entry does. Returns 0 when the module has no code there. */
+typedef int (*HookModuleFn)(CPUState* cpu, u32 address);
+
+/**
+ * Sets how the hooks run the module, so that a function whose return is trapped at a call site runs from there and the
+ * trap is taken before the call site resumes, as after an untrapped call. Without it (NULL, the default) the module is
+ * left at every trap, which gives the run loop an extra stop. The stops still differ from an untrapped call's in three
+ * cases: the cycle budget is used up at the call (the module is left at the trap), the function is in the call site's
+ * own chunk and ran past the module's loop budget (an untrapped return would leave the module), and the module is at
+ * its call depth limit (an untrapped call would leave it).
+ */
+void hooks_set_module(HookModuleFn fn);
 
 /** Handles a return into the trap: runs the pending function and resumes at the real return address. */
 bool hooks_return(CPUState* cpu);

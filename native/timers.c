@@ -145,12 +145,11 @@ static bool vi_init(CPUState* cpu) {
 
 /** Makes a retrace held while the video interrupt was masked due at once when __OSUnmaskInterrupts returns. */
 static void unmask_done(CPUState* cpu, void* context) {
-    (void)cpu;
     (void)context;
     if (!g_retrace_held)
         return;
     g_retrace_released = true;
-    refresh_due();
+    refresh_due_during_run(cpu);
 }
 
 /** Lets __OSUnmaskInterrupts run and watches its return while a retrace is held. */

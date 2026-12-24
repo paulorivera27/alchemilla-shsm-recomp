@@ -247,10 +247,10 @@ static s64 direct_call_budget(const CPUState* cpu) {
 
 /**
  * Runs the code at cpu->pc: one recompiled segment with the calls it makes directly, or one interpreted instruction
- * outside the module.
+ * outside the module. A return trap it ends at is taken at once, so the run loop sees the real return address.
  */
 static void step(CPUState* cpu) {
-    if ((cpu->pc == HOOKS_RETURN_TRAP && hooks_return(cpu)) || events_resume(cpu))
+    if (events_resume(cpu))
         return;
     const u32 pc = cpu->pc;
     hooks_mark_boundary();
@@ -281,6 +281,7 @@ static void step(CPUState* cpu) {
     cpu->timebase += g_rt.cycle_remainder / TIMERS_CYCLES_PER_TICK;
     g_rt.cycle_remainder %= TIMERS_CYCLES_PER_TICK;
     cpu->exception = 0;
+    hooks_return(cpu);
 }
 
 /** Runs guest function fn with args on the current stack until it returns to the caller. */
@@ -739,6 +740,7 @@ int main(int argc, char** argv) {
     cpu.external_write = external_write;
     cpu.external_user_data = &cpu;
     cpu.host_call = hooks_dispatch;
+    hooks_set_module(g_rt.module->dispatch);
     cpu.instruction_fallback = interp_instruction;
     cpu.spr_read = interp_spr_read;
     cpu.spr_write = interp_spr_write;
