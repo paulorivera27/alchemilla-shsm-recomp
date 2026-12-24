@@ -1,0 +1,66 @@
+diff --git a/src/app/pipeline.c b/src/app/pipeline.c
+index 512d020..a62c4b2 100644
+--- a/src/app/pipeline.c
++++ b/src/app/pipeline.c
+@@ -1398,10 +1398,29 @@ int emit_code_sections_split(const LoadedCodeSection* sections,
+             file_count++;
+         }
+ 
++        // Direct cross-chunk calls bypass the chassis dispatcher. That is unsafe
++        // for runtimes which validate mutable guest code at dispatch boundaries,
++        // so only emit them after an explicit opt-in. funcs accumulates across
++        // sections; a target after them calls the last known chunk, whose entry switch
++        // returns with pc unchanged, and the dispatcher takes it from there.
++        const char* direct = getenv("DOLRECOMP_UNSAFE_DIRECT_CALLS");
++        u32* chunk_starts = NULL;
++        if (direct && strcmp(direct, "1") == 0) {
++            chunk_starts = (u32*)malloc((size_t)funcs.count * sizeof(u32));
++            if (chunk_starts) {
++                printf("  unsafe cross-chunk direct calls enabled\n");
++                for (u32 i = 0; i < funcs.count; ++i)
++                    chunk_starts[i] = funcs.ranges[i].start;
++                emit_set_chunk_table(chunk_starts, funcs.count);
++            }
++        }
++
+         u32 active_jobs = effective_chunk_jobs(section_job_count, jobs);
+         printf("  writing %u chunks with %u job%s\n",
+                section_job_count, active_jobs, active_jobs == 1 ? "" : "s");
+         if (!run_chunk_jobs(chunk_jobs, section_job_count, jobs)) {
++            emit_set_chunk_table(NULL, 0);
++            free(chunk_starts);
+             smc_analysis_free(&smc);
+             function_list_free(&funcs);
+             free(chunk_jobs);
+@@ -1410,6 +1429,8 @@ int emit_code_sections_split(const LoadedCodeSection* sections,
+             fclose(manifest);
+             return 0;
+         }
++        emit_set_chunk_table(NULL, 0);
++        free(chunk_starts);
+ 
+         free(chunk_jobs);
+         free(insts);
+diff --git a/src/backend/emitter.c b/src/backend/emitter.c
+index 07f3aeb..dbf3c70 100644
+--- a/src/backend/emitter.c
++++ b/src/backend/emitter.c
+@@ -360,6 +360,9 @@ static u32 chunk_start_for(u32 addr) {
+ // Any other pc means it stopped early -- budget exhausted, an exception, a
+ // tail-call elsewhere -- and only the chassis knows what to do next.
+ //
++// The chassis publishes in cycle_budget the cycles left until it has work of its
++// own (a timer, a queued callback); a call made at or past it returns instead.
++//
+ // The prototype is declared at block scope so this needs no header plumbing;
+ // the definition lives in another translation unit and the linker resolves it.
+ static bool emit_cross_chunk_call(FILE* out, const PPCInst* inst,
+@@ -374,7 +377,7 @@ static bool emit_cross_chunk_call(FILE* out, const PPCInst* inst,
+         return false;
+ 
+     fprintf(out, "            ctx->pc = 0x%08Xu;\n", inst->branch_target);
+-    fprintf(out, "            if (dolrecomp_call_enter()) {\n");
++    fprintf(out, "            if (ctx->downcount > -ctx->cycle_budget && dolrecomp_call_enter()) {\n");
+     fprintf(out, "                void func_%08X(CPUState* ctx);\n", target_chunk);
+     fprintf(out, "                func_%08X(ctx);\n", target_chunk);
+     fprintf(out, "                dolrecomp_call_leave();\n");

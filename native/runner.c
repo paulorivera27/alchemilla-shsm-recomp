@@ -67,6 +67,7 @@ typedef struct MmioSite {
 typedef enum RunStop {
     STOP_IDLE,
     STOP_LIMIT,
+    STOP_RETRACES,
     STOP_SIGNAL,
     STOP_STALL,
     STOP_QUIET,
@@ -87,6 +88,8 @@ typedef struct Runtime {
     u64 idle_skips;
     u64 dispatches;
     u64 dispatch_limit;
+    u64 retrace_limit;
+    bool confirm_idle;
 } Runtime;
 
 static Runtime g_rt;
@@ -233,13 +236,26 @@ static const StaticRecompModuleDesc* load_module(void** out_handle, const char* 
     return desc;
 }
 
-/** Runs the code at cpu->pc: one recompiled segment, or one interpreted instruction outside the module. */
+/**
+ * Returns how many cycles the module may run through direct calls before the runner has work: 0 while callbacks are
+ * queued or a possible idle loop is being confirmed, else the cycles to the next timer deadline.
+ */
+static s64 direct_call_budget(const CPUState* cpu) {
+    return events_pending() || g_rt.confirm_idle ? 0 : timers_cycles_left(cpu, g_rt.cycle_remainder);
+}
+
+/**
+ * Runs the code at cpu->pc: one recompiled segment with the calls it makes directly, or one interpreted instruction
+ * outside the module.
+ */
 static void step(CPUState* cpu) {
     if ((cpu->pc == HOOKS_RETURN_TRAP && hooks_return(cpu)) || events_resume(cpu))
         return;
     const u32 pc = cpu->pc;
     hooks_mark_boundary();
+    cpu->cycle_budget = direct_call_budget(cpu);
     if (g_rt.module->dispatch(cpu, pc)) {
+        hooks_module_left(cpu);
         s64 charge = -cpu->downcount;
         cpu->downcount = 0;
         cpu->cycle_budget = 0;
@@ -308,8 +324,11 @@ static RunStop run(CPUState* cpu) {
             fprintf(stderr, "[hb] pc=%08x %-28s dispatches=%" PRIu64 " mmio=%" PRIu64 " retraces=%" PRIu64 "\n",
                     cpu->pc, name ? name : "", g_rt.dispatches, g_rt.mmio_total, timers_retraces());
         }
-        if (cpu->timebase >= g_timers_due)
+        if (cpu->timebase >= g_timers_due) {
             timers_poll(cpu);
+            if (timers_retraces() >= g_rt.retrace_limit)
+                return STOP_RETRACES;
+        }
         if (events_pending()) {
             events_deliver(cpu);
             if (g_rt.dispatches >= g_rt.dispatch_limit)
@@ -326,9 +345,13 @@ static RunStop run(CPUState* cpu) {
         const bool spinning = cpu->pc == pc && cpu->msr == msr && g_rt.mmio_total == mmio && cpu->ctr == flow[0] &&
                               cpu->cr == flow[1] && cpu->lr == flow[2] && cpu->xer == flow[3] &&
                               memcmp(gpr_before, cpu->gpr, sizeof(gpr_before)) == 0;
+        const bool confirmed = g_rt.confirm_idle;
+        g_rt.confirm_idle = spinning;
         if (!spinning) {
             idle_spins = 0;
             stall = 0;
+        } else if (!confirmed) {
+            continue;
         } else if (!(msr & PPC_MSR_EE)) {
             if (++stall >= STALL_MAX)
                 return STOP_STALL;
@@ -371,7 +394,10 @@ static void print_address(const char* label, u32 address) {
 
 static void report(CPUState* cpu, RunStop stop) {
     static const char* reasons[] = {
-        "spinning with interrupts enabled and nothing pending", "dispatch limit", "interrupted",
+        "spinning with interrupts enabled and nothing pending",
+        "dispatch limit",
+        "retrace limit",
+        "interrupted",
         "stalled (same state, interrupts disabled)",
         "quiet: no hardware access, replaced call or non-timer callback for a long stretch"};
     printf("\n=== thawmere-native report ===\n");
@@ -480,7 +506,9 @@ int main(int argc, char** argv) {
     const char* ax_layout_arg = NULL;
     const char* kpad_layout_arg = NULL;
     u64 dispatch_limit = 200000000ull;
+    u64 retrace_limit = UINT64_MAX;
     bool limit_given = false;
+    bool retraces_given = false;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--game") == 0 && i + 1 < argc)
@@ -498,14 +526,19 @@ int main(int argc, char** argv) {
         else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc) {
             dispatch_limit = strtoull(argv[++i], NULL, 0);
             limit_given = true;
+        } else if (strcmp(argv[i], "--retraces") == 0 && i + 1 < argc) {
+            retrace_limit = strtoull(argv[++i], NULL, 0);
+            retraces_given = true;
         } else {
             fprintf(stderr,
                     "usage: %s [--game <extracted dir>] [--module <g*_recomp.so>] [--map FILE] "
-                    "[--verified-map FILE] [--ax-layout FILE] [--kpad-layout FILE] [--limit N]\n",
+                    "[--verified-map FILE] [--ax-layout FILE] [--kpad-layout FILE] [--limit N] [--retraces N]\n",
                     argv[0]);
             return 2;
         }
     }
+    if (retraces_given && !limit_given)
+        dispatch_limit = UINT64_MAX;
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     char game_dir[4096];
@@ -615,7 +648,7 @@ int main(int argc, char** argv) {
     const char* gx_mode = getenv("THAWMERE_GX");
     const bool gx_aurora = gx_mode && strcmp(gx_mode, "aurora") == 0;
     const bool gx_byname = gx_aurora && gx_byname_requested(true);
-    nand_setup(boot.disc_id, nand_play_session(gx_aurora, limit_given));
+    nand_setup(boot.disc_id, nand_play_session(gx_aurora, limit_given || retraces_given));
     const char* pace = getenv("THAWMERE_PACE");
     if (!gx_aurora && pace && *pace)
         fprintf(stderr, "THAWMERE_PACE needs THAWMERE_GX=aurora; ignored\n");
@@ -699,6 +732,7 @@ int main(int argc, char** argv) {
 
     printf("running from %08x (limit %" PRIu64 " dispatches)\n", cpu.pc, dispatch_limit);
     g_rt.dispatch_limit = dispatch_limit;
+    g_rt.retrace_limit = retrace_limit;
     const RunStop stop = run(&cpu);
     report(&cpu, stop);
     system_report();

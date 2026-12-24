@@ -7,6 +7,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 
+#define CYCLES_LEFT_TICKS_MAX 0x100000000ull
 #define DEC_SIGN 0x80000000u
 #define DEC_EXCEPTION_FLAG 0x00000040u
 #define DEC_VECTOR 0x00900u
@@ -93,6 +94,22 @@ static void refresh_due(void) {
     g_timers_due = next;
 }
 
+/** Refreshes g_timers_due after a timer was set; an earlier deadline ends the module's direct calls. */
+static void refresh_due_during_run(CPUState* cpu) {
+    const u64 before = g_timers_due;
+    refresh_due();
+    if (g_timers_due < before)
+        cpu->cycle_budget = 0;
+}
+
+s64 timers_cycles_left(const CPUState* cpu, u64 cycles_uncharged) {
+    if (cpu->timebase >= g_timers_due)
+        return 0;
+    const u64 ticks = g_timers_due - cpu->timebase;
+    return (s64)((ticks < CYCLES_LEFT_TICKS_MAX ? ticks : CYCLES_LEFT_TICKS_MAX) * TIMERS_CYCLES_PER_TICK -
+                 cycles_uncharged);
+}
+
 /** Returns the timebase of retrace slot n, counted in whole retrace periods from the start of the tick. */
 static u64 retrace_time(u64 n) {
     return g_retrace_start + n * RETRACE_TICKS_PER_TWO / 2u;
@@ -106,7 +123,7 @@ static void start_retrace_tick(CPUState* cpu) {
     g_retrace_start = cpu->timebase;
     g_next_slot = 1;
     g_next_retrace = retrace_time(1);
-    refresh_due();
+    refresh_due_during_run(cpu);
 }
 
 /** Starts the retrace tick once VIInit has returned. */
@@ -212,7 +229,7 @@ void timers_tick_start(CPUState* cpu, u64 period_ticks, TimersTickFn fn) {
     g_tick_fn = fn;
     g_tick_period = period_ticks;
     g_tick_next = cpu->timebase + period_ticks;
-    refresh_due();
+    refresh_due_during_run(cpu);
 }
 
 void timers_tick_stop(void) {
@@ -260,7 +277,7 @@ void timers_clock_start(CPUState* cpu, u64 period_ticks, TimersTickFn fn) {
     g_clock_fn = fn;
     g_clock_period = period_ticks;
     g_clock_next = cpu->timebase + period_ticks;
-    refresh_due();
+    refresh_due_during_run(cpu);
 }
 
 void timers_clock_stop(void) {
@@ -305,7 +322,7 @@ void timers_dec_write(CPUState* cpu, u32 value) {
     g_dec_value = value;
     g_dec_loaded_at = cpu->timebase;
     g_dec_armed = !(value & DEC_SIGN);
-    refresh_due();
+    refresh_due_during_run(cpu);
 }
 
 /** Returns true when either OS interrupt mask in low memory masks the video interrupt. */

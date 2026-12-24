@@ -51,6 +51,7 @@ static u32 g_interrupt_context;
 static u32 g_reschedule;
 static u32 g_load_context;
 static u32 g_resume_context;
+static CPUState* g_cpu;
 
 void events_set_scheduler(u32 reschedule, u32 load_context) {
     g_reschedule = reschedule;
@@ -82,6 +83,7 @@ static void save_interrupted(CPUState* cpu, u32 context) {
 }
 
 bool events_init(CPUState* cpu) {
+    g_cpu = cpu;
     g_interrupt_context = boot_reserve(cpu, CONTEXT_RESERVE);
     if (!g_interrupt_context)
         return false;
@@ -95,8 +97,8 @@ void events_set_runner(GuestCallFn runner) {
 }
 
 /**
- * Queues a callback, marking whether a timer raised it and which owner, if any, may cancel it. Returns false when fn is
- * 0 or the queue is full.
+ * Queues a callback, marking whether a timer raised it and which owner, if any, may cancel it, and ends the module's
+ * direct calls so that the runner delivers it. Returns false when fn is 0 or the queue is full.
  */
 static bool post(u32 fn, const u32* args, u32 argc, bool timer, u32 owner) {
     if (!fn)
@@ -114,6 +116,8 @@ static bool post(u32 fn, const u32* args, u32 argc, bool timer, u32 owner) {
     e->timer = timer;
     e->owner = owner;
     g_count++;
+    if (g_cpu)
+        g_cpu->cycle_budget = 0;
     return true;
 }
 

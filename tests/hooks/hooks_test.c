@@ -51,6 +51,44 @@ static bool filtered(CPUState* cpu) {
     return g_filter_result;
 }
 
+/** Records a return trap resumption. */
+static void after(CPUState* cpu, void* context) {
+    (void)cpu;
+    g_after_calls++;
+    g_after_context = context;
+}
+
+/** Sets the registers a call site presents. */
+static void call_site(CPUState* cpu, u32 lr, u32 sp, u32 arg0) {
+    cpu->lr = lr;
+    cpu->gpr[1] = sp;
+    cpu->gpr[3] = arg0;
+}
+
+/** Tells the hooks that the module returned to the runner with pc to run next. */
+static void module_left_at(CPUState* cpu, u32 pc) {
+    cpu->pc = pc;
+    hooks_module_left(cpu);
+}
+
+/** Filter that watches the return of the call it lets through. */
+static bool watching(CPUState* cpu) {
+    g_filter_calls++;
+    hooks_after(cpu, after, NULL);
+    return false;
+}
+
+/** Observer that runs another hooked call, as a handler that calls guest code does. */
+static void nesting(CPUState* cpu) {
+    const u32 lr = cpu->lr;
+    const u32 sp = cpu->gpr[1];
+    g_observed_calls++;
+    call_site(cpu, CALLER + 8u, sp - 0x100u, 1);
+    hooks_dispatch(cpu, FN_C);
+    module_left_at(cpu, CALLER + 8u);
+    call_site(cpu, lr, sp, 7);
+}
+
 /** Records the address and boundary flag of a watched dispatch. */
 static void range_watch(CPUState* cpu, u32 address, bool boundary) {
     (void)cpu;
@@ -58,13 +96,6 @@ static void range_watch(CPUState* cpu, u32 address, bool boundary) {
     g_range_last = address;
     if (boundary)
         g_range_boundary_calls++;
-}
-
-/** Records a return trap resumption. */
-static void after(CPUState* cpu, void* context) {
-    (void)cpu;
-    g_after_calls++;
-    g_after_context = context;
 }
 
 /** Clears every counter. */
@@ -78,13 +109,6 @@ static void reset_counters(void) {
     g_range_last = 0;
     g_after_calls = 0;
     g_after_context = NULL;
-}
-
-/** Sets the registers a call site presents. */
-static void call_site(CPUState* cpu, u32 lr, u32 sp, u32 arg0) {
-    cpu->lr = lr;
-    cpu->gpr[1] = sp;
-    cpu->gpr[3] = arg0;
 }
 
 /** Runs fn with stdout redirected to a file and returns the file's text in out. */
@@ -174,18 +198,55 @@ static void test_boundary(CPUState* cpu, const SymMap* map) {
 
     call_site(cpu, CALLER, 0x1000, 7);
     check(!hooks_dispatch(cpu, FN_C) && g_filter_calls == 1, "B1 the first call reaches the filter");
+    module_left_at(cpu, FN_C);
     hooks_mark_boundary();
     check(!hooks_dispatch(cpu, FN_C) && g_filter_calls == 1, "B2 a resumption of the same call skips the filter");
     hooks_mark_boundary();
     check(!hooks_dispatch(cpu, FN_C) && g_filter_calls == 2, "B3 the record is used once");
 
     check(!hooks_dispatch(cpu, FN_C) && g_filter_calls == 3, "B4 a fresh call reaches the filter again");
+    module_left_at(cpu, FN_C);
     hooks_mark_boundary();
     cpu->gpr[3] = 8;
     check(!hooks_dispatch(cpu, FN_C) && g_filter_calls == 4, "B5 a boundary with other arguments is a new call");
     hooks_mark_boundary();
     call_site(cpu, CALLER, 0x2000, 7);
     check(!hooks_dispatch(cpu, FN_C) && g_filter_calls == 5, "B6 a boundary in another frame is a new call");
+
+    call_site(cpu, CALLER, 0x3000, 7);
+    hooks_dispatch(cpu, FN_C);
+    module_left_at(cpu, CALLER);
+    hooks_mark_boundary();
+    check(!hooks_dispatch(cpu, FN_C) && g_filter_calls == 7, "B7 a call the module made itself leaves no record");
+
+    call_site(cpu, CALLER, 0x4000, 7);
+    hooks_dispatch(cpu, FN_C);
+    module_left_at(cpu, FN_C);
+    for (u32 i = 0; i < 100u; i++) {
+        call_site(cpu, CALLER, 0x5000u + 0x10u * i, 7);
+        hooks_dispatch(cpu, FN_C);
+        module_left_at(cpu, CALLER);
+    }
+    call_site(cpu, CALLER, 0x4000, 7);
+    hooks_mark_boundary();
+    check(!hooks_dispatch(cpu, FN_C) && g_filter_calls == 108,
+          "B8 a waiting call keeps its record while others are made");
+
+    hooks_filter(map, "fn_a", watching);
+    call_site(cpu, CALLER, 0x1000, 7);
+    hooks_dispatch(cpu, FN_A);
+    check(cpu->lr == HOOKS_RETURN_TRAP && g_filter_calls == 109, "B9 the return of the call is watched");
+    module_left_at(cpu, FN_A);
+    hooks_mark_boundary();
+    check(!hooks_dispatch(cpu, FN_A) && g_filter_calls == 109, "B10 a resumed call with a watched return is not new");
+    hooks_drop_returns(0);
+
+    hooks_observe(map, "fn_b", nesting);
+    call_site(cpu, CALLER, 0x1000, 7);
+    hooks_dispatch(cpu, FN_B);
+    module_left_at(cpu, FN_B);
+    hooks_mark_boundary();
+    check(!hooks_dispatch(cpu, FN_B) && g_observed_calls == 1, "B11 a handler's own calls keep the record");
 }
 
 /** Tests the return trap. */

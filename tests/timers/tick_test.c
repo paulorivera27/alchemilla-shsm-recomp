@@ -131,6 +131,7 @@ int main(void) {
     poll_at(&cpu, retrace_at(5), true);
     check(timers_retraces() == 0, "no retrace before VIInit returns");
     check(g_timers_due == TIMERS_NO_DEADLINE, "nothing is due before VIInit returns");
+    check(timers_cycles_left(&cpu, 0) > 0, "without a deadline the cycles left are positive");
 
     run_hooked(&cpu, FAKE_UNMASK, START_TB, false, "__OSUnmaskInterrupts runs unwatched before the tick");
     run_hooked(&cpu, FAKE_VI_INIT, START_TB, true, "the first VIInit runs and its return is watched");
@@ -226,6 +227,34 @@ int main(void) {
         check(g_timers_due == first + 2u * quarter, "the late native tick handles one period per poll");
         timers_tick_stop();
         check(g_timers_due == retrace_at(16), "stopping the native tick leaves only the retrace deadline");
+    }
+
+    {
+        const u64 due = g_timers_due;
+        const u64 now = cpu.timebase;
+        cpu.timebase = due - 2u;
+        check(timers_cycles_left(&cpu, 0) == (s64)(2u * TIMERS_CYCLES_PER_TICK), "the cycles left reach the deadline");
+        check(timers_cycles_left(&cpu, 5u) == (s64)(2u * TIMERS_CYCLES_PER_TICK - 5u),
+              "cycles already run in the tick are taken off");
+        cpu.timebase = due;
+        check(timers_cycles_left(&cpu, 0) == 0, "no cycles are left at the deadline");
+        cpu.timebase = now;
+        cpu.cycle_budget = 100;
+        timers_dec_write(&cpu, (u32)(due - cpu.timebase) + 100u);
+        check(g_timers_due == due && cpu.cycle_budget == 100, "a later deadline keeps the module's cycle budget");
+        timers_dec_write(&cpu, 1u);
+        check(g_timers_due < due && cpu.cycle_budget == 0, "an earlier deadline ends the module's cycle budget");
+        cpu.cycle_budget = 100;
+        timers_tick_start(&cpu, 1u, queue_other);
+        check(cpu.cycle_budget == 0, "an earlier native tick ends the module's cycle budget");
+        timers_tick_stop();
+        events_init(&cpu);
+        cpu.cycle_budget = 100;
+        check(!events_post_owned(0, NULL, 0, 1u) && cpu.cycle_budget == 100,
+              "a callback that is not queued keeps the module's cycle budget");
+        events_post(FAKE_OTHER, NULL, 0);
+        check(cpu.cycle_budget == 0, "a queued callback ends the module's cycle budget");
+        check(events_cancel(FAKE_OTHER) == 1u, "the queued callback is removed again");
     }
 
     check(g_observations == timers_retraces() && g_observed == timers_retraces(),

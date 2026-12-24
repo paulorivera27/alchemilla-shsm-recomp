@@ -81,6 +81,12 @@ void hooks_drop_returns(u32 mark);
 /** Marks the next dispatched address as a dispatch boundary rather than a call site. */
 void hooks_mark_boundary(void);
 
+/**
+ * Tells the hooks that the module has returned to the runner. When it stopped at a call its call site let through but
+ * before making it, the dispatch of that call at the next boundary does not run the handler again.
+ */
+void hooks_module_left(const CPUState* cpu);
+
 /** Runs the handler for address if one is registered, returning true when handled. */
 bool hooks_dispatch(CPUState* cpu, u32 address);
 

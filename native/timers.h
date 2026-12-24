@@ -21,6 +21,12 @@ extern "C" {
 extern u64 g_timers_due;
 
 /**
+ * Returns the CPU cycles from now to g_timers_due, bounded when no deadline is near, or 0 when it is reached.
+ * cycles_uncharged is the part of a timebase tick already run, less than TIMERS_CYCLES_PER_TICK.
+ */
+s64 timers_cycles_left(const CPUState* cpu, u64 cycles_uncharged);
+
+/**
  * Resets the native tick and resolves what a retrace tick needs from the map: OSWakeupThread and the video library's
  * retrace count, retrace queue and pre- and post-retrace callback slots. Hooks and prints nothing.
  */

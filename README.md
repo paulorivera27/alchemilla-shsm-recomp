@@ -62,7 +62,7 @@ build once more.
 
 ```sh
 build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*_recomp.so>] \
-  [--map FILE] [--verified-map FILE] [--ax-layout FILE] [--kpad-layout FILE] [--limit N]
+  [--map FILE] [--verified-map FILE] [--ax-layout FILE] [--kpad-layout FILE] [--limit N] [--retraces N]
 ```
 
 | Option | Effect |
@@ -74,6 +74,7 @@ build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*
 | `--ax-layout FILE` | The audio layout descriptor |
 | `--kpad-layout FILE` | The controller tuning layout |
 | `--limit N` | Dispatch limit after which the run stops (default 200000000); giving it also rules out a play session (see `THAWMERE_NAND`) |
+| `--retraces N` | Stops the run at the N-th signalled retrace, so runs of different module builds end at the same retrace; without `--limit` there is then no dispatch limit. Giving it also rules out a play session (see `THAWMERE_NAND`) |
 
 The run is headless unless `THAWMERE_GX=aurora` is set, and prints a report when it stops: stop reason, call stack and
 every hardware register access by device. Ctrl-C, `SIGTERM` and `SIGHUP` (a closed terminal) stop the run and print the
@@ -243,7 +244,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
   as lowercase hex>/data`, made at the first init.
 - `<dir>` is an existing folder, absolute or relative to the start directory. Set but empty, or not an existing
   folder: the run starts and every NAND call but `NANDInit` fails (no fallback).
-- Unset: in a play session (`THAWMERE_GX=aurora`, no `--limit`, `THAWMERE_PAD` not set at all)
+- Unset: in a play session (`THAWMERE_GX=aurora`, no `--limit` or `--retraces`, `THAWMERE_PAD` not set at all)
   `$XDG_DATA_HOME/Thawmere/nand` when `XDG_DATA_HOME` is absolute, else `~/.local/share/Thawmere/nand` (made with mode
   0700 when missing); any other run gets no saves.
 - Writes are allowed only inside the game's own folder; the start line says where the folder came from, never its path.

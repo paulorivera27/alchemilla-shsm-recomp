@@ -225,6 +225,8 @@ typedef struct PassedCall {
 
 static PassedCall g_passed[PASSED_MAX];
 static u32 g_passed_count;
+static PassedCall g_let_through;
+static bool g_let_through_set;
 static bool g_at_boundary;
 
 /** True when the call site's arguments, return address and stack pointer match a record. */
@@ -249,24 +251,26 @@ static bool take_repeat(const CPUState* cpu, u32 address) {
     return false;
 }
 
-/** Records a call site that let the function run, replacing an older record from the same frame. */
-static void note_passed(const CPUState* cpu, u32 address) {
-    for (u32 i = g_passed_count; i-- > 0;) {
-        if (g_passed[i].lr == cpu->lr && g_passed[i].sp == cpu->gpr[1]) {
-            memmove(&g_passed[i], &g_passed[i + 1], sizeof(g_passed[0]) * (g_passed_count - i - 1));
-            g_passed_count--;
-        }
-    }
+/** Remembers the newest call site that let the function run, as the module sees it after the handler. */
+static void note_let_through(const CPUState* cpu, u32 address) {
+    g_let_through.address = address;
+    g_let_through.lr = cpu->lr;
+    g_let_through.sp = cpu->gpr[1];
+    memcpy(g_let_through.args, &cpu->gpr[3], sizeof(g_let_through.args));
+    g_let_through_set = true;
+}
+
+void hooks_module_left(const CPUState* cpu) {
+    if (!g_let_through_set)
+        return;
+    g_let_through_set = false;
+    if (!same_call(&g_let_through, cpu, cpu->pc))
+        return;
     if (g_passed_count == PASSED_MAX) {
         memmove(&g_passed[0], &g_passed[1], sizeof(g_passed[0]) * (PASSED_MAX - 1));
         g_passed_count--;
     }
-    PassedCall* p = &g_passed[g_passed_count++];
-    p->address = address;
-    p->lr = cpu->lr;
-    p->sp = cpu->gpr[1];
-    for (u32 i = 0; i < 8; i++)
-        p->args[i] = cpu->gpr[3 + i];
+    g_passed[g_passed_count++] = g_let_through;
 }
 
 #define RETURN_MAX 16u
@@ -363,8 +367,6 @@ static __attribute__((noinline)) bool dispatch_slow(CPUState* cpu, u32 address, 
     bool handled = hook && !hook->observe;
     if (hook && hook->filter)
         handled = hook->filter(cpu);
-    if (hook && !handled && !boundary)
-        note_passed(cpu, address);
     if (g_log_enabled)
         log_call(address, handled);
     if (g_tail_size && (!g_tail_total || g_tail[(g_tail_next + g_tail_size - 1u) % g_tail_size].address != address)) {
@@ -381,6 +383,8 @@ static __attribute__((noinline)) bool dispatch_slow(CPUState* cpu, u32 address, 
         hook->fn(cpu);
     if (handled)
         g_handled_total++;
+    else if (!boundary)
+        note_let_through(cpu, address);
     return handled;
 }
 

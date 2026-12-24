@@ -73,7 +73,7 @@ set -f
 for LEVEL in ${MODULES:-3}; do
   DIR=modules
   [ "$LEVEL" = 3 ] && DIR=modules-o3
-  DOLRECOMP_CALLSITE_HOOKS=1 CFLAGS="-march=$MARCH $LINE_TABLES" \
+  DOLRECOMP_CALLSITE_HOOKS=1 DOLRECOMP_UNSAFE_DIRECT_CALLS=1 CFLAGS="-march=$MARCH $LINE_TABLES" \
     "$OUT/lib/ModernGekko/moderngekko-port" build "$GAME" --backend c --toolchain "$TOOLCHAIN" \
     --opt-level "$LEVEL" --output "$OUT/$DIR"
 done
