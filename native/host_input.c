@@ -160,6 +160,10 @@ const char* host_gesture_name(HostGesture gesture) {
     return gesture < HOST_GESTURE_COUNT ? g_gesture_names[gesture] : "?";
 }
 
+const char* host_mouse_button_name(HostMouseButton button) {
+    return (unsigned)button < HOST_MOUSE_BUTTON_COUNT ? g_mouse_names[button] : "?";
+}
+
 /** Returns the index of name in a table of n names, or -1. */
 static int find_name(const char* const* names, int n, const char* name) {
     for (int i = 0; i < n; i++)
@@ -244,7 +248,7 @@ static void source_text(const HostBind* b, char* out, size_t size) {
         break;
     }
     case SRC_MOUSE:
-        snprintf(out, size, "mouse:%s", g_mouse_names[b->code]);
+        snprintf(out, size, "mouse:%s", host_mouse_button_name((HostMouseButton)b->code));
         break;
     case SRC_PAD_BUTTON:
         snprintf(out, size, "pad:%s", g_pad_button_names[b->code]);

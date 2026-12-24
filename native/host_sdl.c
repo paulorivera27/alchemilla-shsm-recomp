@@ -26,9 +26,6 @@ static char g_pad_label[HOST_PADS][PAD_LABEL_SIZE];
 static bool g_cursor_hidden;
 static bool g_log_input;
 
-/** The mouse button names of the bindings file, in HostMouseButton order. */
-static const char* const g_button_names[HOST_MOUSE_BUTTON_COUNT] = {"left", "right", "middle", "x1", "x2"};
-
 static bool g_mouse_pending;
 static bool g_mouse_on;
 static uint64_t g_mouse_retrace;
@@ -306,7 +303,7 @@ void host_sdl_event(const SDL_Event* event) {
         const bool down = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         host_input_mouse_button(input, button, down);
         if (button < HOST_MOUSE_BUTTON_COUNT)
-            log_press("button", g_button_names[button], down);
+            log_press("button", host_mouse_button_name(button), down);
         break;
     }
     case SDL_EVENT_MOUSE_MOTION:

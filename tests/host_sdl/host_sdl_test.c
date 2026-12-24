@@ -319,6 +319,32 @@ static void test_input_log(void) {
     unsetenv("THAWMERE_INPUT_LOG");
 }
 
+/** The input log names every mouse button and writes nothing for a button the bindings do not know. */
+static void test_button_log(void) {
+    static const struct {
+        Uint8 button;
+        const char* line;
+    } cases[] = {
+        {SDL_BUTTON_LEFT, "[input] r70 button down left\n"},     {SDL_BUTTON_RIGHT, "[input] r70 button down right\n"},
+        {SDL_BUTTON_MIDDLE, "[input] r70 button down middle\n"}, {SDL_BUTTON_X1, "[input] r70 button down x1\n"},
+        {SDL_BUTTON_X2, "[input] r70 button down x2\n"},         {SDL_BUTTON_X2 + 1, ""}};
+    setenv("THAWMERE_INPUT_LOG", "1", 1);
+    host_sdl_start();
+    g_retraces = 70;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        SDL_Event event = {0};
+        char text[256];
+        event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        event.button.button = cases[i].button;
+        const int saved = capture_begin();
+        host_sdl_event(&event);
+        capture_end(saved, text, sizeof(text));
+        check(strcmp(text, cases[i].line) == 0, "the input log names the mouse button");
+    }
+    host_sdl_stop();
+    unsetenv("THAWMERE_INPUT_LOG");
+}
+
 /** With a picture narrower than the window the pointer runs from edge to edge of the picture; the bars are outside. */
 static void test_narrow_picture(void) {
     char text[4096];
@@ -356,6 +382,7 @@ int main(void) {
     test_rumble();
     test_cursor();
     test_input_log();
+    test_button_log();
     test_narrow_picture();
     remove(path);
     rmdir(dir);

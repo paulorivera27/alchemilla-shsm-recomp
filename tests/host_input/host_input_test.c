@@ -699,6 +699,56 @@ static uint32_t held_gestures(const HostInput* in) {
     return mask;
 }
 
+/** Each mouse button's name is what the parser takes for that button and what the writer prints; others are safe. */
+static void test_mouse_names(void) {
+    static const char* const expected[HOST_MOUSE_BUTTON_COUNT] = {"left", "right", "middle", "x1", "x2"};
+    static char written[FILE_MAX];
+    char help[128] = "mouse:<";
+    for (int i = 0; i < HOST_MOUSE_BUTTON_COUNT; i++) {
+        const HostMouseButton button = (HostMouseButton)i;
+        const char* name = host_mouse_button_name(button);
+        check(strcmp(name, expected[i]) == 0, "a mouse button has its name");
+        const size_t used = strlen(help);
+        snprintf(help + used, sizeof(help) - used, "%s%s", name, i + 1 < HOST_MOUSE_BUTTON_COUNT ? "|" : ">");
+
+        char text[128], source[64], line[64];
+        snprintf(source, sizeof(source), "mouse:%s", name);
+        snprintf(text, sizeof(text), "[profile keyboard]\none = %s\n", source);
+        HostConfig c;
+        check(host_config_parse(&c, text, NULL) == 0 && binds(&c, 0, "one", source),
+              "the parser takes a mouse button's name and the binding reads back as it");
+        FILE* f = tmpfile();
+        if (!f) {
+            test_fail("a file for the written bindings");
+            return;
+        }
+        host_config_write(&c, f);
+        slurp(f, written, sizeof(written));
+        fclose(f);
+        snprintf(line, sizeof(line), "\n#one = %s\n", source);
+        check(count_of(written, line) == 1, "the writer prints a mouse button's name");
+
+        HostInput in;
+        host_input_init(&in, &c);
+        host_input_set_live(&in, true);
+        host_input_mouse_button(&in, button, true);
+        const bool pressed = samples(&in, 1).buttons & 0x0200u;
+        host_input_mouse_button(&in, button, false);
+        for (int other = 0; other < HOST_MOUSE_BUTTON_COUNT; other++)
+            if (other != i)
+                host_input_mouse_button(&in, (HostMouseButton)other, true);
+        check(pressed && !(samples(&in, 1).buttons & 0x0200u), "a mouse button's name binds that button only");
+    }
+    check(strstr(written, help) != NULL, "the written file's help names every mouse button");
+
+    static const int outside[] = {HOST_MOUSE_BUTTON_COUNT, HOST_MOUSE_BUTTON_COUNT + 1, 255, -1};
+    for (size_t i = 0; i < sizeof(outside) / sizeof(outside[0]); i++)
+        check(strcmp(host_mouse_button_name((HostMouseButton)outside[i]), "?") == 0,
+              "a mouse button out of range has the name ?");
+    HostConfig c;
+    check(host_config_parse(&c, "[profile keyboard]\none = mouse:?\n", NULL) == 1, "the parser refuses the name ?");
+}
+
 /** V21: every base input of the default gamepad profile gives exactly its function. */
 static void test_default_pad(void) {
     static const struct {
@@ -1280,6 +1330,7 @@ int main(void) {
     test_long_lines();
     test_written_file();
     test_out_of_memory();
+    test_mouse_names();
     test_profiles();
     test_default_pad();
     test_layer();

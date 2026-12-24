@@ -204,6 +204,9 @@ typedef struct HostInput {
 /** Returns the generic name of a gesture (gesture_push style without the prefix: "push"). */
 const char* host_gesture_name(HostGesture gesture);
 
+/** Returns the name of a mouse button as the bindings file takes it after "mouse:", "?" when button is out of range. */
+const char* host_mouse_button_name(HostMouseButton button);
+
 /**
  * Fills config with the defaults: a keyboard and mouse profile and a gamepad profile with a gesture layer, both on
  * channel 1 and both presenting a Wii Remote with a Nunchuk.
