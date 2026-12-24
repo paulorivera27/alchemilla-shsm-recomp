@@ -48,7 +48,7 @@ constexpr u32 kLogShown = 20u;
 constexpr auto kReadbackWait = std::chrono::seconds(5);
 constexpr unsigned long kMaxScale = 8ul;
 constexpr unsigned long kNativeLines = 480ul;
-constexpr unsigned long kDefaultLines = 1080ul;
+constexpr unsigned long kDefaultLines = 2160ul;
 constexpr unsigned long kMaxLines = kNativeLines * kMaxScale;
 
 CPUState* g_cpu;
@@ -690,7 +690,7 @@ AuroraBackend backend_from_env() {
 }
 
 /**
- * Reads THAWMERE_RES: 1080p when unset or empty, whatever the window's size; auto (render at the window's size), native
+ * Reads THAWMERE_RES: 2160p when unset or empty, whatever the window's size; auto (render at the window's size), native
  * (the game's own framebuffer size), Nx for N times native (1-8) or Np for N lines (480-3840). Returns the scale over
  * native, 0 for auto; any other value is reported and the default is used.
  */
@@ -709,7 +709,7 @@ float render_scale_from_env() {
         return static_cast<float>(value);
     if (end && end[0] == 'p' && end[1] == 0 && value >= kNativeLines && value <= kMaxLines)
         return static_cast<float>(value) / static_cast<float>(kNativeLines);
-    std::fprintf(stderr, "[gx] THAWMERE_RES \"%s\" is not auto, native, 1x-8x or 480p-3840p; using 1080p\n", text);
+    std::fprintf(stderr, "[gx] THAWMERE_RES \"%s\" is not auto, native, 1x-8x or 480p-3840p; using 2160p\n", text);
     return kDefaultScale;
 }
 
