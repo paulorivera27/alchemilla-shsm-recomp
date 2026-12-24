@@ -4,8 +4,8 @@
 # Output: build/linux-<arch>/. Extracts the disc from private/ first if needed (scripts/extract-disc.sh).
 # Installs the repository's git hooks (scripts/install-hooks.sh) when run inside a git checkout.
 # Needs: cmake ninja clang lld git python3 (see lib/ModernGekko for the rest) and, for the Aurora graphics backend the
-# runner links, SDL3, libxxhash, GoogleTest, abseil, zlib, libpng, freetype, sqlite3 and zstd. The first configure
-# downloads only Aurora's prebuilt Dawn package, imgui and Tracy into the build tree.
+# runner links, SDL3, libxxhash, GoogleTest, abseil, zlib, zlib-ng, libpng, freetype, sqlite3 and zstd. The first
+# configure downloads only Aurora's prebuilt Dawn package, imgui and Tracy into the build tree.
 # Tuning (environment):
 #   MARCH=native        CPU target for the game module
 #   MODULES=3           game modules to build: 3 (optimised, build/.../modules-o3; the runner's default) and, on

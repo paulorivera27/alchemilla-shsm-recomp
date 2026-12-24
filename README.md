@@ -47,8 +47,8 @@ tests/legal-check/selftest.sh   # optional: proves the guard works
 Put your own dump of the game in `private/`, then run `scripts/extract-disc.sh` and `scripts/build-linux.sh`. After a
 build, `scripts/run-tests.sh` runs the unit tests and the guard self-test.
 
-The runner links Aurora, so the build needs SDL3, libxxhash, GoogleTest, abseil, zlib, libpng, freetype, sqlite3 and
-zstd installed, and a first configure downloads Aurora's prebuilt Dawn package, imgui and Tracy into `build/`.
+The runner links Aurora, so the build needs SDL3, libxxhash, GoogleTest, abseil, zlib, zlib-ng, libpng, freetype, sqlite3
+and zstd installed, and a first configure downloads Aurora's prebuilt Dawn package, imgui and Tracy into `build/`.
 
 The build makes the level 3 game module in `build/linux-x86_64/modules-o3` (`MODULES=3` in `scripts/build-linux.sh`);
 `MODULES="0 3"` also makes the level 0 module in `build/linux-x86_64/modules`, and `MODULES=0` only that one, for a
@@ -215,7 +215,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
 
 | Variable | Values | Effect |
 |---|---|---|
-| `THAWMERE_ZLIB` | `native\|digest\|check\|game` | The game's zlib decompression: `native` (the default) runs each stream on the system's zlib, `digest` does the same and reports a digest of the output for comparing runs, `check` lets the game's own zlib run and compares the system's zlib with every call (the report counts mismatches and gives the same digest), `game` leaves it to the game; a stream that cannot be bound (table full, stream outside memory) stays with the game's zlib. Any other value is reported and the default used |
+| `THAWMERE_ZLIB` | `native\|digest\|check\|game` | The game's zlib decompression: `native` (the default) runs each stream on the system's zlib-ng, `digest` does the same and reports a digest of the output for comparing runs, `check` lets the game's own zlib run and compares the system's zlib-ng with every call (the report counts mismatches and gives a digest of the game's output, which can cover other calls than a `digest` run's), `game` leaves it to the game; a stream that cannot be bound (table full, stream outside memory) stays with the game's zlib. Any other value is reported and the default used |
 | `THAWMERE_MESH` | `0\|1` | The game's matrix products, point transforms and vertex skinning: `1` (the default) runs them natively, `0` leaves them to the game; a call with data outside memory, another number format or overlapping buffers stays with the game's code. Skinning also needs the mesh layout file. Any other value is reported and the default used |
 
 ### Audio

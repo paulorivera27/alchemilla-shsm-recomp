@@ -7,7 +7,7 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include <zlib.h>
+#include <zlib-ng.h>
 
 #define FN_INIT 0x80001000u
 #define FN_INIT2 0x80001100u
@@ -37,9 +37,9 @@
 
 static u8 g_data[DATA_SIZE];
 static u8 g_packed[DATA_SIZE * 2u];
-static uLongf g_packed_size;
+static size_t g_packed_size;
 static u8 g_raw[DATA_SIZE * 2u];
-static uLong g_raw_size;
+static size_t g_raw_size;
 static u64 g_native_digest;
 
 /** Calls the hooked function at fn with up to four arguments. Returns true when a hook handled it; r3 holds the result.
@@ -75,16 +75,16 @@ static void make_data(void) {
         g_data[i] = (u8)((i / 97u) ^ ((x >> 16) & 7u));
     }
     g_packed_size = sizeof(g_packed);
-    compress2(g_packed, &g_packed_size, g_data, DATA_SIZE, 6);
-    z_stream z = {0};
-    deflateInit2(&z, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY);
+    zng_compress2(g_packed, &g_packed_size, g_data, DATA_SIZE, 6);
+    zng_stream z = {0};
+    zng_deflateInit2(&z, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY);
     z.next_in = g_data;
     z.avail_in = DATA_SIZE;
     z.next_out = g_raw;
     z.avail_out = sizeof(g_raw);
-    deflate(&z, Z_FINISH);
+    zng_deflate(&z, Z_FINISH);
     g_raw_size = z.total_out;
-    deflateEnd(&z);
+    zng_deflateEnd(&z);
 }
 
 /** Inflates src through the hooks in chunks of in_chunk and out_chunk bytes. Returns the last code; *out_size gets the
@@ -136,7 +136,7 @@ static void test_native(CPUState* cpu, const SymMap* map) {
           "N9 the output matches the data");
     check(mem_read32(cpu, STRM + ZS_TOTAL_IN) == g_packed_size && mem_read32(cpu, STRM + ZS_TOTAL_OUT) == DATA_SIZE,
           "N10 total_in and total_out count the stream");
-    check(mem_read32(cpu, STRM + ZS_ADLER) == (u32)adler32(adler32(0, NULL, 0), g_data, DATA_SIZE),
+    check(mem_read32(cpu, STRM + ZS_ADLER) == (u32)zng_adler32(zng_adler32(0, NULL, 0), g_data, DATA_SIZE),
           "N11 adler holds the data's checksum");
     check(mem_read32(cpu, STRM + ZS_NEXT_IN) == IN_ADDR + g_packed_size && !mem_read32(cpu, STRM + ZS_AVAIL_IN),
           "N12 next_in moved past the consumed input");
@@ -221,10 +221,10 @@ static void test_native(CPUState* cpu, const SymMap* map) {
 typedef enum { FAULT_NONE, FAULT_BYTE, FAULT_AVAIL_OUT, FAULT_END_ADLER } Fault;
 
 /**
- * Stands in for the game's inflate in check mode: runs host zlib on game, writes the guest fields as zlib 1.x does
+ * Stands in for the game's inflate in check mode: runs host zlib-ng on game, writes the guest fields as zlib 1.x does
  * (a raw stream leaves adler alone) and returns.
  */
-static void game_inflate(CPUState* cpu, z_stream* game, u32 strm, bool raw, Fault fault) {
+static void game_inflate(CPUState* cpu, zng_stream* game, u32 strm, bool raw, Fault fault) {
     const u32 next_in = mem_read32(cpu, strm + ZS_NEXT_IN);
     const u32 avail_in = mem_read32(cpu, strm + ZS_AVAIL_IN);
     const u32 next_out = mem_read32(cpu, strm + ZS_NEXT_OUT);
@@ -233,7 +233,7 @@ static void game_inflate(CPUState* cpu, z_stream* game, u32 strm, bool raw, Faul
     game->avail_in = avail_in;
     game->next_out = guest_range(cpu, next_out, avail_out);
     game->avail_out = avail_out;
-    const int ret = inflate(game, Z_NO_FLUSH);
+    const int ret = zng_inflate(game, Z_NO_FLUSH);
     const u32 produced = avail_out - game->avail_out;
     if (fault == FAULT_BYTE && produced)
         game->next_out[-1] ^= 1u;
@@ -268,11 +268,11 @@ static StreamSpec packed_spec(void) {
 
 /** Runs one check-mode stream with a stand-in game zlib that applies fault to call fault_at. */
 static void check_stream_spec(CPUState* cpu, StreamSpec spec, u32 fault_at, Fault fault) {
-    z_stream game = {0};
+    zng_stream game = {0};
     const bool handled = spec.init2 ? call(cpu, FN_INIT2, STRM, (u32)spec.wbits, VERSION_ADDR, STREAM_SIZE)
                                     : call(cpu, FN_INIT, STRM, VERSION_ADDR, STREAM_SIZE, 0);
     check(!handled && cpu->lr == HOOKS_RETURN_TRAP, "C1 check-mode init lets the game run and waits for its return");
-    inflateInit2(&game, spec.wbits);
+    zng_inflateInit2(&game, spec.wbits);
     mem_write32(cpu, STRM + ZS_TOTAL_OUT, 0);
     mem_write32(cpu, STRM + ZS_ADLER, 1u);
     cpu->gpr[3] = Z_OK;
@@ -285,7 +285,7 @@ static void check_stream_spec(CPUState* cpu, StreamSpec spec, u32 fault_at, Faul
     for (u32 n = 0; ret == Z_OK; n++) {
         if (n == spec.reset_at) {
             check(!call(cpu, FN_RESET, STRM, 0, 0, 0), "C11 check-mode reset lets the game run");
-            inflateReset(&game);
+            zng_inflateReset(&game);
             mem_write32(cpu, STRM + ZS_TOTAL_OUT, 0);
             mem_write32(cpu, STRM + ZS_ADLER, 1u);
             fed = 0;
@@ -300,7 +300,7 @@ static void check_stream_spec(CPUState* cpu, StreamSpec spec, u32 fault_at, Faul
         written += 3000u - mem_read32(cpu, STRM + ZS_AVAIL_OUT);
         hooks_return(cpu);
     }
-    inflateEnd(&game);
+    zng_inflateEnd(&game);
     check(!call(cpu, FN_END, STRM, 0, 0, 0), "C3 check-mode end lets the game run");
 }
 

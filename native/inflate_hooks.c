@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <zlib.h>
+#include <zlib-ng.h>
 
 #define GUEST_STREAM_SIZE 56u
 #define ZS_NEXT_IN 0x00u
@@ -32,7 +32,7 @@ typedef struct {
     bool used;
     bool broken;
     bool raw;
-    z_stream z;
+    zng_stream z;
 } Stream;
 
 typedef struct {
@@ -104,7 +104,7 @@ static Stream* find_stream(u32 strm) {
 
 /** Ends and frees the host stream of s. */
 static void drop_stream(Stream* s) {
-    inflateEnd(&s->z);
+    zng_inflateEnd(&s->z);
     s->used = false;
     if (g_last == s)
         g_last = NULL;
@@ -138,7 +138,7 @@ static int open_stream(u32 strm, int wbits, Stream** out) {
     if (!s)
         return Z_MEM_ERROR;
     memset(&s->z, 0, sizeof(s->z));
-    const int ret = inflateInit2(&s->z, wbits);
+    const int ret = zng_inflateInit2(&s->z, wbits);
     if (ret != Z_OK)
         return ret;
     s->guest = strm;
@@ -208,7 +208,7 @@ static bool native_reset(CPUState* cpu) {
     if (!s)
         return false;
     g_stats.resets++;
-    inflateReset(&s->z);
+    zng_inflateReset(&s->z);
     mem_write32(cpu, strm + ZS_TOTAL_IN, 0);
     mem_write32(cpu, strm + ZS_TOTAL_OUT, 0);
     mem_write32(cpu, strm + ZS_MSG, 0);
@@ -255,7 +255,7 @@ static bool native_inflate(CPUState* cpu) {
     s->z.avail_in = avail_in;
     s->z.next_out = out;
     s->z.avail_out = avail_out;
-    const int ret = inflate(&s->z, (int)hook_arg(cpu, 1));
+    const int ret = zng_inflate(&s->z, (int)hook_arg(cpu, 1));
     const u32 consumed = avail_in - s->z.avail_in;
     const u32 produced = avail_out - s->z.avail_out;
     g_stats.bytes_in += consumed;
@@ -378,7 +378,7 @@ static bool check_reset(CPUState* cpu) {
     Stream* s = find_stream(hook_arg(cpu, 0));
     if (s) {
         g_stats.resets++;
-        inflateReset(&s->z);
+        zng_inflateReset(&s->z);
     }
     return false;
 }
@@ -405,7 +405,7 @@ static void check_inflate_done(CPUState* cpu, void* context) {
     s->z.avail_in = p->avail_in;
     s->z.next_out = g_out_copy;
     s->z.avail_out = p->avail_out;
-    const int ret = inflate(&s->z, p->flush);
+    const int ret = zng_inflate(&s->z, p->flush);
     g_stats.compared++;
     const u32 produced = p->avail_out - s->z.avail_out;
     g_stats.bytes_in += p->avail_in - s->z.avail_in;

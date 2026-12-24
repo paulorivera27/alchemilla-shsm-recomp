@@ -8,13 +8,13 @@
 extern "C" {
 #endif
 
-/** Number of streams that can run on host zlib at once; further streams stay with the game's zlib. */
+/** Number of streams that can run on host zlib-ng at once; further streams stay with the game's zlib. */
 #define INFLATE_HOOKS_STREAMS 64u
 
 /**
  * Hooks the game's zlib inflate API by name: inflateInit_, inflateInit2_, inflateReset, inflate and inflateEnd. mode is
- * THAWMERE_ZLIB: NULL, empty or "native" runs each stream on host zlib; "digest" does the same and folds the output
- * into a digest; "check" lets the game's zlib run, compares host zlib with every inflate call and folds the game's
+ * THAWMERE_ZLIB: NULL, empty or "native" runs each stream on host zlib-ng; "digest" does the same and folds the output
+ * into a digest; "check" lets the game's zlib run, compares host zlib-ng with every inflate call and folds the game's
  * output; "game" hooks nothing. Any other value is reported and the default used. The stream calls are hooked before
  * the inits, so no stream binds unless all three are hooked. Returns false when a name is missing from the map, already
  * hooked or cannot be hooked; the game's zlib then runs. Ends every host stream and clears the counts first.
