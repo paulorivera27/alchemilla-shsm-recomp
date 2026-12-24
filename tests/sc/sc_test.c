@@ -909,6 +909,169 @@ static void test_exports(void) {
     check(sc_display_offset_h() == -128, "S18j the display offset is a signed byte");
 }
 
+typedef struct {
+    const char* variable;
+    const char* label;
+    const char* item;
+    int fn;
+    u32 fallback;
+    u32 stored;
+    const char* list;
+    const char* bad[3];
+    const char* words[11];
+} Variable;
+
+static const Variable g_variables[] = {
+    {"THAWMERE_LANGUAGE",
+     "language",
+     "IPL.LNG",
+     F_LNG,
+     1,
+     5,
+     "japanese, english, german, french, spanish, italian, dutch, simplified-chinese, traditional-chinese, korean",
+     {"klingon", "French", "french "},
+     {"japanese", "english", "german", "french", "spanish", "italian", "dutch", "simplified-chinese",
+      "traditional-chinese", "korean", NULL}},
+    {"THAWMERE_SOUND",
+     "sound",
+     "IPL.SND",
+     F_SND,
+     1,
+     2,
+     "mono, stereo, surround",
+     {"2", "Mono", "mono "},
+     {"mono", "stereo", "surround", NULL}},
+    {"THAWMERE_SCREENSAVER",
+     "screen saver",
+     "IPL.SSV",
+     F_SSV,
+     0,
+     1,
+     "off, on",
+     {"1", "ON", "on "},
+     {"off", "on", NULL}},
+};
+
+/** Returns true when text says that the variable's setting comes from source. */
+static bool source_is(const char* text, const Variable* v, const char* source) {
+    char want[96];
+    snprintf(want, sizeof(want), "; %s from %s", v->label, source);
+    const char* p = strstr(text, want);
+    return p && (p[strlen(want)] == ';' || p[strlen(want)] == '\n');
+}
+
+/** Checks one variable: its words, its place before the stored item, empty and unknown values, and the notes. */
+static void check_variable(const Variable* v, const Builder* stored) {
+    char message[160];
+#define CHECK_VARIABLE(condition, text)                                                                                \
+    do {                                                                                                               \
+        snprintf(message, sizeof(message), "%s: %s", v->variable, text);                                               \
+        check(condition, message);                                                                                     \
+    } while (0)
+
+    for (u32 i = 0; v->words[i]; i++) {
+        setenv(v->variable, v->words[i], 1);
+        const long mark = log_mark();
+        start("t-var-none", NULL, 0);
+        CHECK_VARIABLE(get(v->fn) == i, "S19a each accepted value gives its answer without a file");
+        CHECK_VARIABLE(!logged_since(mark, v->item) && !strstr(report_text(), v->item),
+                       "S19b an item its variable answers is noted nowhere");
+        CHECK_VARIABLE(!logged_since(mark, "is not one of"), "S19c an accepted value is not reported");
+        CHECK_VARIABLE(source_is(log_text(mark), v, v->variable) && source_is(report_text(), v, v->variable),
+                       "S19d the start line and the report name the variable");
+        start_builder("t-var-file", stored);
+        CHECK_VARIABLE(get(v->fn) == i, "S19e the variable wins over a valid stored item");
+    }
+    setenv(v->variable, v->words[0], 1);
+    start_builder("t-var-file", stored);
+    setenv(v->variable, v->words[1], 1);
+    CHECK_VARIABLE(get(v->fn) == 0, "S19f the choice is fixed at the start");
+
+    setenv(v->variable, "", 1);
+    long mark = log_mark();
+    start_builder("t-var-file", stored);
+    CHECK_VARIABLE(get(v->fn) == v->stored && source_is(log_text(mark), v, v->item) &&
+                       source_is(report_text(), v, v->item),
+                   "S19g an empty value leaves the stored item, named as the source");
+    start("t-var-none", NULL, 0);
+    CHECK_VARIABLE(get(v->fn) == v->fallback && source_is(report_text(), v, "default"),
+                   "S19h an empty value without a file gives the default, named as the source");
+    CHECK_VARIABLE(!logged_since(mark, v->variable), "S19i an empty value is not reported");
+
+    for (u32 i = 0; i < 3; i++) {
+        char line[256];
+        snprintf(line, sizeof(line), "[sc] %s \"%s\" is not one of %s; ignored\n", v->variable, v->bad[i], v->list);
+        setenv(v->variable, v->bad[i], 1);
+        mark = log_mark();
+        start_builder("t-var-file", stored);
+        CHECK_VARIABLE(get(v->fn) == v->stored && get(v->fn) == v->stored && source_is(report_text(), v, v->item),
+                       "S19j a bad value leaves the stored item, named as the source");
+        CHECK_VARIABLE(count_since(mark, line) == 1 && count_since(mark, v->variable) == 1,
+                       "S19k a bad value is reported once with the accepted values");
+        mark = log_mark();
+        start("t-var-none", NULL, 0);
+        CHECK_VARIABLE(get(v->fn) == v->fallback && source_is(report_text(), v, "default") &&
+                           count_since(mark, line) == 1,
+                       "S19l a bad value without a file is reported and gives the default");
+        CHECK_VARIABLE(logged_since(mark, v->item) && strstr(report_text(), v->item),
+                       "S19m the default answered after a bad value is noted");
+    }
+    unsetenv(v->variable);
+    start("t-var-none", NULL, 0);
+    CHECK_VARIABLE(get(v->fn) == v->fallback, "S19n an earlier start's choice is forgotten");
+#undef CHECK_VARIABLE
+}
+
+static void test_variables(void) {
+    Builder stored;
+    full_file(&stored);
+    for (u32 i = 0; i < sizeof(g_variables) / sizeof(g_variables[0]); i++)
+        check_variable(&g_variables[i], &stored);
+
+    setenv("THAWMERE_SCREENSAVER", "on", 1);
+    start("t-var-none", NULL, 0);
+    check(sc_screen_saver_mode() == 1 && get(F_SSV) == 1, "S20a the export gives the variable's screen saver mode");
+    setenv("THAWMERE_SCREENSAVER", "off", 1);
+    start_builder("t-var-file", &stored);
+    check(sc_screen_saver_mode() == 0 && get(F_SSV) == 0, "S20b the export and the hook agree over a stored item");
+    unsetenv("THAWMERE_SCREENSAVER");
+
+    setenv("THAWMERE_LANGUAGE", "german", 1);
+    setenv("THAWMERE_SOUND", "mono", 1);
+    setenv("THAWMERE_SCREENSAVER", "on", 1);
+    start("t-var-none", NULL, 0);
+    check(get(F_LNG) == 2 && get(F_SND) == 0 && get(F_SSV) == 1 && get(F_ASPECT) == 1,
+          "S20c the three variables together each choose their own setting");
+    check(strstr(report_text(), "; aspect from default; language from THAWMERE_LANGUAGE; sound from THAWMERE_SOUND; "
+                                "screen saver from THAWMERE_SCREENSAVER\n") != NULL,
+          "S20d the report names the three sources next to the aspect's");
+    unsetenv("THAWMERE_LANGUAGE");
+    unsetenv("THAWMERE_SOUND");
+    unsetenv("THAWMERE_SCREENSAVER");
+
+    Builder rejected;
+    b_begin(&rejected);
+    b_byte(&rejected, "IPL.LNG", 10);
+    b_long(&rejected, "IPL.SND", 2);
+    b_byte(&rejected, "IPL.SSV", 2);
+    start_builder("t-var-rejected", &rejected);
+    check(strstr(report_text(), "; language from default; sound from default; screen saver from default\n") != NULL,
+          "S20e a stored item that is rejected is not named as the source");
+
+    setenv("THAWMERE_LANGUAGE", "german", 1);
+    setenv("THAWMERE_SOUND", "mono", 1);
+    setenv("THAWMERE_SCREENSAVER", "on", 1);
+    const long mark = log_mark();
+    start_builder("t-var-rejected", &rejected);
+    check(get(F_LNG) == 2 && get(F_SND) == 0 && get(F_SSV) == 1, "S20f the variables win over rejected stored items");
+    check(!logged_since(mark, "IPL.LNG") && !logged_since(mark, "IPL.SND") && !logged_since(mark, "IPL.SSV") &&
+              strstr(report_text(), "SC rejected") == NULL,
+          "S20g a rejected item its variable answers is noted nowhere");
+    unsetenv("THAWMERE_LANGUAGE");
+    unsetenv("THAWMERE_SOUND");
+    unsetenv("THAWMERE_SCREENSAVER");
+}
+
 int main(void) {
     snprintf(g_base, sizeof(g_base), "/tmp/thawmere-sc-test-XXXXXX");
     if (!mkdtemp(g_base)) {
@@ -938,6 +1101,9 @@ int main(void) {
     events_set_runner(record_call);
     make_map(&g_map, -1);
     unsetenv("THAWMERE_ASPECT");
+    unsetenv("THAWMERE_LANGUAGE");
+    unsetenv("THAWMERE_SOUND");
+    unsetenv("THAWMERE_SCREENSAVER");
     unsetenv("THAWMERE_SC_LOG");
     unsetenv("THAWMERE_NAND_LOG");
     unsetenv("XDG_DATA_HOME");
@@ -960,6 +1126,7 @@ int main(void) {
     test_map();
     test_report();
     test_exports();
+    test_variables();
 
     fflush(stderr);
     dup2(saved_stderr, 2);

@@ -179,6 +179,9 @@ Environment variables. Rows are grouped by area; the Details section after the t
   `THAWMERE_GX_BYNAME` is a switch whose default depends on the mode (see Details).
 - `THAWMERE_GX`, `THAWMERE_ASPECT`, `THAWMERE_PICTURE_WIDTH`, `THAWMERE_PACE` and `THAWMERE_RES` list their values: any
   other value is reported and the default is used.
+- `THAWMERE_LANGUAGE`, `THAWMERE_SOUND` and `THAWMERE_SCREENSAVER` take one of their listed words exactly, in lower
+  case: any other value is reported and ignored, so the stored setting (see Details, `SYSCONF`) is used if it holds a
+  valid one, else the default.
 - A file named by `THAWMERE_AUDIO_SINK_FILE`, `THAWMERE_AXPROBE` or `THAWMERE_KPADPROBE` must lie inside `private/`.
   The two probes take arena memory, so they are not for baseline runs.
 - Measuring build means `THAWMERE_WPAD_STAGE1=1`: `THAWMERE_WPAD_REST`, `THAWMERE_KPAD_DUMP`, `THAWMERE_KPADPROBE` and
@@ -269,6 +272,9 @@ Environment variables. Rows are grouped by area; the Details section after the t
 | `THAWMERE_GX_DRAWLOG_COPY` | `<n>` | With `THAWMERE_GX_DRAWLOG`: the shot of the logged frame shows texture copy `n` of the log, counted from 0, as it is at the end of that frame, instead of the picture. Only RGBA8 colour copies can be shown; for any other copy, with the decode thread on (`THAWMERE_GX_THREAD=on`), for a logged frame at which no `THAWMERE_GX_SHOTS` shot is due, for a number past the frame's last copy, and for a value without `THAWMERE_GX_DRAWLOG`, a line is printed and the shot is the normal picture |
 | `THAWMERE_HITCH` | `<ms>` | Writes one `[hitch]` line to stderr for every frame that takes longer than `ms` milliseconds, measured from the end of one present to the end of the next, with the game's retraces signalled since the previous present (a count, not wall time) and the end time in seconds of the monotonic clock (the clock of `perf record -k CLOCK_MONOTONIC`). The frame time is split into the time between presents (the game, less the sleeps and waits that follow), the pacing and audio-queue sleeps, (with the decode thread) its waits at syncs, locked-cache DMA and window events, the decode (with the decode thread: the wait for it at the present) and the rest of the present. Then come the interval's disc reads and bytes, the pipelines Aurora finished building in it and those still queued, and the frame's draws, textures created, texture upload bytes and guest texel bytes hashed (left out, with the frame marked skipped, when no frame could be opened). The run report adds the count and the longest frame. 0 or unset is off; a value that is not a number, or over 60000, is reported and ignored |
 | `THAWMERE_ASPECT` | `16:9\|4:3` | The console's aspect setting reported to the game; when it is unset or empty the stored setting (see Details, `SYSCONF`) is used if it holds a valid one, else `16:9`; with `THAWMERE_GX=aurora` the picture keeps this aspect ratio, centred in the window, unless `THAWMERE_PICTURE_WIDTH` narrows it |
+| `THAWMERE_LANGUAGE` | `japanese\|english\|german\|french\|spanish\|italian\|dutch\|simplified-chinese\|traditional-chinese\|korean` | The console's language setting reported to the game; when it is unset or empty the stored setting (see Details, `SYSCONF`) is used if it holds a valid one, else `english`. A game follows it only as far as it has texts for that language |
+| `THAWMERE_SOUND` | `mono\|stereo\|surround` | The console's sound mode setting reported to the game; when it is unset or empty the stored setting is used if it holds a valid one, else `stereo` |
+| `THAWMERE_SCREENSAVER` | `on\|off` | The console's screen saver setting reported to the game; when it is unset or empty the stored setting is used if it holds a valid one, else `off`. It is reported at the end of a run and does not change the picture in the window |
 | `THAWMERE_PICTURE_WIDTH` | `640` to `720` | With `THAWMERE_GX=aurora`: how much of the console's 720-sample line the picture fills (default `720`, the whole width of the aspect ratio). A smaller number makes the picture narrower in proportion to its height, in a 16:9 window with bars at the sides; the mouse pointer follows it. A game can draw its 3D scene for a line that is not filled; with that number its shapes have their right proportions |
 | `THAWMERE_RES` | `auto`, `native`, `2x` to `8x`, `480p` to `3840p` | Render size with `THAWMERE_GX=aurora` (default `2160p`, whatever the window's size, which also gives the game's shadows their detail; `1080p` is the lighter choice for a slow graphics card; `auto` renders at the window's size): `native` is the game's own 640x480, `2x` to `8x` are multiples of native (`1x` is native), `480p` to `3840p` are a line count, such as `1080p`; the picture is then scaled to the window |
 
@@ -296,11 +302,14 @@ Environment variables. Rows are grouped by area; the Details section after the t
 - The console settings library is native. It looks for the file `shared2/sys/SYSCONF` under the `THAWMERE_NAND` folder
   once, at start-up, and reads it only: nothing is ever written to it or to any other file.
 - Without the file, or when it cannot be read or is not a valid settings file of exactly 16384 bytes, every answer is
-  the library's default (English, 16:9, screen saver off, stereo, no display offset) and the run goes on; the start
-  line and the end report say which case it is, never the folder's path.
+  the library's default (English, 16:9, screen saver off, stereo, no display offset) unless a variable below
+  chooses it, and the run goes on; the start line and the end report say which case it is, never the folder's path.
 - With a valid file the stored language, aspect ratio, screen saver, sound mode, display offset, counter bias and Wii
   Remote settings are answered, each when its value is in the valid range and of the expected type; any other item is
-  answered with its default and reported once. `THAWMERE_ASPECT` wins over the stored aspect ratio.
+  answered with its default and reported once.
+- `THAWMERE_ASPECT`, `THAWMERE_LANGUAGE`, `THAWMERE_SOUND` and `THAWMERE_SCREENSAVER` win over the stored aspect ratio,
+  language, sound mode and screen saver, with or without a file; the start line and the end report name the source of
+  each of the four.
 - Settings the game stores during a run stay in memory for that run only.
 
 **`THAWMERE_PAD`**
@@ -562,7 +571,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
 - The tick is NTSC, 60000/1001 Hz, whatever the TV format. It starts when the game first calls the video
   initialisation, and the native library then lets the OS deliver the video interrupt.
 - The render mode's frame buffer size reaches Aurora's window when the game configures it. Every other video setting
-  (pan, frame buffer, black, gamma, the horizontal display offset and screen saver of the settings file) is kept and
+  (pan, frame buffer, black, gamma, the display offset of the settings file, the screen saver setting) is kept and
   reported but does not change the picture; the encoder setters do nothing.
 - The report lists the calls per function, the current settings and the retrace state; an internal function of the
   replaced library being entered, a retrace wait without its guard, or a wait before the first video initialisation is

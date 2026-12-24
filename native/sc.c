@@ -82,6 +82,39 @@ static const RowSpec g_rows[ROW_COUNT] = {
     [ROW_COMPANIONS] = {"BT.CDIF", TYPE_BIG_ARRAY, SC_CDIF_SIZE, 0, SC_ANY, 0},
 };
 
+typedef struct {
+    Row row;
+    const char* label;
+    const char* variable;
+    const char* const* words;
+    u32 word_count;
+} Setting;
+
+static const char* const g_language_words[] = {
+    "japanese",
+    "english",
+    "german",
+    "french",
+    "spanish",
+    "italian",
+    "dutch",
+    "simplified-chinese",
+    "traditional-chinese",
+    "korean",
+};
+static const char* const g_sound_words[] = {"mono", "stereo", "surround"};
+static const char* const g_switch_words[] = {"off", "on"};
+
+#define SC_WORDS(words) words, sizeof(words) / sizeof((words)[0])
+
+static const Setting g_settings[] = {
+    {ROW_LANGUAGE, "language", "THAWMERE_LANGUAGE", SC_WORDS(g_language_words)},
+    {ROW_SOUND, "sound", "THAWMERE_SOUND", SC_WORDS(g_sound_words)},
+    {ROW_SCREEN_SAVER, "screen saver", "THAWMERE_SCREENSAVER", SC_WORDS(g_switch_words)},
+};
+
+#define SC_SETTING_COUNT (sizeof(g_settings) / sizeof(g_settings[0]))
+
 typedef enum {
     FN_INIT,
     FN_CHECK_STATUS,
@@ -179,6 +212,9 @@ static bool g_overlay_set[ROW_COUNT];
 static u8 g_overlay_byte[ROW_COUNT];
 static u8 g_overlay_devices[SC_DINF_SIZE];
 static u8 g_overlay_companions[SC_CDIF_SIZE];
+
+static bool g_chosen[ROW_COUNT];
+static u32 g_chosen_value[ROW_COUNT];
 
 static bool g_aspect_wide = true;
 static AspectSource g_aspect_source;
@@ -386,18 +422,52 @@ static void note_default(Row row, Lookup why) {
     fprintf(stderr, "[sc] %s: %s; the default is answered\n", g_rows[row].name, g_lookup_text[why]);
 }
 
-/** Returns the valid value of a number row, or its default after noting why. */
-static u32 scalar(Row row) {
+/** Reads the stored value of a number row into value; returns LOOKUP_OK, or why there is no valid one. */
+static Lookup stored_scalar(Row row, u32* value) {
     Lookup status;
     const u8* data = lookup(row, &status);
-    if (data) {
-        const u32 value = read_be(data, g_rows[row].size);
-        if (value >= g_rows[row].min && value <= g_rows[row].max)
-            return value;
-        status = LOOKUP_RANGE;
-    }
+    if (!data)
+        return status;
+    *value = read_be(data, g_rows[row].size);
+    return *value >= g_rows[row].min && *value <= g_rows[row].max ? LOOKUP_OK : LOOKUP_RANGE;
+}
+
+/** Returns the value of a number row: its variable's, else the valid stored one, else its default after noting why. */
+static u32 scalar(Row row) {
+    if (g_chosen[row])
+        return g_chosen_value[row];
+    u32 value;
+    const Lookup status = stored_scalar(row, &value);
+    if (status == LOOKUP_OK)
+        return value;
     note_default(row, status);
     return g_rows[row].fallback;
+}
+
+/** Reads the variable of one setting; an unknown word is reported with the accepted ones and chooses nothing. */
+static void choose_setting(const Setting* setting) {
+    const char* text = getenv(setting->variable);
+    if (!text || !*text)
+        return;
+    for (u32 i = 0; i < setting->word_count; i++) {
+        if (strcmp(text, setting->words[i]) == 0) {
+            g_chosen[setting->row] = true;
+            g_chosen_value[setting->row] = i;
+            return;
+        }
+    }
+    fprintf(stderr, "[sc] %s \"%s\" is not one of", setting->variable, text);
+    for (u32 i = 0; i < setting->word_count; i++)
+        fprintf(stderr, "%s %s", i ? "," : "", setting->words[i]);
+    fprintf(stderr, "; ignored\n");
+}
+
+/** Names where a setting's answer comes from: its variable, its stored item or the default. */
+static const char* setting_source_text(const Setting* setting) {
+    if (g_chosen[setting->row])
+        return setting->variable;
+    u32 value;
+    return stored_scalar(setting->row, &value) == LOOKUP_OK ? g_rows[setting->row].name : "default";
 }
 
 /** Chooses the aspect ratio once, from THAWMERE_ASPECT, then the stored setting, then 16:9. */
@@ -458,6 +528,14 @@ static void print_state(FILE* out, const char* prefix) {
         fprintf(out, "%sSYSCONF loaded (%u items)", prefix, g_item_count);
         break;
     }
+}
+
+/** Ends the state line with the source of the aspect ratio and of each setting. */
+static void print_sources(FILE* out) {
+    fprintf(out, "; aspect from %s", aspect_source_text());
+    for (u32 i = 0; i < SC_SETTING_COUNT; i++)
+        fprintf(out, "; %s from %s", g_settings[i].label, setting_source_text(&g_settings[i]));
+    fprintf(out, "\n");
 }
 
 /** SCInit: starts the native NAND library on the first call, as the console's start-up does; returns 0. */
@@ -752,6 +830,7 @@ static const HookFn g_hook_fns[FN_COUNT] = {
 static void reset_state(void) {
     memset(g_items, 0, sizeof(g_items));
     memset(g_overlay_set, 0, sizeof(g_overlay_set));
+    memset(g_chosen, 0, sizeof(g_chosen));
     memset(g_calls, 0, sizeof(g_calls));
     memset(g_lines, 0, sizeof(g_lines));
     memset(g_note, 0, sizeof(g_note));
@@ -778,8 +857,10 @@ void sc_hooks_init(const SymMap* map) {
     read_log_setting();
     load_file();
     choose_aspect();
+    for (u32 i = 0; i < SC_SETTING_COUNT; i++)
+        choose_setting(&g_settings[i]);
     print_state(stderr, "[sc] ");
-    fprintf(stderr, "; aspect from %s\n", aspect_source_text());
+    print_sources(stderr);
     for (u32 fn = 0; fn < FN_COUNT; fn++)
         hooks_register(map, g_fn_names[fn], g_hook_fns[fn]);
 }
@@ -814,7 +895,7 @@ static void print_notes(const char* label, bool missing) {
 
 void sc_report(void) {
     print_state(stdout, "\nSC            : ");
-    printf("; aspect from %s\n", aspect_source_text());
+    print_sources(stdout);
     bool any = false;
     u64 unexpected_calls = 0;
     for (u32 fn = 0; fn < FN_COUNT; fn++) {

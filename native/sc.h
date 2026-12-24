@@ -11,9 +11,10 @@ extern "C" {
 
 /**
  * Starts the native system configuration library for this run and replaces its functions by name; a name missing
- * from the map is reported by the hook registry and skipped. Forgets every earlier state, chooses the aspect ratio
- * and reads /shared2/sys/SYSCONF once through the native NAND library, which must have had its root chosen first. A
- * missing, unreadable or invalid file leaves every answer at its default; the run always starts.
+ * from the map is reported by the hook registry and skipped. Forgets every earlier state, reads
+ * /shared2/sys/SYSCONF once through the native NAND library, which must have had its root chosen first, and reads
+ * THAWMERE_ASPECT, THAWMERE_LANGUAGE, THAWMERE_SOUND and THAWMERE_SCREENSAVER, which win over the file. Without a
+ * usable file every other answer is its default; the run always starts.
  */
 void sc_hooks_init(const SymMap* map);
 
@@ -30,12 +31,15 @@ bool sc_aspect_wide(void);
 s8 sc_display_offset_h(void);
 
 /**
- * Returns what the game's SCGetScreenSaverMode returns: the stored screen saver mode, or the default when it is
- * missing or invalid, with the same report lines. Counts as a call of that name.
+ * Returns what the game's SCGetScreenSaverMode returns: the mode THAWMERE_SCREENSAVER names, else the stored one,
+ * else the default when that is missing or invalid, with the same report lines. Counts as a call of that name.
  */
 u8 sc_screen_saver_mode(void);
 
-/** Prints the settings file's state, the aspect source, the calls per name and the answers given by default. */
+/**
+ * Prints the settings file's state, the source of each setting a variable can choose, the calls per name and the
+ * answers given by default.
+ */
 void sc_report(void);
 
 #ifdef __cplusplus
