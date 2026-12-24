@@ -11,6 +11,7 @@ extern "C" {
 #include "gxfifo.h"
 #include "hooks.h"
 #include "host_sdl.h"
+#include "picture.h"
 #include "sc.h"
 #include "timers.h"
 }
@@ -46,10 +47,6 @@ namespace {
 constexpr u32 kMem2Base = 0x10000000u;
 constexpr u32 kLogShown = 20u;
 constexpr auto kReadbackWait = std::chrono::seconds(5);
-constexpr unsigned long kMaxScale = 8ul;
-constexpr unsigned long kNativeLines = 480ul;
-constexpr unsigned long kDefaultLines = 2160ul;
-constexpr unsigned long kMaxLines = kNativeLines * kMaxScale;
 
 CPUState* g_cpu;
 bool g_open;
@@ -689,30 +686,6 @@ AuroraBackend backend_from_env() {
     return BACKEND_AUTO;
 }
 
-/**
- * Reads THAWMERE_RES: 2160p when unset or empty, whatever the window's size; auto (render at the window's size), native
- * (the game's own framebuffer size), Nx for N times native (1-8) or Np for N lines (480-3840). Returns the scale over
- * native, 0 for auto; any other value is reported and the default is used.
- */
-float render_scale_from_env() {
-    constexpr float kDefaultScale = static_cast<float>(kDefaultLines) / static_cast<float>(kNativeLines);
-    const char* text = std::getenv("THAWMERE_RES");
-    if (!text || !*text)
-        return kDefaultScale;
-    if (std::strcmp(text, "auto") == 0)
-        return 0.f;
-    if (std::strcmp(text, "native") == 0)
-        return 1.f;
-    char* end = nullptr;
-    const unsigned long value = *text >= '0' && *text <= '9' ? std::strtoul(text, &end, 10) : 0ul;
-    if (end && end[0] == 'x' && end[1] == 0 && value >= 1 && value <= kMaxScale)
-        return static_cast<float>(value);
-    if (end && end[0] == 'p' && end[1] == 0 && value >= kNativeLines && value <= kMaxLines)
-        return static_cast<float>(value) / static_cast<float>(kNativeLines);
-    std::fprintf(stderr, "[gx] THAWMERE_RES \"%s\" is not auto, native, 1x-8x or 480p-3840p; using 2160p\n", text);
-    return kDefaultScale;
-}
-
 /** Returns whether an SDL event is the press of the capture key, F9. */
 bool is_capture_key(const SDL_Event& event) {
     return event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.scancode == SDL_SCANCODE_F9;
@@ -933,8 +906,10 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     g_open = true;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     const bool wide = sc_aspect_wide();
-    VILockAspectRatio(wide ? 16 : 4, wide ? 9 : 3);
-    const float scale = render_scale_from_env();
+    picture_init(wide);
+    const PictureAspect aspect = picture_aspect();
+    VILockAspectRatio(aspect.width, aspect.height);
+    const float scale = picture_render_scale();
     VISetFrameBufferScale(scale);
     aurora::gx::recomp::set_guest_address_resolver(resolve, nullptr);
     g_thread = thread_decided(thread_from_env());
@@ -973,11 +948,12 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     pump_events();
     begin_frame(0);
     if (scale > 0.f)
-        std::printf("gx: Aurora started (backend %d, picture %s, render scale %.3g)\n", static_cast<int>(info.backend),
-                    wide ? "16:9" : "4:3", static_cast<double>(scale));
+        std::printf("gx: Aurora started (backend %d, picture %s, %d of %d samples wide, render scale %.3g)\n",
+                    static_cast<int>(info.backend), wide ? "16:9" : "4:3", picture_line_width(), PICTURE_LINE_SAMPLES,
+                    static_cast<double>(scale));
     else
-        std::printf("gx: Aurora started (backend %d, picture %s, render size of the window)\n",
-                    static_cast<int>(info.backend), wide ? "16:9" : "4:3");
+        std::printf("gx: Aurora started (backend %d, picture %s, %d of %d samples wide, render size of the window)\n",
+                    static_cast<int>(info.backend), wide ? "16:9" : "4:3", picture_line_width(), PICTURE_LINE_SAMPLES);
     return true;
 }
 

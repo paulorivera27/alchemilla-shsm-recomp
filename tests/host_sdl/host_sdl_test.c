@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host_sdl.h"
-#include "sc.h"
+#include "picture.h"
 #include "test_util.h"
 #include "timers.h"
 #include "wpad.h"
@@ -25,6 +25,7 @@ static uint32_t g_rumbles[IDS_MAX];
 static uint16_t g_strength[IDS_MAX];
 static char g_window;
 static u64 g_retraces;
+static PictureAspect g_shape = {4, 3};
 
 /** The fakes below stand in for the SDL entry points and runner queries host_sdl uses: no window, no device. */
 SDL_JoystickID* SDL_GetGamepads(int* count) {
@@ -107,9 +108,9 @@ bool SDL_GetWindowSize(SDL_Window* window, int* w, int* h) {
     return true;
 }
 
-/** A 4:3 console. */
-bool sc_aspect_wide(void) {
-    return false;
+/** The picture's shape, as the test sets it. */
+PictureAspect picture_aspect(void) {
+    return g_shape;
 }
 
 /** The layer under test. */
@@ -318,6 +319,31 @@ static void test_input_log(void) {
     unsetenv("THAWMERE_INPUT_LOG");
 }
 
+/** With a picture narrower than the window the pointer runs from edge to edge of the picture; the bars are outside. */
+static void test_narrow_picture(void) {
+    char text[4096];
+    g_shape = (PictureAspect){1, 1};
+    setenv("THAWMERE_INPUT_LOG", "1", 1);
+    int saved = capture_begin();
+    host_sdl_start();
+    capture_end(saved, text, sizeof(text));
+    const float left = (WINDOW_W - WINDOW_H) / 2.0f;
+    const float x[] = {left, left + WINDOW_H * 0.75f, left - 1.0f, WINDOW_W - left + 1.0f};
+    saved = capture_begin();
+    for (u32 i = 0; i < 4; i++) {
+        g_retraces = 80 + i;
+        motion(x[i], WINDOW_H / 2.0f);
+        host_sdl_frame();
+    }
+    host_sdl_stop();
+    capture_end(saved, text, sizeof(text));
+    check(strcmp(text, "[input] r80 mouse -1.000/0.000\n[input] r81 mouse 0.500/0.000\n"
+                       "[input] r82 mouse off\n[input] r83 mouse off\n") == 0,
+          "the pointer follows a narrower picture");
+    unsetenv("THAWMERE_INPUT_LOG");
+    g_shape = (PictureAspect){4, 3};
+}
+
 int main(void) {
     char dir[] = "/tmp/thawmere-host-sdl-XXXXXX";
     if (!mkdtemp(dir))
@@ -330,6 +356,7 @@ int main(void) {
     test_rumble();
     test_cursor();
     test_input_log();
+    test_narrow_picture();
     remove(path);
     rmdir(dir);
     return test_finish("host sdl test passed");

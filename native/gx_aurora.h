@@ -16,11 +16,11 @@ extern "C" {
  * in shot_dir; THAWMERE_GX_DUMP names a retrace whose frame's command bytes are written there. A frame is presented
  * when GXCopyDisp returns, or when a by-name GXCopyDisp already has the address, through gx_aurora_display_copied;
  * until the first display copy, at each retrace. In by-name mode the pipe bytes reach Aurora through gx_byname_pipe.
- * The picture keeps the aspect ratio the console setting reports to the game (THAWMERE_ASPECT), centred in the window.
- * THAWMERE_RES sets the render size: 2160p by default, whatever the window's size; auto (the window's size), native,
- * 1x-8x, or 480p-3840p; an unknown value falls back to 2160p. A screenshot holds the rendered framebuffer, so with a
- * render size other than auto it is not stretched to the aspect ratio. In every window run it also stops ImGui from
- * changing the mouse cursor, for any Aurora overlay too. Returns false when Aurora cannot start.
+ * The picture keeps the aspect ratio the console setting reports to the game (THAWMERE_ASPECT), centred in the window
+ * and narrower when THAWMERE_PICTURE_WIDTH asks for it; THAWMERE_RES sets the render size (picture.h has both). A
+ * screenshot holds the rendered framebuffer, so with a render size other than auto it is not stretched to the aspect
+ * ratio. In every window run it also stops ImGui from changing the mouse cursor, for any Aurora overlay too. Returns
+ * false when Aurora cannot start.
  */
 bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir);
 

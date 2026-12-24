@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host_sdl.h"
 
-#include "sc.h"
+#include "picture.h"
 #include "timers.h"
 #include "wpad.h"
 
@@ -262,7 +262,7 @@ static void log_press(const char* device, const char* name, bool down) {
 }
 
 /**
- * The mouse moved inside window: the game picture is the largest rectangle of the console's aspect ratio centred in
+ * The mouse moved inside window: the game picture is the largest rectangle of the picture's aspect ratio centred in
  * the window (as the picture is drawn).
  */
 static void mouse_moved(HostInput* input, SDL_WindowID window_id, float x, float y) {
@@ -270,7 +270,8 @@ static void mouse_moved(HostInput* input, SDL_WindowID window_id, float x, float
     int w = 0, h = 0;
     if (!window || !SDL_GetWindowSize(window, &w, &h) || w <= 0 || h <= 0)
         return;
-    const float aspect = sc_aspect_wide() ? 16.0f / 9.0f : 4.0f / 3.0f;
+    const PictureAspect shape = picture_aspect();
+    const float aspect = (float)shape.width / (float)shape.height;
     float pw = (float)w, ph = (float)h;
     if (pw / ph > aspect)
         pw = ph * aspect;
