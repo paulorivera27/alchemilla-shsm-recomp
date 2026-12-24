@@ -7,6 +7,7 @@
 
 #define RETRACE_HZ_NUM 60000ull
 #define RETRACE_NS_PER_NUM 1001000000000ull
+#define LEVEL_BLOCKS 32
 
 void pace_init(Pace* pace) {
     *pace = (Pace){0};
@@ -38,10 +39,38 @@ uint64_t pace_retrace(Pace* pace, uint64_t retrace, uint64_t now_ns) {
     return target - now_ns;
 }
 
-PaceQueueAction pace_queue_action(bool paced, uint64_t queued_ns) {
+uint64_t pace_queue_extra_ns(uint64_t period_ns) {
+    return period_ns > PACE_PERIOD_NS ? 2 * (period_ns - PACE_PERIOD_NS) : 0;
+}
+
+PaceQueueAction pace_queue_action(bool paced, uint64_t queued_ns, uint64_t extra_ns) {
     if (paced)
-        return queued_ns > PACE_QUEUE_HIGH_NS ? PACE_QUEUE_WAIT : PACE_QUEUE_PUT;
+        return queued_ns > PACE_QUEUE_HIGH_NS + extra_ns ? PACE_QUEUE_WAIT : PACE_QUEUE_PUT;
     return queued_ns > PACE_QUEUE_CAP_NS ? PACE_QUEUE_DROP : PACE_QUEUE_PUT;
+}
+
+uint64_t pace_cushion_ns(uint64_t queued_ns, uint64_t period_ns) {
+    if (queued_ns >= period_ns)
+        return 0;
+    return PACE_CUSHION_NS + pace_queue_extra_ns(period_ns) - queued_ns;
+}
+
+uint64_t pace_queue_level(uint64_t level_ns, uint64_t queued_ns) {
+    return (level_ns * (LEVEL_BLOCKS - 1) + queued_ns) / LEVEL_BLOCKS;
+}
+
+/** Returns where value lies between from (0) and to (1), limited to that range. */
+static float share(uint64_t value, uint64_t from, uint64_t to) {
+    if (value <= from)
+        return 0.0f;
+    return value >= to ? 1.0f : (float)(value - from) / (float)(to - from);
+}
+
+float pace_playback_ratio(uint64_t level_ns, uint64_t extra_ns) {
+    const uint64_t level = level_ns > extra_ns ? level_ns - extra_ns : 0;
+    if (level < PACE_SLOW_FROM_NS)
+        return PACE_SLOW_RATIO + (1.0f - PACE_SLOW_RATIO) * share(level, PACE_SLOW_FULL_NS, PACE_SLOW_FROM_NS);
+    return 1.0f + (PACE_FAST_RATIO - 1.0f) * share(level, PACE_FAST_FROM_NS, PACE_QUEUE_HIGH_NS);
 }
 
 uint64_t pace_now_ns(void) {

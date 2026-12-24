@@ -12,6 +12,13 @@ extern "C" {
 #define PACE_LATE_NS 250000000ull
 #define PACE_QUEUE_HIGH_NS 200000000ull
 #define PACE_QUEUE_CAP_NS 500000000ull
+#define PACE_PERIOD_NS 25000000ull
+#define PACE_CUSHION_NS 100000000ull
+#define PACE_SLOW_FROM_NS 80000000ull
+#define PACE_SLOW_FULL_NS 40000000ull
+#define PACE_SLOW_RATIO 0.92f
+#define PACE_FAST_FROM_NS 150000000ull
+#define PACE_FAST_RATIO 1.03f
 
 /** Keeps retraces in step with a wall clock; all times in nanoseconds of a monotonic clock. */
 typedef struct Pace {
@@ -44,10 +51,33 @@ uint64_t pace_retrace_offset_ns(uint64_t retraces);
 uint64_t pace_retrace(Pace* pace, uint64_t retrace, uint64_t now_ns);
 
 /**
- * Decides on a block of samples when queued_ns of output is already queued: paced output waits above
- * PACE_QUEUE_HIGH_NS, unpaced output drops the block above PACE_QUEUE_CAP_NS, anything else is put.
+ * Returns what a device that takes period_ns of sound at once needs on top of the queue marks below: twice its time
+ * past PACE_PERIOD_NS, or 0 for a shorter period. The marks are PACE_QUEUE_HIGH_NS, PACE_CUSHION_NS,
+ * PACE_SLOW_FROM_NS, PACE_SLOW_FULL_NS and PACE_FAST_FROM_NS.
  */
-PaceQueueAction pace_queue_action(bool paced, uint64_t queued_ns);
+uint64_t pace_queue_extra_ns(uint64_t period_ns);
+
+/**
+ * Decides on a block of samples when queued_ns of output is already queued: paced output waits above
+ * PACE_QUEUE_HIGH_NS plus extra_ns, unpaced output drops the block above PACE_QUEUE_CAP_NS, anything else is put.
+ */
+PaceQueueAction pace_queue_action(bool paced, uint64_t queued_ns, uint64_t extra_ns);
+
+/**
+ * Returns the silence to queue before the next block of paced output: enough to bring the queue to PACE_CUSHION_NS
+ * plus the period's extra when queued_ns does not cover period_ns, else 0.
+ */
+uint64_t pace_cushion_ns(uint64_t queued_ns, uint64_t period_ns);
+
+/** Returns level_ns, a running mean of the queued time, moved towards queued_ns by one block. */
+uint64_t pace_queue_level(uint64_t level_ns, uint64_t queued_ns);
+
+/**
+ * Returns the playback speed for paced output whose mean queue is level_ns, all marks raised by extra_ns: 1 from
+ * PACE_SLOW_FROM_NS to PACE_FAST_FROM_NS, falling to PACE_SLOW_RATIO at PACE_SLOW_FULL_NS and rising to
+ * PACE_FAST_RATIO at PACE_QUEUE_HIGH_NS.
+ */
+float pace_playback_ratio(uint64_t level_ns, uint64_t extra_ns);
 
 /** Reads the monotonic clock. */
 uint64_t pace_now_ns(void);
