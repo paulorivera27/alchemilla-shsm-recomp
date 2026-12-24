@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// The drive information values (DRIVE_*) are those of Dolphin's Source/Core/Core/HW/DVD/DVDInterface.cpp
+// (Copyright 2008 Dolphin Emulator Project, GPL-2.0-or-later).
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
 

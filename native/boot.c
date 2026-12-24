@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// The low-memory field names and the order they are filled in follow src/boot.c of GXRuntime (GPL-3.0-or-later).
 #include "boot.h"
 
 #include "ios_info.h"

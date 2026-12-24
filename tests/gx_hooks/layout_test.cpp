@@ -89,64 +89,32 @@ int main() {
     check(!gx_layout::load(path.c_str(), &layout, &error), "a value that overflows 64 bits fails");
 
     write_file(path, kGood);
-    check(gx_layout::load(path.c_str(), &layout, &error) && !layout.has_bp_sent_not && layout.replace.empty(),
+    check(gx_layout::load(path.c_str(), &layout, &error) && !layout.has_tlutobj_register && layout.replace.empty(),
           "the by-name keys are optional");
 
-    write_file(path, std::string(kGood) + "bp_sent_not = 0x16\nbyname_replace = Alpha:0, Beta:1 ,Gamma:-,,\n");
+    write_file(path, std::string(kGood) + "byname_replace = Alpha, Beta ,Gamma,,\n");
     check(gx_layout::load(path.c_str(), &layout, &error), "a replace list loads");
-    check(layout.has_bp_sent_not && layout.bp_sent_not == 0x16, "the flag offset is read");
-    check(layout.replace.size() == 3 && layout.replace["Alpha"] == 0 && layout.replace["Beta"] == 1 &&
-              layout.replace["Gamma"] == -1,
-          "replace entries and their flag values are read, blanks skipped");
+    check(layout.replace == std::set<std::string>{"Alpha", "Beta", "Gamma"},
+          "replace entries are plain names, blanks skipped");
 
-    write_file(path, std::string(kGood) + "bp_sent_not = 0x16\nbyname_replace = Alpha:0\n");
-    check(gx_layout::load(path.c_str(), &layout, &error), "a second load succeeds");
     write_file(path, kGood);
-    check(gx_layout::load(path.c_str(), &layout, &error) && layout.replace.empty() && !layout.has_bp_sent_not,
-          "a later load without the keys clears them");
+    check(gx_layout::load(path.c_str(), &layout, &error) && layout.replace.empty(),
+          "a later load without the list clears it");
 
-    write_file(path, std::string(kGood) + "bp_sent_not = 0x16\nbyname_replace = Alpha\n");
+    for (const char* entry : {"Alpha:0", "Alpha:1", "Alpha:-", "Alpha:", "Alpha :2"}) {
+        write_file(path, std::string(kGood) + "byname_replace = Beta, " + entry + "\n");
+        error.clear();
+        check(!gx_layout::load(path.c_str(), &layout, &error), "an entry with a value fails");
+        check(error.find(std::string("\"") + entry + "\"") != std::string::npos, "the error names the entry");
+    }
+
+    write_file(path, std::string(kGood) + "byname_replace = Alpha, Alpha\n");
     error.clear();
-    check(!gx_layout::load(path.c_str(), &layout, &error), "an entry without a value fails");
-    check(error.find("Alpha") != std::string::npos, "the error names the entry");
-
-    write_file(path, std::string(kGood) + "bp_sent_not = 0x16\nbyname_replace = Alpha:2\n");
-    check(!gx_layout::load(path.c_str(), &layout, &error), "an entry with another value fails");
-
-    write_file(path, std::string(kGood) + "bp_sent_not = 0x16\nbyname_replace = Alpha:0, Alpha:-\n");
     check(!gx_layout::load(path.c_str(), &layout, &error), "a name listed twice fails");
-
-    write_file(path, std::string(kGood) + "byname_replace = Alpha:-\n");
-    check(gx_layout::load(path.c_str(), &layout, &error), "a '-' entry needs no flag offset");
-
-    write_file(path, std::string(kGood) + "byname_replace = Alpha:1\n");
-    error.clear();
-    check(!gx_layout::load(path.c_str(), &layout, &error), "a 0/1 entry without bp_sent_not fails");
-    check(error.find("bp_sent_not") != std::string::npos, "the error names the missing key");
-
-    write_file(path, std::string(kGood) + "bp_sent_not = 0x10000\n");
-    check(!gx_layout::load(path.c_str(), &layout, &error), "a flag offset past 0xffff fails");
+    check(error.find("Alpha") != std::string::npos, "the error names the repeated name");
 
     write_file(path, std::string(kGood) + "bp_sent_not = x\n");
-    check(!gx_layout::load(path.c_str(), &layout, &error), "a flag offset that is not a number fails");
-
-    bool has = false;
-    uint32_t offset = 0;
-    write_file(path, "bp_sent_not = 0x16 # alone, no other key\n");
-    check(gx_layout::load_bp_sent_not(path.c_str(), &has, &offset, &error) && has && offset == 0x16,
-          "the flag offset is read alone from an otherwise incomplete layout");
-
-    write_file(path, kGood);
-    check(gx_layout::load_bp_sent_not(path.c_str(), &has, &offset, &error) && !has, "an absent flag offset is not one");
-
-    write_file(path, "bp_sent_not = 0x10000\n");
-    error.clear();
-    check(!gx_layout::load_bp_sent_not(path.c_str(), &has, &offset, &error) && !has &&
-              error.find("bp_sent_not") != std::string::npos,
-          "a bad flag offset read alone fails and is named");
-
-    check(!gx_layout::load_bp_sent_not((path + ".absent").c_str(), &has, &offset, &error) && !has,
-          "a missing layout file has no flag offset");
+    check(gx_layout::load(path.c_str(), &layout, &error), "bp_sent_not is an unknown key, ignored");
 
     write_file(path, std::string(kGood) + "dirty_state = 0x2a4\ndirty_vat = 0x2a0\n");
     check(gx_layout::load(path.c_str(), &layout, &error) && layout.has_dirty_state && layout.dirty_state == 0x2a4 &&
@@ -161,30 +129,29 @@ int main() {
     check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("dirty_vat") != std::string::npos,
           "a dirty-word offset past 0xffff fails and is named");
 
-    const std::string tlut = "tlut_callback_word = 0x123\ntlut_regions = 0x84\ntlut_region_size = 0x2c\n"
-                             "tlut_region_count = 7\ntlut_region_register = 0x28\n";
-    write_file(path, std::string(kGood) + tlut);
-    check(gx_layout::load(path.c_str(), &layout, &error) && layout.has_tlut_regions &&
-              layout.tlut_callback_word == 0x123 && layout.tlut_regions == 0x84 && layout.tlut_region_size == 0x2c &&
-              layout.tlut_region_count == 7 && layout.tlut_region_register == 0x28,
-          "the TLUT region keys are read");
+    write_file(path, std::string(kGood) + "tlutobj_register = 0x5c\n");
+    check(gx_layout::load(path.c_str(), &layout, &error) && layout.has_tlutobj_register &&
+              layout.tlutobj_register == 0x5c,
+          "the palette register offset is read");
 
-    write_file(path, std::string(kGood));
-    check(gx_layout::load(path.c_str(), &layout, &error) && !layout.has_tlut_regions,
-          "the TLUT region keys are optional and reset on a second load");
+    write_file(path, std::string(kGood) + "tlut_callback_word = x\ntlut_regions = 0x84\ntlut_region_size = 0\n"
+                                          "tlut_region_count = -1\ntlut_region_register = 0x28\n");
+    check(gx_layout::load(path.c_str(), &layout, &error) && !layout.has_tlutobj_register &&
+              layout.tlutobj_register == 0,
+          "the old palette region keys are unknown keys, ignored, and a second load resets the palette key");
 
-    write_file(path, std::string(kGood) + "tlut_regions = 0x84\n");
-    check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("TLUT region keys") != std::string::npos,
-          "a partial set of TLUT region keys fails");
-
-    write_file(path, std::string(kGood) + "tlut_callback_word = 0x123\ntlut_regions = 0x84\ntlut_region_size = 0\n"
-                                          "tlut_region_count = 7\ntlut_region_register = 0x28\n");
-    check(!gx_layout::load(path.c_str(), &layout, &error), "a TLUT region size of 0 fails");
-
-    write_file(path, std::string(kGood) + "tlut_callback_word = 0x123\ntlut_regions = 0x84\ntlut_region_size = 0x2c\n"
-                                          "tlut_region_count = 7\ntlut_region_register = 0x29\n");
-    check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("TLUT region keys") != std::string::npos,
-          "a TLUT register word that ends past the region fails");
+    write_file(path, std::string(kGood) + "tlutobj_register = 0\n");
+    check(gx_layout::load(path.c_str(), &layout, &error) && layout.has_tlutobj_register && layout.tlutobj_register == 0,
+          "a palette register offset of 0 is a value");
+    write_file(path, std::string(kGood) + "tlutobj_register = 0xffff\n");
+    check(gx_layout::load(path.c_str(), &layout, &error) && layout.tlutobj_register == 0xffff,
+          "a palette register offset of 0xffff is accepted");
+    for (const char* value : {"0x10000", "-1", "x", ""}) {
+        write_file(path, std::string(kGood) + "tlutobj_register = " + value + "\n");
+        error.clear();
+        check(!gx_layout::load(path.c_str(), &layout, &error) && error.find("tlutobj_register") != std::string::npos,
+              "a bad palette register offset fails and is named");
+    }
 
     const std::string fifo = "fifo_object_size = 0x30\nfifo_base = 4\nfifo_size = 0xc\nfifo_read = 0x20\n"
                              "fifo_write = 0x24\nfifo_count = 0x28\n";

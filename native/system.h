@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-/** Registers the native replacements for system services: STM, the report call, network and play time. */
+/** Registers the native replacements for system services: the report call, network and play time. */
 void system_hooks_init(const SymMap* map);
 
 /**

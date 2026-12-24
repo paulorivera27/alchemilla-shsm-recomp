@@ -35,6 +35,7 @@ add_executable(thawmere-native
   pad_script.c
   host_input.c
   speaker.c
+  stm.c
   wpad.c
   kpadprobe.c
   kpad.c
@@ -146,6 +147,7 @@ thawmere_add_test(gx CORE gx/gx_test.c)
 thawmere_add_test(gx-sync CORE gx/sync_test.c gx_sync.c gxfifo.c)
 thawmere_add_test(locked-cache CORE locked_cache/locked_cache_test.c locked_cache.c)
 thawmere_add_test(mesh CORE mesh/mesh_test.c mesh.c mesh_layout.c)
+thawmere_add_test(stm CORE stm/stm_test.c stm.c)
 thawmere_add_test(report CORE system/report_test.c system.c)
 thawmere_add_test(gx-shadow gx_shadow/shadow_test.cpp gx_shadow.cpp)
 thawmere_add_test(gx-layout gx_hooks/layout_test.cpp gx_layout.cpp)
@@ -209,5 +211,10 @@ target_link_libraries(thawmere-native PRIVATE aurora::core aurora::gx aurora::vi
 thawmere_add_test(gx-copies gx_copies/copies_test.cpp gx_copies.cpp)
 target_include_directories(thawmere-gx-copies-test PRIVATE "${GXR}/graphics/aurora/include")
 target_link_libraries(thawmere-gx-copies-test PRIVATE xxhash)
+thawmere_add_test(gx-palette CORE gx_hooks/palette_test.cpp gx_hooks.cpp gx_copies.cpp gx_layout.cpp gx_shadow.cpp
+  gx_sync.c gxfifo.c)
+target_compile_features(thawmere-gx-palette-test PRIVATE cxx_std_20)
+target_include_directories(thawmere-gx-palette-test PRIVATE "${GXR}/graphics/aurora/lib")
+target_link_libraries(thawmere-gx-palette-test PRIVATE aurora::core aurora::gx aurora::vi xxhash)
 thawmere_add_test(inflate CORE inflate/inflate_test.c inflate_hooks.c)
 target_link_libraries(thawmere-inflate-test PRIVATE zlib-ng::zlib)

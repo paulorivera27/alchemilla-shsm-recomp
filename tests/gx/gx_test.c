@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define FAKE_ENABLE 0x80100000u
 #define FAKE_DISABLE 0x80100100u
@@ -16,11 +17,7 @@
 #define FAKE_SET_SYNC 0x80100500u
 #define FAKE_READ_SYNC 0x80100600u
 #define FAKE_DRAW_DONE 0x80100700u
-#define FAKE_DONE_FLAG 0x80200010u
 #define FAKE_DONE_CALLBACK 0x80200014u
-#define FAKE_GX_DATA_POINTER 0x80200018u
-#define FAKE_GX_DATA 0x80200100u
-#define FAKE_BP_SENT_NOT 0x16u
 #define FAKE_DONE_HANDLER 0x80100800u
 #define FAKE_SLOT 0x80200000u
 #define FAKE_CALLER 0x80100400u
@@ -32,6 +29,7 @@ static u32 g_calls[CALLS_MAX];
 static u32 g_first_arg[CALLS_MAX];
 static u32 g_call_count;
 static u32 g_external_writes;
+static u32 g_waits;
 
 /** Counts writes that fall outside RAM. */
 static void count_external_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
@@ -40,6 +38,11 @@ static void count_external_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
     (void)value;
     (void)size;
     g_external_writes++;
+}
+
+/** Counts a decoder wait. */
+static void count_wait(void) {
+    g_waits++;
 }
 
 /** Records each delivered callback instead of running guest code. */
@@ -103,11 +106,9 @@ int main(void) {
     test_sym_add(&map, FAKE_SET_SYNC, 4, "GXSetDrawSync");
     test_sym_add(&map, FAKE_READ_SYNC, 4, "GXReadDrawSync");
     test_sym_add(&map, FAKE_DRAW_DONE, 4, "GXDrawDone");
-    test_sym_add(&map, FAKE_DONE_FLAG, 4, "gx_draw_done_flag");
     test_sym_add(&map, FAKE_DONE_CALLBACK, 4, "gx_draw_done_callback");
-    test_sym_add(&map, FAKE_GX_DATA_POINTER, 4, "gx_data_pointer");
     hooks_init(&map);
-    gx_hooks_init(&map, FAKE_BP_SENT_NOT);
+    gx_hooks_init(&map);
     events_set_runner(record_call);
 
     mem_write32(&cpu, FAKE_SLOT, 0);
@@ -164,41 +165,32 @@ int main(void) {
     run_hooked(&cpu, FAKE_SET_SYNC, "GXSetDrawSync runs after the function is taken away");
     check(g_sync_calls == 1 && g_sync_returns == 1, "a function taken away is not called");
 
-    mem_write32(&cpu, FAKE_GX_DATA_POINTER, FAKE_GX_DATA);
-    mem_write16(&cpu, FAKE_GX_DATA + FAKE_BP_SENT_NOT, 1);
-    mem_write8(&cpu, FAKE_DONE_FLAG, 0);
+    u8* before = (u8*)malloc(cpu.ram_size);
+    if (!before)
+        return 2;
+    memset(cpu.ram, 0x5A, cpu.ram_size);
+    cpu.external_write = count_external_write;
     mem_write32(&cpu, FAKE_DONE_CALLBACK, 0);
+    memcpy(before, cpu.ram, cpu.ram_size);
     cpu.lr = FAKE_CALLER;
-    check(hooks_dispatch(&cpu, FAKE_DRAW_DONE) && cpu.pc == FAKE_CALLER, "GXDrawDone is replaced");
-    check(mem_read8(&cpu, FAKE_DONE_FLAG) == 1, "GXDrawDone marks the draw done");
-    check(mem_read16(&cpu, FAKE_GX_DATA + FAKE_BP_SENT_NOT) == 0, "GXDrawDone clears the pending-register flag");
+    check(hooks_dispatch(&cpu, FAKE_DRAW_DONE) && cpu.pc == FAKE_CALLER, "GXDrawDone is replaced and returns");
     check(!events_pending(), "GXDrawDone queues nothing without a draw-done callback");
+    check(memcmp(before, cpu.ram, cpu.ram_size) == 0, "GXDrawDone without a callback writes nothing to guest memory");
     mem_write32(&cpu, FAKE_DONE_CALLBACK, FAKE_DONE_HANDLER);
+    memcpy(before, cpu.ram, cpu.ram_size);
+    const GxDecodeOps ops = {.wait = count_wait};
+    gx_hooks_set_decode(&ops);
     cpu.lr = FAKE_CALLER;
     hooks_dispatch(&cpu, FAKE_DRAW_DONE);
-    check(deliver(&cpu) == 1 && g_calls[0] == FAKE_DONE_HANDLER, "GXDrawDone queues the draw-done callback once");
-
-    mem_write32(&cpu, FAKE_GX_DATA_POINTER, 0);
-    mem_write8(&cpu, FAKE_DONE_FLAG, 0);
-    cpu.external_write = count_external_write;
-    g_external_writes = 0;
-    cpu.lr = FAKE_CALLER;
-    check(hooks_dispatch(&cpu, FAKE_DRAW_DONE) && mem_read8(&cpu, FAKE_DONE_FLAG) == 1,
-          "GXDrawDone before the graphics state exists still marks the draw done");
-    check(g_external_writes == 0, "GXDrawDone with no graphics state writes nothing outside RAM");
+    check(g_waits == 1, "GXDrawDone waits for a decoder with its own thread");
+    check(memcmp(before, cpu.ram, cpu.ram_size) == 0, "GXDrawDone with a callback writes nothing to guest memory");
+    check(g_external_writes == 0, "GXDrawDone writes nothing outside RAM");
+    const GxDecodeOps none = {0};
+    gx_hooks_set_decode(&none);
     cpu.external_write = NULL;
-    deliver(&cpu);
-
-    hooks_init(&map);
-    gx_hooks_init(&map, -1);
-    mem_write32(&cpu, FAKE_GX_DATA_POINTER, FAKE_GX_DATA);
-    mem_write16(&cpu, FAKE_GX_DATA + FAKE_BP_SENT_NOT, 1);
-    mem_write16(&cpu, FAKE_GX_DATA, 1);
-    cpu.lr = FAKE_CALLER;
-    check(hooks_dispatch(&cpu, FAKE_DRAW_DONE) && mem_read16(&cpu, FAKE_GX_DATA + FAKE_BP_SENT_NOT) == 1 &&
-              mem_read16(&cpu, FAKE_GX_DATA) == 1,
-          "GXDrawDone without the flag offset leaves the graphics state alone");
-    deliver(&cpu);
+    free(before);
+    memset(cpu.ram, 0, cpu.ram_size);
+    check(deliver(&cpu) == 1 && g_calls[0] == FAKE_DONE_HANDLER, "GXDrawDone queues the draw-done callback once");
 
     for (u32 batch = 0; batch < 3u; batch++) {
         for (u32 i = 0; i < WRAP_BATCH; i++)
@@ -220,11 +212,13 @@ int main(void) {
     test_sym_add(&partial, FAKE_READ_SYNC, 4, "GXReadDrawSync");
     test_sym_add(&partial, FAKE_ENABLE, 4, "GXEnableBreakPt");
     test_sym_add(&partial, FAKE_SLOT, 4, "gx_break_callback");
+    test_sym_add(&partial, FAKE_DRAW_DONE, 4, "GXDrawDone");
     hooks_init(&partial);
-    gx_hooks_init(&partial, FAKE_BP_SENT_NOT);
+    gx_hooks_init(&partial);
     cpu.lr = FAKE_CALLER;
     check(!hooks_dispatch(&cpu, FAKE_READ_SYNC), "GXReadDrawSync is not replaced when GXSetDrawSync is missing");
     cpu.lr = FAKE_CALLER;
+    check(!hooks_dispatch(&cpu, FAKE_DRAW_DONE), "GXDrawDone is not replaced without its callback slot");
     check(!hooks_dispatch(&cpu, FAKE_ENABLE) && cpu.lr == FAKE_CALLER,
           "GXEnableBreakPt is not hooked when GXDisableBreakPt is missing");
 
@@ -233,7 +227,7 @@ int main(void) {
     bare.entries = (SymMapEntry*)calloc(bare.capacity, sizeof(SymMapEntry));
     test_sym_add(&bare, FAKE_ENABLE, 4, "GXEnableBreakPt");
     hooks_init(&bare);
-    gx_hooks_init(&bare, FAKE_BP_SENT_NOT);
+    gx_hooks_init(&bare);
     cpu.lr = FAKE_CALLER;
     check(!hooks_dispatch(&cpu, FAKE_ENABLE), "nothing is hooked when the slot name is missing from the map");
     check(cpu.lr == FAKE_CALLER, "an unhooked function is not intercepted");

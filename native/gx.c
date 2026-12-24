@@ -35,10 +35,7 @@ static u32 g_break_pending[BREAK_PENDING_MAX];
 static u32 g_break_pending_count;
 static u16 g_draw_sync_token;
 static HookFn g_on_draw_sync;
-static u32 g_draw_done_flag;
 static u32 g_draw_done_callback_slot;
-static u32 g_gx_data_pointer;
-static s32 g_bp_sent_not;
 static SyncStat g_sync[SYNC_KINDS];
 static u64 g_sync_frames;
 static u64 g_frame_bytes_total;
@@ -134,18 +131,13 @@ static void read_draw_sync(CPUState* cpu) {
 }
 
 /**
- * GXDrawDone: waits for the decoder when it has its own thread, marks the draw done and queues the draw-done callback
- * when one is set. The callback runs after GXDrawDone returns, not before as it would on the console. Called before the
- * graphics state exists, it leaves the state alone.
+ * GXDrawDone: waits for the decoder when it has its own thread and queues the draw-done callback when one is set. The
+ * callback runs after GXDrawDone returns, not before as it would on the console.
  */
 static void draw_done(CPUState* cpu) {
     count_sync(SYNC_DRAW_DONE);
     if (g_ops.wait)
         g_ops.wait();
-    const u32 gx_data = mem_read32(cpu, g_gx_data_pointer);
-    if (gx_data && g_bp_sent_not >= 0)
-        mem_write16(cpu, gx_data + (u32)g_bp_sent_not, 0);
-    mem_write8(cpu, g_draw_done_flag, 1);
     events_post(mem_read32(cpu, g_draw_done_callback_slot), NULL, 0);
     hook_return(cpu, 0);
 }
@@ -210,21 +202,14 @@ void gx_hooks_report(void) {
            g_frame_bytes_total ? 100.0 * (double)g_blocking_tail_bytes / (double)g_frame_bytes_total : 0.0);
 }
 
-void gx_hooks_init(const SymMap* map, s32 bp_sent_not) {
-    g_bp_sent_not = bp_sent_not;
+void gx_hooks_init(const SymMap* map) {
     g_break_pending_count = 0;
     g_draw_sync_token = 0;
-    g_draw_done_flag = sym_map_address_of(map, "gx_draw_done_flag");
     g_draw_done_callback_slot = sym_map_address_of(map, "gx_draw_done_callback");
-    g_gx_data_pointer = sym_map_address_of(map, "gx_data_pointer");
-    if (g_draw_done_flag && g_draw_done_callback_slot && g_gx_data_pointer) {
-        if (!hooks_register(map, "GXDrawDone", draw_done))
-            fprintf(stderr, "[gx] GXDrawDone not found in the map, not hooked\n");
-        else if (bp_sent_not < 0)
-            fprintf(stderr, "[gx] bp_sent_not unknown, GXDrawDone leaves the pending-register flag\n");
-    } else {
-        fprintf(stderr, "[gx] draw-done state symbols missing from the map, GXDrawDone not hooked\n");
-    }
+    if (!g_draw_done_callback_slot)
+        fprintf(stderr, "[gx] draw-done callback slot missing from the map, GXDrawDone not hooked\n");
+    else if (!hooks_register(map, "GXDrawDone", draw_done))
+        fprintf(stderr, "[gx] GXDrawDone not found in the map, not hooked\n");
     if (hooks_filter(map, "GXSetDrawSync", set_draw_sync)) {
         if (!hooks_register(map, "GXReadDrawSync", read_draw_sync))
             fprintf(stderr, "[gx] GXReadDrawSync not found in the map, not hooked\n");

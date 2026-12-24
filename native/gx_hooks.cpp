@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Adapted from native/gx_aurora.cpp of the chainbound project at 7736b91 (same author, GPL-3.0-or-later): the shadow
-// path only, with the game-specific constants moved to a private layout file and the hook table limited to names
-// in the verified map.
+// Adapted from native/gx_aurora.cpp of the chainbound project at 7736b91 (same author, GPL-3.0-or-later),
+// with the game-specific constants moved to a private layout file and the hook table limited to names in the verified
+// map. Holds the shadow comparison, the by-name mode, its check and the palette records.
 #include "gx_hooks.h"
 
 #include "gx_copies.hpp"
@@ -26,7 +26,6 @@ extern "C" {
 #include <xxhash.h>
 
 #include <algorithm>
-#include <bit>
 #include <cerrno>
 #include <iterator>
 #include <cinttypes>
@@ -45,14 +44,12 @@ extern "C" {
 namespace {
 
 constexpr float kZMax = 16777215.0f;
-constexpr int kKept = -2;
-constexpr int kUnresolved = -3;
 
 enum class Mode { Shadow, Check, ByName };
 
 Mode g_mode = Mode::Shadow;
 gx_layout::Layout g_layout;
-std::unordered_map<const char*, int> g_replace_cache;
+std::unordered_map<const char*, bool> g_replace_cache;
 u32 g_replaced_depth;
 u64 g_trap_failures;
 u64 g_inner_replaced;
@@ -123,12 +120,7 @@ u64 g_truncated_game;
 u64 g_truncated_aurora;
 u64 g_after_draw_bytes;
 u64 g_after_draw_copies_unchecked;
-struct CallStat {
-    u64 calls = 0;
-    int flag = kUnresolved;
-};
-std::unordered_map<const char*, CallStat> g_calls;
-CallStat* g_call_stat;
+std::unordered_map<const char*, u64> g_calls;
 std::unordered_map<const char*, u64> g_pipe_bytes;
 std::vector<std::string> g_refused;
 std::vector<std::string> g_clashes;
@@ -162,9 +154,11 @@ u64 g_tex_rechecks;
 u64 g_tex_rewrites;
 u64 g_list_skipped;
 u64 g_tex_unresolved;
-u32 g_tlut_default_callback;
 u64 g_tlut_sent;
 u64 g_tlut_unresolved;
+u64 g_tlut_untrapped;
+u64 g_tex_bad_maps;
+std::unordered_map<u32, u32> g_palettes;
 
 u32 g_copy_src_width;
 u32 g_copy_src_height;
@@ -425,20 +419,16 @@ void note_store_origin() {
         g_stores_in_replaced[it->second]++;
 }
 
-/**
- * Returns the value a replaced function's game code stores at the layout's bp_sent_not halfword (0 or 1, -1 for none),
- * or kKept when the by-name modes keep the game's function for this name.
- */
-int replace_flag(const char* name) {
+/** Returns whether the by-name modes replace the game's function of this name. */
+bool is_replaced(const char* name) {
     if (g_mode == Mode::Shadow)
-        return kKept;
+        return false;
     const auto cached = g_replace_cache.find(name);
     if (cached != g_replace_cache.end())
         return cached->second;
-    const auto listed = g_layout.replace.find(name);
-    const int flag = listed == g_layout.replace.end() ? kKept : listed->second;
-    g_replace_cache.emplace(name, flag);
-    return flag;
+    const bool listed = g_layout.replace.count(name) != 0;
+    g_replace_cache.emplace(name, listed);
+    return listed;
 }
 
 /**
@@ -647,11 +637,10 @@ bool enter(CPUState* c, const char* name, bool compare) {
         close_begin();
         g_call = name;
         g_frame = timers_retraces();
-        g_call_stat = &g_calls[name];
-        g_call_stat->calls++;
+        g_calls[name]++;
         return true;
     }
-    const bool replaced = replace_flag(name) != kKept;
+    const bool replaced = is_replaced(name);
     if (replaced && g_replaced_depth)
         return false;
     if (c->lr >= g_layout.lib_lo && c->lr < g_layout.lib_hi) {
@@ -675,7 +664,7 @@ bool enter(CPUState* c, const char* name, bool compare) {
         g_enter_args[i] = c->gpr[3 + i];
     g_call = name;
     g_call_compare = compare;
-    g_calls[name].calls++;
+    g_calls[name]++;
     if (g_mode == Mode::Check) {
         if (!replaced)
             return false;
@@ -684,21 +673,10 @@ bool enter(CPUState* c, const char* name, bool compare) {
     return true;
 }
 
-u32 state_block();
-
-/**
- * Ends a hooked call. The game's function runs, except in by-name mode, where it is replaced: the halfword the game's
- * function would store at bp_sent_not is stored instead (looked up once per name), so the game's later draws send the
- * same bytes, and the call returns to its caller.
- */
+/** Ends a hooked call: in by-name mode it returns to its caller, in the other modes the game's function runs. */
 bool leave() {
     if (g_mode != Mode::ByName)
         return false;
-    if (g_call_stat->flag == kUnresolved)
-        g_call_stat->flag = replace_flag(g_call);
-    const int flag = g_call_stat->flag;
-    if (flag >= 0)
-        mem_write16(g_cpu, state_block() + g_layout.bp_sent_not, static_cast<u16>(flag));
     g_cpu->pc = g_cpu->lr;
     return true;
 }
@@ -826,24 +804,6 @@ u32 recorded_row_stride(u32 phys) {
     return gx_copies::byte_size(layout->stride, layout->stride, 1, layout->format);
 }
 
-/**
- * Reads the TLUT register word the game's texture load sends for TLUT name, from the region its default TLUT region
- * callback returns. Returns false when the layout has no TLUT region keys, the game installed another callback, or
- * the name is past the region array.
- */
-bool tlut_register(u32 name, u32* value) {
-    if (!g_layout.has_tlut_regions || !g_tlut_default_callback)
-        return false;
-    const u32 block = state_block();
-    if (!block || mem_read32(g_cpu, block + g_layout.tlut_callback_word) != g_tlut_default_callback ||
-        name >= g_layout.tlut_region_count)
-        return false;
-    *value = mem_read32(g_cpu, block + g_layout.tlut_regions + name * g_layout.tlut_region_size +
-                                   g_layout.tlut_region_register) &
-             0x00FFFFFFu;
-    return true;
-}
-
 /** Writes one BP register write into Aurora's command buffer. */
 void write_bp(u32 reg, u32 value) {
     const u8 bytes[5] = {0x61, static_cast<u8>(reg), static_cast<u8>(value >> 16), static_cast<u8>(value >> 8),
@@ -851,13 +811,51 @@ void write_bp(u32 reg, u32 value) {
     aurora::gx::fifo::write_data(bytes, sizeof bytes);
 }
 
+/** Returns the BP register that selects the palette of texture map id. */
+u32 palette_register(u32 id) {
+    return ((id & 4u) ? 0xB8u : 0x98u) + (id & 3u);
+}
+
+static_assert(sizeof(void*) == 8, "a palette load is carried in a pointer as object and name");
+
 /**
- * Repacks a guest GXTexObj into Aurora's and loads it into texture map id. For a colour-index texture whose TLUT region
- * is known the TLUT register is the one the game's load sends (TMEM offset and palette format from the game's TLUT
- * region), written after Aurora's load in place of Aurora's, which would carry the TLUT name; otherwise Aurora's is
- * sent.
+ * Records the register value the returning GXLoadTlut left in the palette object, under the palette name; context holds
+ * the object's address in its high word and the name in its low word.
+ */
+void palette_loaded(CPUState* c, void* context) {
+    const u64 load = reinterpret_cast<u64>(context);
+    const u32 object = static_cast<u32>(load >> 32);
+    g_palettes[static_cast<u32>(load)] = mem_read32(c, object + g_layout.tlutobj_register) & 0xFFFFFFu;
+}
+
+/**
+ * At a GXLoadTlut call: asks for its return to record the palette. When the return cannot be trapped, the record of the
+ * name is dropped, since it no longer describes the palette loaded.
+ */
+void expect_palette(CPUState* c) {
+    if (!g_layout.has_tlutobj_register)
+        return;
+    const u32 name = arg(c, 1);
+    const u64 load = static_cast<u64>(arg(c, 0)) << 32 | name;
+    if (hooks_after(c, palette_loaded, reinterpret_cast<void*>(load)))
+        return;
+    g_trap_failures++;
+    if (g_tlut_untrapped++ < 8)
+        std::fprintf(stderr, "[gx] the return of GXLoadTlut could not be trapped; palette %u not recorded\n", name);
+    g_palettes.erase(name);
+}
+
+/**
+ * Repacks a guest GXTexObj into Aurora's and loads it into texture map id. A colour-index texture whose palette name is
+ * recorded gets the recorded register after Aurora's own registers; otherwise Aurora sends its register. A map id past
+ * the last map is counted and nothing is sent.
  */
 void load_texobj(u32 obj, u32 id) {
+    if (id >= GX_MAX_TEXMAP) {
+        if (g_tex_bad_maps++ < 8)
+            std::printf("[gx] texture obj %08x loaded into map %u, which does not exist; not sent\n", obj, id);
+        return;
+    }
     GXTexObj_ t{};
     t.mode0 = mem_read32(g_cpu, obj + g_layout.texobj_mode0);
     t.mode1 = mem_read32(g_cpu, obj + g_layout.texobj_mode1);
@@ -867,13 +865,14 @@ void load_texobj(u32 obj, u32 id) {
     t.tlut = static_cast<GXTlut>(mem_read32(g_cpu, obj + g_layout.texobj_tlut));
     t.flags = mem_read8(g_cpu, obj + g_layout.texobj_flags) & 3u;
     const bool indexed = (t.flags & 2u) == 0;
-    u32 tlut_value = 0;
-    const bool tlut_known = indexed && tlut_register(static_cast<u32>(t.tlut), &tlut_value);
-    if (tlut_known)
+    const auto palette = indexed ? g_palettes.find(t.tlut) : g_palettes.end();
+    const bool recorded = palette != g_palettes.end();
+    if (recorded)
         t.flags |= 2u;
     else if (indexed && g_tlut_unresolved++ < 8)
-        std::printf("[gx] colour-index texture obj %08x: no TLUT region for name %u; Aurora's TLUT register sent\n",
-                    obj, static_cast<u32>(t.tlut));
+        std::printf(
+            "[gx] colour-index texture obj %08x: no palette recorded under name %u; Aurora's TLUT register sent\n", obj,
+            static_cast<u32>(t.tlut));
     const u32 phys = (t.image3 & 0x00FFFFFFu) << 5;
     const u32 size = aurora::gx::recomp::texture_byte_size(t);
     const u8* data = size && avail_at(phys) >= size ? host_at(phys, size) : nullptr;
@@ -892,8 +891,8 @@ void load_texobj(u32 obj, u32 id) {
             t.set_no_cache(true);
     }
     GXLoadTexObj(reinterpret_cast<GXTexObj*>(&t), static_cast<GXTexMapID>(id));
-    if (tlut_known && id < 8) {
-        write_bp((id < 4 ? 0x98u : 0xB8u) + (id & 3u), tlut_value);
+    if (recorded) {
+        write_bp(palette_register(id), palette->second);
         g_tlut_sent++;
     }
 }
@@ -911,6 +910,7 @@ bool from_outside(CPUState* c) {
 }
 
 H(GXInit) {
+    g_palettes.clear();
     const bool pass = enter(c, "GXInit", false);
     if (pass || (g_mode == Mode::Check && from_outside(c)))
         GXInit(g_aurora_fifo, sizeof g_aurora_fifo);
@@ -1246,9 +1246,12 @@ H(GXLoadTexObjPreLoaded) {
     return leave();
 }
 
+/** Records the palette in every mode; the game's function always runs. */
 H(GXLoadTlut) {
-    ENTER(GXLoadTlut, false);
-    return leave();
+    if (g_mode != Mode::ByName)
+        enter(c, "GXLoadTlut", false);
+    expect_palette(c);
+    return false;
 }
 
 H(GXSetTexCoordScaleManually) {
@@ -1574,7 +1577,6 @@ H(GXSetIndTexMtx) {
 H(GXLoadLightObjImm) {
     ENTER(GXLoadLightObjImm, false);
     const u32 obj = A(0);
-    const u32 id = 1u << ((31u - static_cast<u32>(std::countl_zero(A(1)))) & 7u);
     const u32 rgba = mem_read32(c, obj + g_layout.light_color);
     float f[12];
     for (u32 i = 0; i < 12; i++) {
@@ -1587,7 +1589,7 @@ H(GXLoadLightObjImm) {
     GXInitLightAttn(&light, f[0], f[1], f[2], f[3], f[4], f[5]);
     GXInitLightPos(&light, f[6], f[7], f[8]);
     GXInitLightDir(&light, -f[9], -f[10], -f[11]);
-    GXLoadLightObjImm(&light, static_cast<GXLightID>(id));
+    GXLoadLightObjImm(&light, static_cast<GXLightID>(A(1)));
     return leave();
 }
 
@@ -1625,14 +1627,14 @@ H(GXGetProjectionv) {
     std::memcpy(g_proj_expect, p, sizeof g_proj_expect);
     const u32 out = A(0);
     if (g_mode == Mode::ByName) {
-        g_calls["GXGetProjectionv"].calls++;
+        g_calls["GXGetProjectionv"]++;
         for (u32 i = 0; i < 7; i++)
             mem_write32(c, out + 4 * i, g_proj_expect[i]);
         c->pc = c->lr;
         return true;
     }
-    if (from_outside(c) && !(replace_flag("GXGetProjectionv") != kKept && g_replaced_depth))
-        g_calls["GXGetProjectionv"].calls++;
+    if (from_outside(c) && !(is_replaced("GXGetProjectionv") && g_replaced_depth))
+        g_calls["GXGetProjectionv"]++;
     g_proj_out = out;
     if (!hooks_after(c, projection_returned, nullptr))
         g_trap_failures++;
@@ -1795,14 +1797,6 @@ std::map<std::string, u64> by_name(const std::unordered_map<const char*, u64>& c
     return out;
 }
 
-/** Sums the call counts keyed by name pointers into one entry per name, ordered by name. */
-std::map<std::string, u64> by_name(const std::unordered_map<const char*, CallStat>& stats) {
-    std::map<std::string, u64> out;
-    for (const auto& [name, stat] : stats)
-        out[name] += stat.calls;
-    return out;
-}
-
 /**
  * Drops replace-list entries that are not hooks or that the by-name modes never replace, reporting each. Returns the
  * number of entries left.
@@ -1811,12 +1805,12 @@ size_t check_replace_list() {
     for (auto it = g_layout.replace.begin(); it != g_layout.replace.end();) {
         bool hook = false;
         for (const HookDef& def : kHooks)
-            hook = hook || it->first == def.name;
+            hook = hook || *it == def.name;
         bool never = false;
         for (const char* name : kNeverReplaced)
-            never = never || it->first == name;
+            never = never || *it == name;
         if (!hook || never) {
-            std::fprintf(stderr, "[gx] byname_replace names %s, which %s; not replaced\n", it->first.c_str(),
+            std::fprintf(stderr, "[gx] byname_replace names %s, which %s; not replaced\n", it->c_str(),
                          hook ? "the by-name modes never replace" : "is not a hook");
             it = g_layout.replace.erase(it);
         } else {
@@ -1837,6 +1831,10 @@ bool load_files(const char* verified_map_path, const char* layout_path, std::map
         std::fprintf(stderr, "[gx] cannot read the verified map %s\n", verified_map_path);
         return false;
     }
+    g_palettes.clear();
+    if (!g_layout.has_tlutobj_register)
+        std::fprintf(stderr,
+                     "[gx] the layout has no tlutobj_register; colour-index textures get Aurora's TLUT register\n");
     return true;
 }
 
@@ -1859,19 +1857,6 @@ bool register_hook(const SymMap* map, const std::map<std::string, uint32_t>& ver
     return false;
 }
 
-/** Records the default TLUT region callback's address when it is in the verified map at the symbol map's address. */
-void note_tlut_callback(const SymMap* map, const std::map<std::string, uint32_t>& verified) {
-    static const char kName[] = "__GXDefaultTlutRegionCallback";
-    const u32 address = sym_map_address_of(map, kName);
-    const auto known = verified.find(kName);
-    g_tlut_default_callback = address && known != verified.end() && known->second == address ? address : 0;
-    if (g_layout.has_tlut_regions && !g_tlut_default_callback)
-        std::fprintf(stderr,
-                     "[gx] %s is not in the verified map at the symbol map's address; colour-index textures "
-                     "get no TLUT register\n",
-                     kName);
-}
-
 /** Records the start address of every replaced name in the symbol map, for the pipe-store origin count. */
 void note_replaced_starts(const SymMap* map) {
     g_map = map;
@@ -1892,8 +1877,8 @@ void sync_entered(CPUState* c, const char* name) {
 
 /**
  * Registers the native synchronisation and FIFO replacements through the verified map. Returns false, after reporting
- * the problem, when the layout has no FIFO object keys, when GXBegin or GXCallDisplayList is not replaced (the native
- * functions store no BP-sent flag, which only those two read once replaced), or unless every name could be hooked.
+ * the problem, when the layout has no FIFO object keys, when GXBegin or GXCallDisplayList is not replaced (their game
+ * code reads state that the replaced functions no longer keep), or unless every name could be hooked.
  */
 bool register_sync_hooks(const SymMap* map, const std::map<std::string, uint32_t>& verified) {
     if (!g_layout.has_fifo) {
@@ -1903,8 +1888,8 @@ bool register_sync_hooks(const SymMap* map, const std::map<std::string, uint32_t
     for (const char* name : {"GXBegin", "GXCallDisplayList"})
         if (!g_layout.replace.count(name)) {
             std::fprintf(stderr,
-                         "[gx] %s is not replaced; the native draw sync and draw done store no BP-sent flag, which its "
-                         "game code reads\n",
+                         "[gx] %s is not replaced; its game code reads state that the replaced functions do not "
+                         "keep\n",
                          name);
             return false;
         }
@@ -1953,6 +1938,15 @@ void observe_texture_invalidation(const SymMap* map, const std::map<std::string,
         !hooks_observe(map, name, texture_cache_invalidated))
         std::fprintf(stderr, "[gx] %s is not observed; a texture rewritten within a frame is found at the next frame\n",
                      name);
+}
+
+/**
+ * By-name mode: hooks the game's GXLoadTlut, which still runs, to record each palette it loads. Does nothing without
+ * the layout key; a hook that cannot be set is listed with the other unhooked names.
+ */
+void observe_palette_loads(const SymMap* map, const std::map<std::string, uint32_t>& verified) {
+    if (g_layout.has_tlutobj_register)
+        register_hook(map, verified, {"GXLoadTlut", h_GXLoadTlut});
 }
 
 /** Prints the names that could not be hooked. */
@@ -2015,15 +2009,6 @@ int gx_hooks_copy_read_back(CPUState* cpu, const void* dest, const u8* tiles, u3
 
 bool gx_byname_draw_open(void) {
     return g_mode == Mode::ByName && g_vtx_open;
-}
-
-s32 gx_layout_bp_sent_not(const char* layout_path) {
-    bool has = false;
-    uint32_t offset = 0;
-    std::string error;
-    if (!gx_layout::load_bp_sent_not(layout_path, &has, &offset, &error))
-        std::fprintf(stderr, "[gx] bp_sent_not: %s\n", error.c_str());
-    return has ? static_cast<s32>(offset) : -1;
 }
 
 bool gx_layout_render_mode(const char* layout_path, u32* tv_mode, u32* fb_width, u32* efb_height) {
@@ -2094,10 +2079,10 @@ bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
         for (const std::string& name : *unhooked)
             g_layout.replace.erase(name);
     note_replaced_starts(map);
-    note_tlut_callback(map, verified);
     if (!register_sync_hooks(map, verified))
         return false;
     observe_texture_invalidation(map, verified);
+    observe_palette_loads(map, verified);
     gxfifo_sink_only();
     std::printf("[gx] by-name mode, %u of %u listed GX functions replaced, GXInit hooked to start Aurora's GX state\n",
                 replaced, g_table_size);
@@ -2186,7 +2171,6 @@ bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
         if (!register_check_sync(map, verified))
             return false;
     }
-    note_tlut_callback(map, verified);
     g_dump_at = parse_setting("THAWMERE_GX_DUMP_AT", 0, UINT64_MAX);
     g_dump_count = static_cast<u32>(parse_setting("THAWMERE_GX_DUMP_COUNT", 60, 1000000));
     gxfifo_enable(on_pipe, nullptr);
@@ -2233,6 +2217,14 @@ void report_byname_checks() {
     std::printf(" (%" PRIu64 " in all)\n", inside);
 }
 
+/** Prints the palette registers sent and the palette and texture loads that could not be followed. */
+void report_palettes() {
+    std::printf("TLUT registers: %" PRIu64 " sent from recorded palettes, %" PRIu64
+                " colour-index loads without one, %" PRIu64 " palette loads whose return could not be trapped, %" PRIu64
+                " texture loads into a map that does not exist\n",
+                g_tlut_sent, g_tlut_unresolved, g_tlut_untrapped, g_tex_bad_maps);
+}
+
 } // namespace
 
 void gx_shadow_report(void) {
@@ -2246,9 +2238,7 @@ void gx_shadow_report(void) {
         std::printf("\n");
         report_byname_checks();
         gx_sync_report();
-        std::printf("TLUT registers: %" PRIu64 " sent from the game's TLUT regions, %" PRIu64
-                    " colour-index loads without one\n",
-                    g_tlut_sent, g_tlut_unresolved);
+        report_palettes();
         std::printf("copies        : %" PRIu64 " texture copies sized from their source, %" PRIu64
                     " with a declared width other than the written one; %zu in force, %" PRIu64
                     " dropped after their memory was rewritten, %" PRIu64
@@ -2271,7 +2261,7 @@ void gx_shadow_report(void) {
     finish_call();
     if (g_mode == Mode::Check) {
         std::printf("\nGX (check)    : replaced by name:");
-        for (const auto& [name, flag] : g_layout.replace)
+        for (const std::string& name : g_layout.replace)
             std::printf(" %s", name.c_str());
         std::printf("; %" PRIu64 " replaced calls from inside the GX library, %" PRIu64
                     " calls whose return could not be trapped\n",
@@ -2301,9 +2291,7 @@ void gx_shadow_report(void) {
                 g_tex_loads, g_tex_ids.size(), g_tex_hashes, g_tex_rewrites, g_tex_unresolved, g_copies.size(),
                 g_copies_dropped, g_copy_resized, g_copy_width_differs);
     std::printf("skipped       : %" PRIu64 " display-list calls (no host memory)\n", g_list_skipped);
-    std::printf("TLUT registers: %" PRIu64 " sent from the game's TLUT regions, %" PRIu64
-                " colour-index loads without one\n",
-                g_tlut_sent, g_tlut_unresolved);
+    report_palettes();
     std::printf("projection    : %" PRIu64 " GXGetProjectionv results compared with Aurora's, %" PRIu64 " differ\n",
                 g_proj_checked, g_proj_mismatch);
     std::printf("vertex format : %" PRIu64

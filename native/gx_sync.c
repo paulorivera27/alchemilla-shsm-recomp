@@ -29,7 +29,6 @@ enum {
 static GxSyncFifoLayout g_fifo;
 static u32 g_break_slot;
 static u32 g_sync_slot;
-static u32 g_done_flag;
 static u32 g_done_slot;
 static u32 g_break_pending[BREAK_PENDING_MAX];
 static u32 g_break_pending_count;
@@ -188,15 +187,14 @@ static bool read_draw_sync(CPUState* cpu) {
 }
 
 /**
- * GXDrawDone: runs the check, waits for the decoder when it has its own thread, sets the draw-done flag, queues the
- * draw-done callback and returns.
+ * GXDrawDone: runs the check, waits for the decoder when it has its own thread, queues the draw-done callback when one
+ * is set and returns.
  */
 static bool draw_done(CPUState* cpu) {
     g_calls[CALL_DRAW_DONE]++;
     run_check(cpu, "GXDrawDone");
     if (g_ops.wait)
         g_ops.wait();
-    mem_write8(cpu, g_done_flag, 1);
     events_post(mem_read32(cpu, g_done_slot), NULL, 0);
     return done(cpu);
 }
@@ -246,7 +244,6 @@ bool gx_sync_init(const SymMap* map, const GxSyncFifoLayout* fifo) {
         u32* address;
     } slots[] = {{"gx_break_callback", &g_break_slot},
                  {"gx_draw_sync_callback", &g_sync_slot},
-                 {"gx_draw_done_flag", &g_done_flag},
                  {"gx_draw_done_callback", &g_done_slot}};
     bool ok = true;
     for (u32 i = 0; i < sizeof slots / sizeof slots[0]; i++) {

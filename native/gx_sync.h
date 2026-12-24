@@ -30,8 +30,8 @@ typedef struct {
 /**
  * Prepares the native synchronisation and FIFO functions of the by-name mode, which stand for a command processor
  * that consumes every command when it is written (Aurora decodes the bytes at the present or on its decode thread).
- * Resolves the break point, draw-sync and draw-done callback slots and the draw-done flag through the map. Returns
- * false, after reporting the missing names, when one is absent, or when the FIFO layout is unusable.
+ * Resolves the break point, draw-sync and draw-done callback slots through the map. Returns false, after reporting the
+ * missing names, when one is absent, or when the FIFO layout is unusable.
  */
 bool gx_sync_init(const SymMap* map, const GxSyncFifoLayout* fifo);
 
@@ -48,10 +48,10 @@ bool gx_sync_init(const SymMap* map, const GxSyncFifoLayout* fifo);
  * pending). GXSetDrawSync records the token (with the decoder on its own thread also sending it into the command
  * stream; inside a by-name draw it is held until the next hand-over) and queues the draw-sync callback with it;
  * GXReadDrawSync returns the last token, or with the decoder on its own thread the token the decoder has reached.
- * GXDrawDone sets the draw-done flag, queues the draw-done callback and returns. With the decoder on its own thread,
- * GXEnableBreakPt and GXDrawDone first wait for it (see gx_sync_set_decode). GXSetDrawSync, GXDrawDone and GXAbortFrame
- * first run the check set with gx_sync_set_check. The status word the SDK keeps for GXGetGPStatus is not stored. No
- * hardware register is read or written.
+ * GXDrawDone queues the draw-done callback when one is set, writes no guest memory and returns. With the decoder on its
+ * own thread, GXEnableBreakPt and GXDrawDone first wait for it (see gx_sync_set_decode). GXSetDrawSync, GXDrawDone and
+ * GXAbortFrame first run the check set with gx_sync_set_check. The status word the SDK keeps for GXGetGPStatus is not
+ * stored. No hardware register is read or written.
  */
 const GxSyncHook* gx_sync_hooks(u32* count);
 

@@ -22,12 +22,6 @@ extern "C" {
 bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_path, const char* layout_path);
 
 /**
- * Returns the bp_sent_not offset of a graphics layout file, or -1 when the file cannot be read or the value is bad
- * (both reported) or the file has no such key. No other key is checked.
- */
-s32 gx_layout_bp_sent_not(const char* layout_path);
-
-/**
  * Reads the render mode offsets of a graphics layout file (rm_tv_mode, rm_fb_width and rm_efb_height, validated as the
  * layout loader does). Returns false, after reporting the problem on stderr, when the file cannot be read or the three
  * keys are not all present and valid; the other keys are not checked.
@@ -47,21 +41,22 @@ bool gx_byname_active(void);
  * Starts the by-name mode next to the Aurora window; call it before gx_aurora_init so that a replaced GXCopyDisp
  * presents the frame. Each function in the layout's byname_replace list (and in the verified map at the symbol map's
  * address) is replaced by the matching Aurora graphics API call, whose bytes join the game's pipe bytes in Aurora's
- * command buffer in program order; the game's function does not run, and the halfword it would store in the state block
- * is stored instead when the list gives one. GXInit is hooked to start Aurora's GX state before the game's GXInit runs.
- * A replaced GXBegin is closed with Aurora's GXEnd after the last byte of its vertices (count times the vertex size the
- * CP vertex registers decoded from the bytes sent to Aurora give, or Aurora's API state while that decode is held or
- * stopped). A replaced GXGetProjectionv answers from Aurora's projection. The layout's dirty_state word and dirty_vat
- * byte are checked at GXBegin, GXFlush, GXCallDisplayList, GXSetDrawSync, GXDrawDone and GXAbortFrame and counted when
- * set. GXInit, GXSetMisc, GXLoadTlut, GXClearBoundingBox, GXSetScissorBoxOffset and GXSetZTexture are never replaced.
- * GXInvalidateTexAll is observed (when it is in the verified map at the symbol map's address and has no other handler)
- * so that textures are hashed again after it; otherwise a warning says rewritten textures are found once per frame. The
- * synchronisation and FIFO functions are replaced by the native ones of gx_sync.h (the runner then registers none of
- * the gx.h stand-ins), and the write-gather pipe only feeds Aurora (gxfifo_sink_only). The video library is not
- * registered here: the runner registers the native one of vi.h in every Aurora run. Returns false when a file cannot be
- * read, a layout key is wrong, GXBegin is listed without dirty_state, GXInit cannot be hooked, the layout has no FIFO
- * object keys, GXBegin or GXCallDisplayList ends up not replaced, or a native synchronisation or FIFO function cannot
- * be hooked.
+ * command buffer in program order; the game's function does not run. GXInit is hooked to start Aurora's GX state before
+ * the game's GXInit runs. A replaced GXBegin is closed with Aurora's GXEnd after the last byte of its vertices (count
+ * times the vertex size the CP vertex registers decoded from the bytes sent to Aurora give, or Aurora's API state while
+ * that decode is held or stopped). A replaced GXGetProjectionv answers from Aurora's projection. The layout's
+ * dirty_state word and dirty_vat byte are checked at GXBegin, GXFlush, GXCallDisplayList, GXSetDrawSync, GXDrawDone and
+ * GXAbortFrame and counted when set. GXInit, GXSetMisc, GXLoadTlut, GXClearBoundingBox, GXSetScissorBoxOffset and
+ * GXSetZTexture are never replaced. GXLoadTlut is observed when the layout has tlutobj_register: the register value the
+ * game leaves in the palette object is recorded under the palette name until the next GXInit and sent with each
+ * colour-index texture of that name. GXInvalidateTexAll is observed (when it is in the verified map at the symbol map's
+ * address and has no other handler) so that textures are hashed again after it; otherwise a warning says rewritten
+ * textures are found once per frame. The synchronisation and FIFO functions are replaced by the native ones of
+ * gx_sync.h (the runner then registers none of the gx.h stand-ins), and the write-gather pipe only feeds Aurora
+ * (gxfifo_sink_only). The video library is not registered here: the runner registers the native one of vi.h in every
+ * Aurora run. Returns false when a file cannot be read, a layout key is wrong, GXBegin is listed without dirty_state,
+ * GXInit cannot be hooked, the layout has no FIFO object keys, GXBegin or GXCallDisplayList ends up not replaced, or a
+ * native synchronisation or FIFO function cannot be hooked.
  */
 bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_path, const char* layout_path);
 

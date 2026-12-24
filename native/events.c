@@ -223,10 +223,8 @@ void events_deliver(CPUState* cpu) {
         cpu->msr = (saved.msr & ~PPC_MSR_EE) | PPC_MSR_FP;
         const bool returned = g_runner(cpu, e.fn, e.args, e.argc);
         restore(cpu, &saved);
-        if (!returned) {
-            fprintf(stderr, "[events] callback %08x did not return\n", e.fn);
+        if (!returned)
             break;
-        }
         g_delivered++;
         if (e.timer)
             g_timer_delivered++;
@@ -252,8 +250,6 @@ bool events_call_value(CPUState* cpu, u32 fn, const u32* args, u32 argc, u32* va
     SavedState saved;
     save(cpu, &saved);
     const bool returned = g_runner(cpu, fn, args, argc);
-    if (!returned)
-        fprintf(stderr, "[events] call %08x did not return\n", fn);
     if (value)
         *value = cpu->gpr[3];
     restore(cpu, &saved);

@@ -13,24 +13,8 @@
 
 static u64 g_reports;
 
-static u32 g_stm_ready;
-static u32 g_stm_event_hook_registered;
-static u32 g_stm_power_callback;
-static u32 g_stm_reset_callback;
-static u32 g_default_power_callback;
-static u32 g_default_reset_callback;
-
 static void return_zero(CPUState* cpu) {
     hook_return(cpu, 0);
-}
-
-/** __OSInitSTM: leaves the state the function leaves after opening STM and arming its event hook. */
-static void stm_init(CPUState* cpu) {
-    mem_write32(cpu, g_stm_power_callback, g_default_power_callback);
-    mem_write32(cpu, g_stm_reset_callback, g_default_reset_callback);
-    mem_write32(cpu, g_stm_event_hook_registered, 1);
-    mem_write32(cpu, g_stm_ready, 1);
-    hook_return(cpu, 1);
 }
 
 /** Reads the next variadic integer argument of a guest call, from r4-r10 and then the caller's stack area. */
@@ -170,18 +154,6 @@ static void os_report(CPUState* cpu) {
 }
 
 void system_hooks_init(const SymMap* map) {
-    g_stm_ready = sym_map_address_of(map, "stm_ready");
-    g_stm_event_hook_registered = sym_map_address_of(map, "stm_event_hook_registered");
-    g_stm_power_callback = sym_map_address_of(map, "stm_power_callback");
-    g_stm_reset_callback = sym_map_address_of(map, "stm_reset_callback");
-    g_default_power_callback = sym_map_address_of(map, "__OSDefaultPowerCallback");
-    g_default_reset_callback = sym_map_address_of(map, "__OSDefaultResetCallback");
-    if (g_stm_ready && g_stm_event_hook_registered && g_stm_power_callback && g_stm_reset_callback &&
-        g_default_power_callback && g_default_reset_callback)
-        hooks_register(map, "__OSInitSTM", stm_init);
-    else
-        fprintf(stderr, "[system] STM state symbols missing from the map, __OSInitSTM not hooked\n");
-
     hooks_register(map, "OSReport", os_report);
     hooks_register(map, "__OSInitNet", return_zero);
     hooks_register(map, "__OSInitPlayTime", return_zero);

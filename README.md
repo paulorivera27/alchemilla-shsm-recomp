@@ -97,7 +97,13 @@ build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*
 
 The run is headless unless `THAWMERE_GX=aurora` is set, and prints a report when it stops: stop reason, call stack and
 every hardware register access by device. Ctrl-C, `SIGTERM` and `SIGHUP` (a closed terminal) stop the run and print the
-report.
+report. A game that switches the console off or restarts it ends the run the same way, with that as the stop reason. The
+exit status is 0 only when the game itself went idle with nothing pending; every other stop gives 1, and a run that
+could not start 1 or 2.
+
+The symbol map must name `__OSInitSTM`, `OSSetResetCallback`, `OSSetPowerCallback`, `__OSSetVIForceDimming`,
+`__OSUnRegisterStateEvent`, `__OSShutdownToSBY` and `__OSHotReset` (the verified map may supply them); the runner does not
+start without them.
 
 A window run while trying things out, with the bindings file kept inside `private/` so that nothing is written to your
 own configuration:
@@ -119,7 +125,7 @@ Without options the runner takes these. `<disc ID>` is the game's disc ID.
 | Symbol map | `private/maps/<disc ID>.map` | `--map` | `address size name` per line, built on your machine with `tools/sdk_symbols` |
 | Verified map | `private/maps/<disc ID>.verified.map` | `--verified-map` | Same format; overrides the symbol map |
 | Audio layout descriptor | `private/maps/<disc ID>.ax-layout` | `--ax-layout` | Required: when it is missing, a check of the native audio library fails or the native AI library cannot start, the runner stops with exit code 2 and the reason |
-| Graphics layout descriptor | `private/maps/<disc ID>.gx-layout` | none | Required with `THAWMERE_GX=shadow` and with `THAWMERE_GX=aurora` (the native video library needs its three render mode keys, and the by-name mode more); the headless run reads only its `bp_sent_not` offset and runs without it, with a report line |
+| Graphics layout descriptor | `private/maps/<disc ID>.gx-layout` | none | Required with `THAWMERE_GX=shadow` and with `THAWMERE_GX=aurora` (the native video library needs its three render mode keys, and the by-name mode more); the headless run does not read it |
 | Controller tuning layout | `private/maps/<disc ID>.kpad-layout` | `--kpad-layout` | Read when the controller library starts; format below |
 | Mesh layout | `private/maps/<disc ID>.mesh-layout` | `--mesh-layout` | Needed for native vertex skinning; without a valid one the game skins its meshes and the report says why; format below |
 
@@ -534,8 +540,10 @@ Environment variables. Rows are grouped by area; the Details section after the t
     again.
   - The layout's `dirty_state` word and `dirty_vat` byte are watched where the game's code would send the dirty state,
     and the report counts each time one is found set.
-  - A colour-index texture loaded by a replaced function gets the TLUT register the game would send, read from the
-    layout's TLUT region keys (Aurora's own when they are absent or the game installed another region callback).
+  - A colour-index texture loaded by a replaced function gets the TLUT register of the palette last loaded under its
+    palette name. The game's `GXLoadTlut` still runs; when it returns, the register value is read from the palette
+    object at the layout's optional `tlutobj_register` offset and kept until the next `GXInit`. Without the key (one
+    line on stderr) or without a palette of that name, Aurora's own register is sent and the load is counted.
   - `GXInit` is hooked in every graphics mode: its hook starts Aurora's state, and the by-name mode refuses to start
     without it.
   - It also replaces the graphics synchronisation and FIFO functions (FIFO set-up, save and status, break point, draw
@@ -554,11 +562,11 @@ Environment variables. Rows are grouped by area; the Details section after the t
   store). The bytes the game's `GXSetDrawSync` and `GXAbortFrame` write stay out of the compared stream, as the by-name
   mode never sends them. The size registers of texture coordinates no active stage samples with are
   listed as "unused coordinate" and do not count as a difference.
-- A malformed `byname_replace`, `bp_sent_not`, `dirty_state` or `dirty_vat` key, a TLUT region key set that is
-  incomplete or puts `tlut_region_register` past `tlut_region_size`, a FIFO object key set that is incomplete or puts a
-  word outside `fifo_object_size`, or a render mode key set that is incomplete or misaligned, in the layout stops
-  `THAWMERE_GX=shadow` from starting, and `THAWMERE_GX=aurora` in the by-name mode, which also refuses a
-  `byname_replace` naming `GXBegin` without `dirty_state`.
+- `byname_replace` is a comma-separated list of plain function names; an entry with a `:` is an error.
+- A malformed `byname_replace`, `tlutobj_register`, `dirty_state` or `dirty_vat` key, a FIFO object key set that is
+  incomplete or puts a word outside `fifo_object_size`, or a render mode key set that is incomplete or misaligned, in
+  the layout stops `THAWMERE_GX=shadow` from starting, and `THAWMERE_GX=aurora` in the by-name mode, which also
+  refuses a `byname_replace` naming `GXBegin` without `dirty_state`.
 
 **Video**
 

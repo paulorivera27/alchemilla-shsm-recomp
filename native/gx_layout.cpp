@@ -100,13 +100,6 @@ bool load_render_mode(const char* path, uint32_t* tv_mode, uint32_t* fb_width, u
     return true;
 }
 
-bool load_bp_sent_not(const char* path, bool* has, uint32_t* value, std::string* error) {
-    *has = false;
-    *value = 0;
-    std::map<std::string, std::string> values;
-    return read_values(path, &values, error) && read_offset(values, "bp_sent_not", path, has, value, error);
-}
-
 bool load(const char* path, Layout* out, std::string* error) {
     std::map<std::string, std::string> values;
     if (!read_values(path, &values, error))
@@ -164,15 +157,9 @@ bool load(const char* path, Layout* out, std::string* error) {
         bool* has;
         uint32_t* value;
     };
-    const Optional optional[] = {{"bp_sent_not", &out->has_bp_sent_not, &out->bp_sent_not},
+    const Optional optional[] = {{"tlutobj_register", &out->has_tlutobj_register, &out->tlutobj_register},
                                  {"dirty_state", &out->has_dirty_state, &out->dirty_state},
                                  {"dirty_vat", &out->has_dirty_vat, &out->dirty_vat}};
-    bool tlut_present[5] = {};
-    const Optional tlut[] = {{"tlut_callback_word", &tlut_present[0], &out->tlut_callback_word},
-                             {"tlut_regions", &tlut_present[1], &out->tlut_regions},
-                             {"tlut_region_size", &tlut_present[2], &out->tlut_region_size},
-                             {"tlut_region_count", &tlut_present[3], &out->tlut_region_count},
-                             {"tlut_region_register", &tlut_present[4], &out->tlut_region_register}};
     bool fifo_present[6] = {};
     const Optional fifo[] = {{"fifo_object_size", &fifo_present[0], &out->fifo_object_size},
                              {"fifo_base", &fifo_present[1], &out->fifo_base},
@@ -185,19 +172,11 @@ bool load(const char* path, Layout* out, std::string* error) {
                              {"rm_fb_width", &mode_present[1], &out->rm_fb_width},
                              {"rm_efb_height", &mode_present[2], &out->rm_efb_height}};
     std::vector<Optional> fields_optional(std::begin(optional), std::end(optional));
-    fields_optional.insert(fields_optional.end(), std::begin(tlut), std::end(tlut));
     fields_optional.insert(fields_optional.end(), std::begin(fifo), std::end(fifo));
     fields_optional.insert(fields_optional.end(), std::begin(mode), std::end(mode));
     for (const Optional& field : fields_optional)
         if (!read_offset(values, field.key, path, field.has, field.value, error))
             return false;
-    const int tlut_keys = tlut_present[0] + tlut_present[1] + tlut_present[2] + tlut_present[3] + tlut_present[4];
-    if (tlut_keys != 0 && (tlut_keys != 5 || out->tlut_region_register + 4u > out->tlut_region_size)) {
-        *error = std::string("the TLUT region keys in ") + path +
-                 " must all be present, with the tlut_region_register word inside tlut_region_size, or all be absent";
-        return false;
-    }
-    out->has_tlut_regions = tlut_keys == 5;
     int fifo_keys = 0;
     for (const bool present : fifo_present)
         fifo_keys += present;
@@ -228,20 +207,12 @@ bool load(const char* path, Layout* out, std::string* error) {
         entry = trim(entry);
         if (entry.empty())
             continue;
-        const size_t colon = entry.find(':');
-        const std::string name = trim(entry.substr(0, colon));
-        const std::string value = colon == std::string::npos ? "" : trim(entry.substr(colon + 1));
-        const int stored = value == "0" ? 0 : value == "1" ? 1 : value == "-" ? -1 : -2;
-        if (name.empty() || stored == -2) {
-            *error = "byname_replace entry \"" + entry + "\" is not name:0, name:1 or name:- in " + path;
+        if (entry.find(':') != std::string::npos) {
+            *error = "byname_replace entry \"" + entry + "\" is not a plain function name in " + path;
             return false;
         }
-        if (stored >= 0 && !out->has_bp_sent_not) {
-            *error = "byname_replace entry \"" + entry + "\" needs bp_sent_not in " + path;
-            return false;
-        }
-        if (!out->replace.emplace(name, stored).second) {
-            *error = "byname_replace names " + name + " twice in " + path;
+        if (!out->replace.insert(entry).second) {
+            *error = "byname_replace names " + entry + " twice in " + path;
             return false;
         }
     }

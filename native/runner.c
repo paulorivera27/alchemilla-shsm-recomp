@@ -28,6 +28,7 @@
 #include "realtime.h"
 #include "rvlax_hooks.h"
 #include "sc.h"
+#include "stm.h"
 #include "sym_map.h"
 #include "system.h"
 #include "threads.h"
@@ -72,6 +73,7 @@ typedef enum RunStop {
     STOP_SIGNAL,
     STOP_STALL,
     STOP_QUIET,
+    STOP_GAME,
 } RunStop;
 
 typedef struct Runtime {
@@ -91,6 +93,7 @@ typedef struct Runtime {
     u64 dispatch_limit;
     u64 retrace_limit;
     bool confirm_idle;
+    bool game_stopped;
 } Runtime;
 
 static Runtime g_rt;
@@ -98,6 +101,12 @@ static volatile sig_atomic_t g_interrupted;
 
 static void on_signal(int sig) {
     (void)sig;
+    g_interrupted = 1;
+}
+
+/** Ends the run at the game's own request, with its own stop reason. */
+static void stop_for_game(void) {
+    g_rt.game_stopped = true;
     g_interrupted = 1;
 }
 
@@ -284,7 +293,10 @@ static void step(CPUState* cpu) {
     hooks_return(cpu);
 }
 
-/** Runs guest function fn with args on the current stack until it returns to the caller. */
+/**
+ * Runs guest function fn with args on the current stack until it returns to the caller. Returns false when it did not
+ * return, with one line on stderr unless the run was told to stop.
+ */
 static bool guest_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
     for (u32 i = 0; args && i < argc && i < 8u; i++)
         cpu->gpr[3u + i] = args[i];
@@ -297,6 +309,8 @@ static bool guest_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
         step(cpu);
     }
     hooks_drop_returns(mark);
+    if (!g_interrupted)
+        fprintf(stderr, "[run] guest function %08x did not return\n", fn);
     return false;
 }
 
@@ -333,7 +347,7 @@ static RunStop run(CPUState* cpu) {
         }
         if (events_pending()) {
             events_deliver(cpu);
-            if (g_rt.dispatches >= g_rt.dispatch_limit)
+            if (g_interrupted || g_rt.dispatches >= g_rt.dispatch_limit)
                 break;
         }
 
@@ -373,6 +387,8 @@ static RunStop run(CPUState* cpu) {
             return STOP_IDLE;
         }
     }
+    if (g_rt.game_stopped)
+        return STOP_GAME;
     return g_interrupted ? STOP_SIGNAL : STOP_LIMIT;
 }
 
@@ -395,13 +411,13 @@ static void print_address(const char* label, u32 address) {
 }
 
 static void report(CPUState* cpu, RunStop stop) {
-    static const char* reasons[] = {
-        "spinning with interrupts enabled and nothing pending",
-        "dispatch limit",
-        "retrace limit",
-        "interrupted",
-        "stalled (same state, interrupts disabled)",
-        "quiet: no hardware access, replaced call or non-timer callback for a long stretch"};
+    static const char* reasons[] = {"spinning with interrupts enabled and nothing pending",
+                                    "dispatch limit",
+                                    "retrace limit",
+                                    "interrupted",
+                                    "stalled (same state, interrupts disabled)",
+                                    "quiet: no hardware access, replaced call or non-timer callback for a long stretch",
+                                    "the game switched the console off or restarted it"};
     printf("\n=== thawmere-native report ===\n");
     printf("stop reason   : %s\n", reasons[stop]);
     printf("emulated time : %.3f s (timebase %" PRIu64 ", %" PRIu64 " idle skips)\n",
@@ -673,10 +689,14 @@ int main(int argc, char** argv) {
     char gx_layout_path[4400];
     snprintf(gx_layout_path, sizeof(gx_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.gx-layout", boot.disc_id);
     if (!gx_byname)
-        gx_hooks_init(&g_rt.map, gx_layout_bp_sent_not(gx_layout_path));
+        gx_hooks_init(&g_rt.map);
     if (gx_aurora && !gx_byname)
         gx_hooks_count_sync_calls(&g_rt.map);
     system_hooks_init(&g_rt.map);
+    if (!stm_hooks_init(&g_rt.map, stop_for_game)) {
+        fprintf(stderr, "error: the power and reset functions cannot be replaced (reason above); stopping\n");
+        return stop_before_run(&cpu, handle, 2);
+    }
     sc_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     nand_hooks_init(&g_rt.map);
@@ -755,6 +775,7 @@ int main(int argc, char** argv) {
     const RunStop stop = run(&cpu);
     report(&cpu, stop);
     system_report();
+    stm_report();
     sc_report();
     wpad_report();
     kpad_hooks_report();

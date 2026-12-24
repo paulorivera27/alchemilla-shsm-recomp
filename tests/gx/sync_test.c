@@ -13,7 +13,6 @@
 
 #define FAKE_BREAK_SLOT 0x80200000u
 #define FAKE_SYNC_SLOT 0x80200004u
-#define FAKE_DONE_FLAG 0x80200008u
 #define FAKE_DONE_SLOT 0x8020000cu
 #define FAKE_BREAK_CB 0x80100000u
 #define FAKE_SYNC_CB 0x80100100u
@@ -143,7 +142,6 @@ int main(void) {
     map.entries = (SymMapEntry*)calloc(map.capacity, sizeof(SymMapEntry));
     test_sym_add(&map, FAKE_BREAK_SLOT, 4, "gx_break_callback");
     test_sym_add(&map, FAKE_SYNC_SLOT, 4, "gx_draw_sync_callback");
-    test_sym_add(&map, FAKE_DONE_FLAG, 4, "gx_draw_done_flag");
     test_sym_add(&map, FAKE_DONE_SLOT, 4, "gx_draw_done_callback");
     events_set_runner(record_call);
     const GxSyncFifoLayout layout = {0x30, 0x04, 0x0c, 0x20, 0x24, 0x28};
@@ -205,13 +203,22 @@ int main(void) {
     check(deliver(&cpu) == 1 && g_calls[0] == FAKE_SYNC_CB && g_argc[0] == 1 && g_first_arg[0] == 9,
           "the draw-sync callback is queued with the token");
 
-    mem_write8(&cpu, FAKE_DONE_FLAG, 0);
+    u8* before = (u8*)malloc(cpu.ram_size);
+    if (!before)
+        return 2;
+    memset(cpu.ram, 0x5A, cpu.ram_size);
     mem_write32(&cpu, FAKE_DONE_SLOT, 0);
+    memcpy(before, cpu.ram, cpu.ram_size);
     call(&cpu, "GXDrawDone", 0, 0, 0, 0, 0);
-    check(mem_read8(&cpu, FAKE_DONE_FLAG) == 1 && !events_pending(), "draw done sets the flag, no callback");
+    check(!events_pending(), "draw done without a callback queues nothing");
+    check(memcmp(before, cpu.ram, cpu.ram_size) == 0, "draw done without a callback writes nothing to guest memory");
     check(strcmp(g_check_name, "GXDrawDone") == 0, "GXDrawDone runs the check");
     mem_write32(&cpu, FAKE_DONE_SLOT, FAKE_DONE_CB);
+    memcpy(before, cpu.ram, cpu.ram_size);
     call(&cpu, "GXDrawDone", 0, 0, 0, 0, 0);
+    check(memcmp(before, cpu.ram, cpu.ram_size) == 0, "draw done with a callback writes nothing to guest memory");
+    free(before);
+    memset(cpu.ram, 0, cpu.ram_size);
     check(deliver(&cpu) == 1 && g_calls[0] == FAKE_DONE_CB, "draw done queues the draw-done callback");
 
     for (u32 i = 0; i < 5; i++)
