@@ -283,7 +283,8 @@ static void test_bindings(void) {
     const uint32_t one = host_config_parse(&c, "[profile keyboard]\na = mouse:left\nb = pad:nosuch\n", report);
     check(one == 1, "V10 one bad line is one problem");
     check(strstr(slurp(report, text, sizeof(text)), "line 3") != NULL, "V10 the report names the line");
-    check(binds(&c, 0, "b", "mouse:right, key:Left Shift"), "V10 the bad entry keeps its default");
+    check(binds(&c, 0, "b", "mouse:right, key:Left Shift"),
+          "V10 an invalid line with no earlier valid line leaves the default");
     check(binds(&c, 0, "a", "mouse:left"), "a valid line replaces the target's bindings");
 
     HostConfig d;
@@ -304,13 +305,13 @@ static void test_bindings(void) {
                         "[active]\n1 = pad2\n2 = pad2\n5 = keyboard\n[nosuch]\nx = 1\nlonely\n";
     const uint32_t problems = host_config_parse(&c, lines, NULL);
     const int pad2 = 2;
-    check(problems == 11, "every invalid line is reported once");
+    check(problems == 10, "every invalid line outside a refused section is reported once");
     check(c.profile_count == 3 && c.profiles[pad2].channel == 1 && c.profiles[pad2].pad == 1 &&
               c.profiles[pad2].extension == KPAD_DEV_NUNCHUK,
           "a new profile takes its valid settings");
     check(c.profiles[pad2].pointer == HOST_POINTER_RSTICK && near(c.profiles[pad2].pointer_speed, 1.0f) &&
               !c.profiles[pad2].direct,
-          "invalid settings fall back to the scheme's defaults (Remote and Nunchuk: right stick pointer)");
+          "invalid settings with no earlier valid line leave the scheme's defaults (right stick pointer)");
     check(near(c.gestures[HOST_GESTURE_PUSH].peak, 2.0f) && near(c.gestures[HOST_GESTURE_SHAKE].hz, 6.5f) &&
               c.gestures[HOST_GESTURE_TWIST].samples == 30u,
           "gesture settings: valid ones taken, invalid ones at their defaults");
@@ -339,6 +340,228 @@ static void test_bindings(void) {
               c.profiles[1].rumble,
           "an invalid rumble value, and rumble on a keyboard profile, are refused");
     fclose(report);
+}
+
+/** Parses text into c, keeps the report in out and returns the number of problems, UINT32_MAX without a report file. */
+static uint32_t parse_reported(HostConfig* c, const char* text, char* out, size_t size) {
+    FILE* report = tmpfile();
+    if (!report) {
+        test_fail("a report file");
+        host_config_defaults(c);
+        out[0] = 0;
+        return UINT32_MAX;
+    }
+    const uint32_t problems = host_config_parse(c, text, report);
+    slurp(report, out, size);
+    fclose(report);
+    return problems;
+}
+
+/** Returns whether reported holds exactly n lines, each of an ignored line, one of them naming line number. */
+static bool ignored_lines(const char* reported, uint32_t n, uint32_t number) {
+    char name[32];
+    snprintf(name, sizeof(name), "bindings line %u: ", number);
+    return count_of(reported, "\n") == n && count_of(reported, "; line ignored\n") == n &&
+           count_of(reported, name) == 1 && !strstr(reported, "default");
+}
+
+/** Returns whether two profiles hold the same bindings in the same order. */
+static bool same_binds(const HostProfile* a, const HostProfile* b) {
+    return a->bind_count == b->bind_count && memcmp(a->binds, b->binds, a->bind_count * sizeof(a->binds[0])) == 0;
+}
+
+/** V28: an invalid line after a valid one of the same setting, binding, gesture or channel changes nothing. */
+static void test_invalid_after_valid(void) {
+    static const struct {
+        const char* section;
+        const char* valid;
+        const char* invalid;
+        const char* what;
+    } cases[] = {
+        {"profile gamepad", "pointer_speed = 3", "pointer_speed = 50", "V28 the pointer speed keeps its earlier value"},
+        {"profile gamepad", "roll_max = 120", "roll_max = 0", "V28 the roll maximum keeps its earlier value"},
+        {"profile gamepad", "a = pad:west", "a = pad:nosuch", "V28 a button binding keeps its earlier inputs"},
+        {"profile gamepad", "a = pad:west, pad:north", "a = pad:south, pad:nosuch, pad:east",
+         "V28 one unknown input among valid ones makes the whole line invalid"},
+        {"profile gamepad", "layer.a = pad:west", "layer.a = pad:south, pad:left", "V28 a layered binding is kept"},
+        {"profile gamepad", "layer = pad:lshoulder", "layer = pad:south, pad:east", "V28 the layer input is kept"},
+        {"profile gamepad", "device = keyboard", "device = wheel", "V28 the device kind is kept"},
+        {"profile gamepad", "channel = 3", "channel = 5", "V28 the channel is kept"},
+        {"profile gamepad", "gamepad = 2", "gamepad = 0", "V28 the gamepad slot is kept"},
+        {"profile gamepad", "extension = none", "extension = wheel", "V28 the extension is kept"},
+        {"profile gamepad", "pointer = lstick", "pointer = up", "V28 the pointer source is kept"},
+        {"profile gamepad", "filter = direct", "filter = smooth", "V28 the filter is kept"},
+        {"profile gamepad", "rumble = off", "rumble = maybe", "V28 the rumble setting is kept"},
+        {"gestures", "push.peak = 3", "push.peak = 99", "V28 a gesture's peak is kept"},
+        {"gestures", "push.samples = 40", "push.samples = 0", "V28 a gesture's duration is kept"},
+        {"gestures", "push.hz = 7", "push.hz = 99", "V28 a gesture's frequency is kept"},
+        {"active", "1 = gamepad", "1 = nosuch", "V28 an unknown active profile keeps the earlier one"},
+    };
+    HostConfig valid, both, alone, defaults;
+    char text[256], reported[512];
+    host_config_defaults(&defaults);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        snprintf(text, sizeof(text), "[%s]\n%s\n", cases[i].section, cases[i].valid);
+        check(host_config_parse(&valid, text, NULL) == 0 && !same_config(&valid, &defaults), cases[i].what);
+        snprintf(text, sizeof(text), "[%s]\n%s\n%s\n", cases[i].section, cases[i].valid, cases[i].invalid);
+        check(parse_reported(&both, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
+                  same_config(&both, &valid),
+              cases[i].what);
+        snprintf(text, sizeof(text), "[%s]\n%s\n", cases[i].section, cases[i].invalid);
+        check(parse_reported(&alone, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 2) &&
+                  same_config(&alone, &defaults),
+              "V28 an invalid line with no earlier valid line gives the default");
+    }
+
+    check(host_config_parse(&both,
+                            "[profile gamepad]\na = pad:west\na = pad:north\npointer_speed = 2\n"
+                            "pointer_speed = 4\n",
+                            NULL) == 0 &&
+              binds(&both, 1, "a", "pad:north") && both.profiles[1].pointer_speed == 4.0f,
+          "V28 of several valid lines for one target the last counts");
+    check(parse_reported(&both, "[profile gamepad]\nchannel = 2\n[active]\n1 = keyboard\n1 = gamepad\n", reported,
+                         sizeof(reported)) == 1 &&
+              ignored_lines(reported, 1, 5) && both.active[0] == 0,
+          "V28 an active line naming an unbound profile keeps the earlier active profile");
+    check(parse_reported(&both,
+                         "[active]\n1 = gamepad\n[gestures]\npush.hz = 7\n[active]\n1 = nosuch\n[gestures]\n"
+                         "push.hz = 99\n",
+                         reported, sizeof(reported)) == 2 &&
+              ignored_lines(reported, 2, 6) && both.active[0] == 1 && both.gestures[HOST_GESTURE_PUSH].hz == 7.0f,
+          "V28 a [gestures] or [active] section that appears twice counts as one");
+}
+
+/** V28: an empty item makes a binding line invalid, and a number that is not decimal makes its line invalid. */
+static void test_items_and_numbers(void) {
+    static const char* const lists[] = {"",           ",",     "key:K,", ", key:K", "key:K,,key:L", "key:K, ,key:L",
+                                        "key:K,\t,x", "none,", ",none"};
+    static const char* const numbers[] = {"0x2", "0X2", "0x1.8p1", "inf", "-inf", "infinity", "nan", "NAN", "nan(1)"};
+    static const char* const settings[][2] = {{"[profile keyboard]\npointer_speed = 3\npointer_speed", "speed"},
+                                              {"[profile keyboard]\nroll_max = 120\nroll_max", "roll"},
+                                              {"[profile keyboard]\nchannel = 3\nchannel", "channel"},
+                                              {"[profile gamepad]\ngamepad = 3\ngamepad", "gamepad"},
+                                              {"[gestures]\npush.peak = 3\npush.peak", "peak"},
+                                              {"[gestures]\npush.samples = 40\npush.samples", "samples"},
+                                              {"[gestures]\npush.hz = 7\npush.hz", "hz"}};
+    HostConfig c, valid;
+    char text[256], reported[512], what[128];
+    for (size_t i = 0; i < sizeof(lists) / sizeof(lists[0]); i++) {
+        snprintf(text, sizeof(text), "[profile keyboard]\na = key:J\na = %s\n", lists[i]);
+        snprintf(what, sizeof(what), "V28 an empty item makes the binding line invalid: '%s'", lists[i]);
+        check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
+                  binds(&c, 0, "a", "key:J"),
+              what);
+    }
+    check(host_config_parse(&c, "[profile keyboard]\na = key:K,key:L ,\tkey:M\n", NULL) == 0 &&
+              binds(&c, 0, "a", "key:K, key:L, key:M"),
+          "blanks around the items of a binding line do not matter");
+    for (size_t s = 0; s < sizeof(settings) / sizeof(settings[0]); s++) {
+        snprintf(text, sizeof(text), "%s = 1\n", settings[s][0]);
+        check(host_config_parse(&c, text, NULL) == 0, "a decimal number is taken");
+        snprintf(text, sizeof(text), "%.*s\n", (int)(strrchr(settings[s][0], '\n') - settings[s][0]), settings[s][0]);
+        host_config_parse(&valid, text, NULL);
+        for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++) {
+            snprintf(text, sizeof(text), "%s = %s\n", settings[s][0], numbers[i]);
+            snprintf(what, sizeof(what), "V28 %s does not take %s", settings[s][1], numbers[i]);
+            check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
+                      same_config(&c, &valid),
+                  what);
+        }
+    }
+}
+
+/** V28: lines are judged against the final settings, each invalid one gives one report line, refused sections one. */
+static void test_line_reports(void) {
+    HostConfig c;
+    char reported[1024];
+    check(parse_reported(&c, "[profile keyboard]\nrumble = maybe\nrumble = off\n", reported, sizeof(reported)) == 2 &&
+              ignored_lines(reported, 2, 2) && ignored_lines(reported, 2, 3) && c.profiles[0].rumble,
+          "V28 each rumble line of a keyboard profile is reported once and changes nothing");
+    check(host_config_parse(&c, "[profile new]\nrumble = off\ndevice = gamepad\n", NULL) == 0 && !c.profiles[2].rumble,
+          "V28 a rumble line is judged against a device line below it");
+    check(parse_reported(&c, "[profile gamepad]\nrumble = off\ndevice = keyboard\n", reported, sizeof(reported)) == 1 &&
+              ignored_lines(reported, 1, 2) && c.profiles[1].rumble,
+          "V28 and is invalid when that line makes the profile a keyboard one");
+    check(parse_reported(&c, "[profile gamepad]\nlayer.a = pad:west\nextension = classic\nextension = nunchuk\n",
+                         reported, sizeof(reported)) == 0 &&
+              binds(&c, 1, "layer.a", "pad:west"),
+          "V28 a layered line is judged against the last extension line");
+    check(parse_reported(&c, "[profile gamepad]\nlayer.a = pad:west\nextension = classic\n", reported,
+                         sizeof(reported)) == 1 &&
+              strstr(reported, "bindings line 2: ") && binds(&c, 1, "layer.a", ""),
+          "V28 and is invalid when an extension line below it selects the Classic Controller");
+    check(host_config_parse(&c, "[active]\n2 = gamepad\n[profile gamepad]\nchannel = 2\n", NULL) == 0 &&
+              c.active[1] == 1,
+          "V28 an active line is judged against a channel line below it");
+    check(parse_reported(&c,
+                         "[nosuch]\na = b\nlonely\n[profile keyboard]\none = key:J\n[profile keyboard]\n"
+                         "one = key:K\nlonely\n",
+                         reported, sizeof(reported)) == 2 &&
+              ignored_lines(reported, 2, 1) && ignored_lines(reported, 2, 6) && binds(&c, 0, "one", "key:J"),
+          "V28 a refused section header is reported once and the lines under it are not");
+    check(parse_reported(&c, "a = key:J\n[profile keyboard]\nlonely\nnosuch = 1\n", reported, sizeof(reported)) == 3 &&
+              ignored_lines(reported, 3, 1) && ignored_lines(reported, 3, 3) && ignored_lines(reported, 3, 4),
+          "V28 a line outside any section, one without '=' and an unknown key give one report line each");
+}
+
+/** V28: a binding line refused for the binding limit leaves every binding of the profile as it was. */
+static void test_binding_limit(void) {
+    static const char* const full[] = {"a", "b", "one", "two", "plus", "minus", "home", "up", "down"};
+    static const char* const refused[] = {"left", "z", "roll.right", "layer.a"};
+    HostConfig before, after;
+    char text[2048], longer[4096], reported[512];
+    size_t n = (size_t)snprintf(text, sizeof(text), "[profile keyboard]\nleft = key:J\n");
+    for (size_t i = 0; i < sizeof(full) / sizeof(full[0]); i++)
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "%s = key:1, key:2, key:3, key:4, key:5, key:6, key:7, key:8\n", full[i]);
+    const uint32_t lines = 2u + (uint32_t)(sizeof(full) / sizeof(full[0]));
+    check(host_config_parse(&before, text, NULL) == 0 && before.profiles[0].bind_count == 92u,
+          "a keyboard profile with 92 bindings");
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+        snprintf(longer, sizeof(longer), "%s%s = key:1, key:2, key:3, key:4, key:5, key:6, key:7\n", text, refused[i]);
+        check(parse_reported(&after, longer, reported, sizeof(reported)) == 1 &&
+                  ignored_lines(reported, 1, lines + 1u) && strstr(reported, "too many bindings"),
+              "V28 a binding line past the limit is reported once");
+        check(same_binds(&before.profiles[0], &after.profiles[0]) && binds(&after, 0, "left", "key:J") &&
+                  same_config(&before, &after),
+              "V28 a binding line past the limit leaves every target's bindings as they were");
+    }
+    snprintf(longer, sizeof(longer), "%sleft = key:1, key:2, key:3, key:4, key:5\n", text);
+    check(host_config_parse(&after, longer, NULL) == 0 && after.profiles[0].bind_count == HOST_BINDS_MAX &&
+              binds(&after, 0, "left", "key:1, key:2, key:3, key:4, key:5"),
+          "a binding line that just reaches the limit is taken, its target's old bindings not counted");
+}
+
+/** Writes "[section]", valid and head + blanks + tail as a line of length characters into out. */
+static void long_line(char* out, size_t size, const char* section, const char* valid, const char* head,
+                      const char* tail, int length) {
+    const int blanks = length - (int)strlen(head) - (int)strlen(tail);
+    snprintf(out, size, "[%s]\n%s\n%s%*s%s\n", section, valid, head, blanks, "", tail);
+}
+
+/** V28: a line of 512 characters or more is invalid as a whole and never cut; one of 511 is taken. */
+static void test_long_lines(void) {
+    HostConfig c;
+    char text[2048], reported[512];
+    long_line(text, sizeof(text), "profile keyboard", "a = key:J", "a = key:K", ", key:L", 600);
+    check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
+              strstr(reported, "longer than 511 characters") && binds(&c, 0, "a", "key:J"),
+          "V28 an over-long binding line is reported once and changes nothing");
+    long_line(text, sizeof(text), "profile keyboard", "roll_max = 120", "roll_max =", "60", 512);
+    check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
+              c.profiles[0].roll_max_deg == 120.0f,
+          "V28 a setting line of 512 characters is reported once and changes nothing");
+    long_line(text, sizeof(text), "profile keyboard", "roll_max = 120", "roll_max =", "60", 511);
+    check(host_config_parse(&c, text, NULL) == 0 && c.profiles[0].roll_max_deg == 60.0f,
+          "V28 a setting line of 511 characters is taken");
+    long_line(text, sizeof(text), "active", "1 = gamepad", "1 =", "keyboard", 600);
+    check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
+              c.active[0] == 1,
+          "V28 an over-long active line is reported once and changes nothing");
+    long_line(text, sizeof(text), "nosuch", "x = 1", "a = key:K", ", key:L", 600);
+    check(host_config_parse(&c, text, NULL) == 1, "V28 an over-long line of a refused section is not reported");
+    long_line(text, sizeof(text), "profile keyboard", "a = key:J", "# a comment", "end", 600);
+    check(host_config_parse(&c, text, NULL) == 0, "a comment may have any length");
 }
 
 /** V28: the file written on first start, the Classic selection and the order of an extension line. */
@@ -375,6 +598,8 @@ static void test_written_file(void) {
     }
     uncommented[n] = 0;
     check(inactive, "V28 the written file has no active setting");
+    check(strstr(written, "An invalid line is reported and ignored") && !strstr(written, "keeps the default"),
+          "V28 the note in the written file does not promise the default");
 
     FILE* report = tmpfile();
     check(host_config_load(&c, path, report) == 0 && same_config(&c, &d), "V28 it reads back as the defaults");
@@ -952,7 +1177,7 @@ static void test_roll_max(void) {
           "V29 host side: the roll fed to KPAD at 180 degrees gives (cos, -sin) = (-1, 0); KPAD itself is checked in "
           "the kpad test");
 
-    static const char* const bad[] = {"0", "181", "-5", "word", "nan", "", "90x", "0.9"};
+    static const char* const bad[] = {"0", "181", "-5", "word", "nan", "", "90x", "0.9", "0x2D", "inf"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         char text[128], reported[256];
         snprintf(text, sizeof(text), "[profile keyboard]\nroll_max = %s\n", bad[i]);
@@ -962,10 +1187,12 @@ static void test_roll_max(void) {
         fclose(report);
         check(problems == 1 && strstr(reported, "line 2") && strstr(reported, "roll_max") &&
                   c.profiles[0].roll_max_deg == 90.0f,
-              "V29 an invalid roll maximum is reported once and 90 degrees is used");
+              "V29 an invalid roll maximum alone in the profile is reported once and 90 degrees is used");
+        snprintf(text, sizeof(text), "[profile keyboard]\nroll_max = 120\nroll_max = %s\n", bad[i]);
+        check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
+                  c.profiles[0].roll_max_deg == 120.0f && near_tight(key_roll(text, "]", 400), DEG(120)),
+              "V29 after a valid line of 120 an invalid line is reported and 120 kept");
     }
-    host_config_parse(&c, "[profile keyboard]\nroll_max = 60\nroll_max = 0\n", NULL);
-    check(c.profiles[0].roll_max_deg == 90.0f, "V29 an invalid line after a valid one falls back to the default");
     host_config_parse(&c, "[profile keyboard]\nroll_max = 0\n", NULL);
     host_input_init(&in, &c);
     host_input_set_live(&in, true);
@@ -1046,6 +1273,11 @@ int main(void) {
     test_script_limits();
     test_script_text_limit();
     test_bindings();
+    test_invalid_after_valid();
+    test_items_and_numbers();
+    test_line_reports();
+    test_binding_limit();
+    test_long_lines();
     test_written_file();
     test_out_of_memory();
     test_profiles();

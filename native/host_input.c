@@ -437,6 +437,11 @@ static bool parse_float(const char* text, float lo, float hi, float* out) {
     return true;
 }
 
+/** Parses text as a finite decimal number in [lo, hi], no hexadecimal; false otherwise. */
+static bool parse_decimal(const char* text, float lo, float hi, float* out) {
+    return strspn(text, "+-.0123456789eE") == strlen(text) && parse_float(text, lo, hi, out);
+}
+
 /** Parses text as decimal digits only, in [lo, hi]; false otherwise. */
 static bool parse_uint(const char* text, uint32_t lo, uint32_t hi, uint32_t* out) {
     uint32_t v = 0;
@@ -483,15 +488,15 @@ typedef struct ConfigLine {
 
 enum { SECTION_NONE = -1, SECTION_PROFILE = 0, SECTION_GESTURES = 1, SECTION_ACTIVE = 2, SECTION_SKIP = 3 };
 
-/** Reports a line of the bindings file and counts it. */
+/** Reports an invalid line of the bindings file as ignored and counts it. */
 static void complain(FILE* report, uint32_t* problems, uint32_t line, const char* what, const char* detail) {
     (*problems)++;
     if (report)
-        fprintf(report, "[input] bindings line %u: %s%s%s; that entry keeps its default\n", line, what,
-                detail ? ": " : "", detail ? detail : "");
+        fprintf(report, "[input] bindings line %u: %s%s%s; line ignored\n", line, what, detail ? ": " : "",
+                detail ? detail : "");
 }
 
-/** Applies a profile setting line; returns false when it is not one. */
+/** Applies a profile setting line other than rumble; an invalid value changes nothing. Returns false for other keys. */
 static bool apply_profile_setting(HostProfile* p, const ConfigLine* l, FILE* report, uint32_t* problems) {
     const char* k = l->key;
     const char* v = l->value;
@@ -530,39 +535,43 @@ static bool apply_profile_setting(HostProfile* p, const ConfigLine* l, FILE* rep
             p->direct = strcmp(v, "direct") == 0;
         else
             complain(report, problems, l->number, "filter is not console or direct", v);
-    } else if (strcmp(k, "rumble") == 0) {
-        if (strcmp(v, "on") == 0 || strcmp(v, "off") == 0)
-            p->rumble = strcmp(v, "on") == 0;
-        else
-            complain(report, problems, l->number, "rumble is not on or off", v);
     } else if (strcmp(k, "pointer_speed") == 0) {
-        if (parse_float(v, POINTER_SPEED_MIN, POINTER_SPEED_MAX, &f))
+        if (parse_decimal(v, POINTER_SPEED_MIN, POINTER_SPEED_MAX, &f))
             p->pointer_speed = f;
         else
             complain(report, problems, l->number, "pointer_speed is not a number from 0.05 to 10", v);
     } else if (strcmp(k, "roll_max") == 0) {
-        if (parse_float(v, ROLL_MAX_MIN_DEG, ROLL_MAX_MAX_DEG, &f)) {
+        if (parse_decimal(v, ROLL_MAX_MIN_DEG, ROLL_MAX_MAX_DEG, &f))
             p->roll_max_deg = f;
-        } else {
-            p->roll_max_deg = ROLL_MAX_DEFAULT_DEG;
+        else
             complain(report, problems, l->number, "roll_max is not a number of degrees from 1 to 180", v);
-        }
     } else {
         return false;
     }
     return true;
 }
 
-/** Returns whether key names a profile setting rather than a binding. */
+/** Applies a rumble line of a profile whose device kind is final; an invalid line changes nothing. */
+static void apply_rumble(HostProfile* p, const ConfigLine* l, FILE* report, uint32_t* problems) {
+    if (p->device != HOST_DEVICE_GAMEPAD)
+        complain(report, problems, l->number, "rumble is a gamepad setting", NULL);
+    else if (strcmp(l->value, "on") == 0 || strcmp(l->value, "off") == 0)
+        p->rumble = strcmp(l->value, "on") == 0;
+    else
+        complain(report, problems, l->number, "rumble is not on or off", l->value);
+}
+
+/** Returns whether key names a setting apply_profile_setting takes. */
 static bool is_setting(const char* key) {
-    static const char* const names[] = {"device",        "channel", "gamepad", "extension", "pointer",
-                                        "pointer_speed", "filter",  "rumble",  "roll_max"};
+    static const char* const names[] = {"device",  "channel",       "gamepad", "extension",
+                                        "pointer", "pointer_speed", "filter",  "roll_max"};
     return find_name(names, (int)(sizeof(names) / sizeof(names[0])), key) >= 0;
 }
 
 /**
  * Parses the comma-separated host inputs of a binding line into parsed, each fit for a target of kind; "none" gives
- * no input. Reports the line and returns false when any is invalid or there are more than max.
+ * no input. Reports the line and returns false when any is empty or invalid or there are more than max. The line
+ * is shorter than CONFIG_LINE_MAX.
  */
 static bool parse_inputs(const ConfigLine* l, uint8_t kind, HostBind* parsed, uint32_t max, uint32_t* count,
                          FILE* report, uint32_t* problems) {
@@ -571,9 +580,16 @@ static bool parse_inputs(const ConfigLine* l, uint8_t kind, HostBind* parsed, ui
     *count = 0;
     if (strcmp(trim(buffer), "none") == 0)
         return true;
-    char* save = NULL;
-    for (char* tok = strtok_r(buffer, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
-        char* s = trim(tok);
+    char* next = NULL;
+    for (char* item = buffer; item; item = next) {
+        next = strchr(item, ',');
+        if (next)
+            *next++ = 0;
+        const char* s = trim(item);
+        if (!*s) {
+            complain(report, problems, l->number, "an empty host input", l->key);
+            return false;
+        }
         if (*count == max) {
             complain(report, problems, l->number, max == 1u ? "more than 1 host input" : "more than 8 host inputs",
                      l->key);
@@ -586,11 +602,12 @@ static bool parse_inputs(const ConfigLine* l, uint8_t kind, HostBind* parsed, ui
         }
         (*count)++;
     }
-    if (!*count) {
-        complain(report, problems, l->number, "no host input", l->key);
-        return false;
-    }
     return true;
+}
+
+/** Returns whether b is a binding of target, of its layered bindings when layered is set, else of its base ones. */
+static bool is_bound_to(const HostBind* b, int target, bool layered) {
+    return b->target == target && b->layered == layered;
 }
 
 /**
@@ -621,14 +638,17 @@ static void apply_binding(HostProfile* p, const ConfigLine* l, FILE* report, uin
             p->layer = parsed[0];
         return;
     }
-    uint32_t kept = 0;
+    uint32_t replaced = 0;
     for (uint32_t i = 0; i < p->bind_count; i++)
-        if (p->binds[i].target != t || p->binds[i].layered != layered)
-            p->binds[kept++] = p->binds[i];
-    if (kept + n > HOST_BINDS_MAX) {
+        replaced += is_bound_to(&p->binds[i], t, layered);
+    if (p->bind_count - replaced + n > HOST_BINDS_MAX) {
         complain(report, problems, l->number, "too many bindings in the profile", l->key);
         return;
     }
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < p->bind_count; i++)
+        if (!is_bound_to(&p->binds[i], t, layered))
+            p->binds[kept++] = p->binds[i];
     p->bind_count = kept;
     for (uint32_t i = 0; i < n; i++) {
         parsed[i].target = (uint8_t)t;
@@ -651,13 +671,13 @@ static void apply_gesture(HostConfig* config, const ConfigLine* l, FILE* report,
     const char* field = dot + 1;
     const float peak_max = g == HOST_GESTURE_TWIST ? PI_F : GESTURE_PEAK_MAX;
     if (strcmp(field, "peak") == 0) {
-        if (!parse_float(l->value, 0.0f, peak_max, &s->peak))
+        if (!parse_decimal(l->value, 0.0f, peak_max, &s->peak))
             complain(report, problems, l->number, "peak is out of range", l->value);
     } else if (strcmp(field, "samples") == 0) {
         if (!parse_uint(l->value, 1, GESTURE_SAMPLES_MAX, &s->samples))
             complain(report, problems, l->number, "samples is not 1 to 400", l->value);
     } else if (strcmp(field, "hz") == 0) {
-        if (!parse_float(l->value, GESTURE_HZ_MIN, GESTURE_HZ_MAX, &s->hz))
+        if (!parse_decimal(l->value, GESTURE_HZ_MIN, GESTURE_HZ_MAX, &s->hz))
             complain(report, problems, l->number, "hz is not 0.5 to 30", l->value);
     } else {
         complain(report, problems, l->number, "not a gesture setting", l->key);
@@ -711,7 +731,7 @@ uint32_t host_config_parse(HostConfig* config, const char* text, FILE* report) {
                 const char* name = trim(inner + 8);
                 profile = find_profile(config, name);
                 if (profile >= 0 && profile_seen[profile]) {
-                    complain(report, &problems, number, "a second section for the profile is ignored", name);
+                    complain(report, &problems, number, "a second section for the profile", name);
                 } else if (profile < 0 && config->profile_count == HOST_PROFILES_MAX) {
                     complain(report, &problems, number, "more than 8 profiles", name);
                 } else {
@@ -727,13 +747,19 @@ uint32_t host_config_parse(HostConfig* config, const char* text, FILE* report) {
             }
             continue;
         }
+        if (section == SECTION_SKIP)
+            continue;
+        if (strlen(s) >= CONFIG_LINE_MAX) {
+            char what[64];
+            snprintf(what, sizeof(what), "longer than %u characters", CONFIG_LINE_MAX - 1u);
+            complain(report, &problems, number, what, NULL);
+            continue;
+        }
         char* eq = strchr(s, '=');
         if (!eq || section == SECTION_NONE) {
             complain(report, &problems, number, eq ? "a setting outside any section" : "not a key = value line", s);
             continue;
         }
-        if (section == SECTION_SKIP)
-            continue;
         *eq = 0;
         ConfigLine* l = &lines[count++];
         l->number = number;
@@ -767,12 +793,10 @@ uint32_t host_config_parse(HostConfig* config, const char* text, FILE* report) {
             const ConfigLine* l = &lines[i];
             if (l->section != SECTION_PROFILE || l->profile != (int)pi)
                 continue;
-            if (!is_setting(l->key)) {
+            if (strcmp(l->key, "rumble") == 0)
+                apply_rumble(p, l, report, &problems);
+            else if (!is_setting(l->key))
                 apply_binding(p, l, report, &problems);
-            } else if (strcmp(l->key, "rumble") == 0 && p->device != HOST_DEVICE_GAMEPAD) {
-                complain(report, &problems, l->number, "rumble is a gamepad setting", NULL);
-                p->rumble = true;
-            }
         }
     }
     for (uint32_t i = 0; i < count; i++) {
@@ -790,13 +814,10 @@ uint32_t host_config_parse(HostConfig* config, const char* text, FILE* report) {
                 continue;
             }
             const int pi = find_profile(config, l->value);
-            if (pi < 0 || config->profiles[pi].channel != ch - 1u) {
-                complain(report, &problems, l->number,
-                         "no profile of that name bound to the channel; the default rule applies", l->value);
-                config->active[ch - 1u] = -1;
-            } else {
+            if (pi < 0 || config->profiles[pi].channel != ch - 1u)
+                complain(report, &problems, l->number, "no profile of that name bound to the channel", l->value);
+            else
                 config->active[ch - 1u] = pi;
-            }
         }
     }
     for (uint32_t pi = 0; pi < config->profile_count && report; pi++) {
@@ -850,7 +871,7 @@ void host_config_write(const HostConfig* config, FILE* out) {
     fprintf(out,
             "# Thawmere input bindings. Every line below that starts with '#' and no blank is a default, kept as a\n"
             "# comment. To change one, remove its '#' and the '#' of its section header above it, then restart.\n"
-            "# A section header alone changes nothing. An invalid line is reported and its entry keeps the default.\n"
+            "# A section header alone changes nothing. An invalid line is reported and ignored as a whole.\n"
             "# Host inputs: key:<key name>, mouse:<left|right|middle|x1|x2>, pad:<button|left|right|axis>.\n"
             "# layer = <input> is the gesture layer input, layer.<target> the target's binding while it is held.\n");
     for (uint32_t pi = 0; pi < config->profile_count; pi++) {

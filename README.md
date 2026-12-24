@@ -322,8 +322,14 @@ Environment variables. Rows are grouped by area; the Details section after the t
 **Bindings file (`THAWMERE_INPUT`)**
 
 - Read in the window mode only; headless runs never read or write it. When it does not exist it is written there first,
-  with every default as a comment; an existing file is never rewritten. An invalid line is reported with its line number
-  and that entry keeps its default; the game always starts. The path used is printed to stderr at start.
+  with every default as a comment; an existing file is never rewritten. The path used is printed to stderr at start.
+- An invalid line is reported once with its line number and ignored as a whole: what it would have set keeps the value
+  an earlier valid line of the same section gave it, or stays at its default when there is none. The game always starts.
+  This holds for every setting, binding, `[gestures]` and `[active]` line; one bad or empty input makes a whole binding
+  line invalid. A line of 512 characters or more is invalid, and so is a binding line that would give the profile more
+  than 96 bindings. Numbers are decimal. A key name SDL does not know is accepted without a report and never acts; one
+  longer than 31 characters makes the line invalid. Of several valid lines for the same thing the last counts. A refused
+  section header is reported once and the lines under it are ignored.
 - In the written file a line that starts with `#` and no blank is a default. To change one, remove its `#` and the `#` of
   the section header above it, then restart. A section header alone changes nothing.
 - Sections: `[profile <name>]` (up to 8), `[gestures]` and `[active]`; `#` starts a comment. A section for an existing
@@ -339,11 +345,11 @@ Environment variables. Rows are grouped by area; the Details section after the t
   profiles feed one controller's roll, the largest `roll_max` among them bounds the combined angle, so to lower it set
   it in every profile on that controller (the keyboard profile is always present in the window mode). The twist gesture
   is added on top of the angle and is not limited by `roll_max`; the scripted controller's `roll` item is not either.
-  A `roll_max` that is not a number from 1 to 180 is reported and 90 is used.
+  A `roll_max` that is not a number from 1 to 180 is an invalid line.
 - Gamepad slots: a gamepad takes the lowest free slot when it is added and keeps it until it is removed. After an unplug
   the others do not move up, so `gamepad = 2` means slot 2, not the second gamepad still connected. stderr says which
   slot each gamepad got.
-- Bindings: `<target> = <input>, <input>, ...` (up to 8) or `none`; a line replaces the target's default bindings.
+- Bindings: `<target> = <input>, <input>, ...` (up to 8) or `none`; a line replaces the target's bindings.
   Inputs: `key:<SDL scancode name>` (such as `key:Space`, `key:Left Shift`), `mouse:left|right|middle|x1|x2`,
   `pad:<button>` (`south`, `east`, `west`, `north`, `back`, `guide`, `start`, `lstick`, `rstick`, `lshoulder`,
   `rshoulder`, `dpup`, `dpdown`, `dpleft`, `dpright`), `pad:left|right` (sticks) and
@@ -395,16 +401,16 @@ Environment variables. Rows are grouped by area; the Details section after the t
   Classic Controller support, so do not expect it to react; loading such a file prints a line saying so. A profile with
   `extension = none` has the Nunchuk layout; its Nunchuk inputs are ignored and counted.
 - Active profile per controller: the gamepad profile bound to it while its gamepad is connected, else the keyboard
-  profile; `[active]` lines `<channel> = <profile>|default` name it instead (a profile not bound to that channel is
-  reported and the default rule applies). While the named profile's device is absent the default rule applies, with one
-  line on stderr each time that begins. A change of the active profile that changes the extension is an attach or
-  detach. Devices of the other profiles bound to the controller still drive the Wii Remote's buttons, pointer and
-  gestures; their inputs for an extension not presented are ignored and counted in the report. Buttons of all devices
-  combine, the most recently moved pointer wins, gestures add.
+  profile; `[active]` lines `<channel> = <profile>|default` name it instead (a line naming a profile not bound to that
+  channel is invalid). While the named profile's device is absent the default rule applies, with one line on stderr each
+  time that begins. A change of the active profile that changes the extension is an attach or detach. Devices of the
+  other profiles bound to the controller still drive the Wii Remote's buttons, pointer and gestures; their inputs for an
+  extension not presented are ignored and counted in the report. Buttons of all devices combine, the most recently moved
+  pointer wins, gestures add.
 - Pointer: the game picture's rectangle maps to -1..1 on both axes (x to the right, y downwards; the screen edges the
   game uses are not measured yet); outside it the pointer is off. A stick pointer is off until its stick is first pushed
   past the dead zone or recenter is pressed; it then stays on at its last position until another pointer source moves. It
-  moves at `pointer_speed` and stays inside -1..1. Roll bindings turn the roll up to 45 degrees and it returns to 0 on
+  moves at `pointer_speed` and stays inside -1..1. Roll bindings turn the roll up to `roll_max` and it returns to 0 on
   release.
 - The system cursor is hidden while it is over the picture, the mouse is the pointer of a profile whose device is there,
   its controller is connected, not scripted, and the game has its pointer on; otherwise it shows.

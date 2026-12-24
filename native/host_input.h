@@ -211,10 +211,12 @@ const char* host_gesture_name(HostGesture gesture);
 void host_config_defaults(HostConfig* config);
 
 /**
- * Parses the bindings file text into config, starting from the defaults. Every invalid line is reported on report
- * (when not NULL) with its line number and reason, and the entry it would set keeps its default. A gamepad profile that
- * selects the Classic Controller writes one line saying the game does not support it, which is not counted. When memory
- * runs out that is reported and the defaults are kept. Returns the number of problems reported.
+ * Parses the bindings file text into config, starting from the defaults. Of several valid lines for one target the last
+ * counts. An invalid line is reported once on report (when not NULL) with its line number and reason, and is ignored as
+ * a whole: it changes nothing, so its target keeps what an earlier valid line gave it. A line of 512 characters or more
+ * is invalid; the lines under a refused section header are ignored without a report. A gamepad profile that selects the
+ * Classic Controller writes one line saying the game does not support it, which is not counted. When memory runs out
+ * that is reported and the defaults are kept. Returns the number of problems reported.
  */
 uint32_t host_config_parse(HostConfig* config, const char* text, FILE* report);
 
