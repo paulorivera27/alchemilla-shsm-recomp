@@ -13,19 +13,17 @@
 #                       is recorded); "0" alone for a faster first build, "0 3" for both
 #   TOOLCHAIN=clang     compiler for the game module; clang adds link-time optimisation, gcc does not
 #   TARGETS=...         cmake targets to build (default: moderngekko-port thawmere-native)
+#   PGO=1               1 optimises the level 3 module with the profile of scripts/module-profile.sh when there is a
+#                       matching one, and says so when there is not; 0 ignores the profile
 #   KEEP_MODULES=2      game module builds kept per level after a build: the active one and the newest others; older
-#                       ones (each keeps its whole build tree) are removed; other folders there (such as the profile
-#                       workspace) are never touched
-# The game module always carries line tables (clang -gline-tables-only, gcc -g1), so profiles map its code to the
-# generated source lines.
+#                       ones (each keeps its whole build tree) and the trees of failed module builds are removed; other
+#                       folders there are never touched
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 OUT=build/linux-$(uname -m)
 MARCH=${MARCH:-native}
 TOOLCHAIN=${TOOLCHAIN:-clang}
-LINE_TABLES=-gline-tables-only
-[ "$TOOLCHAIN" = gcc ] && LINE_TABLES=-g1
 export CC=${CC:-clang} CXX=${CXX:-clang++}
 if [ -n "$OPT_LEVEL" ]; then
   echo "error: OPT_LEVEL is no longer a setting; use MODULES (MODULES=0 for a faster first build)" >&2
@@ -34,6 +32,11 @@ fi
 KEEP_MODULES=${KEEP_MODULES:-2}
 case "$KEEP_MODULES" in
   '' | *[!0-9]* | 0*) echo "error: KEEP_MODULES takes a number of 1 or more without leading zeros, not '$KEEP_MODULES'" >&2; exit 1 ;;
+esac
+PGO=${PGO:-1}
+case "$PGO" in
+  0 | 1) ;;
+  *) echo "error: PGO takes 0 or 1, not '$PGO'" >&2; exit 1 ;;
 esac
 set -f
 for LEVEL in ${MODULES:-3}; do
@@ -69,13 +72,38 @@ cmake -S . -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DG
   -DCMAKE_C_FLAGS="-march=$MARCH" -DCMAKE_CXX_FLAGS="-march=$MARCH"
 cmake --build "$OUT" --target ${TARGETS:-moderngekko-port thawmere-native}
 
+# build_module LEVEL DIR [FLAGS]: builds the game module of one level into build/.../DIR with extra compiler flags.
+build_module() {
+  scripts/module-build.sh build "$OUT/lib/ModernGekko/moderngekko-port" "$GAME" "$1" "$OUT/$2" "$TOOLCHAIN" "$MARCH" "$3"
+}
+
+PROFILE_FLAGS=
+if [ "$PGO" = 0 ]; then
+  PROFILE_NOTE="PGO=0"
+elif [ "$TOOLCHAIN" != clang ]; then
+  PROFILE_NOTE="only clang uses the profile, not $TOOLCHAIN"
+elif PROFILE_FLAGS=$(OUT=$OUT MARCH=$MARCH scripts/module-profile.sh flags); then
+  PROFILE_NOTE=
+else
+  PROFILE_NOTE=$PROFILE_FLAGS
+  PROFILE_FLAGS=
+fi
+
+trap 'exit 130' INT
+trap 'exit 143' TERM
 set -f
 for LEVEL in ${MODULES:-3}; do
-  DIR=modules
-  [ "$LEVEL" = 3 ] && DIR=modules-o3
-  DOLRECOMP_CALLSITE_HOOKS=1 DOLRECOMP_UNSAFE_DIRECT_CALLS=1 CFLAGS="-march=$MARCH $LINE_TABLES" \
-    "$OUT/lib/ModernGekko/moderngekko-port" build "$GAME" --backend c --toolchain "$TOOLCHAIN" \
-    --opt-level "$LEVEL" --output "$OUT/$DIR"
+  if [ "$LEVEL" = 0 ]; then
+    build_module 0 modules
+  elif [ -z "$PROFILE_FLAGS" ]; then
+    build_module 3 modules-o3
+    echo "level 3 game module built without a profile: $PROFILE_NOTE"
+  elif build_module 3 modules-o3 "$PROFILE_FLAGS"; then
+    echo "level 3 game module built with the recorded profile"
+  else
+    echo "warning: the build with the profile failed; building the level 3 game module without it" >&2
+    build_module 3 modules-o3
+  fi
 done
 set +f
 
@@ -88,9 +116,9 @@ for LEVEL in ${MODULES:-3}; do
   KEPT=1
   for d in $(ls -1td "$OUT/$DIR/$DISC_ID"/*/); do
     d=$(cd "$d" && pwd)
-    printf '%s\n' "${d##*/}" | grep -Eq '^[0-9a-f]{64}-[0-9a-f]{16}$' && [ -f "$d/manifest.txt" ] || continue
+    printf '%s\n' "${d##*/}" | grep -Eq '^[0-9a-f]{64}-[0-9a-f]{16}$' || continue
     [ "$d" = "$ACTIVE_DIR" ] && continue
-    if [ "$KEPT" -lt "$KEEP_MODULES" ]; then
+    if [ -f "$d/manifest.txt" ] && [ "$KEPT" -lt "$KEEP_MODULES" ]; then
       KEPT=$((KEPT + 1))
       continue
     fi

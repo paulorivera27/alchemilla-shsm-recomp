@@ -48,6 +48,8 @@ mkdir -p private; printf 'notes' >private/n.txt; add private/n.txt; staged fail 
 printf 'x' >keys.txt; add keys.txt; staged fail "keys.txt"
 printf 'MZ' >a.dol; add a.dol; staged fail ".dol extension"
 printf 'MZ' >GAME.DOL; add GAME.DOL; staged fail "uppercase .DOL"
+printf 'x' >m.profdata; add m.profdata; staged fail ".profdata extension"
+printf 'x' >m.profraw; add m.profraw; staged fail ".profraw extension"
 : >empty.iso; add empty.iso; staged fail "empty .iso"
 python3 -I -c "open('big2.txt','w').write('a\n'*300000)"; add big2.txt; staged fail "text over size limit"
 head -c 2000 /dev/urandom >data.txt; add data.txt; staged fail "binary with .txt name"

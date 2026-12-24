@@ -58,6 +58,23 @@ module's build manifest records. A level 3 module recorded by an earlier build i
 build. `--module` overrides the choice. A checkout built before the split has its level 3 module in `modules`: run the
 build once more.
 
+The level 3 module can be optimised with a profile of the game running (about 8.5% less main-thread CPU time in the
+scenes measured; the time per frame without pacing changed by 2% or less). The profile comes from your copy of the
+game, so it is made on your machine and stays in `private/pgo/`:
+
+```sh
+scripts/build-linux.sh             # builds the tools the next step needs
+scripts/module-profile.sh make     # instrumented build, training runs, profile
+scripts/build-linux.sh             # builds the module with the profile
+```
+
+`module-profile.sh make` runs `private/pgo/train.sh`, which you write: a shell script that starts the runner with
+`--module "$MODULE"` one or more times over typical play (for example with `--retraces N` and `THAWMERE_PAD`) and lets
+every run end by itself. It must return 0; a run stopped by `--retraces` or `--limit` exits with 1, so check its `stop
+reason` line instead. Later builds use the profile while the game, the recompiler and its settings, the compiler and
+`MARCH` stay the same. Without a matching profile the build makes the module without one and prints why. `PGO=0`
+ignores the profile.
+
 ## Running
 
 ```sh

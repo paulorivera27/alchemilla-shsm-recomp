@@ -25,7 +25,7 @@ files, which were then changed here:
   repacking and the compare loop kept; the game constants moved to a private layout file, the hook table limited to
   names in the verified map, the headless start and the omit switch added here, the dump count switch added here, the by-name mode and its check written here; the per-frame texture-content hashing (XXH3 of the texture bytes, once per displayed frame) kept as in chainbound), parts of
   `native/runner.c` and `native/system.c`.
-- `scripts/extract-disc.sh`, `scripts/build-linux.sh`, `scripts/apply-patches.sh`, `.clang-format`, `LICENSE`.
+- `scripts/extract-disc.sh`, `scripts/build-linux.sh`, `scripts/module-build.sh` (the module build command of `scripts/build-linux.sh`), `scripts/apply-patches.sh`, `.clang-format`, `LICENSE`.
 - `tools/` top level and `tools/sdk_symbols`. The reverse-engineering helpers in `tools/re/` came from the same author's
   untracked notes of that project, and `tools/re/fsum.py`, `tools/re/game_refs.py`, `tools/re/gxsum.py` and
   `tools/re/stateuse.py` were written here.

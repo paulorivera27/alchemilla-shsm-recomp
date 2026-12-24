@@ -11,6 +11,8 @@ dolrecomp-output/
 *.o
 *.dll
 *.exe
+*.profdata
+*.profraw
 
 # Game images, executables and game-derived files
 *.dol
