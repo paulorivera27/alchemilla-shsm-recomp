@@ -204,6 +204,12 @@ static void test_native(CPUState* cpu, const SymMap* map) {
     hooks_init(map);
     inflate_hooks_init(map, NULL);
     const u64 empty = inflate_hooks_stats().digest;
+    call(cpu, FN_INIT, STRM, VERSION_ADDR, STREAM_SIZE, 0);
+    check(run_stream(cpu, STRM, g_packed, (u32)g_packed_size, 777u, 5000u, &out_size) == Z_STREAM_END &&
+              inflate_hooks_stats().digest == empty,
+          "N28b the default mode keeps no digest");
+    hooks_init(map);
+    check(inflate_hooks_init(map, "digest"), "N28c digest mode hooks the names");
     call(cpu, FN_INIT, STRM + STRM_STRIDE, VERSION_ADDR, STREAM_SIZE, 0);
     check(run_stream(cpu, STRM + STRM_STRIDE, g_packed, (u32)g_packed_size, 777u, 5000u, &out_size) == Z_STREAM_END,
           "N29 a stream at another address inflates");

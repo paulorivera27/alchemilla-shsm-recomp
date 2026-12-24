@@ -13,15 +13,15 @@ extern "C" {
 
 /**
  * Hooks the game's zlib inflate API by name: inflateInit_, inflateInit2_, inflateReset, inflate and inflateEnd. mode is
- * THAWMERE_ZLIB: NULL, empty or "native" runs each stream on host zlib; "check" lets the game's zlib run and compares
- * host zlib with every inflate call; "game" hooks nothing. Any other value is reported and the default used. The
- * stream calls are hooked before the inits, so no stream binds unless all three are hooked. Returns false when a name
- * is missing from the map, already hooked or cannot be hooked; the game's zlib then runs. Ends every host stream and
- * clears the counts first.
+ * THAWMERE_ZLIB: NULL, empty or "native" runs each stream on host zlib; "digest" does the same and folds the output
+ * into a digest; "check" lets the game's zlib run, compares host zlib with every inflate call and folds the game's
+ * output; "game" hooks nothing. Any other value is reported and the default used. The stream calls are hooked before
+ * the inits, so no stream binds unless all three are hooked. Returns false when a name is missing from the map, already
+ * hooked or cannot be hooked; the game's zlib then runs. Ends every host stream and clears the counts first.
  */
 bool inflate_hooks_init(const SymMap* map, const char* mode);
 
-/** Counts kept by the hooks, for the report and for tests. */
+/** Counts kept by the hooks, for the report and for tests. The digest changes only in the digest and check modes. */
 typedef struct {
     u64 inits;
     u64 resets;
@@ -45,7 +45,10 @@ typedef struct {
 /** Returns the counts since the last inflate_hooks_init. */
 InflateHooksStats inflate_hooks_stats(void);
 
-/** Prints the stream, call and byte counts, the streams left to the game's zlib and, in check mode, the differences. */
+/**
+ * Prints the stream, call and byte counts, the streams left to the game's zlib, in digest and check mode the digest and
+ * in check mode the differences.
+ */
 void inflate_hooks_report(void);
 
 #ifdef __cplusplus

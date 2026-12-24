@@ -25,7 +25,7 @@
 #define STREAMS_MAX INFLATE_HOOKS_STREAMS
 #define DIGEST_START 0xCBF29CE484222325ull
 
-typedef enum { MODE_NATIVE, MODE_CHECK, MODE_GAME } ZlibMode;
+typedef enum { MODE_NATIVE, MODE_DIGEST, MODE_CHECK, MODE_GAME } ZlibMode;
 
 typedef struct {
     u32 guest;
@@ -75,7 +75,7 @@ static void fold32(u32 value) {
 
 /**
  * Folds the produced bytes of one inflate call as the guest sees them, and at a stream end its total_out and adler.
- * The digest does not depend on guest addresses, so native and game runs can be compared.
+ * The digest does not depend on guest addresses, so digest and check runs can be compared.
  */
 static void fold_call(CPUState* cpu, u32 strm, u32 out, u32 produced, int ret) {
     const u8* bytes = produced ? guest_range(cpu, out, produced) : NULL;
@@ -271,7 +271,8 @@ static bool native_inflate(CPUState* cpu) {
     mem_write32(cpu, strm + ZS_DATA_TYPE, (u32)s->z.data_type);
     if (!s->raw)
         mem_write32(cpu, strm + ZS_ADLER, (u32)s->z.adler);
-    fold_call(cpu, strm, next_out, produced, ret);
+    if (g_mode == MODE_DIGEST)
+        fold_call(cpu, strm, next_out, produced, ret);
     hook_return(cpu, (u32)ret);
     return true;
 }
@@ -490,11 +491,13 @@ static bool check_end(CPUState* cpu) {
 static ZlibMode parse_mode(const char* mode) {
     if (!mode || !*mode || strcmp(mode, "native") == 0)
         return MODE_NATIVE;
+    if (strcmp(mode, "digest") == 0)
+        return MODE_DIGEST;
     if (strcmp(mode, "check") == 0)
         return MODE_CHECK;
     if (strcmp(mode, "game") == 0)
         return MODE_GAME;
-    fprintf(stderr, "[zlib] THAWMERE_ZLIB=%s is not native, check or game; using native\n", mode);
+    fprintf(stderr, "[zlib] THAWMERE_ZLIB=%s is not native, digest, check or game; using native\n", mode);
     return MODE_NATIVE;
 }
 
@@ -527,7 +530,7 @@ bool inflate_hooks_init(const SymMap* map, const char* mode) {
             return false;
         }
     }
-    const bool native = g_mode == MODE_NATIVE;
+    const bool native = g_mode != MODE_CHECK;
     const HookFilterFn fns[HOOK_COUNT] = {
         native ? native_inflate : check_inflate, native ? native_end : check_end,
         native ? native_reset : check_reset,     native ? native_init_ : check_init_,
@@ -552,11 +555,13 @@ void inflate_hooks_report(void) {
     }
     printf("[zlib] %s: %llu streams, %llu resets, %llu ends, %llu inflate calls, %llu bytes in, %llu bytes out, "
            "%llu streams left to the game's zlib, %llu inits refused, %llu errors (%llu unmapped buffers)\n",
-           g_mode == MODE_NATIVE ? "native" : "check", (unsigned long long)g_stats.inits,
+           g_mode == MODE_CHECK ? "check" : "native", (unsigned long long)g_stats.inits,
            (unsigned long long)g_stats.resets, (unsigned long long)g_stats.ends, (unsigned long long)g_stats.calls,
            (unsigned long long)g_stats.bytes_in, (unsigned long long)g_stats.bytes_out,
            (unsigned long long)g_stats.left_to_game, (unsigned long long)g_stats.refused,
            (unsigned long long)g_stats.errors, (unsigned long long)g_stats.unmapped);
+    if (g_mode == MODE_NATIVE)
+        return;
     printf("[zlib] output digest %016llx over the bound streams (%llu calls not folded)\n",
            (unsigned long long)g_stats.digest, (unsigned long long)g_stats.digest_gaps);
     if (g_mode != MODE_CHECK)

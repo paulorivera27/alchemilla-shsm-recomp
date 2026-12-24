@@ -215,7 +215,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
 
 | Variable | Values | Effect |
 |---|---|---|
-| `THAWMERE_ZLIB` | `native\|check\|game` | The game's zlib decompression: `native` (the default) runs each stream on the system's zlib, `check` lets the game's own zlib run and compares the system's zlib with every call (the report counts mismatches), `game` leaves it to the game; a stream that cannot be bound (table full, stream outside memory) stays with the game's zlib. Any other value is reported and the default used |
+| `THAWMERE_ZLIB` | `native\|digest\|check\|game` | The game's zlib decompression: `native` (the default) runs each stream on the system's zlib, `digest` does the same and reports a digest of the output for comparing runs, `check` lets the game's own zlib run and compares the system's zlib with every call (the report counts mismatches and gives the same digest), `game` leaves it to the game; a stream that cannot be bound (table full, stream outside memory) stays with the game's zlib. Any other value is reported and the default used |
 | `THAWMERE_MESH` | `0\|1` | The game's matrix products, point transforms and vertex skinning: `1` (the default) runs them natively, `0` leaves them to the game; a call with data outside memory, another number format or overlapping buffers stays with the game's code. Skinning also needs the mesh layout file. Any other value is reported and the default used |
 
 ### Audio
