@@ -14,8 +14,6 @@
 #define KPAD_RESULT_DISCONNECTED 0xFFFFFFFFu
 #define KPAD_DPD_BASIC 1u
 #define KPAD_DPD_EXTENDED 3u
-#define KPAD_RETRACE_NUM 1001ull
-#define KPAD_RETRACE_DEN 60000ull
 #define KPAD_PATH_MAX 4400u
 
 typedef struct KpadName {
@@ -27,7 +25,6 @@ typedef struct KpadName {
 static KpadCore g_core;
 static bool g_active;
 static bool g_log;
-static bool g_stretch_set;
 static CPUState* g_cpu;
 static u32 g_connect_cb[KPAD_CHANNELS];
 static u64 g_refused_buffers;
@@ -124,7 +121,7 @@ static void on_pointer_done(u32 channel, u32 tag) {
         g_dpd_superseded++;
         return;
     }
-    const u32 format = g_core.ch[channel].target_format;
+    const u32 format = kpad_format_for(g_core.ch[channel].device_type);
     if (wpad_kpad_set_data_format(channel, format) == 0)
         kpad_core_format_set(&g_core, channel, format);
 }
@@ -158,7 +155,7 @@ static void read_records(CPUState* cpu) {
     const s32 wanted = (s32)hook_arg(cpu, 2);
     const u32 n = kpad_core_available(&g_core, channel, wanted);
     if (!n) {
-        hook_return(cpu, 0);
+        hook_return(cpu, kpad_core_read(&g_core, channel, NULL, wanted));
         return;
     }
     u8* dst = buffer ? guest_range(cpu, buffer, n * KPAD_RECORD_SIZE) : NULL;
@@ -230,14 +227,6 @@ static void set_revise(CPUState* cpu) {
     hook_return(cpu, 0);
 }
 
-/** Returns the samples of one retrace at native WPAD's sampling rate, rounded up. */
-static u32 retrace_samples(void) {
-    const u64 period = wpad_sample_period();
-    const u64 num = TIMERS_TIMEBASE_HZ * KPAD_RETRACE_NUM;
-    const u64 den = KPAD_RETRACE_DEN * period;
-    return den ? (u32)((num + den - 1u) / den) : 1u;
-}
-
 bool kpad_hooks_init(CPUState* cpu, const SymMap* map, const char* verified_path, const char* layout_path) {
     g_active = false;
     SymMap verified;
@@ -276,8 +265,7 @@ bool kpad_hooks_init(CPUState* cpu, const SymMap* map, const char* verified_path
     g_dpd_superseded = 0;
     memset(g_request, 0, sizeof(g_request));
     memset(g_retry, 0, sizeof(g_retry));
-    kpad_core_reset(&g_core, retrace_samples());
-    g_stretch_set = false;
+    kpad_core_reset(&g_core);
     const char* log = getenv("THAWMERE_KPAD_LOG");
     g_log = log && strcmp(log, "1") == 0;
     if (log && *log && !g_log && strcmp(log, "0") != 0)
@@ -301,19 +289,14 @@ void kpad_hooks_requests(u64* refused, u64* retried, u64* superseded) {
     *superseded = g_dpd_superseded;
 }
 
-void kpad_hooks_set_stretch(u32 samples) {
-    g_core.stretch_samples = samples;
-    g_stretch_set = true;
-}
-
 void kpad_hooks_report(void) {
     if (!g_active)
         return;
     const KpadTuning* t = &g_core.tuning;
-    printf("kpad          : native, %s, format stretch %u samples (%s), %" PRIu64 " refused buffers, %" PRIu64
-           " pointer requests refused (%" PRIu64 " retried), %" PRIu64 " superseded completions\n",
-           g_core.initialised ? "initialised" : "never initialised", g_core.stretch_samples,
-           g_stretch_set ? "set" : "one retrace", g_refused_buffers, g_dpd_refused, g_dpd_retried, g_dpd_superseded);
+    printf("kpad          : native, %s, %" PRIu64 " refused buffers, %" PRIu64 " pointer requests refused (%" PRIu64
+           " retried), %" PRIu64 " superseded completions\n",
+           g_core.initialised ? "initialised" : "never initialised", g_refused_buffers, g_dpd_refused, g_dpd_retried,
+           g_dpd_superseded);
     if (t->loaded) {
         for (u32 i = 0; i < KPAD_TUNE_COUNT; i++)
             if (t->reason[i] != KPAD_TUNE_OK)

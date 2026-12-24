@@ -19,6 +19,7 @@ extern "C" {
 #define KPAD_REVISE_VALUES_MAX 8u
 
 #define KPAD_ERROR_FORMAT (-4)
+#define KPAD_DEVICE_NONE (-1)
 
 /**
  * One status record, decoded. ext_kind says which extension layout the union part holds (0 none, 1 Nunchuk, 2
@@ -59,28 +60,27 @@ typedef struct KpadStatus {
     float classic_trigger_right;
 } KpadStatus;
 
-/**
- * A sample waiting in a channel's queue, with whether the pointer was on, whether it is a format record, and the
- * device type and data format in effect when it was taken (what a format record reports).
- */
+/** A sample waiting in a channel's queue, with whether the pointer was on and the data format when it was taken. */
 typedef struct KpadQueued {
     KpadHostSample host;
     bool pointer_on;
-    bool format_error;
-    uint8_t device_type;
     uint8_t format;
 } KpadQueued;
 
-/** The state of one channel. */
+/**
+ * The state of one channel. read_before says that a read was made while the channel was connected, so the next one is
+ * not the first (kpad_core_read). samples counts the samples queued and so numbers them from 1. read_device is the
+ * device type the last read with records reported, KPAD_DEVICE_NONE before the first; last_bad is the number of the
+ * newest sample whose device type differs from it: a read makes format records (error -4) of the samples up to that
+ * one.
+ */
 typedef struct KpadChannel {
     bool connected;
     uint32_t device_type;
     uint32_t format;
-    uint32_t target_format;
-    bool format_pending;
-    bool old_device_next;
-    uint32_t old_device;
-    uint32_t stretch_left;
+    bool read_before;
+    int32_t read_device;
+    uint64_t last_bad;
     KpadQueued ring[KPAD_RING];
     uint32_t head;
     uint64_t pending;
@@ -109,7 +109,6 @@ typedef struct KpadCore {
     KpadChannel ch[KPAD_CHANNELS];
     KpadTuning tuning;
     bool initialised;
-    uint32_t stretch_samples;
     int32_t revise_values[KPAD_REVISE_VALUES_MAX];
     uint64_t revise_counts[KPAD_REVISE_VALUES_MAX];
     uint32_t revise_value_count;
@@ -124,14 +123,14 @@ uint32_t kpad_format_for(uint32_t device_type);
 
 /**
  * Sets core to its state before the first KPADInit: no channel connected, every channel at the rest record with the
- * position pair (0, 1) and revise mode 0, the generic tuning numbers, a format stretch of stretch_samples samples.
+ * position pair (0, 1) and revise mode 0, the generic tuning numbers.
  */
-void kpad_core_reset(KpadCore* core, uint32_t stretch_samples);
+void kpad_core_reset(KpadCore* core);
 
 /**
- * KPADInit: the first call resets every channel's queue, record, button state, pair (0, 1) and revise mode 0 (the
- * connection state, the data format and its pending request stay) and returns true; a later call changes nothing and
- * returns false.
+ * KPADInit: the first call resets every channel's queue, record, button state, first read, reported device type, pair
+ * (0, 1) and revise mode 0 (the connection state and the data format stay) and returns true; a later call changes
+ * nothing and returns false.
  */
 bool kpad_core_init(KpadCore* core);
 
@@ -140,41 +139,41 @@ void kpad_core_set_tuning(KpadCore* core, const KpadTuning* tuning);
 
 /**
  * Connects channel with device_type: the queue is emptied, the button state cleared (buttons held now are reported
- * as pressed), the movement quantities of the last record set to 0, and the pointer counts as lost. Returns the data
- * format native KPAD asks for; when it differs from the channel's data format, every sample is a format record until
- * kpad_core_format_set is called with it.
+ * as pressed), the movement quantities of the last record set to 0, and the pointer counts as lost. The device type of
+ * the last read stays, so that a connect with the same one gives no format record.
  */
-uint32_t kpad_core_connect(KpadCore* core, uint32_t channel, uint32_t device_type);
+void kpad_core_connect(KpadCore* core, uint32_t channel, uint32_t device_type);
 
 /** Disconnects channel: its queued samples are discarded; its last record stays. */
 void kpad_core_disconnect(KpadCore* core, uint32_t channel);
 
-/**
- * Changes the device type of a connected channel; returns the data format asked for, as kpad_core_connect does. When
- * that format differs from the channel's, the next sample is a format record with the old device type, and the ones
- * after it carry the new device type with the channel's format until kpad_core_format_set.
- */
-uint32_t kpad_core_device_change(KpadCore* core, uint32_t channel, uint32_t device_type);
+/** Changes the device type of a connected channel. */
+void kpad_core_device_change(KpadCore* core, uint32_t channel, uint32_t device_type);
 
-/**
- * The data format of channel was set to format: when it differs from the one it had, a pending format request ends
- * and the next stretch_samples samples are format records; the same format changes nothing.
- */
+/** The data format of channel was set to format: that of its samples from now on. */
 void kpad_core_format_set(KpadCore* core, uint32_t channel, uint32_t format);
 
-/** Queues a sample of a connected channel; pointer_on is whether the channel's pointer was on when it was made. */
+/**
+ * Queues a sample of a connected channel, of the device type it names; pointer_on is whether the channel's pointer was
+ * on when it was made.
+ */
 void kpad_core_push(KpadCore* core, uint32_t channel, const KpadHostSample* host, bool pointer_on);
 
 /**
  * Returns how many records a read of count records would return now: the samples readable since the previous read
- * (every queued sample but the newest) when they are at most count, else count - 1 but at least 1, never more than the
- * ring holds; 0 when the channel is not connected or count is not above 0.
+ * (every queued sample but the newest) when they are fewer than count, else count - 1 but at least 1, never more than
+ * the ring holds; 0 when the channel is not connected, before its first read, or when count is not above 0.
  */
 uint32_t kpad_core_available(const KpadCore* core, uint32_t channel, int32_t count);
 
 /**
  * KPADRead: computes the records of the samples returned, in sample order, writes them newest first into out (room for
  * count records) and returns how many. The readable samples not returned are discarded without changing any state.
+ * The samples up to the newest one whose device type is not that of the previous read, the sample held back counted,
+ * become format records: error -4 and the fields of the last record without an error. Every record carries the device
+ * type of the newest sample returned and the data format of its own sample. The first read of a channel after the first
+ * KPADInit, made while it is connected and with any count, returns 0 and discards every queued sample, the one held
+ * back included. out may be NULL when kpad_core_available gives 0.
  */
 uint32_t kpad_core_read(KpadCore* core, uint32_t channel, KpadStatus* out, int32_t count);
 

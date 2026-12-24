@@ -29,9 +29,6 @@ const KpadCore* kpad_hooks_core(void);
 /** Pointer requests: refused by native WPAD, retried after a refusal, and completions of superseded requests. */
 void kpad_hooks_requests(u64* refused, u64* retried, u64* superseded);
 
-/** Sets the number of format records after a data format change (default: the samples of one retrace, rounded up). */
-void kpad_hooks_set_stretch(u32 samples);
-
 /** Prints the native KPAD report: tuning numbers (never their values), channels, calls; nothing when it is off. */
 void kpad_hooks_report(void);
 

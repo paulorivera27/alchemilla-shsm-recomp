@@ -45,16 +45,18 @@ static void reset_channel(KpadChannel* c) {
     c->read_classic_hold = 0;
     c->last_valid = false;
     c->fresh = true;
+    c->read_before = false;
+    c->read_device = KPAD_DEVICE_NONE;
+    c->last_bad = 0;
     c->radius = 0.0f;
     c->sensitivity = 1.0f;
     c->revise = 0;
     c->aiming = false;
 }
 
-void kpad_core_reset(KpadCore* core, uint32_t stretch_samples) {
+void kpad_core_reset(KpadCore* core) {
     memset(core, 0, sizeof(*core));
     kpad_tuning_generic(&core->tuning);
-    core->stretch_samples = stretch_samples;
     for (uint32_t i = 0; i < KPAD_CHANNELS; i++)
         reset_channel(&core->ch[i]);
 }
@@ -72,21 +74,12 @@ void kpad_core_set_tuning(KpadCore* core, const KpadTuning* tuning) {
     core->tuning = *tuning;
 }
 
-/** Notes the data format channel asks for with its device type; a different one is pending until it is set. */
-static uint32_t ask_format(KpadChannel* c) {
-    c->target_format = kpad_format_for(c->device_type);
-    c->format_pending = c->target_format != c->format;
-    return c->target_format;
-}
-
-uint32_t kpad_core_connect(KpadCore* core, uint32_t channel, uint32_t device_type) {
+void kpad_core_connect(KpadCore* core, uint32_t channel, uint32_t device_type) {
     if (!valid_channel(channel))
-        return kpad_format_for(device_type);
+        return;
     KpadChannel* c = &core->ch[channel];
     c->connected = true;
     c->device_type = device_type;
-    c->old_device_next = false;
-    c->stretch_left = 0;
     c->head = 0;
     c->pending = 0;
     c->last_hold = 0;
@@ -103,7 +96,6 @@ uint32_t kpad_core_connect(KpadCore* core, uint32_t channel, uint32_t device_typ
     c->last.dist_speed = 0.0f;
     c->last.acc_speed = 0.0f;
     c->last.ext_acc_speed = 0.0f;
-    return ask_format(c);
 }
 
 void kpad_core_disconnect(KpadCore* core, uint32_t channel) {
@@ -116,33 +108,14 @@ void kpad_core_disconnect(KpadCore* core, uint32_t channel) {
     c->last_valid = false;
 }
 
-uint32_t kpad_core_device_change(KpadCore* core, uint32_t channel, uint32_t device_type) {
-    if (!valid_channel(channel))
-        return kpad_format_for(device_type);
-    KpadChannel* c = &core->ch[channel];
-    const uint32_t old = c->device_type;
-    c->device_type = device_type;
-    const uint32_t format = ask_format(c);
-    if (c->format_pending && old != device_type) {
-        c->old_device_next = true;
-        c->old_device = old;
-    }
-    return format;
+void kpad_core_device_change(KpadCore* core, uint32_t channel, uint32_t device_type) {
+    if (valid_channel(channel))
+        core->ch[channel].device_type = device_type;
 }
 
 void kpad_core_format_set(KpadCore* core, uint32_t channel, uint32_t format) {
-    if (!valid_channel(channel))
-        return;
-    KpadChannel* c = &core->ch[channel];
-    if (format == c->format) {
-        if (format == c->target_format)
-            c->format_pending = false;
-        return;
-    }
-    c->format = format;
-    if (format == c->target_format)
-        c->format_pending = false;
-    c->stretch_left = core->stretch_samples;
+    if (valid_channel(channel))
+        core->ch[channel].format = format;
 }
 
 void kpad_core_push(KpadCore* core, uint32_t channel, const KpadHostSample* host, bool pointer_on) {
@@ -152,25 +125,22 @@ void kpad_core_push(KpadCore* core, uint32_t channel, const KpadHostSample* host
     KpadQueued* q = &c->ring[c->head];
     q->host = *host;
     q->pointer_on = pointer_on;
-    q->format_error = c->format_pending || c->stretch_left > 0u;
-    q->device_type = (uint8_t)(c->old_device_next ? c->old_device : c->device_type);
     q->format = (uint8_t)c->format;
-    c->old_device_next = false;
-    if (!c->format_pending && c->stretch_left > 0u)
-        c->stretch_left--;
     c->head = (c->head + 1u) % KPAD_RING;
     c->pending++;
     c->samples++;
+    if ((int32_t)host->device_type != c->read_device)
+        c->last_bad = c->samples;
 }
 
 uint32_t kpad_core_available(const KpadCore* core, uint32_t channel, int32_t count) {
     if (!valid_channel(channel) || count <= 0)
         return 0;
     const KpadChannel* c = &core->ch[channel];
-    if (!c->connected || c->pending < 2u)
+    if (!c->connected || !c->read_before || c->pending < 2u)
         return 0;
     const uint64_t n = c->pending - 1u;
-    uint64_t k = n <= (uint64_t)count ? n : (count > 1 ? (uint64_t)count - 1u : 1u);
+    uint64_t k = n < (uint64_t)count ? n : (count > 1 ? (uint64_t)count - 1u : 1u);
     if (k > KPAD_RING - 1u)
         k = KPAD_RING - 1u;
     return (uint32_t)k;
@@ -348,21 +318,28 @@ uint32_t kpad_core_read(KpadCore* core, uint32_t channel, KpadStatus* out, int32
     if (!valid_channel(channel))
         return 0;
     KpadChannel* c = &core->ch[channel];
+    if (c->connected && !c->read_before) {
+        c->read_before = true;
+        c->discarded += c->pending;
+        c->pending = 0;
+        return 0;
+    }
     if (k == 0)
         return 0;
     const uint64_t readable = c->pending - 1u;
+    const KpadQueued* held = &c->ring[(c->head + KPAD_RING - 1u) % KPAD_RING];
+    const uint32_t device = c->ring[(c->head + KPAD_RING - 2u) % KPAD_RING].host.device_type;
     uint32_t holds[KPAD_RING];
     uint32_t classic_holds[KPAD_RING];
     for (uint32_t i = 0; i < k; i++) {
         const uint32_t index = (c->head + KPAD_RING * 2u - 1u - k + i) % KPAD_RING;
         const KpadQueued* q = &c->ring[index];
+        const bool format_error = c->samples - k + i <= c->last_bad;
         KpadStatus r;
-        if (q->format_error || q->host.error) {
+        if (format_error || q->host.error) {
             r = c->last;
-            if (q->format_error) {
+            if (format_error) {
                 r.error = KPAD_ERROR_FORMAT;
-                r.device_type = q->device_type;
-                r.format = q->format;
                 c->format_records++;
             } else {
                 r.error = q->host.error;
@@ -379,6 +356,8 @@ uint32_t kpad_core_read(KpadCore* core, uint32_t channel, KpadStatus* out, int32
             if (c->last_valid)
                 c->pointer_records++;
         }
+        r.device_type = (uint8_t)device;
+        r.format = q->format;
         out[k - 1u - i] = r;
     }
     const uint32_t hold = holds[k - 1u];
@@ -403,6 +382,9 @@ uint32_t kpad_core_read(KpadCore* core, uint32_t channel, KpadStatus* out, int32
     c->read_classic_hold = classic_hold;
     c->discarded += readable - k;
     c->pending = 1;
+    c->read_device = (int32_t)device;
+    if (held->host.device_type != device)
+        c->last_bad = c->samples;
     c->reads++;
     c->records += k;
     return k;

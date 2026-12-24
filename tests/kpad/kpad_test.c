@@ -54,16 +54,6 @@ static KpadTuning made_up_tuning(void) {
     return t;
 }
 
-/** A fresh core after its first KPADInit with the made-up tuning, channel 0 connected with device_type, no stretch. */
-static void fresh(KpadCore* core, uint32_t device_type) {
-    kpad_core_reset(core, 0);
-    kpad_core_init(core);
-    KpadTuning t = made_up_tuning();
-    kpad_core_set_tuning(core, &t);
-    const uint32_t format = kpad_core_connect(core, 0, device_type);
-    kpad_core_format_set(core, 0, format);
-}
-
 /** The host state at rest: the Remote lying flat, Nunchuk too, pointer off, distance 1. */
 static KpadHostSample rest_host(uint32_t device_type) {
     KpadHostSample h;
@@ -73,6 +63,34 @@ static KpadHostSample rest_host(uint32_t device_type) {
     h.ext_acc[1] = -1.0f;
     h.dist = 1.0f;
     return h;
+}
+
+/** A core after its first KPADInit with the made-up tuning, channel 0 connected with device_type and never read. */
+static void connected(KpadCore* core, uint32_t device_type) {
+    kpad_core_reset(core);
+    kpad_core_init(core);
+    KpadTuning t = made_up_tuning();
+    kpad_core_set_tuning(core, &t);
+    kpad_core_connect(core, 0, device_type);
+    kpad_core_format_set(core, 0, kpad_format_for(device_type));
+}
+
+/** As connected, after the first read, which returns nothing: the next one is the first that can return records. */
+static void unread(KpadCore* core, uint32_t device_type) {
+    connected(core, device_type);
+    kpad_core_read(core, 0, NULL, 16);
+}
+
+/** As unread, but the device type is known from a read before a reconnect: the first record computed is a good one. */
+static void fresh(KpadCore* core, uint32_t device_type) {
+    unread(core, device_type);
+    const KpadHostSample h = rest_host(device_type);
+    KpadStatus rec[KPAD_RING];
+    kpad_core_push(core, 0, &h, false);
+    kpad_core_push(core, 0, &h, false);
+    kpad_core_read(core, 0, rec, 16);
+    kpad_core_disconnect(core, 0);
+    kpad_core_connect(core, 0, device_type);
 }
 
 /** Pushes n samples and one copy of the last, reads once and returns the n records oldest first. */
@@ -182,6 +200,22 @@ static void test_v2_queue(void) {
     push_marked(&core, 50, 1);
     check(kpad_core_read(&core, 0, rec, 1) == 1 && near(mark_of(&rec[0]), 39), "V2 n = 1, count 1: 1 record");
     check(kpad_core_read(&core, 0, rec, 0) == 0, "V2 count 0 returns 0");
+
+    static const uint32_t counts[] = {1, 2, 16};
+    for (uint32_t i = 0; i < 3u; i++) {
+        for (uint32_t n = counts[i] - 1u; n <= counts[i] + 1u; n++) {
+            fresh(&core, KPAD_DEV_NUNCHUK);
+            push_marked(&core, 0, n + 1u);
+            const uint32_t want = n < counts[i] ? n : counts[i] > 1u ? counts[i] - 1u : 1u;
+            const uint32_t k = kpad_core_read(&core, 0, rec, (int32_t)counts[i]);
+            char label[96];
+            snprintf(label, sizeof(label), "V2 n = %u, count %u: the newest %u, the oldest dropped", n, counts[i],
+                     want);
+            check(k == want &&
+                      (k == 0 || (near(mark_of(&rec[0]), (int)n - 1) && near(mark_of(&rec[k - 1u]), (int)(n - want)))),
+                  label);
+        }
+    }
 
     KpadCore a, b;
     fresh(&a, KPAD_DEV_NUNCHUK);
@@ -586,142 +620,285 @@ static void test_v17a_loss(void) {
           "V29 a first valid record with the host roll at 180 degrees has the horizon (-1, 0)");
 }
 
-static void test_v18_format(void) {
-    KpadCore core;
-    kpad_core_reset(&core, 2);
-    kpad_core_init(&core);
-    KpadTuning t = made_up_tuning();
-    kpad_core_set_tuning(&core, &t);
-    const uint32_t f = kpad_core_connect(&core, 0, KPAD_DEV_NUNCHUK);
-    check(f == 5, "V18 a Nunchuk asks for format 5");
-    KpadHostSample hs[SEQ_MAX];
-    bool on[SEQ_MAX];
-    KpadStatus out[SEQ_MAX];
-    for (uint32_t i = 0; i < SEQ_MAX; i++)
-        on[i] = true;
-    hs[0] = at(0.3f);
-    hs[0].buttons = BUTTON_A;
-    kpad_core_push(&core, 0, &hs[0], true);
-    kpad_core_format_set(&core, 0, 5);
-    for (uint32_t i = 0; i < 4u; i++)
-        kpad_core_push(&core, 0, &hs[0], true);
-    KpadStatus rec[KPAD_RING];
-    const uint32_t k = kpad_core_read(&core, 0, rec, 16);
-    const KpadStatus rest = kpad_rest_status(KPAD_DEV_NUNCHUK, 5);
-    check(k == 4 && rec[3].error == -4 && rec[2].error == -4 && rec[1].error == -4 && rec[0].error == 0,
-          "V18 start-up: the pending sample and the stretch of 2 are format records, then error 0");
-    check(rec[3].pos[0] == rest.pos[0] && rec[3].acc[1] == rest.acc[1] && rec[3].dist == rest.dist &&
-              rec[3].device_type == 1 && rec[3].ext_kind == KPAD_DEV_CORE,
-          "V18 start-up format records carry the rest values");
-    check(rec[3].format == 0 && rec[2].format == 5 && rec[1].format == 5 && rec[2].device_type == 1,
-          "V18 connect: the channel's format before the format-set call, then the new one");
+/** Queues n rest samples of device_type on channel; the device type of the channel follows. */
+static void push_type(KpadCore* core, uint32_t channel, uint32_t device_type, uint32_t n) {
+    const KpadHostSample h = rest_host(device_type);
+    kpad_core_device_change(core, channel, device_type);
+    for (uint32_t i = 0; i < n; i++)
+        kpad_core_push(core, channel, &h, false);
+}
 
-    hs[0] = at(0.3f);
-    hs[0].dist = 1.5f;
-    hs[0].stick[0] = 0.5f;
-    hs[0].buttons = BUTTON_B;
-    const uint32_t ks = seq(&core, hs, on, 1, out);
-    check(ks == 2 && out[1].error == 0 && near(out[1].pos[0], 0.3) && near(out[1].dist, 1.5) && out[1].stick[0] > 0.0f,
-          "V18 a record with non-rest pos, dist and stick");
-    check(kpad_core_device_change(&core, 0, KPAD_DEV_CLASSIC) == 8, "V18 a Classic Controller asks for format 8");
+/**
+ * Reads up to count records of channel and checks them, oldest first, against want: per record its device type, '!' for
+ * error -4 or '.' for error 0, and its data format, separated by blanks; "" for a read that returns 0.
+ */
+static void expect_read(KpadCore* core, uint32_t channel, int32_t count, const char* want, const char* label) {
+    KpadStatus rec[KPAD_RING];
+    char got[KPAD_RING * 8u] = "";
+    size_t used = 0;
+    for (uint32_t i = kpad_core_read(core, channel, rec, count); i > 0; i--) {
+        const KpadStatus* r = &rec[i - 1u];
+        const char mark = r->error == KPAD_ERROR_FORMAT ? '!' : r->error == 0 ? '.' : '?';
+        used += (size_t)snprintf(got + used, sizeof(got) - used, "%s%u%c%u", used ? " " : "", r->device_type, mark,
+                                 r->format);
+    }
+    if (strcmp(got, want) != 0)
+        fprintf(stderr, "  got \"%s\", want \"%s\"\n", got, want);
+    check(strcmp(got, want) == 0, label);
+}
+
+/** The first read of a channel (5.2): it empties the queue once. */
+static void test_first_read(void) {
+    KpadCore core;
+    connected(&core, KPAD_DEV_NUNCHUK);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 3);
+    check(kpad_core_available(&core, 0, 16) == 0, "nothing is readable before the first read");
+    expect_read(&core, 0, 16, "", "the first read returns 0");
+    check(core.ch[0].discarded == 3, "and discards every queued sample");
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 1);
+    expect_read(&core, 0, 16, "", "the sample held back at the first read is lost too");
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 2);
+    expect_read(&core, 0, 16, "1!5 1!5", "a second read that returns 0 discards nothing; the device type is still new");
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 1);
+    expect_read(&core, 0, 16, "1!5", "and the sample held back then is one more error");
+    kpad_core_disconnect(&core, 0);
+    kpad_core_connect(&core, 0, KPAD_DEV_NUNCHUK);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 3);
+    expect_read(&core, 0, 16, "1.5 1.5", "a reconnect does not repeat it");
+
+    connected(&core, KPAD_DEV_NUNCHUK);
+    kpad_core_disconnect(&core, 0);
+    expect_read(&core, 0, 16, "", "a read of a channel not connected returns 0");
+    kpad_core_connect(&core, 0, KPAD_DEV_NUNCHUK);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 3);
+    expect_read(&core, 0, 16, "", "and is not the first one");
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 2);
+    expect_read(&core, 0, 16, "1!5", "the samples before the first connected read are lost");
+
+    kpad_core_reset(&core);
+    kpad_core_connect(&core, 0, KPAD_DEV_NUNCHUK);
+    kpad_core_read(&core, 0, NULL, 16);
+    kpad_core_init(&core);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 3);
+    expect_read(&core, 0, 16, "", "a read before the first KPADInit does not count");
+}
+
+/** V18 (a), (f), (g), (i): the reads decide which records are errors, from the start of the run on. */
+static void test_v18_start(void) {
+    KpadCore core;
+    unread(&core, KPAD_DEV_NUNCHUK);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 5);
+    expect_read(&core, 0, 16, "1!5 1!5 1!5 1!5", "V18a every record of the first read is an error");
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 3);
+    expect_read(&core, 0, 16, "1!5 1.5 1.5", "V18a and one more, the sample the first read held back");
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 2);
+    expect_read(&core, 0, 16, "1.5 1.5", "V18a then none");
+
+    kpad_core_reset(&core);
+    kpad_core_init(&core);
+    kpad_core_connect(&core, 0, KPAD_DEV_CORE);
+    kpad_core_read(&core, 0, NULL, 16);
+    push_type(&core, 0, KPAD_DEV_CORE, 2);
+    expect_read(&core, 0, 16, "0!0", "V18a a Wii Remote alone is new at the first read too");
+    push_type(&core, 0, KPAD_DEV_CORE, 1);
+    kpad_core_format_set(&core, 0, 2);
+    push_type(&core, 0, KPAD_DEV_CORE, 3);
+    expect_read(&core, 0, 16, "0!0 0.0 0.2 0.2",
+                "V18i each record has its sample's format; a late format call no error");
+    kpad_core_format_set(&core, 0, 5);
+    push_type(&core, 0, KPAD_DEV_CORE, 3);
+    expect_read(&core, 0, 16, "0.2 0.5 0.5", "V18i a format change alone gives no error");
+
+    unread(&core, KPAD_DEV_NUNCHUK);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 1);
+    expect_read(&core, 0, 16, "", "V18f a read of the one sample held back returns 0");
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 1);
+    expect_read(&core, 0, 16, "1!5", "V18f and the first read with records is still the first");
+    expect_read(&core, 0, 16, "", "V18f a read without new samples returns 0");
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 2);
+    expect_read(&core, 0, 16, "1!5 1.5", "V18f and the sample held back keeps its mark");
+    push_type(&core, 0, KPAD_DEV_CORE, 1);
+    expect_read(&core, 0, 0, "", "V18f a read of 0 records returns 0");
+    push_type(&core, 0, KPAD_DEV_CORE, 1);
+    expect_read(&core, 0, 16, "0!5 0!5", "V18f and changes no device type");
+
+    unread(&core, KPAD_DEV_NUNCHUK);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 20);
+    expect_read(&core, 0, 4, "1!5 1!5 1!5", "V18g records left after a count overflow are errors");
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 20);
+    expect_read(&core, 0, 4, "1.5 1.5 1.5", "V18g the mark of a discarded sample is gone with it");
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 3);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 5);
+    expect_read(&core, 0, 4, "1.5 1.5 1.5", "V18g a change among the discarded samples alone gives no error");
+}
+
+/** V18 (b) to (e): where the change falls between the reads. */
+static void test_v18_change(void) {
+    KpadCore core;
+    fresh(&core, KPAD_DEV_NUNCHUK);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 2);
+    expect_read(&core, 0, 16, "1.5", "V18b no error before the change");
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 1);
+    expect_read(&core, 0, 16, "1!5", "V18b one sample per read: the record before the change");
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 1);
+    expect_read(&core, 0, 16, "2!5", "V18b then the first of the new type");
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 1);
+    expect_read(&core, 0, 16, "2!5", "V18b then one more");
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 1);
+    expect_read(&core, 0, 16, "2.5", "V18b then error 0");
+
+    fresh(&core, KPAD_DEV_NUNCHUK);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 3);
+    push_type(&core, 0, KPAD_DEV_CORE, 1);
+    kpad_core_format_set(&core, 0, 2);
+    push_type(&core, 0, KPAD_DEV_CORE, 2);
+    expect_read(&core, 0, 16, "0!5 0!5 0!5 0!5 0!2",
+                "V18c a change inside a read: every record an error of the new type, the format each sample's own");
+    push_type(&core, 0, KPAD_DEV_CORE, 3);
+    expect_read(&core, 0, 16, "0!2 0.2 0.2", "V18c and one record of the next read");
+
+    fresh(&core, KPAD_DEV_NUNCHUK);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 3);
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 1);
+    expect_read(&core, 0, 16, "1!5 1!5 1!5",
+                "V18d a change at the sample held back: the read is an error of the old type");
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 2);
+    expect_read(&core, 0, 16, "2!5 2!5", "V18d then the whole next read");
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 2);
+    expect_read(&core, 0, 16, "2!5 2.5", "V18d and one more record");
+
+    fresh(&core, KPAD_DEV_NUNCHUK);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 2);
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 2);
+    kpad_core_format_set(&core, 0, 8);
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 1);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 1);
+    kpad_core_format_set(&core, 0, 5);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 2);
+    expect_read(&core, 0, 16, "1!5 1!5 1!5 1!5 1!8 1.8 1.5",
+                "V18e away and back: errors up to the last sample of the other type, one device type");
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 2);
+    expect_read(&core, 0, 16, "1.5 1.5", "V18e then none");
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 2);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 1);
+    expect_read(&core, 0, 16, "2!5 2!5 2!5", "V18e a return at the sample held back: the read has the other type");
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 2);
+    expect_read(&core, 0, 16, "2!5 2.5", "V18e and the sample held back is an error against it");
+}
+
+/** V18 (h), (k): reconnects, and channels on their own. */
+static void test_v18_reconnect(void) {
+    KpadCore core;
+    fresh(&core, KPAD_DEV_NUNCHUK);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 3);
+    expect_read(&core, 0, 16, "1.5 1.5", "V18h no error on a reconnect with the same type");
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 3);
+    kpad_core_disconnect(&core, 0);
+    kpad_core_connect(&core, 0, KPAD_DEV_NUNCHUK);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 3);
+    expect_read(&core, 0, 16, "1.5 1.5", "V18h the samples a disconnect discards leave no mark");
+    kpad_core_disconnect(&core, 0);
+    kpad_core_connect(&core, 0, KPAD_DEV_CLASSIC);
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 3);
+    expect_read(&core, 0, 16, "2!5 2!5", "V18h a reconnect with another type: the first read");
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 2);
+    expect_read(&core, 0, 16, "2!5 2.5", "V18h and one more");
+
+    fresh(&core, KPAD_DEV_NUNCHUK);
+    kpad_core_connect(&core, 1, KPAD_DEV_CORE);
+    kpad_core_read(&core, 1, NULL, 16);
+    push_type(&core, 0, KPAD_DEV_NUNCHUK, 3);
+    push_type(&core, 1, KPAD_DEV_CORE, 3);
+    expect_read(&core, 1, 16, "0!0 0!0", "V18k a channel's first read has its errors");
+    expect_read(&core, 0, 16, "1.5 1.5", "V18k and the other channel none");
+    push_type(&core, 0, KPAD_DEV_CLASSIC, 2);
+    push_type(&core, 1, KPAD_DEV_CORE, 2);
+    expect_read(&core, 0, 16, "2!5 2!5", "V18k a change on one channel");
+    expect_read(&core, 1, 16, "0!0 0.0", "V18k does not touch the other");
+}
+
+/** V18 (a), (b), (j): the other fields and the buttons of the error records. */
+static void test_v18_fields(void) {
+    KpadCore core;
+    KpadStatus rec[KPAD_RING];
+    unread(&core, KPAD_DEV_NUNCHUK);
+    KpadHostSample h = at(0.3f);
+    h.dist = 1.5f;
+    h.stick[0] = 0.5f;
+    h.buttons = BUTTON_A;
+    for (uint32_t i = 0; i < 3u; i++)
+        kpad_core_push(&core, 0, &h, true);
+    KpadStatus want = kpad_rest_status(KPAD_DEV_NUNCHUK, 5);
+    want.error = KPAD_ERROR_FORMAT;
+    check(kpad_core_read(&core, 0, rec, 16) == 2 && memcmp(&rec[0], &want, sizeof(want)) == 0 &&
+              memcmp(&rec[1], &want, sizeof(want)) == 0,
+          "V18a the errors at the start carry the rest values and no button");
+    h.pos[0] = 0.1f;
+    kpad_core_push(&core, 0, &h, true);
+    h.pos[0] = 0.3f;
+    h.acc[2] = 0.5f;
+    h.buttons = BUTTON_B;
+    kpad_core_push(&core, 0, &h, true);
+    kpad_core_push(&core, 0, &h, true);
+    check(kpad_core_read(&core, 0, rec, 16) == 3 && rec[2].error == KPAD_ERROR_FORMAT && rec[0].error == 0 &&
+              rec[1].vec[0] == 0.0f && near(rec[0].vec[0], 0.2) && near(rec[0].dist, 1.5) && rec[0].stick[0] > 0.0f &&
+              rec[0].acc_vertical[0] < 1.0f && rec[0].hold == BUTTON_B && rec[0].trigger == BUTTON_B,
+          "V18 records with a non-rest pos, dist, stick and acc vertical, B pressed");
+    KpadStatus kept = rec[0];
+
     KpadHostSample c = rest_host(KPAD_DEV_CLASSIC);
     c.pointer = true;
     c.pos[0] = -0.7f;
+    c.dist = 2.0f;
     c.buttons = BUTTON_A;
-    const uint32_t completion_samples = 2u;
+    c.classic_buttons = CLASSIC_X;
     kpad_core_push(&core, 0, &c, true);
-    for (uint32_t i = 0; i < completion_samples; i++)
-        kpad_core_push(&core, 0, &c, true);
-    kpad_core_format_set(&core, 0, 8);
-    for (uint32_t i = 0; i < 2u + 2u; i++)
-        kpad_core_push(&core, 0, &c, true);
-    const uint32_t kc = kpad_core_read(&core, 0, rec, 16);
-    const uint32_t total = 1u + 1u + completion_samples + 2u + 1u;
-    const KpadStatus before = rec[total - 1u];
-    bool kept = kc == total && before.error == 0 && near(before.pos[0], 0.3) && near(before.dist, 1.5) &&
-                before.stick[0] > 0.0f;
-    for (uint32_t i = 1; i + 1u < total && kept; i++)
-        kept = rec[i].error == -4 && rec[i].pos[0] == before.pos[0] && rec[i].dist == before.dist &&
-               rec[i].stick[0] == before.stick[0] && rec[i].ext_kind == KPAD_DEV_NUNCHUK &&
-               rec[i].acc_vertical[0] == before.acc_vertical[0] && rec[i].vec[0] == before.vec[0];
-    check(kept, "V18 format records keep the last record's fields");
-    check(rec[total - 2u].device_type == 1 && rec[total - 2u].format == 5,
-          "V18 the first format record carries the old device type and format");
-    bool middle = true;
-    for (uint32_t i = 0; i < completion_samples; i++)
-        middle = middle && rec[total - 3u - i].device_type == 2 && rec[total - 3u - i].format == 5;
-    check(middle, "V18 then device type 2 with format 5 until the format-set call");
-    check(rec[2].device_type == 2 && rec[2].format == 8 && rec[1].device_type == 2 && rec[1].format == 8 &&
-              rec[1].error == -4,
-          "V18 then device type 2 with format 8 for the configured stretch");
-    check(rec[0].error == 0 && rec[0].device_type == 2 && rec[0].pointer_valid == 2 && near(rec[0].pos[0], -0.7),
-          "V18 then error 0");
-    check(rec[0].hold == BUTTON_A && rec[0].trigger == BUTTON_A && rec[0].release == BUTTON_B,
-          "V18 the buttons of the first record after the stretch, against the previous read");
-    kpad_core_device_change(&core, 0, KPAD_DEV_NUNCHUK);
-    kpad_core_push(&core, 0, &hs[0], true);
-    kpad_core_push(&core, 0, &hs[0], true);
-    kpad_core_read(&core, 0, rec, 16);
-    check(rec[0].error == -4 && rec[0].hold == BUTTON_A && rec[0].trigger == 0 && rec[0].release == 0,
-          "V18 format records hold the last record's hold; no edge is reported again");
-    kpad_core_format_set(&core, 0, 5);
+    check(kpad_core_read(&core, 0, rec, 16) == 1 && rec[0].error == KPAD_ERROR_FORMAT,
+          "V18j the record before the change");
+    kpad_core_push(&core, 0, &c, true);
+    kpad_core_push(&core, 0, &c, true);
+    check(kpad_core_read(&core, 0, rec, 16) == 2, "V18j two records of the new type");
+    kept.error = KPAD_ERROR_FORMAT;
+    kept.device_type = KPAD_DEV_CLASSIC;
+    kept.trigger = 0;
+    check(
+        memcmp(&rec[0], &kept, sizeof(kept)) == 0 && memcmp(&rec[1], &kept, sizeof(kept)) == 0,
+        "V18j every other field is the last good record's: its hold, no edge again, the extension part, no smoothing");
+    kpad_core_push(&core, 0, &c, true);
+    check(kpad_core_read(&core, 0, rec, 16) == 1 && rec[0].error == KPAD_ERROR_FORMAT, "V18j the one more");
+    kpad_core_push(&core, 0, &c, true);
+    check(kpad_core_read(&core, 0, rec, 16) == 1 && rec[0].error == 0 && near(rec[0].pos[0], -0.7) &&
+              near(rec[0].vec[0], -1.0) && near(rec[0].dist_vec, 0.5),
+          "V18j the first good record moves from the last good one");
+    check(rec[0].hold == BUTTON_A && rec[0].trigger == BUTTON_A && rec[0].release == BUTTON_B &&
+              rec[0].classic_hold == CLASSIC_X && rec[0].classic_trigger == CLASSIC_X,
+          "V18j and has the edges of the buttons changed meanwhile");
+    check(core.ch[0].format_records == 7, "the format records are counted");
+}
 
-    KpadCore plain;
-    fresh(&plain, KPAD_DEV_NUNCHUK);
-    hs[0] = at(0.1f);
-    seq(&plain, hs, on, 1, out);
-    bool clean = true;
-    for (uint32_t i = 0; i < 5u; i++)
-        hs[i] = at(0.1f * (float)i);
-    seq(&plain, hs, on, 5, out);
-    for (uint32_t i = 0; i < 5u; i++)
-        clean = clean && out[i].error == 0;
-    kpad_core_disconnect(&plain, 0);
-    check(kpad_core_connect(&plain, 0, KPAD_DEV_NUNCHUK) == 5 && !plain.ch[0].format_pending,
-          "V18 a reconnect with the same device type asks for no new format");
-    kpad_core_format_set(&plain, 0, 5);
-    seq(&plain, hs, on, 3, out);
-    for (uint32_t i = 0; i < 3u; i++)
-        clean = clean && out[i].error == 0;
-    check(clean, "V18 no format record without a format change, none on a reconnect with the same device");
-
-    KpadCore again;
-    fresh(&again, KPAD_DEV_NUNCHUK);
-    again.stretch_samples = 2;
-    kpad_core_format_set(&again, 0, 8);
-    kpad_core_format_set(&again, 0, 5);
-    kpad_core_disconnect(&again, 0);
-    kpad_core_connect(&again, 0, KPAD_DEV_NUNCHUK);
-    kpad_core_format_set(&again, 0, 5);
-    seq(&again, hs, on, 3, out);
-    bool stale = again.ch[0].format_pending;
-    for (uint32_t i = 0; i < 3u; i++)
-        stale = stale || out[i].error != 0;
-    check(!stale, "V18 a reconnect during a stretch with the same device type gives no format record");
-    kpad_core_device_change(&again, 0, KPAD_DEV_CLASSIC);
-    check(again.ch[0].format_pending, "V18 a device change asks for its format");
-    kpad_core_disconnect(&again, 0);
-    kpad_core_connect(&again, 0, KPAD_DEV_NUNCHUK);
-    check(!again.ch[0].format_pending && !again.ch[0].old_device_next,
-          "V18 a reconnect with the format in effect clears a request left pending");
-    kpad_core_format_set(&again, 0, 5);
-    seq(&again, hs, on, 3, out);
-    stale = false;
-    for (uint32_t i = 0; i < 3u; i++)
-        stale = stale || out[i].error != 0;
-    check(!stale, "V18 no format record after a reconnect that left a request pending");
-
+/** V18: the state after the first KPADInit, and a second one. */
+static void test_v18_init(void) {
+    KpadHostSample hs[SEQ_MAX];
+    bool on[SEQ_MAX];
+    KpadStatus out[SEQ_MAX];
+    KpadStatus rec[KPAD_RING];
+    for (uint32_t i = 0; i < SEQ_MAX; i++)
+        on[i] = true;
     KpadCore init;
-    kpad_core_reset(&init, 0);
+    kpad_core_reset(&init);
     check(kpad_core_init(&init), "V18 the first KPADInit initialises");
+    KpadTuning t = made_up_tuning();
     kpad_core_set_tuning(&init, &t);
-    kpad_core_format_set(&init, 0, kpad_core_connect(&init, 0, KPAD_DEV_NUNCHUK));
+    kpad_core_connect(&init, 0, KPAD_DEV_NUNCHUK);
+    kpad_core_format_set(&init, 0, 5);
+    kpad_core_read(&init, 0, NULL, 16);
     check(init.ch[1].radius == 0.0f && init.ch[1].sensitivity == 1.0f && init.ch[3].revise == 0,
           "V18 every channel has the pair (0, 1) and revise mode 0");
     hs[0] = at(0.0f);
+    seq(&init, hs, on, 1, out);
     hs[1] = at(0.6f);
     seq(&init, hs, on, 2, out);
-    check(near(out[1].pos[0], 0.6), "V18 a pos step is followed in one sample");
+    check(near(out[2].pos[0], 0.6), "V18 a pos step is followed in one sample");
     kpad_core_set_pos_param(&init, 0, 0.1f, 0.5f);
     hs[0] = at(0.2f);
     uint32_t kn = seq(&init, hs, on, 1, out);
@@ -951,16 +1128,27 @@ static void test_hooks(CPUState* cpu) {
     KpadHostSample h = rest_host(KPAD_DEV_NUNCHUK);
     h.buttons = BUTTON_A;
     wpad_set_host(0, &h);
+    for (u32 i = 0; i < 3u; i++)
+        wpad_sample_tick(cpu);
+    check(call(cpu, "KPADRead", 0, FAKE_BUFFER, 16) == 0 && kpad_hooks_core()->ch[0].discarded == 3,
+          "the first KPADRead returns 0 and discards the queued samples");
     for (u32 i = 0; i < 6u; i++)
         wpad_sample_tick(cpu);
     check(call(cpu, "KPADRead", 0, UNMAPPED, 16) == 0, "a buffer outside guest memory returns 0");
     const u32 n = call(cpu, "KPADRead", 0, FAKE_BUFFER, 16);
     check(n == 5, "KPADRead returns the readable samples; a refused buffer consumed none");
+    check((int8_t)mem_read8(cpu, FAKE_BUFFER + 0x5D) == -4 &&
+              (int8_t)mem_read8(cpu, FAKE_BUFFER + (n - 1u) * KPAD_RECORD_SIZE + 0x5D) == -4,
+          "every record of the first read is a format record");
+    wpad_sample_tick(cpu);
+    wpad_sample_tick(cpu);
+    check(call(cpu, "KPADRead", 0, FAKE_BUFFER, 16) == 2, "the next read");
     check(mem_read32(cpu, FAKE_BUFFER) == BUTTON_A && mem_read32(cpu, FAKE_BUFFER + 4) == BUTTON_A &&
               mem_read8(cpu, FAKE_BUFFER + 0x5C) == 1 && mem_read8(cpu, FAKE_BUFFER + 0x5F) == 5,
           "the records are written to guest memory with the 3.7 layout");
-    check((int8_t)mem_read8(cpu, FAKE_BUFFER + (n - 1u) * KPAD_RECORD_SIZE + 0x5D) == -4,
-          "the oldest records after the format change are format records");
+    check(mem_read8(cpu, FAKE_BUFFER + 0x5D) == 0 &&
+              (int8_t)mem_read8(cpu, FAKE_BUFFER + KPAD_RECORD_SIZE + 0x5D) == -4,
+          "of the next read only the oldest record is one");
 
     cpu->fpr[1] = 0.1;
     cpu->fpr[2] = 0.5;
@@ -980,8 +1168,8 @@ static void test_hooks(CPUState* cpu) {
     wpad_set_connected(0, true, WPAD_DEV_NUNCHUK);
     check(one_call(cpu, FAKE_KPAD_CB, 0, 0), "V3 then (0, 0) at the reconnect");
     wpad_retrace(3);
-    check(call(cpu, "WPADGetDataFormat", 0, 0, 0) == 5 && !kpad_hooks_core()->ch[0].format_pending,
-          "V18 a reconnect with the same device type asks for no new format");
+    check(call(cpu, "WPADGetDataFormat", 0, 0, 0) == 5 && kpad_hooks_core()->ch[0].format == 5,
+          "a reconnect with the same device type keeps its format");
     check(call(cpu, "KPADSetConnectCallback", 0, FAKE_KPAD_CB, 0) == FAKE_KPAD_CB, "the previous function returns");
     check(one_call(cpu, FAKE_KPAD_CB, 0, 0), "a registration on a connected channel posts (0, 0)");
     call(cpu, "KPADInit", 0, 0, 0);
@@ -992,8 +1180,7 @@ static void test_hooks(CPUState* cpu) {
     wpad_set_connected(2, true, WPAD_DEV_CLASSIC);
     wpad_retrace(4);
     kpad_hooks_requests(&refused, &retried, &superseded);
-    check(superseded == 1 && kpad_hooks_core()->ch[2].format == 8 && !kpad_hooks_core()->ch[2].format_pending &&
-              call(cpu, "WPADGetDataFormat", 2, 0, 0) == 8,
+    check(superseded == 1 && kpad_hooks_core()->ch[2].format == 8 && call(cpu, "WPADGetDataFormat", 2, 0, 0) == 8,
           "a device change within one retrace of a connect: the older completion is ignored, the newer sets format 8");
 
     deliver(cpu);
@@ -1001,13 +1188,13 @@ static void test_hooks(CPUState* cpu) {
         call(cpu, "WPADGetInfoAsync", 0, FAKE_BUFFER + 0x400u, 0);
     wpad_set_connected(3, true, WPAD_DEV_CORE);
     kpad_hooks_requests(&refused, &retried, &superseded);
-    check(refused == 1 && kpad_hooks_core()->ch[3].format_pending, "a pointer request refused (queue full) is counted");
+    check(refused == 1 && kpad_hooks_core()->ch[3].format == 0, "a pointer request refused (queue full) is counted");
     wpad_retrace(5);
     deliver(cpu);
     wpad_sample_tick(cpu);
     wpad_retrace(6);
     kpad_hooks_requests(&refused, &retried, &superseded);
-    check(retried == 1 && kpad_hooks_core()->ch[3].format == 2 && !kpad_hooks_core()->ch[3].format_pending,
+    check(retried == 1 && kpad_hooks_core()->ch[3].format == 2,
           "a refused pointer request is retried with the next sample and then sets the format");
     deliver(cpu);
 }
@@ -1023,7 +1210,12 @@ int main(void) {
     test_v16_vertical();
     test_v17_smoothing();
     test_v17a_loss();
-    test_v18_format();
+    test_first_read();
+    test_v18_start();
+    test_v18_change();
+    test_v18_reconnect();
+    test_v18_fields();
+    test_v18_init();
     test_v20_limit();
     CPUState cpu;
     if (!cpu_init(&cpu))

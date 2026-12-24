@@ -339,8 +339,8 @@ Environment variables. Rows are grouped by area; the Details section after the t
   pointer parameters, aiming and revise modes) and the WPAD and Balance Board entry points are all replaced by name with
   native code, and no game code of these libraries runs after start-up.
 - The controller lies flat with the pointer off screen; at a connect the pointer is turned on one retrace later and the
-  data format of the device is set then, after which a stretch of records (the samples of one retrace) reports the
-  format change.
+  data format of the device is set then. Around a change of the device type the records report an error, up to one
+  record after the first read that returns the new type.
 - The tuning numbers come from the controller tuning layout at the first init (a fallback is reported, never a value).
 - The KPAD, WPAD and Balance Board names must be rows of the private map and the KPAD names rows of the verified map,
   else the run stops with exit 2.
