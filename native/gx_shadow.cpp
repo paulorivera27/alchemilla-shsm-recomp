@@ -204,8 +204,8 @@ void RegFile::xf_write(uint32_t addr, uint32_t value, const char* who) {
 }
 
 uint32_t copy_format_of(uint32_t tex_format) {
-    const uint32_t real = tex_format & 0xFu;
     const bool depth = (tex_format & 0x10u) != 0;
+    const uint32_t real = depth && (tex_format & 0xFu) == 3u ? 0xBu : tex_format & 0xFu;
     const bool intensity = (tex_format & 0x30u) == 0 && real <= 3u;
     return real | (intensity ? 0x10u : 0u) | (depth ? 0x20u : 0u);
 }
@@ -463,18 +463,43 @@ void Comparator::note(const std::string& key, uint32_t gv, bool gvalid, const ch
     m.count++;
 }
 
+namespace {
+
+/** Returns a mask of the texture coordinates the active TEV and indirect stages of file sample with. */
+uint32_t sampled_coords(const RegFile& file) {
+    uint32_t mask = 0;
+    const uint32_t stages = (file.bp[0x00] >> 10 & 0xFu) + 1;
+    const uint32_t indirect = file.bp[0x00] >> 16 & 7u;
+    for (uint32_t i = 0; i < stages; i++) {
+        const uint32_t order = file.bp[0x28 + i / 2] >> (i & 1u ? 12u : 0u);
+        if (order & 0x40u)
+            mask |= 1u << (order >> 3 & 7u);
+    }
+    for (uint32_t i = 0; i < indirect && i < 4; i++)
+        mask |= 1u << (file.bp[0x27] >> (6 * i + 3) & 7u);
+    return mask;
+}
+
+} // namespace
+
 void Comparator::compare(const RegFile& game, const RegFile& aurora, uint64_t draw_index) {
     compares_++;
     bool same = true;
     char key[32];
+    const uint32_t coords = sampled_coords(game) | sampled_coords(aurora);
     for (uint32_t r = 0; r < 256; r++) {
         if (bp_ignored(r) || (!game.bp_valid[r] && !aurora.bp_valid[r]))
             continue;
         if (game.bp_valid[r] == aurora.bp_valid[r] && game.bp[r] == aurora.bp[r])
             continue;
         const bool both = game.bp_valid[r] && aurora.bp_valid[r];
-        same = same && !both;
-        std::snprintf(key, sizeof key, both ? "BP %02X" : "BP %02X one side", r);
+        const bool unused = r >= 0x30 && r <= 0x3F && !(coords >> ((r - 0x30) / 2) & 1u);
+        same = same && (!both || unused);
+        std::snprintf(key, sizeof key,
+                      !both    ? "BP %02X one side"
+                      : unused ? "BP %02X unused coordinate"
+                               : "BP %02X",
+                      r);
         note(key, game.bp[r], game.bp_valid[r], game.bp_by[r], aurora.bp[r], aurora.bp_valid[r], aurora.bp_by[r],
              draw_index);
     }
@@ -545,10 +570,13 @@ void Comparator::compare_copies(const std::vector<Copy>& game, const std::vector
 }
 
 void Comparator::report() const {
+    const auto unused = std::count_if(mismatches_.begin(), mismatches_.end(), [](const auto& entry) {
+        return entry.first.find("unused coordinate") != std::string::npos;
+    });
     std::printf("GX shadow    : %llu compare points, %llu with every register both sides wrote identical, %zu "
                 "registers differed\n",
                 static_cast<unsigned long long>(compares_), static_cast<unsigned long long>(clean_),
-                mismatches_.size());
+                mismatches_.size() - static_cast<size_t>(unused));
     std::printf("copies       : %llu texture copies compared, %llu with every field identical; %llu display copies "
                 "(%llu clearing) only counted\n",
                 static_cast<unsigned long long>(copies_), static_cast<unsigned long long>(copies_clean_),

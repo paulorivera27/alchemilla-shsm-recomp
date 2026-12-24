@@ -3,6 +3,7 @@
 #define THAWMERE_GX_H
 
 #include "core/cpu.h"
+#include "hooks.h"
 #include "sym_map.h"
 
 #ifdef __cplusplus
@@ -40,6 +41,9 @@ void gx_hooks_set_decode(const GxDecodeOps* ops);
  * takes them; the shadow and by-name modes hook GXFlush themselves.
  */
 void gx_hooks_count_sync_calls(const SymMap* map);
+
+/** Sets a function called at each GXSetDrawSync before the game's code runs; it may use hooks_after. NULL for none. */
+void gx_hooks_on_draw_sync(HookFn fn);
 
 /** Returns the draw sync token the game set most recently. */
 u16 gx_hooks_last_draw_sync(void);

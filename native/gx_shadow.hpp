@@ -33,7 +33,10 @@ struct Copy {
     uint32_t dest_size = 0;
 };
 
-/** Returns the hardware copy format (target format, intensity bit 4, depth bit 5) of an API texture format. */
+/**
+ * Returns the hardware copy format (target format, intensity bit 4, depth bit 5) of an API texture format. The 16-bit
+ * depth format is 0xB as a copy target.
+ */
 uint32_t copy_format_of(uint32_t tex_format);
 
 /** The BP, CP and XF register state one command stream has produced, with the writer of each. */
@@ -120,7 +123,11 @@ struct Mismatch {
 /** Accumulates register differences across compare points. */
 class Comparator {
   public:
-    /** Compares the two files at a draw or display-list call and records every differing register. */
+    /**
+     * Compares the two files at a draw or display-list call and records every differing register. The size registers of
+     * a texture coordinate that no TEV stage with a texture and no indirect stage of either file samples with are
+     * recorded as "BP xx unused coordinate" and leave the compare point clean.
+     */
     void compare(const RegFile& game, const RegFile& aurora, uint64_t draw_index);
     /**
      * Compares the texture copies of one call field by field, in order. Display copies are only counted: Aurora's API

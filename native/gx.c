@@ -34,6 +34,7 @@ static u32 g_break_callback_slot;
 static u32 g_break_pending[BREAK_PENDING_MAX];
 static u32 g_break_pending_count;
 static u16 g_draw_sync_token;
+static HookFn g_on_draw_sync;
 static u32 g_draw_done_flag;
 static u32 g_draw_done_callback_slot;
 static u32 g_gx_data_pointer;
@@ -114,10 +115,13 @@ static bool disable_break_point(CPUState* cpu) {
     return false;
 }
 
-/** GXSetDrawSync: records the token, then runs as is. */
-static void set_draw_sync(CPUState* cpu) {
+/** GXSetDrawSync: records the token, then runs as is, after the function gx_hooks_on_draw_sync gave. */
+static bool set_draw_sync(CPUState* cpu) {
     count_sync(SYNC_SET_DRAW_SYNC);
     g_draw_sync_token = (u16)hook_arg(cpu, 0);
+    if (g_on_draw_sync)
+        g_on_draw_sync(cpu);
+    return false;
 }
 
 /**
@@ -144,6 +148,10 @@ static void draw_done(CPUState* cpu) {
     mem_write8(cpu, g_draw_done_flag, 1);
     events_post(mem_read32(cpu, g_draw_done_callback_slot), NULL, 0);
     hook_return(cpu, 0);
+}
+
+void gx_hooks_on_draw_sync(HookFn fn) {
+    g_on_draw_sync = fn;
 }
 
 void gx_hooks_set_decode(const GxDecodeOps* ops) {
@@ -217,7 +225,7 @@ void gx_hooks_init(const SymMap* map, s32 bp_sent_not) {
     } else {
         fprintf(stderr, "[gx] draw-done state symbols missing from the map, GXDrawDone not hooked\n");
     }
-    if (hooks_observe(map, "GXSetDrawSync", set_draw_sync)) {
+    if (hooks_filter(map, "GXSetDrawSync", set_draw_sync)) {
         if (!hooks_register(map, "GXReadDrawSync", read_draw_sync))
             fprintf(stderr, "[gx] GXReadDrawSync not found in the map, not hooked\n");
     } else {

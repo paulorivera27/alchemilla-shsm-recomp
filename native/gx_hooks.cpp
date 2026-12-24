@@ -26,6 +26,7 @@ extern "C" {
 #include <xxhash.h>
 
 #include <algorithm>
+#include <bit>
 #include <cerrno>
 #include <iterator>
 #include <cinttypes>
@@ -156,7 +157,6 @@ u64 g_tex_hashes;
 u64 g_tex_rechecks;
 u64 g_tex_rewrites;
 u64 g_list_skipped;
-u64 g_light_skipped;
 u64 g_tex_unresolved;
 u32 g_tlut_default_callback;
 u64 g_tlut_sent;
@@ -1544,11 +1544,7 @@ H(GXSetIndTexMtx) {
 H(GXLoadLightObjImm) {
     ENTER(GXLoadLightObjImm, false);
     const u32 obj = A(0);
-    const u32 id = A(1);
-    if (!id) {
-        g_light_skipped++;
-        return leave();
-    }
+    const u32 id = 1u << ((31u - static_cast<u32>(std::countl_zero(A(1)))) & 7u);
     const u32 rgba = mem_read32(c, obj + g_layout.light_color);
     float f[12];
     for (u32 i = 0; i < 12; i++) {
@@ -2081,6 +2077,35 @@ bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
 
 namespace {
 
+/**
+ * Check mode: keeps the bytes of a synchronisation function, which hold the game's own dirty state, out of Aurora's
+ * stream, as the by-name mode does.
+ */
+void keep_sync_out(CPUState* c) {
+    if (from_outside(c) && !g_replaced_depth)
+        begin_replaced(c);
+}
+
+/** keep_sync_out as a filter that lets the game's function run. */
+bool abort_frame_kept_out(CPUState* c) {
+    keep_sync_out(c);
+    return false;
+}
+
+/**
+ * Has the check mode keep out GXSetDrawSync and GXAbortFrame; GXDrawDone sends nothing in this mode, which replaces it.
+ * Returns false after reporting that GXAbortFrame cannot be hooked.
+ */
+bool register_check_sync(const SymMap* map, const std::map<std::string, uint32_t>& verified) {
+    gx_hooks_on_draw_sync(keep_sync_out);
+    const auto known = verified.find("GXAbortFrame");
+    if (known != verified.end() && sym_map_address_of(map, "GXAbortFrame") == known->second &&
+        hooks_filter(map, "GXAbortFrame", abort_frame_kept_out))
+        return true;
+    std::fprintf(stderr, "[gx] GXAbortFrame cannot be hooked; the by-name check needs it\n");
+    return false;
+}
+
 /** Hooks every table entry for the shadow and check modes. Returns false when GXInit cannot be hooked. */
 bool register_shadow_hooks(const SymMap* map, const std::map<std::string, uint32_t>& verified) {
     g_table_size = static_cast<u32>(sizeof kHooks / sizeof kHooks[0]);
@@ -2126,8 +2151,11 @@ bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
     for (const std::vector<std::string>* unhooked : {&g_omitted, &g_refused, &g_missing, &g_clashes})
         for (const std::string& name : *unhooked)
             g_layout.replace.erase(name);
-    if (g_mode == Mode::Check)
+    if (g_mode == Mode::Check) {
         note_replaced_starts(map);
+        if (!register_check_sync(map, verified))
+            return false;
+    }
     note_tlut_callback(map, verified);
     g_dump_at = parse_setting("THAWMERE_GX_DUMP_AT", 0, UINT64_MAX);
     g_dump_count = static_cast<u32>(parse_setting("THAWMERE_GX_DUMP_COUNT", 60, 1000000));
@@ -2240,8 +2268,7 @@ void gx_shadow_report(void) {
                 " copies sized from their source (%" PRIu64 " with a declared width other than the written one)\n",
                 g_tex_loads, g_tex_ids.size(), g_tex_hashes, g_tex_rewrites, g_tex_unresolved, g_copies.size(),
                 g_copies_dropped, g_copy_resized, g_copy_width_differs);
-    std::printf("skipped       : %" PRIu64 " display-list calls (no host memory), %" PRIu64 " light loads (id 0)\n",
-                g_list_skipped, g_light_skipped);
+    std::printf("skipped       : %" PRIu64 " display-list calls (no host memory)\n", g_list_skipped);
     std::printf("TLUT registers: %" PRIu64 " sent from the game's TLUT regions, %" PRIu64
                 " colour-index loads without one\n",
                 g_tlut_sent, g_tlut_unresolved);

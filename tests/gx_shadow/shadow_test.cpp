@@ -141,6 +141,37 @@ void test_compare() {
     check(c.clean() == 3, "compare: a viewport origin two units apart is not clean");
 }
 
+/** Texture coordinate sizes are compared only for the coordinates an active stage samples with. */
+void test_compare_coord_sizes() {
+    std::vector<uint8_t> a;
+    bp(a, 0x00010400u);
+    bp(a, 0x27000000u | 5u << 3);
+    bp(a, 0x28000000u | 1u << 3 | 0x40u | 2u << 15);
+    std::vector<uint8_t> b = a;
+    for (uint32_t coord = 0; coord < 8; coord++) {
+        bp(a, (0x30u + 2 * coord) << 24 | 0x1Fu);
+        bp(b, (0x30u + 2 * coord) << 24 | (coord == 1 || coord == 5 ? 0x1Fu : 0x3Fu));
+    }
+    gx_shadow::RegFile fa, fb;
+    gx_shadow::parse(a.data(), a.size(), fa, "game", false, nullptr, nullptr, nullptr);
+    gx_shadow::parse(b.data(), b.size(), fb, "aurora", false, nullptr, nullptr, nullptr);
+    gx_shadow::Comparator c;
+    c.compare(fa, fb, 0);
+    check(c.clean() == 1,
+          "coordinate sizes: unused coordinates, one of a stage without a texture included, leave the point clean");
+    check(c.mismatches("BP 34 unused coordinate") == 1 && c.mismatches("BP 34") == 0 &&
+              c.mismatches("BP 32 unused coordinate") == 0,
+          "coordinate sizes: those of an unused coordinate are recorded under their own name");
+    for (const uint32_t coord : {1u, 5u}) {
+        gx_shadow::RegFile fd = fb;
+        fd.bp_write((0x31u + 2 * coord) << 24, "aurora");
+        gx_shadow::RegFile fe = fa;
+        fe.bp_write((0x31u + 2 * coord) << 24 | 1u, "game");
+        c.compare(fe, fd, 1);
+    }
+    check(c.compares() == 3 && c.clean() == 1, "coordinate sizes: those of a TEV or indirect stage are compared");
+}
+
 /** A display list that calls itself stops at the nesting limit instead of recursing without end. */
 void test_list_depth() {
     g_list.clear();
@@ -378,14 +409,16 @@ bool copies_equal(uint32_t target, bool intensity, uint32_t fmt, bool depth) {
 
 /**
  * Texture copies: the register form and Aurora's command form of the same copy agree (RGB565; RA8 as target code 6;
- * I8 with the intensity flag at target code 2; a Z24X8 depth copy); a different format, a missing box filter, another
- * destination or a different clear are reported; display copies are only counted.
+ * I8 with the intensity flag at target code 2; a Z24X8 and a Z16 depth copy); a different format, a missing box filter,
+ * another destination or a different clear are reported; display copies are only counted.
  */
 void test_copies() {
     check(copies_equal(8, false, 0x4, false), "copy: RGB565 equal");
     check(copies_equal(6, false, 0x23, false), "copy: RA8 equal");
     check(copies_equal(2, true, 0x1, false), "copy: I8 equal");
     check(copies_equal(12, false, 0x16, true), "copy: Z24X8 equal");
+    check(copies_equal(7, false, 0x13, true), "copy: Z16 equal, 0xB as a target");
+    check(!copies_equal(6, false, 0x13, true), "copy: Z16 against target 3 reported");
     check(!copies_equal(8, false, 0x5, false), "copy: RGB5A3 against RGB565 reported");
     check(!copies_equal(12, false, 0x16, false), "copy: colour copy against a depth format reported");
     check(!copies_equal(2, false, 0x1, false), "copy: missing intensity flag reported");
@@ -506,6 +539,7 @@ int main(int argc, char** argv) {
     test_draw_skip();
     test_xf_list_unknown();
     test_compare();
+    test_compare_coord_sizes();
     test_list_depth();
     test_truncated();
     test_aurora();

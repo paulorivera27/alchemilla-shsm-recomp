@@ -516,7 +516,9 @@ Environment variables. Rows are grouped by area; the Details section after the t
   attribute-format writes, before and after a call's first draw, by where their pipe store was made (inside or outside
   the graphics library, or in a display list), and counts pipe stores made from inside replaced functions (both
   by-name modes count these; this count and the sort use the program counter the module sets before each load and
-  store).
+  store). The bytes the game's `GXSetDrawSync` and `GXAbortFrame` write stay out of the compared stream, as the by-name
+  mode never sends them. The size registers of texture coordinates no active stage samples with are
+  listed as "unused coordinate" and do not count as a difference.
 - A malformed `byname_replace`, `bp_sent_not`, `dirty_state` or `dirty_vat` key, a TLUT region key set that is
   incomplete or puts `tlut_region_register` past `tlut_region_size`, a FIFO object key set that is incomplete or puts a
   word outside `fifo_object_size`, or a render mode key set that is incomplete or misaligned, in the layout stops

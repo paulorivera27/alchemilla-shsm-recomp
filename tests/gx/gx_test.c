@@ -74,6 +74,22 @@ static void run_hooked(CPUState* cpu, u32 address, const char* what) {
     check(cpu->pc == FAKE_CALLER, what);
 }
 
+static int g_sync_calls;
+static int g_sync_returns;
+
+/** Counts the return of a hooked draw sync call. */
+static void count_draw_sync_return(CPUState* cpu, void* user) {
+    (void)cpu;
+    (void)user;
+    g_sync_returns++;
+}
+
+/** Counts a draw sync call and asks for its return. */
+static void count_draw_sync(CPUState* cpu) {
+    g_sync_calls++;
+    check(hooks_after(cpu, count_draw_sync_return, NULL), "the return of GXSetDrawSync can be trapped");
+}
+
 int main(void) {
     CPUState cpu;
     if (!cpu_init(&cpu))
@@ -130,13 +146,23 @@ int main(void) {
     check(hooks_dispatch(&cpu, FAKE_READ_SYNC) && cpu.pc == FAKE_CALLER && cpu.gpr[3] == 0,
           "GXReadDrawSync returns 0 before any token is set");
     cpu.gpr[3] = 5;
-    check(!hooks_dispatch(&cpu, FAKE_SET_SYNC), "GXSetDrawSync is observed and still runs");
+    check(!hooks_dispatch(&cpu, FAKE_SET_SYNC), "GXSetDrawSync with no function given still runs");
     cpu.lr = FAKE_CALLER;
     check(hooks_dispatch(&cpu, FAKE_READ_SYNC) && cpu.gpr[3] == 5, "GXReadDrawSync returns the token just set");
     cpu.gpr[3] = 0x10007u;
     hooks_dispatch(&cpu, FAKE_SET_SYNC);
     cpu.lr = FAKE_CALLER;
     check(hooks_dispatch(&cpu, FAKE_READ_SYNC) && cpu.gpr[3] == 7, "the latest token wins and is 16 bits wide");
+
+    gx_hooks_on_draw_sync(count_draw_sync);
+    cpu.gpr[3] = 9;
+    run_hooked(&cpu, FAKE_SET_SYNC, "GXSetDrawSync runs with a function given and its return is trapped");
+    check(g_sync_calls == 1 && g_sync_returns == 1,
+          "the function given runs once per GXSetDrawSync, as does its return");
+    gx_hooks_on_draw_sync(NULL);
+    cpu.gpr[3] = 9;
+    run_hooked(&cpu, FAKE_SET_SYNC, "GXSetDrawSync runs after the function is taken away");
+    check(g_sync_calls == 1 && g_sync_returns == 1, "a function taken away is not called");
 
     mem_write32(&cpu, FAKE_GX_DATA_POINTER, FAKE_GX_DATA);
     mem_write16(&cpu, FAKE_GX_DATA + FAKE_BP_SENT_NOT, 1);
