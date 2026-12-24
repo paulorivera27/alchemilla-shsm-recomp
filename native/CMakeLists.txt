@@ -26,6 +26,8 @@ add_executable(thawmere-native
   interp.c
   ios_info.c
   locked_cache.c
+  mesh.c
+  mesh_layout.c
   module_path.c
   nand.c
   os.c
@@ -143,6 +145,7 @@ thawmere_add_test(ai CORE ai/ai_test.c)
 thawmere_add_test(gx CORE gx/gx_test.c)
 thawmere_add_test(gx-sync CORE gx/sync_test.c gx_sync.c gxfifo.c)
 thawmere_add_test(locked-cache CORE locked_cache/locked_cache_test.c locked_cache.c)
+thawmere_add_test(mesh CORE mesh/mesh_test.c mesh.c mesh_layout.c)
 thawmere_add_test(report CORE system/report_test.c system.c)
 thawmere_add_test(gx-shadow gx_shadow/shadow_test.cpp gx_shadow.cpp)
 thawmere_add_test(gx-layout gx_hooks/layout_test.cpp gx_layout.cpp)

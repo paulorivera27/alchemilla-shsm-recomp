@@ -62,7 +62,8 @@ build once more.
 
 ```sh
 build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*_recomp.so>] \
-  [--map FILE] [--verified-map FILE] [--ax-layout FILE] [--kpad-layout FILE] [--limit N] [--retraces N]
+  [--map FILE] [--verified-map FILE] [--ax-layout FILE] [--kpad-layout FILE] \
+  [--mesh-layout FILE] [--limit N] [--retraces N]
 ```
 
 | Option | Effect |
@@ -73,6 +74,7 @@ build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*
 | `--verified-map FILE` | The verified map, which overrides the symbol map |
 | `--ax-layout FILE` | The audio layout descriptor |
 | `--kpad-layout FILE` | The controller tuning layout |
+| `--mesh-layout FILE` | The mesh layout |
 | `--limit N` | Dispatch limit after which the run stops (default 200000000); giving it also rules out a play session (see `THAWMERE_NAND`) |
 | `--retraces N` | Stops the run at the N-th signalled retrace, so runs of different module builds end at the same retrace; without `--limit` there is then no dispatch limit. Giving it also rules out a play session (see `THAWMERE_NAND`) |
 
@@ -102,6 +104,7 @@ Without options the runner takes these. `<disc ID>` is the game's disc ID.
 | Audio layout descriptor | `private/maps/<disc ID>.ax-layout` | `--ax-layout` | Required: when it is missing, a check of the native audio library fails or the native AI library cannot start, the runner stops with exit code 2 and the reason |
 | Graphics layout descriptor | `private/maps/<disc ID>.gx-layout` | none | Required with `THAWMERE_GX=shadow` and with `THAWMERE_GX=aurora` (the native video library needs its three render mode keys, and the by-name mode more); the headless run reads only its `bp_sent_not` offset and runs without it, with a report line |
 | Controller tuning layout | `private/maps/<disc ID>.kpad-layout` | `--kpad-layout` | Read when the controller library starts; format below |
+| Mesh layout | `private/maps/<disc ID>.mesh-layout` | `--mesh-layout` | Needed for native vertex skinning; without a valid one the game skins its meshes and the report says why; format below |
 
 ### Controller tuning layout
 
@@ -125,6 +128,24 @@ The file has one line per number, `label = map name, type` (blanks around tokens
   acceleration limit.
 - Each fallback is reported with its reason, never with a value, followed by how many of the nine came from the game's
   data; the end-of-run report repeats that count and names any number whose bytes changed since. The run always goes on.
+
+### Mesh layout
+
+The file has one line per number, `label = number` (decimal, or hexadecimal with `0x`; `#` starts a comment). Every
+label must appear exactly once.
+
+| Label | Number |
+|---|---|
+| `skin_weights`, `skin_indices` | Offsets in the skin structure of the pointers to the weights and to the matrix indices |
+| `streams_out_positions`, `streams_out_normals`, `streams_in_positions`, `streams_in_normals` | Offsets in the streams structure of the four vertex pointers |
+| `streams_position_size`, `streams_normal_size`, `streams_normal_gap`, `streams_count` | Offsets in the streams structure of the component sizes, the extra bytes between normals and the vertex count |
+| `gqr_weights`, `gqr_positions`, `gqr_normals` | Quantisation register values a skin call must have to run natively |
+
+- The register values must describe the formats the native code implements: weights as unsigned bytes with scale 7
+  (value / 128), positions and normals as floats. They are compared with the registers, not checked themselves.
+- Offsets are in bytes: multiples of 4 below 4096, no two alike in one structure.
+- Any fault leaves all skinning to the game; the report names the line or label, never a value. Matrix products and
+  point transforms need no layout.
 
 ## Settings
 
@@ -172,11 +193,12 @@ Environment variables. Rows are grouped by area; the Details section after the t
 |---|---|---|
 | `THAWMERE_VI_LOG` | `1` | With `THAWMERE_GX=aurora`: adds one line per call of the console video library with its arguments and answer; the per-frame getters (`VIGetTvFormat`, `VIGetRetraceCount`) and the retrace wait log only their first 16 calls |
 
-### Compressed data
+### Compressed data and mesh maths
 
 | Variable | Values | Effect |
 |---|---|---|
 | `THAWMERE_ZLIB` | `native\|check\|game` | The game's zlib decompression: `native` (the default) runs each stream on the system's zlib, `check` lets the game's own zlib run and compares the system's zlib with every call (the report counts mismatches), `game` leaves it to the game; a stream that cannot be bound (table full, stream outside memory) stays with the game's zlib. Any other value is reported and the default used |
+| `THAWMERE_MESH` | `0\|1` | The game's matrix products, point transforms and vertex skinning: `1` (the default) runs them natively, `0` leaves them to the game; a call with data outside memory, another number format or overlapping buffers stays with the game's code. Skinning also needs the mesh layout file. Any other value is reported and the default used |
 
 ### Audio
 

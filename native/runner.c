@@ -21,6 +21,7 @@
 #include "kpad_hooks.h"
 #include "kpadprobe.h"
 #include "locked_cache.h"
+#include "mesh.h"
 #include "module_path.h"
 #include "nand.h"
 #include "os.h"
@@ -483,6 +484,18 @@ static bool start_native_vi(CPUState* cpu, const char* layout_path, const char* 
 }
 
 /**
+ * Returns given, the path from the command line, or when it is NULL the default path of the disc's layout file with the
+ * extension kind, written to buffer.
+ */
+static const char* layout_path_or_default(const char* given, char* buffer, size_t size, const char* disc_id,
+                                          const char* kind) {
+    if (given)
+        return given;
+    snprintf(buffer, size, THAWMERE_SOURCE_DIR "/private/maps/%s.%s", disc_id, kind);
+    return buffer;
+}
+
+/**
  * Stops the start-up after cpu_init succeeded: closes any capture, releases the disc files, the symbol map, the
  * module (when handle is set), MEM2 and the CPU, whichever exist so far, and returns code.
  */
@@ -505,6 +518,7 @@ int main(int argc, char** argv) {
     const char* verified_arg = NULL;
     const char* ax_layout_arg = NULL;
     const char* kpad_layout_arg = NULL;
+    const char* mesh_layout_arg = NULL;
     u64 dispatch_limit = 200000000ull;
     u64 retrace_limit = UINT64_MAX;
     bool limit_given = false;
@@ -523,6 +537,8 @@ int main(int argc, char** argv) {
             ax_layout_arg = argv[++i];
         else if (strcmp(argv[i], "--kpad-layout") == 0 && i + 1 < argc)
             kpad_layout_arg = argv[++i];
+        else if (strcmp(argv[i], "--mesh-layout") == 0 && i + 1 < argc)
+            mesh_layout_arg = argv[++i];
         else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc) {
             dispatch_limit = strtoull(argv[++i], NULL, 0);
             limit_given = true;
@@ -532,7 +548,8 @@ int main(int argc, char** argv) {
         } else {
             fprintf(stderr,
                     "usage: %s [--game <extracted dir>] [--module <g*_recomp.so>] [--map FILE] "
-                    "[--verified-map FILE] [--ax-layout FILE] [--kpad-layout FILE] [--limit N] [--retraces N]\n",
+                    "[--verified-map FILE] [--ax-layout FILE] [--kpad-layout FILE] [--mesh-layout FILE] "
+                    "[--limit N] [--retraces N]\n",
                     argv[0]);
             return 2;
         }
@@ -663,12 +680,12 @@ int main(int argc, char** argv) {
     dvd_hooks_init(&g_rt.map);
     nand_hooks_init(&g_rt.map);
     inflate_hooks_init(&g_rt.map, getenv("THAWMERE_ZLIB"));
+    char mesh_layout_path[4400];
+    mesh_hooks_init(&g_rt.map, layout_path_or_default(mesh_layout_arg, mesh_layout_path, sizeof(mesh_layout_path),
+                                                      boot.disc_id, "mesh-layout"));
     char kpad_layout_path[4400];
-    if (!kpad_layout_arg) {
-        snprintf(kpad_layout_path, sizeof(kpad_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.kpad-layout",
-                 boot.disc_id);
-        kpad_layout_arg = kpad_layout_path;
-    }
+    kpad_layout_arg = layout_path_or_default(kpad_layout_arg, kpad_layout_path, sizeof(kpad_layout_path), boot.disc_id,
+                                             "kpad-layout");
     const bool wpad_stage1 = wpad_stage1_requested();
     if (!wpad_stage1) {
         wpad_report_ignored_settings(WPAD_MODE_NATIVE_KPAD);
@@ -748,6 +765,7 @@ int main(int argc, char** argv) {
     dvd_report(&g_rt.map);
     nand_report();
     inflate_hooks_report();
+    mesh_hooks_report();
     threads_report(&cpu, &g_rt.map);
     hooks_report(&g_rt.map);
     hooks_report_tail(&g_rt.map);
