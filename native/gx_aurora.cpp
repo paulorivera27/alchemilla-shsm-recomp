@@ -66,6 +66,8 @@ u32 g_peak_draws;
 u64 g_draws;
 bool g_thread;
 u32 g_frame_submitted;
+uint64_t g_copy_readbacks_up_to;
+u64 g_copy_readbacks[GX_READ_BACK_OUTCOMES];
 
 /** Counts one reason for the game thread to stop for the decoder, and the time it took. */
 struct WaitStat {
@@ -86,6 +88,7 @@ u64 g_token_short;
 constexpr auto kPumpGap = std::chrono::milliseconds(100);
 std::chrono::steady_clock::time_point g_last_pump;
 WaitStat g_wait_pump;
+WaitStat g_wait_copy_readback;
 u64 g_submits_in_draw;
 u64 g_waits_in_draw;
 u64 g_tokens_held;
@@ -543,6 +546,40 @@ void write_shot(u64 retrace) {
     }
 }
 
+/** Writes a texture copy Aurora read back to guest memory and counts how it went. */
+void write_copy_read_back(const void* dest, const uint8_t* tiles, uint32_t row_bytes, uint32_t rows,
+                          uint32_t stride_bytes, uint32_t packed_bytes, void*) {
+    const int outcome = gx_hooks_copy_read_back(g_cpu, dest, tiles, row_bytes, rows, stride_bytes, packed_bytes);
+    if (outcome >= 0 && outcome < GX_READ_BACK_OUTCOMES)
+        g_copy_readbacks[outcome]++;
+}
+
+/**
+ * Waits up to kReadbackWait for the read-backs of the texture copies made up to the last rendered frame and writes
+ * them to guest memory. After one wait times out, writes only the read-backs already done and waits no more.
+ */
+void apply_copy_readbacks() {
+    static bool waiting = true;
+    const uint64_t up_to = g_copy_readbacks_up_to;
+    if (aurora_copy_readbacks_pending(up_to))
+        aurora_pump_framebuffer_readback();
+    if (waiting && aurora_copy_readbacks_pending(up_to)) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto deadline = start + kReadbackWait;
+        while (aurora_copy_readbacks_pending(up_to) && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+            aurora_pump_framebuffer_readback();
+        }
+        g_wait_copy_readback.count++;
+        g_wait_copy_readback.time += std::chrono::steady_clock::now() - start;
+        if (aurora_copy_readbacks_pending(up_to)) {
+            std::fprintf(stderr, "[gx] a copy read-back never completed; no longer waiting for them\n");
+            waiting = false;
+        }
+    }
+    aurora_take_copy_readbacks(up_to, write_copy_read_back, nullptr);
+}
+
 /** Returns the next number of a fixed pseudo-random sequence, so a stress run repeats exactly. */
 u32 stress_next() {
     g_stress_state ^= g_stress_state << 13;
@@ -766,8 +803,9 @@ std::chrono::steady_clock::duration timed_drain(u64 retrace) {
 }
 
 /**
- * Decodes the queued bytes (a draw sync token held inside a by-name draw is written first), presents the frame, saves a
- * screenshot if one is due and opens the next frame. While no frame is open the queued bytes are decoded in state-only
+ * Decodes the queued bytes (a draw sync token held inside a by-name draw is written first), writes the texture copies
+ * read back since the last rendered frame to guest memory, presents the frame, saves a screenshot if one is due and
+ * opens the next frame. While no frame is open the queued bytes are decoded in state-only
  * mode: register state, tokens and invalidations apply, draws and copies are skipped.
  */
 void present(u64 retrace) {
@@ -807,6 +845,7 @@ void present(u64 retrace) {
             aurora::gx::fifo::set_draw_log(true, copy);
         }
         drain_time = timed_drain(retrace);
+        apply_copy_readbacks();
         if (drawlog)
             aurora::gx::fifo::set_draw_log(false);
         g_frame_submitted = 0;
@@ -818,6 +857,7 @@ void present(u64 retrace) {
         if (shot)
             aurora_request_framebuffer_readback();
         aurora_end_frame();
+        g_copy_readbacks_up_to = aurora_copy_readbacks_requested();
         g_frame_open = false;
         g_frames++;
         if (const AuroraStats* stats = aurora_get_stats()) {
@@ -832,6 +872,7 @@ void present(u64 retrace) {
         gx_byname_buffer_consumed();
         gx_hooks_frame_end(queued_bytes());
         drain_time = timed_drain(retrace);
+        apply_copy_readbacks();
         g_frame_submitted = 0;
         if (aurora::gx::fifo::reached_token() != gx_hooks_last_draw_sync())
             g_skip_token_mismatches++;
@@ -1032,6 +1073,11 @@ void gx_aurora_report(void) {
                     std::chrono::duration<double>(g_wait_pump.time).count(), g_wait_token.count,
                     std::chrono::duration<double>(g_wait_token.time).count(), g_token_short, g_submits_in_draw,
                     g_waits_in_draw, g_tokens_held);
+    std::printf("copy readback : %" PRIu64 " written to guest memory, %" PRIu64 " refused outside it, %" PRIu64
+                " not written over memory the game wrote after the copy; waited %" PRIu64 " times %.2f s\n",
+                g_copy_readbacks[GX_READ_BACK_WRITTEN], g_copy_readbacks[GX_READ_BACK_REFUSED],
+                g_copy_readbacks[GX_READ_BACK_REWRITTEN], g_wait_copy_readback.count,
+                std::chrono::duration<double>(g_wait_copy_readback.time).count());
     static const char* names[kKinds] = {"generic", "fifo", "display list", "vertex array",
                                         "texture", "tlut", "copy dest"};
     std::printf("guest lookups :");

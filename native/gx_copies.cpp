@@ -63,6 +63,18 @@ uint32_t byte_size(uint32_t stride, uint32_t written, uint32_t height, uint32_t 
     return bytes > UINT32_MAX ? 0 : static_cast<uint32_t>(bytes);
 }
 
+uint32_t read_back_stride(uint32_t given, uint32_t recorded, uint32_t packed) {
+    if (given != 0)
+        return given;
+    return recorded != 0 ? recorded : packed;
+}
+
+uint64_t read_back_span(uint32_t rows, uint32_t row_bytes, uint32_t stride) {
+    if (rows == 0 || row_bytes == 0)
+        return 0;
+    return static_cast<uint64_t>(rows - 1) * stride + row_bytes;
+}
+
 uint64_t fingerprint(const uint8_t* data, uint32_t size) {
     if (size <= kWholeLimit)
         return XXH3_64bits(data, size);
@@ -101,6 +113,25 @@ bool Tracker::holds(uint32_t phys) const {
 uint32_t Tracker::covered(uint32_t phys) const {
     const auto it = entries_.find(phys);
     return it == entries_.end() ? 0 : it->second.size;
+}
+
+const Layout* Tracker::layout(uint32_t phys) const {
+    const auto it = entries_.find(phys);
+    return it == entries_.end() ? nullptr : &it->second.layout;
+}
+
+void Tracker::written_back(uint32_t phys, const uint8_t* data) {
+    const auto it = entries_.find(phys);
+    if (it == entries_.end() || it->second.size == 0 || !data)
+        return;
+    it->second.print = fingerprint(data, it->second.size);
+}
+
+bool Tracker::rewritten(uint32_t phys, const uint8_t* data) const {
+    const auto it = entries_.find(phys);
+    if (it == entries_.end() || it->second.size == 0 || !data)
+        return false;
+    return fingerprint(data, it->second.size) != it->second.print;
 }
 
 bool Tracker::drop_if_rewritten(uint32_t phys, const uint8_t* data) {

@@ -79,6 +79,23 @@ bool gx_byname_pipe(const u8* data, u32 size);
  */
 void gx_byname_buffer_consumed(void);
 
+/**
+ * How gx_hooks_copy_read_back went: written, refused outside guest memory, or not written over a game write; then the
+ * number of outcomes.
+ */
+enum { GX_READ_BACK_WRITTEN, GX_READ_BACK_REFUSED, GX_READ_BACK_REWRITTEN, GX_READ_BACK_OUTCOMES };
+
+/**
+ * Writes a texture copy that Aurora read back to cpu's guest memory at dest, as the hardware writes every copy: rows
+ * tile rows of row_bytes from tiles, stride_bytes apart (the copy's registers), else the row stride of the copy
+ * recorded there, else packed_bytes (the whole copy's tile row). Refuses a range past the end of guest memory, and
+ * memory the game wrote after the copy recorded there. When the recorded copy has the same stride and covers the
+ * range, it is fingerprinted again, so its own texels do not count as a rewrite. Returns GX_READ_BACK_WRITTEN,
+ * GX_READ_BACK_REFUSED or GX_READ_BACK_REWRITTEN. Any GX mode.
+ */
+int gx_hooks_copy_read_back(CPUState* cpu, const void* dest, const u8* tiles, u32 row_bytes, u32 rows, u32 stride_bytes,
+                            u32 packed_bytes);
+
 /** Returns whether the by-name mode has a replaced GXBegin still receiving vertex bytes. */
 bool gx_byname_draw_open(void);
 

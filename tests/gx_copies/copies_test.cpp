@@ -94,5 +94,31 @@ int main() {
     layouts.copied(0x5000, inner_size, ram.data(), gx_copies::Layout{640, GX_TF_RGBA8, 640, 36});
     check(layouts.fit(0x5000, outer) == gx_copies::Fit::replaces, "a replacing copy takes its own layout");
 
+    gx_copies::Tracker back;
+    const gx_copies::Layout depth{64, GX_TF_Z16, 64, 64};
+    const uint32_t depth_size = gx_copies::byte_size(64, 64, 64, GX_TF_Z16);
+    check(back.layout(0x6000) == nullptr, "an address with no copy has no layout");
+    back.copied(0x6000, depth_size, ram.data(), depth);
+    check(back.layout(0x6000) && back.layout(0x6000)->stride == 64 && back.layout(0x6000)->format == GX_TF_Z16,
+          "a copy keeps its layout");
+    check(!back.rewritten(0x6000, ram.data()), "untouched memory is not rewritten");
+    ram[7] ^= 0xFF;
+    check(back.rewritten(0x6000, ram.data()), "a write after the copy is seen without dropping it");
+    check(back.layout(0x6000) != nullptr, "seeing a rewrite keeps the copy");
+    back.written_back(0x6000, ram.data());
+    check(!back.drop_if_rewritten(0x6000, ram.data()), "memory written back for a copy is not a rewrite");
+    ram[7] ^= 0xFF;
+    check(back.drop_if_rewritten(0x6000, ram.data()), "a later write after a write-back is a rewrite");
+    back.written_back(0x6000, ram.data());
+    check(back.layout(0x6000) == nullptr, "a write-back without a copy in force records nothing");
+
+    check(gx_copies::read_back_stride(512, 256, 128) == 512, "a read-back takes its own stride first");
+    check(gx_copies::read_back_stride(0, 256, 128) == 256,
+          "a copy sent by name, with no register stride, takes its recorded stride over the packed row");
+    check(gx_copies::read_back_stride(0, 0, 128) == 128, "else the rows are packed");
+    check(gx_copies::read_back_span(4, 128, 512) == 3u * 512 + 128, "rows span to the end of the last one");
+    check(gx_copies::read_back_span(0, 128, 512) == 0 && gx_copies::read_back_span(4, 0, 512) == 0,
+          "no rows or bytes span nothing");
+
     return test_finish("gx copies tests passed");
 }

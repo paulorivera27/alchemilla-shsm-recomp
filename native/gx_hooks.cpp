@@ -814,6 +814,14 @@ void drop_rewritten_copy(u32 phys) {
     }
 }
 
+/** Returns the bytes between tile rows of the copy to phys from its recorded layout, 0 when unknown. */
+u32 recorded_row_stride(u32 phys) {
+    const gx_copies::Layout* layout = g_copies.layout(phys);
+    if (!layout || layout->stride == 0)
+        return 0;
+    return gx_copies::byte_size(layout->stride, layout->stride, 1, layout->format);
+}
+
 /**
  * Reads the TLUT register word the game's texture load sends for TLUT name, from the region its default TLUT region
  * callback returns. Returns false when the layout has no TLUT region keys, the game installed another callback, or
@@ -1953,6 +1961,30 @@ void gx_byname_buffer_consumed(void) {
         decode_sent();
     }
     g_sent_cursor = 0;
+}
+
+int gx_hooks_copy_read_back(CPUState* cpu, const void* dest, const u8* tiles, u32 row_bytes, u32 rows, u32 stride_bytes,
+                            u32 packed_bytes) {
+    g_cpu = cpu;
+    const u32 phys = host_to_phys(dest);
+    if (phys == 0xFFFFFFFFu)
+        return GX_READ_BACK_REFUSED;
+    const u32 recorded = recorded_row_stride(phys);
+    const u32 stride = gx_copies::read_back_stride(stride_bytes, recorded, packed_bytes ? packed_bytes : row_bytes);
+    const u64 need = gx_copies::read_back_span(rows, row_bytes, stride);
+    if (need == 0 || need > avail_at(phys))
+        return GX_READ_BACK_REFUSED;
+    const u32 covered = g_copies.covered(phys);
+    const bool fingerprinted = covered && avail_at(phys) >= covered;
+    if (fingerprinted && g_copies.rewritten(phys, host_at(phys, covered))) {
+        return GX_READ_BACK_REWRITTEN;
+    }
+    u8* out = host_at(phys, static_cast<u32>(need));
+    for (u32 row = 0; row < rows; row++)
+        std::memcpy(out + static_cast<size_t>(row) * stride, tiles + static_cast<size_t>(row) * row_bytes, row_bytes);
+    if (fingerprinted && recorded == stride && need <= covered)
+        g_copies.written_back(phys, host_at(phys, covered));
+    return GX_READ_BACK_WRITTEN;
 }
 
 bool gx_byname_draw_open(void) {

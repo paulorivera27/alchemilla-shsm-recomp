@@ -15,6 +15,15 @@ namespace gx_copies {
  */
 uint32_t byte_size(uint32_t stride, uint32_t written, uint32_t height, uint32_t format);
 
+/**
+ * Returns the bytes between the tile rows of a copy read back: given, the stride of the copy's own registers, else
+ * recorded, the stride of the copy recorded at its address, else packed, the whole copy's tile row. 0 means unknown.
+ */
+uint32_t read_back_stride(uint32_t given, uint32_t recorded, uint32_t packed);
+
+/** Returns the bytes rows tile rows of row_bytes, stride bytes apart, span in memory; 0 without rows or bytes. */
+uint64_t read_back_span(uint32_t rows, uint32_t row_bytes, uint32_t stride);
+
 /** The size up to which fingerprint hashes the whole range, equal to XXH3_64bits of it. */
 constexpr uint32_t kWholeLimit = 2048;
 
@@ -73,11 +82,27 @@ class Tracker {
     /** Returns the bytes the copy to phys covers, 0 when there is none or its size is unknown. */
     uint32_t covered(uint32_t phys) const;
 
+    /** Returns the layout of the copy to phys, or nullptr when there is none. */
+    const Layout* layout(uint32_t phys) const;
+
+    /**
+     * Takes a new fingerprint of the copy to phys from data, the guest memory at phys over covered(phys) bytes, after
+     * the copy's own texels were written there, so they do not count as a rewrite. Does nothing without a copy,
+     * coverage or data.
+     */
+    void written_back(uint32_t phys, const uint8_t* data);
+
     /**
      * Forgets the copy to phys and returns true when data, the guest memory at phys over covered(phys) bytes, no
      * longer matches the fingerprint taken at the copy; returns false and keeps it otherwise or without a fingerprint.
      */
     bool drop_if_rewritten(uint32_t phys, const uint8_t* data);
+
+    /**
+     * Returns whether data, the guest memory at phys over covered(phys) bytes, no longer matches the fingerprint of the
+     * copy to phys; false without a copy, a fingerprint or data.
+     */
+    bool rewritten(uint32_t phys, const uint8_t* data) const;
 
     /** Returns the number of addresses with a copy in force. */
     size_t size() const { return entries_.size(); }
