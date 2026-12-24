@@ -2,6 +2,7 @@
 #include "host_sdl.h"
 #include "sc.h"
 #include "test_util.h"
+#include "timers.h"
 #include "wpad.h"
 
 #include <SDL3/SDL.h>
@@ -23,6 +24,7 @@ static bool g_cursor_visible = true;
 static uint32_t g_rumbles[IDS_MAX];
 static uint16_t g_strength[IDS_MAX];
 static char g_window;
+static u64 g_retraces;
 
 /** The fakes below stand in for the SDL entry points and runner queries host_sdl uses: no window, no device. */
 SDL_JoystickID* SDL_GetGamepads(int* count) {
@@ -30,6 +32,11 @@ SDL_JoystickID* SDL_GetGamepads(int* count) {
     memcpy(ids, g_listed, sizeof(g_listed));
     *count = g_listed_count;
     return ids;
+}
+
+/** The retrace the input log writes. */
+u64 timers_retraces(void) {
+    return g_retraces;
 }
 
 /** Releases what SDL_GetGamepads returned. */
@@ -267,6 +274,50 @@ static void test_cursor(void) {
     check(g_cursor_visible, "shown at the end");
 }
 
+/** The input log: off by default and for an invalid value (reported); on, presses and each retrace's last position. */
+static void test_input_log(void) {
+    static const char* const values[] = {NULL, "0", "yes", "1"};
+    SDL_Event key = {0}, unnamed = {0}, button = {0}, leave = {0};
+    key.type = unnamed.type = SDL_EVENT_KEY_DOWN;
+    key.key.scancode = SDL_SCANCODE_SPACE;
+    unnamed.key.scancode = SDL_SCANCODE_W;
+    button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    button.button.button = SDL_BUTTON_RIGHT;
+    leave.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
+    for (int i = 0; i < 4; i++) {
+        char text[4096];
+        if (values[i])
+            setenv("THAWMERE_INPUT_LOG", values[i], 1);
+        int saved = capture_begin();
+        host_sdl_start();
+        capture_end(saved, text, sizeof(text));
+        check((strstr(text, "THAWMERE_INPUT_LOG=yes is not 0 or 1; off") != NULL) == (i == 2),
+              "input log value report");
+        saved = capture_begin();
+        g_retraces = 70;
+        host_sdl_event(&key);
+        host_sdl_event(&unnamed);
+        motion(0, 0);
+        motion(WINDOW_W / 2.0f, WINDOW_H / 2.0f);
+        host_sdl_event(&button);
+        motion(0, 0);
+        g_retraces = 71;
+        motion(WINDOW_W * 3 / 4.0f, WINDOW_H / 2.0f);
+        host_sdl_frame();
+        motion(WINDOW_W, WINDOW_H / 2.0f);
+        g_retraces = 72;
+        host_sdl_event(&leave);
+        host_sdl_stop();
+        capture_end(saved, text, sizeof(text));
+        check(strcmp(text, i == 3 ? "[input] r70 key down Space\n[input] r70 mouse 0.000/0.000\n"
+                                    "[input] r70 button up right\n[input] r70 mouse -1.000/-1.000\n"
+                                    "[input] r71 mouse 0.500/0.000\n[input] r71 mouse off\n[input] r72 mouse off\n"
+                                  : "") == 0,
+              "input log lines");
+    }
+    unsetenv("THAWMERE_INPUT_LOG");
+}
+
 int main(void) {
     char dir[] = "/tmp/thawmere-host-sdl-XXXXXX";
     if (!mkdtemp(dir))
@@ -278,6 +329,7 @@ int main(void) {
     test_pads();
     test_rumble();
     test_cursor();
+    test_input_log();
     remove(path);
     rmdir(dir);
     return test_finish("host sdl test passed");

@@ -2,10 +2,12 @@
 #include "host_sdl.h"
 
 #include "sc.h"
+#include "timers.h"
 #include "wpad.h"
 
 #include <SDL3/SDL.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +24,15 @@ static bool g_rumbling[HOST_PADS];
 static unsigned g_rumble_age[HOST_PADS];
 static char g_pad_label[HOST_PADS][PAD_LABEL_SIZE];
 static bool g_cursor_hidden;
+static bool g_log_input;
+
+/** The mouse button names of the bindings file, in HostMouseButton order. */
+static const char* const g_button_names[HOST_MOUSE_BUTTON_COUNT] = {"left", "right", "middle", "x1", "x2"};
+
+static bool g_mouse_pending;
+static bool g_mouse_on;
+static uint64_t g_mouse_retrace;
+static float g_mouse_at[2];
 
 /** Makes the folder at path with mode 0700 when it is missing; false when it cannot be made. */
 static bool make_folder(const char* path) {
@@ -106,6 +117,14 @@ static void update_cursor(const HostInput* input) {
         g_cursor_hidden = !SDL_ShowCursor();
 }
 
+/** Reads THAWMERE_INPUT_LOG: 1 is on, unset or 0 off; any other value is reported and off. */
+static bool read_log_switch(void) {
+    const char* text = getenv("THAWMERE_INPUT_LOG");
+    if (text && strcmp(text, "0") != 0 && strcmp(text, "1") != 0)
+        fprintf(stderr, "THAWMERE_INPUT_LOG=%s is not 0 or 1; off\n", text);
+    return text && strcmp(text, "1") == 0;
+}
+
 void host_sdl_start(void) {
     HostInput* input = wpad_host_input();
     char path[PATH_SIZE];
@@ -118,6 +137,8 @@ void host_sdl_start(void) {
         host_config_defaults(&config);
         fprintf(stderr, "[input] no bindings file; default bindings\n");
     }
+    g_log_input = read_log_switch();
+    g_mouse_pending = false;
     input->config = config;
     memset(g_rumbling, 0, sizeof(g_rumbling));
     memset(g_rumble_age, 0, sizeof(g_rumble_age));
@@ -206,6 +227,40 @@ static HostMouseButton mouse_button(Uint8 button) {
     }
 }
 
+/** Writes the mouse position kept for the input log, if any, to stderr. */
+static void log_mouse(void) {
+    if (!g_mouse_pending)
+        return;
+    g_mouse_pending = false;
+    if (g_mouse_on)
+        fprintf(stderr, "[input] r%" PRIu64 " mouse %.3f/%.3f\n", g_mouse_retrace, g_mouse_at[0], g_mouse_at[1]);
+    else
+        fprintf(stderr, "[input] r%" PRIu64 " mouse off\n", g_mouse_retrace);
+}
+
+/** With the input log on, keeps whether the mouse is in the picture and where; the last one of each retrace is written.
+ */
+static void keep_mouse(bool on, float x, float y) {
+    if (!g_log_input)
+        return;
+    const uint64_t retrace = timers_retraces();
+    if (retrace != g_mouse_retrace)
+        log_mouse();
+    g_mouse_pending = true;
+    g_mouse_retrace = retrace;
+    g_mouse_on = on;
+    g_mouse_at[0] = x;
+    g_mouse_at[1] = y;
+}
+
+/** With the input log on, writes the press or release of a named key or mouse button, after the kept mouse position. */
+static void log_press(const char* device, const char* name, bool down) {
+    if (!g_log_input || !*name)
+        return;
+    log_mouse();
+    fprintf(stderr, "[input] r%" PRIu64 " %s %s %s\n", timers_retraces(), device, down ? "down" : "up", name);
+}
+
 /**
  * The mouse moved inside window: the game picture is the largest rectangle of the console's aspect ratio centred in
  * the window (as the picture is drawn).
@@ -224,6 +279,7 @@ static void mouse_moved(HostInput* input, SDL_WindowID window_id, float x, float
     const float left = ((float)w - pw) / 2.0f;
     const float top = ((float)h - ph) / 2.0f;
     host_input_mouse_move(input, x, y, left, top, pw, ph);
+    keep_mouse(input->mouse_on, (x - left) / pw * 2.0f - 1.0f, (y - top) / ph * 2.0f - 1.0f);
 }
 
 /** Returns a gamepad axis value as -1..1 (sticks) or 0..1 (triggers). */
@@ -237,18 +293,27 @@ void host_sdl_event(const SDL_Event* event) {
     switch (event->type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
-        if (!event->key.repeat)
-            host_input_key(input, SDL_GetScancodeName(event->key.scancode), event->type == SDL_EVENT_KEY_DOWN);
+        if (!event->key.repeat) {
+            const char* name = SDL_GetScancodeName(event->key.scancode);
+            host_input_key(input, name, event->type == SDL_EVENT_KEY_DOWN);
+            log_press("key", name, event->type == SDL_EVENT_KEY_DOWN);
+        }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-        host_input_mouse_button(input, mouse_button(event->button.button), event->type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+        const HostMouseButton button = mouse_button(event->button.button);
+        const bool down = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        host_input_mouse_button(input, button, down);
+        if (button < HOST_MOUSE_BUTTON_COUNT)
+            log_press("button", g_button_names[button], down);
         break;
+    }
     case SDL_EVENT_MOUSE_MOTION:
         mouse_moved(input, event->motion.windowID, event->motion.x, event->motion.y);
         break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
         host_input_mouse_move(input, -1.0f, -1.0f, 0, 0, 0, 0);
+        keep_mouse(input->mouse_on, 0, 0);
         break;
     case SDL_EVENT_GAMEPAD_ADDED:
         take_pad(input, event->gdevice.which);
@@ -273,6 +338,7 @@ void host_sdl_event(const SDL_Event* event) {
 void host_sdl_frame(void) {
     if (!g_started)
         return;
+    log_mouse();
     const HostInput* input = wpad_host_input();
     update_cursor(input);
     for (uint32_t slot = 0; slot < HOST_PADS; slot++) {
@@ -292,6 +358,7 @@ void host_sdl_frame(void) {
 void host_sdl_stop(void) {
     if (!g_started)
         return;
+    log_mouse();
     const HostInput* input = wpad_host_input();
     for (uint32_t slot = 0; slot < HOST_PADS; slot++) {
         SDL_Gamepad* pad = g_rumbling[slot] ? SDL_GetGamepadFromID((SDL_JoystickID)input->pads[slot].id) : NULL;

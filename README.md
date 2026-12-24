@@ -173,7 +173,8 @@ Environment variables. Rows are grouped by area; the Details section after the t
 - A number in a controller setting (`THAWMERE_WPAD_*`, `THAWMERE_KPAD_DUMP`) is plain decimal digits: a blank, a sign
   or anything after the number makes the value invalid, which is reported and the default used.
   `THAWMERE_WPAD_REST` states its own format.
-- `THAWMERE_RVLAX_DUMP`, `THAWMERE_WPAD_STAGE1`, `THAWMERE_SC_LOG` and `THAWMERE_VI_LOG` are switches: `1` is on;
+- `THAWMERE_RVLAX_DUMP`, `THAWMERE_WPAD_STAGE1`, `THAWMERE_SC_LOG`, `THAWMERE_VI_LOG` and
+  `THAWMERE_INPUT_LOG` are switches: `1` is on;
   unset or `0` is off (for `THAWMERE_WPAD_STAGE1` also empty); any other value is reported and off is used.
   `THAWMERE_GX_BYNAME` is a switch whose default depends on the mode (see Details).
 - `THAWMERE_GX`, `THAWMERE_ASPECT`, `THAWMERE_PACE` and `THAWMERE_RES` list their values: any other value is reported
@@ -232,6 +233,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
 |---|---|---|
 | `THAWMERE_PAD` | `<retrace:mask,...>` | Scripted controller for testing, with optional pointer, roll, stick, extension and gesture items; the controller library is native by default; see Details |
 | `THAWMERE_INPUT` | `<file>` | With `THAWMERE_GX=aurora`: the bindings file (default `$XDG_CONFIG_HOME/Thawmere/input.ini`, else `~/.config/Thawmere/input.ini`); set but empty is reported and the default used; see Details |
+| `THAWMERE_INPUT_LOG` | `0\|1` | In the window mode, on stderr with the retrace the event arrived at (the game usually gets it in the same one): each press and release of a key (F9 excepted) or mouse button, and the mouse position in the picture (`x/y`, -1 to 1, x to the right, y downwards, or `off` outside it), the last one of a retrace and the one before each press. Gamepad input is not logged |
 | `THAWMERE_SPEAKER` | `0\|1` | The Remote speaker's sound in the window mode's live output (default `1`); any other value, the empty one included, is reported and `1` used; see Details |
 | `THAWMERE_SPEAKER_GAIN` | `<n>`, 0 to 200 | The Remote speaker's level in percent (default 100); an invalid value, the empty one included, is reported and 100 used |
 | `THAWMERE_SPEAKER_MUTE` | `honour\|ignore` | Whether muting the Remote speaker silences it on the host (default `honour`); any other value, the empty one included, is reported and `honour` used; see Details |
