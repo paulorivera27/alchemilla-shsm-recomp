@@ -1,0 +1,405 @@
+diff --git a/GXRuntime/graphics/aurora/lib/aurora.cpp b/GXRuntime/graphics/aurora/lib/aurora.cpp
+index a12fce2..6130cbb 100644
+--- a/GXRuntime/graphics/aurora/lib/aurora.cpp
++++ b/GXRuntime/graphics/aurora/lib/aurora.cpp
+@@ -286,6 +286,7 @@ void end_frame() noexcept {
+       }
+     }
+ 
++    webgpu::copy_displayed_rows(encoder);
+     const bool canPresent = currentTexture && currentView;
+     if (canPresent) {
+       wgpu::BindGroup presentBindGroup;
+diff --git a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
+index 1546ef4..e75e611 100644
+--- a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -18,16 +18,14 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
+     return {logicalWidth, logicalHeight};
+   }
+ 
+-  const auto [logicalFbWidth, logicalFbHeight] = aurora::gx::logical_fb_size();
+-  const auto [targetWidth, targetHeight] = aurora::gfx::get_render_target_size();
+-  if (logicalFbWidth == 0 || logicalFbHeight == 0 || targetWidth == 0 || targetHeight == 0) {
++  const auto [scaleX, scaleY] = aurora::gx::render_scale();
++  if (scaleX == 0.f || scaleY == 0.f) {
+     return {logicalWidth, logicalHeight};
+   }
+ 
+-  const float scaleX = static_cast<float>(targetWidth) / static_cast<float>(logicalFbWidth);
+-  const float scaleY = static_cast<float>(targetHeight) / static_cast<float>(logicalFbHeight);
+-  const auto scaledWidth = std::max<u32>(static_cast<u32>(std::lround(static_cast<float>(logicalWidth) * scaleX)), 1);
+-  const auto scaledHeight = std::max<u32>(static_cast<u32>(std::lround(static_cast<float>(logicalHeight) * scaleY)), 1);
++  using aurora::gx::edge_end;
++  const auto scaledWidth = static_cast<u32>(std::max(edge_end(static_cast<float>(logicalWidth) * scaleX), 1));
++  const auto scaledHeight = static_cast<u32>(std::max(edge_end(static_cast<float>(logicalHeight) * scaleY), 1));
+   return {scaledWidth, scaledHeight};
+ }
+ 
+diff --git a/GXRuntime/graphics/aurora/lib/dolphin/vi/vi.cpp b/GXRuntime/graphics/aurora/lib/dolphin/vi/vi.cpp
+index 73139fb..dfcfb87 100644
+--- a/GXRuntime/graphics/aurora/lib/dolphin/vi/vi.cpp
++++ b/GXRuntime/graphics/aurora/lib/dolphin/vi/vi.cpp
+@@ -31,6 +31,11 @@ void configure(const GXRenderModeObj* rm) noexcept {
+ Vec2<uint32_t> configured_fb_size() noexcept {
+   return render_mode_size();
+ }
++
++Vec2<uint32_t> efb_size() noexcept {
++  const auto size = render_mode_size();
++  return {size.x, efb_rows(size.y)};
++}
+ } // namespace aurora::vi
+ 
+ extern "C" {
+diff --git a/GXRuntime/graphics/aurora/lib/dolphin/vi/vi_internal.hpp b/GXRuntime/graphics/aurora/lib/dolphin/vi/vi_internal.hpp
+index a711c3f..36320d3 100644
+--- a/GXRuntime/graphics/aurora/lib/dolphin/vi/vi_internal.hpp
++++ b/GXRuntime/graphics/aurora/lib/dolphin/vi/vi_internal.hpp
+@@ -9,4 +9,25 @@
+ namespace aurora::vi {
+ void configure(const GXRenderModeObj* rm) noexcept;
+ Vec2<uint32_t> configured_fb_size() noexcept;
++/** Rows of the hardware's embedded framebuffer. */
++inline constexpr uint32_t EfbRows = 528;
++
++/** Returns the rows of the embedded framebuffer when shownRows of it are displayed. */
++constexpr uint32_t efb_rows(uint32_t shownRows) noexcept { return shownRows > EfbRows ? shownRows : EfbRows; }
++
++/** Returns the rows of a render target for the whole embedded framebuffer when displayRows of it show shownRows. */
++constexpr uint32_t target_rows(uint32_t displayRows, uint32_t shownRows) noexcept {
++  if (shownRows == 0) {
++    return displayRows;
++  }
++  return static_cast<uint32_t>((static_cast<uint64_t>(displayRows) * efb_rows(shownRows) + shownRows - 1) / shownRows);
++}
++
++/** Returns the displayed rows of a render target made with target_rows: its exact inverse. */
++constexpr uint32_t displayed_rows(uint32_t targetRows, uint32_t shownRows) noexcept {
++  return static_cast<uint32_t>(static_cast<uint64_t>(targetRows) * shownRows / efb_rows(shownRows));
++}
++
++/** Returns the size of the embedded framebuffer: the configured width and at least EfbRows rows. */
++Vec2<uint32_t> efb_size() noexcept;
+ } // namespace aurora::vi
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/common.cpp b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+index 447e2b6..56599b1 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+@@ -4,6 +4,7 @@
+ #include "copy_writeback.hpp"
+ #include "depth_peek.hpp"
+ #include "efb_readback.hpp"
++#include "../dolphin/vi/vi_internal.hpp"
+ #include "../internal.hpp"
+ #include "../webgpu/gpu.hpp"
+ #include "../webgpu/gpu_prof.hpp"
+@@ -684,7 +685,7 @@ Vec2<uint32_t> get_render_target_size() noexcept {
+     return {size.width, size.height};
+   }
+   const auto windowSize = window::get_window_size();
+-  return {windowSize.fb_width, windowSize.fb_height};
++  return {windowSize.fb_width, vi::target_rows(windowSize.fb_height, vi::configured_fb_size().y)};
+ }
+ 
+ void set_viewport(const Viewport& cmd) noexcept {
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/depth_peek.cpp b/GXRuntime/graphics/aurora/lib/gfx/depth_peek.cpp
+index ab50d64..e7a6a1a 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/depth_peek.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/depth_peek.cpp
+@@ -211,14 +211,16 @@ Params make_params(wgpu::Extent3D sourceSize, Vec2<uint32_t> dstSize) noexcept {
+     return params;
+   }
+ 
+-  const auto logicalSize = vi::configured_fb_size();
+-  if (logicalSize.x == 0 || logicalSize.y == 0 || sourceSize.width == 0 || sourceSize.height == 0) {
++  const auto logicalSize = vi::efb_size();
++  const uint32_t shownRows = vi::configured_fb_size().y;
++  if (logicalSize.x == 0 || shownRows == 0 || sourceSize.width == 0 || sourceSize.height == 0) {
+     return params;
+   }
+ 
+   const bool stretch = gx::g_gxState.viewportPolicy == AURORA_VIEWPORT_STRETCH;
+   const float scaleX = static_cast<float>(sourceSize.width) / static_cast<float>(logicalSize.x);
+-  const float scaleY = static_cast<float>(sourceSize.height) / static_cast<float>(logicalSize.y);
++  const auto displayRows = static_cast<float>(vi::displayed_rows(sourceSize.height, shownRows));
++  const float scaleY = displayRows / static_cast<float>(shownRows);
+   const float scale = std::min(scaleX, scaleY);
+   params.scaleX = stretch ? scaleX : scale;
+   params.scaleY = stretch ? scaleY : scale;
+@@ -357,7 +359,7 @@ void encode_frame_snapshot(const wgpu::CommandEncoder& cmd, const wgpu::TextureV
+     g_nextSnapshotTime = now + SnapshotInterval;
+   }
+ 
+-  const auto dstSize = vi::configured_fb_size();
++  const auto dstSize = vi::efb_size();
+   if (!depthView || dstSize.x == 0 || dstSize.y == 0 || sourceSize.width == 0 || sourceSize.height == 0) {
+     return;
+   }
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.cpp b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+index 7857d6a..fd7f509 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -489,7 +489,20 @@ std::pair<f32, f32> polygon_offset_for_cull_mode(GXCullMode cullMode) noexcept {
+ } // namespace
+ 
+ Vec2<uint32_t> logical_fb_size() noexcept {
+-  return gfx::is_offscreen() ? gfx::get_render_target_size() : vi::configured_fb_size();
++  return gfx::is_offscreen() ? gfx::get_render_target_size() : vi::efb_size();
++}
++
++Vec2<float> render_scale() noexcept {
++  if (gfx::is_offscreen()) {
++    return {1.f, 1.f};
++  }
++  const auto [shownWidth, shownHeight] = vi::configured_fb_size();
++  const auto [targetWidth, targetHeight] = gfx::get_render_target_size();
++  if (shownWidth == 0 || shownHeight == 0 || targetWidth == 0 || targetHeight == 0) {
++    return {0.f, 0.f};
++  }
++  return {static_cast<float>(targetWidth) / static_cast<float>(shownWidth),
++          static_cast<float>(vi::displayed_rows(targetHeight, shownHeight)) / static_cast<float>(shownHeight)};
+ }
+ 
+ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept {
+@@ -497,14 +510,10 @@ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcep
+     return logicalViewport;
+   }
+ 
+-  const auto [logicalFbWidth, logicalFbHeight] = logical_fb_size();
+-  const auto [targetWidth, targetHeight] = gfx::get_render_target_size();
+-  if (logicalFbWidth == 0 || logicalFbHeight == 0 || targetWidth == 0 || targetHeight == 0) {
++  const auto [scaleX, scaleY] = render_scale();
++  if (scaleX == 0.f || scaleY == 0.f) {
+     return logicalViewport;
+   }
+-
+-  const float scaleX = static_cast<float>(targetWidth) / static_cast<float>(logicalFbWidth);
+-  const float scaleY = static_cast<float>(targetHeight) / static_cast<float>(logicalFbHeight);
+   return {
+       .left = logicalViewport.left * scaleX,
+       .top = logicalViewport.top * scaleY,
+@@ -520,26 +529,21 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
+     return logicalScissor;
+   }
+ 
+-  const auto [logicalFbWidth, logicalFbHeight] = logical_fb_size();
+-  const auto [targetWidth, targetHeight] = gfx::get_render_target_size();
+-  if (logicalFbWidth == 0 || logicalFbHeight == 0 || targetWidth == 0 || targetHeight == 0) {
++  const auto [scaleX, scaleY] = render_scale();
++  if (scaleX == 0.f || scaleY == 0.f) {
+     return logicalScissor;
+   }
+-
+-  const float scaleX = static_cast<float>(targetWidth) / static_cast<float>(logicalFbWidth);
+-  const float scaleY = static_cast<float>(targetHeight) / static_cast<float>(logicalFbHeight);
++  const auto [targetWidth, targetHeight] = gfx::get_render_target_size();
+ 
+   const float left = static_cast<float>(logicalScissor.x) * scaleX;
+   const float top = static_cast<float>(logicalScissor.y) * scaleY;
+   const float right = static_cast<float>(logicalScissor.x + logicalScissor.width) * scaleX;
+   const float bottom = static_cast<float>(logicalScissor.y + logicalScissor.height) * scaleY;
+ 
+-  const auto mappedLeft = std::clamp(static_cast<int32_t>(std::floor(left)), 0, static_cast<int32_t>(targetWidth));
+-  const auto mappedTop = std::clamp(static_cast<int32_t>(std::floor(top)), 0, static_cast<int32_t>(targetHeight));
+-  const auto mappedRight =
+-      std::clamp(static_cast<int32_t>(std::ceil(right)), mappedLeft, static_cast<int32_t>(targetWidth));
+-  const auto mappedBottom =
+-      std::clamp(static_cast<int32_t>(std::ceil(bottom)), mappedTop, static_cast<int32_t>(targetHeight));
++  const auto mappedLeft = std::clamp(edge_start(left), 0, static_cast<int32_t>(targetWidth));
++  const auto mappedTop = std::clamp(edge_start(top), 0, static_cast<int32_t>(targetHeight));
++  const auto mappedRight = std::clamp(edge_end(right), mappedLeft, static_cast<int32_t>(targetWidth));
++  const auto mappedBottom = std::clamp(edge_end(bottom), mappedTop, static_cast<int32_t>(targetHeight));
+ 
+   return {
+       .x = mappedLeft,
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.hpp b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+index 4f95250..0c56a7c 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+@@ -7,6 +7,7 @@
+ #include "../gfx/texture.hpp"
+ 
+ #include <absl/container/flat_hash_map.h>
++#include <cmath>
+ #include <type_traits>
+ #include <cstring>
+ #include <bitset>
+@@ -418,6 +419,14 @@ void evict_copy_texture(const void* dest) noexcept;
+ void evict_texture_object(u32 texObjId) noexcept;
+ void evict_tlut_object(u32 tlutObjId) noexcept;
+ Vec2<uint32_t> logical_fb_size() noexcept;
++/** Returns the render pixels per framebuffer pixel each way, or 0 each way while a size is unknown. */
++Vec2<float> render_scale() noexcept;
++/** Distance in pixels below which a scaled edge counts as lying on a pixel boundary, against rounding in the scale. */
++inline constexpr float EdgeTolerance = 1.f / 256.f;
++/** Returns the first pixel a rectangle that starts at the scaled edge covers. */
++inline int32_t edge_start(float edge) noexcept { return static_cast<int32_t>(std::floor(edge + EdgeTolerance)); }
++/** Returns the pixel after the last one a rectangle that ends at the scaled edge covers. */
++inline int32_t edge_end(float edge) noexcept { return static_cast<int32_t>(std::ceil(edge - EdgeTolerance)); }
+ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept;
+ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept;
+ void set_logical_viewport(const gfx::Viewport& viewport) noexcept;
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+index 5a875a9..f3fd717 100644
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+@@ -14,6 +14,7 @@
+ #include <magic_enum.hpp>
+ #include <webgpu/webgpu_cpp.h>
+ 
++#include "../dolphin/vi/vi_internal.hpp"
+ #include "../gfx/common.hpp"
+ #include "../gfx/render_worker.hpp"
+ #include "../internal.hpp"
+@@ -43,6 +44,7 @@ wgpu::BackendType g_backendType;
+ GraphicsConfig g_graphicsConfig;
+ TextureWithSampler g_frameBuffer;
+ TextureWithSampler g_frameBufferResolved;
++static TextureWithSampler g_displayedRows;
+ TextureWithSampler g_depthBuffer;
+ 
+ // EFB -> XFB copy pipeline
+@@ -307,10 +309,23 @@ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool m
+   };
+ }
+ 
+-const TextureWithSampler& present_source() noexcept {
++static const TextureWithSampler& single_sampled_frame_buffer() noexcept {
+   return g_graphicsConfig.msaaSamples > 1 ? g_frameBufferResolved : g_frameBuffer;
+ }
+ 
++const TextureWithSampler& present_source() noexcept {
++  return g_displayedRows.texture ? g_displayedRows : single_sampled_frame_buffer();
++}
++
++void copy_displayed_rows(const wgpu::CommandEncoder& encoder) {
++  if (!g_displayedRows.texture) {
++    return;
++  }
++  const wgpu::TexelCopyTextureInfo source{.texture = single_sampled_frame_buffer().texture};
++  const wgpu::TexelCopyTextureInfo target{.texture = g_displayedRows.texture};
++  encoder.CopyTextureToTexture(&source, &target, &g_displayedRows.size);
++}
++
+ void set_resampler(AuroraSampler sampler) noexcept {
+   switch (sampler) {
+   case SAMPLER_AREA:
+@@ -1061,6 +1076,7 @@ void shutdown() {
+   g_resampledFrameBuffer = {};
+   g_frameBuffer = {};
+   g_frameBufferResolved = {};
++  g_displayedRows = {};
+   g_depthBuffer = {};
+   g_queue = {};
+   g_surface = {};
+@@ -1083,9 +1099,11 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+   if (!g_surface || !g_device || width == 0 || height == 0 || nativeHeight == 0 || nativeWidth == 0) {
+     return;
+   }
++  const uint32_t targetHeight = vi::target_rows(height, vi::configured_fb_size().y);
+   const bool sizeChanged = g_graphicsConfig.surfaceConfiguration.width != nativeWidth ||
+                            g_graphicsConfig.surfaceConfiguration.height != nativeHeight ||
+-                           g_frameBuffer.size.width != width || g_frameBuffer.size.height != height;
++                           g_frameBuffer.size.width != width || g_frameBuffer.size.height != targetHeight ||
++                           present_source().size.height != height;
+   if (!force && !sizeChanged) {
+     return;
+   }
+@@ -1101,9 +1119,10 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+     window::SurfaceLock surfaceLock;
+     g_surface.Configure(&surfaceConfiguration);
+   }
+-  g_frameBuffer = create_render_texture(width, height, true);
+-  g_frameBufferResolved = create_render_texture(width, height, false);
+-  g_depthBuffer = create_depth_texture(width, height);
++  g_frameBuffer = create_render_texture(width, targetHeight, true);
++  g_frameBufferResolved = create_render_texture(width, targetHeight, false);
++  g_depthBuffer = create_depth_texture(width, targetHeight);
++  g_displayedRows = targetHeight > height ? create_render_texture(width, height, false) : TextureWithSampler{};
+   g_CopyBindGroup = create_copy_bind_group(present_source());
+ }
+ 
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/gpu.hpp b/GXRuntime/graphics/aurora/lib/webgpu/gpu.hpp
+index 3943da0..98c79a4 100644
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu.hpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu.hpp
+@@ -63,7 +63,10 @@ void release_surface() noexcept;
+ bool refresh_surface(bool recreate = true);
+ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight, bool force = false);
+ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool multisampled);
++/** Returns the texture that is shown: the framebuffer, or its displayed rows once copy_displayed_rows has run. */
+ const TextureWithSampler& present_source() noexcept;
++/** Copies the displayed rows out of a framebuffer that has more; the present and the readbacks read the copy. */
++void copy_displayed_rows(const wgpu::CommandEncoder& encoder);
+ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source);
+ void set_resampler(AuroraSampler sampler) noexcept;
+ AuroraSampler get_resampler() noexcept;
+diff --git a/GXRuntime/graphics/aurora/tests/gx_fifo_test.cpp b/GXRuntime/graphics/aurora/tests/gx_fifo_test.cpp
+index 3529cac..a8807e4 100644
+--- a/GXRuntime/graphics/aurora/tests/gx_fifo_test.cpp
++++ b/GXRuntime/graphics/aurora/tests/gx_fifo_test.cpp
+@@ -6,6 +6,8 @@
+ 
+ #include "gx_test_common.hpp"
+ 
++#include "../lib/dolphin/vi/vi_internal.hpp"
++
+ #include <algorithm>
+ #include <cmath>
+ 
+@@ -3330,3 +3332,34 @@ TEST_F(GXFifoTest, StreamedFifo_VariableAuroraCommandsWaitForTheirBytes) {
+   EXPECT_EQ(aurora::gx::fifo::process_stream(unknown, 2, true), 0u);
+   EXPECT_EQ(aurora::gx::fifo::process_stream(unknown, sizeof(unknown), true), sizeof(unknown));
+ }
++
++// ============================================================================
++// Embedded framebuffer rows
++// ============================================================================
++
++TEST(FramebufferRows, EfbHasAtLeastTheHardwareRows) {
++  EXPECT_EQ(aurora::vi::efb_rows(448), 528u);
++  EXPECT_EQ(aurora::vi::efb_rows(528), 528u);
++  EXPECT_EQ(aurora::vi::efb_rows(574), 574u);
++}
++
++TEST(FramebufferRows, TargetHoldsTheWholeEfb) {
++  EXPECT_EQ(aurora::vi::target_rows(480, 480), 528u);
++  EXPECT_EQ(aurora::vi::target_rows(1080, 480), 1188u);
++  EXPECT_EQ(aurora::vi::target_rows(485, 480), 534u);
++  EXPECT_EQ(aurora::vi::target_rows(1080, 528), 1080u);
++  EXPECT_EQ(aurora::vi::target_rows(1080, 0), 1080u);
++}
++
++TEST(FramebufferRows, FullCopyKeepsItsRowsAtEveryHeight) {
++  for (const uint32_t shown : {448u, 456u, 480u, 528u, 574u}) {
++    for (uint32_t display = 1; display <= 4320; ++display) {
++      const uint32_t target = aurora::vi::target_rows(display, shown);
++      ASSERT_EQ(aurora::vi::displayed_rows(target, shown), display) << shown;
++      const float scale = static_cast<float>(display) / static_cast<float>(shown);
++      const float edge = static_cast<float>(shown) * scale;
++      ASSERT_EQ(std::min(aurora::gx::edge_end(edge), static_cast<int32_t>(target)), std::lround(edge))
++          << shown << " rows shown on " << display;
++    }
++  }
++}
+diff --git a/GXRuntime/graphics/aurora/tests/gx_test_stubs.cpp b/GXRuntime/graphics/aurora/tests/gx_test_stubs.cpp
+index f0d1341..d1adca1 100644
+--- a/GXRuntime/graphics/aurora/tests/gx_test_stubs.cpp
++++ b/GXRuntime/graphics/aurora/tests/gx_test_stubs.cpp
+@@ -59,6 +59,7 @@ GXState g_gxState{};
+ 
+ namespace aurora::vi {
+ Vec2<uint32_t> configured_fb_size() noexcept { return {640, 480}; }
++Vec2<uint32_t> efb_size() noexcept { return {640, 480}; }
+ void configure(const GXRenderModeObj*) noexcept {}
+ } // namespace aurora::vi
+ 
+@@ -91,6 +92,7 @@ void evict_copy_texture(const void* dest) noexcept {
+ }
+ void shutdown() noexcept {}
+ Vec2<uint32_t> logical_fb_size() noexcept { return {640, 480}; }
++Vec2<float> render_scale() noexcept { return {1.f, 1.f}; }
+ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept { return logicalViewport; }
+ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept { return logicalScissor; }
+ void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
