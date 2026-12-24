@@ -234,6 +234,7 @@ static u64 g_counts[CALL_COUNT + 2u][RESULT_KINDS];
 static bool g_setup_done;
 static u64 g_cleaned;
 static NandSpaceFn g_space_query;
+static NandOpenFn g_open_hook;
 
 static const char* result_name(s32 result) {
     if (result > 0)
@@ -708,6 +709,67 @@ static int copy_file(int from, int to) {
 }
 
 /**
+ * Gives the result of a failed open of the final entry name in dir: ACCESS for a link or a special entry, INVALID for
+ * a directory, else the mapping of the host error.
+ */
+static s32 leaf_open_failure(Call* c, int dir, const char* name, int error) {
+    u32 kind = NAND_TYPE_NONE;
+    switch (error) {
+    case ELOOP:
+        set_reason(c, "symbolic link in the path");
+        return NAND_RESULT_ACCESS;
+    case EISDIR:
+        set_reason(c, "a directory");
+        return NAND_RESULT_INVALID;
+    case ENXIO:
+    case ENODEV:
+    case EOPNOTSUPP:
+        set_reason(c, "not a file or directory on the host");
+        return NAND_RESULT_ACCESS;
+    default:
+        if (leaf_kind(c, dir, name, &kind) == NAND_RESULT_ACCESS)
+            return NAND_RESULT_ACCESS;
+        if (kind == NAND_TYPE_DIR) {
+            set_reason(c, "a directory");
+            return NAND_RESULT_INVALID;
+        }
+        return host_failure(c, error);
+    }
+}
+
+/**
+ * Opens the final entry name in dir with an access mode, in a way that cannot block, and decides its type on the
+ * opened descriptor. Returns OK and a blocking descriptor of a regular file in out_fd, or a NAND result: INVALID for a
+ * directory, ACCESS for a link or a special entry, else the mapping of the host error.
+ */
+static s32 open_leaf(Call* c, int dir, const char* name, int mode, int* out_fd) {
+    const int fd = openat(dir, name, mode | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0)
+        return leaf_open_failure(c, dir, name, errno);
+    s32 result = NAND_RESULT_OK;
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        result = host_failure(c, errno);
+    } else if (S_ISDIR(st.st_mode)) {
+        set_reason(c, "a directory");
+        result = NAND_RESULT_INVALID;
+    } else if (!S_ISREG(st.st_mode)) {
+        set_reason(c, "not a file or directory on the host");
+        result = NAND_RESULT_ACCESS;
+    } else {
+        const int flags = fcntl(fd, F_GETFL);
+        if (flags < 0 || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) != 0)
+            result = host_failure(c, errno);
+    }
+    if (result != NAND_RESULT_OK) {
+        close(fd);
+        return result;
+    }
+    *out_fd = fd;
+    return NAND_RESULT_OK;
+}
+
+/**
  * Opens an existing file for a handle. A safe open with write access opens a hidden working copy of the file in
  * the same directory instead, leaving the original as it is.
  */
@@ -741,16 +803,16 @@ static s32 open_file(Call* c, const NandPath* p, u32 info, u8 access, bool safe)
         return result;
     }
     const bool working = safe && (access & NAND_ACCESS_WRITE);
-    int flags = O_RDONLY;
+    int mode = O_RDONLY;
     if (!working && access == NAND_ACCESS_WRITE)
-        flags = O_WRONLY;
+        mode = O_WRONLY;
     else if (!working && access == NAND_ACCESS_RW)
-        flags = O_RDWR;
-    int fd = openat(dir, leaf_of(p), flags | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) {
-        result = errno == ELOOP ? NAND_RESULT_ACCESS : host_failure(c, errno);
-        if (result == NAND_RESULT_ACCESS && !c->reason[0])
-            set_reason(c, "symbolic link in the path");
+        mode = O_RDWR;
+    if (g_open_hook)
+        g_open_hook(dir, leaf_of(p));
+    int fd = -1;
+    result = open_leaf(c, dir, leaf_of(p), mode, &fd);
+    if (result != NAND_RESULT_OK) {
         close(dir);
         return result;
     }
@@ -1568,6 +1630,10 @@ bool nand_root_valid(void) {
 
 void nand_set_space_query(NandSpaceFn fn) {
     g_space_query = fn;
+}
+
+void nand_set_open_hook(NandOpenFn fn) {
+    g_open_hook = fn;
 }
 
 static void h_open(CPUState* cpu) {

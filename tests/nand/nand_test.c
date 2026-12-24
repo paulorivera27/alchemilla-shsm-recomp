@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#define _POSIX_C_SOURCE 200809L
-#define _DEFAULT_SOURCE
+#define _GNU_SOURCE
 
 #include "boot.h"
 #include "events.h"
@@ -13,6 +12,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +20,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define FN_BASE 0x80100000u
@@ -36,6 +37,8 @@
 #define OUT 0x80710000u
 #define MEM2_BUFFER 0x90001000u
 #define CALLS_MAX 64u
+#define CALL_SECONDS 15u
+#define FIFO_BYTES "in the fifo"
 
 #define OK 0
 #define ACCESS (-1)
@@ -47,6 +50,7 @@
 #define NOEXISTS (-12)
 #define OPENFD (-14)
 #define MAXDEPTH (-16)
+#define UNKNOWN (-64)
 #define FATAL (-128)
 
 #define A_READ 1u
@@ -118,6 +122,12 @@ static const char* const g_names[F_COUNT] = {
     "nand_get_free_area",
 };
 
+typedef enum Special { FIFO_ALONE, FIFO_HELD, SOCKET, DIRECTORY, SYMLINK, SPECIAL_COUNT } Special;
+
+static const char* const g_special_names[SPECIAL_COUNT] = {
+    "FIFO with no other end", "FIFO held open", "socket", "directory", "symbolic link",
+};
+
 static CPUState g_cpu;
 static SymMap g_map;
 static u32 g_string_next;
@@ -131,6 +141,11 @@ static char g_home_host[512];
 static NandHostSpace g_fake_space;
 static int g_fake_error;
 static bool g_own_mem2;
+static u32 g_hook_runs;
+static const char* g_staged;
+static bool g_hook_failed;
+static bool g_no_permission;
+static int g_fifo = -1;
 
 /** Records each delivered callback's result and block instead of running guest code. */
 static bool record_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
@@ -176,7 +191,10 @@ static u32 info(u32 n) {
     return INFOS + n * INFO_STRIDE;
 }
 
-/** Calls the named NAND function as guest code would; returns r3, or 0x7FFFFFFF when nothing replaced it. */
+/**
+ * Calls the named NAND function as guest code would, under a time limit; returns r3, or 0x7FFFFFFF when nothing
+ * replaced it.
+ */
 static s32 call(int id, u32 a0, u32 a1, u32 a2, u32 a3, u32 a4, u32 a5, u32 a6) {
     const u32 address = FN_BASE + (u32)id * 0x10u;
     g_cpu.lr = CALLER;
@@ -185,7 +203,10 @@ static s32 call(int id, u32 a0, u32 a1, u32 a2, u32 a3, u32 a4, u32 a5, u32 a6) 
     const u32 a[7] = {a0, a1, a2, a3, a4, a5, a6};
     for (u32 i = 0; i < 7u; i++)
         g_cpu.gpr[3u + i] = a[i];
-    if (!hooks_dispatch(&g_cpu, address) || g_cpu.pc != CALLER)
+    alarm(CALL_SECONDS);
+    const bool replaced = hooks_dispatch(&g_cpu, address);
+    alarm(0);
+    if (!replaced || g_cpu.pc != CALLER)
         return 0x7FFFFFFF;
     return (s32)g_cpu.gpr[3];
 }
@@ -344,6 +365,7 @@ static void start_root(const char* name, const char* id, bool init) {
     hooks_init(&g_map);
     nand_hooks_init(&g_map);
     nand_set_space_query(NULL);
+    nand_set_open_hook(NULL);
     if (init)
         check(call(F_INIT, 0, 0, 0, 0, 0, 0, 0) == OK, "N1e NANDInit returns OK");
     snprintf(g_home_host, sizeof(g_home_host), "%s%s", root, g_home);
@@ -1267,6 +1289,281 @@ static void test_host_read(void) {
     nand_shutdown();
 }
 
+/** Ends the program with a failed check when a library call outlives its time limit. */
+static void on_time_limit(int signal_number) {
+    static const char text[] = "FAIL: S0 a call ran into its time limit\n";
+    (void)signal_number;
+    if (write(STDOUT_FILENO, text, sizeof(text) - 1u) < 0)
+        _exit(3);
+    _exit(1);
+}
+
+/**
+ * Runs between the look at a final entry and its open: counts, and once puts the staged entry in its place, with mode
+ * 0 if asked.
+ */
+static void open_hook(int dir_fd, const char* name) {
+    g_hook_runs++;
+    if (!g_staged)
+        return;
+    if (unlinkat(dir_fd, name, 0) != 0 || renameat(AT_FDCWD, g_staged, dir_fd, name) != 0 ||
+        (g_no_permission && fchmodat(dir_fd, name, 0, 0) != 0))
+        g_hook_failed = true;
+    g_staged = NULL;
+}
+
+/** Makes a special entry at the host path; for HELD opens the FIFO at both ends and puts known bytes in it. */
+static void make_special(const char* path, Special kind) {
+    bool ok = false;
+    if (kind == FIFO_ALONE || kind == FIFO_HELD)
+        ok = mkfifo(path, 0600) == 0;
+    else if (kind == SOCKET)
+        ok = make_socket(path);
+    else if (kind == DIRECTORY)
+        ok = mkdir(path, 0700) == 0;
+    else
+        ok = symlink(host("special-target"), path) == 0;
+    if (ok && kind == FIFO_HELD) {
+        g_fifo = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        ok = g_fifo >= 0 && write(g_fifo, FIFO_BYTES, sizeof(FIFO_BYTES)) == (ssize_t)sizeof(FIFO_BYTES);
+    }
+    if (!ok) {
+        printf("cannot make %s\n", path);
+        exit(2);
+    }
+}
+
+/** Returns true when the held FIFO, if any, still has exactly the known bytes, and closes it. */
+static bool fifo_kept(void) {
+    char bytes[sizeof(FIFO_BYTES) * 2u];
+    if (g_fifo < 0)
+        return true;
+    const ssize_t n = read(g_fifo, bytes, sizeof(bytes));
+    close(g_fifo);
+    g_fifo = -1;
+    return n == (ssize_t)sizeof(FIFO_BYTES) && memcmp(bytes, FIFO_BYTES, sizeof(FIFO_BYTES)) == 0;
+}
+
+/** Returns true when the host path is an entry of the kind. */
+static bool is_special(const char* path, Special kind) {
+    struct stat st;
+    if (lstat(path, &st) != 0)
+        return false;
+    switch (kind) {
+    case FIFO_ALONE:
+    case FIFO_HELD:
+        return S_ISFIFO(st.st_mode);
+    case SOCKET:
+        return S_ISSOCK(st.st_mode);
+    case DIRECTORY:
+        return S_ISDIR(st.st_mode);
+    default:
+        return S_ISLNK(st.st_mode);
+    }
+}
+
+static s32 open_async(const char* path, u32 n, u32 access) {
+    return acall(F_OPEN_ASYNC, str(path), info(n), access, CALLBACK_FN, BLOCK, 0, 0);
+}
+
+static const struct {
+    const char* name;
+    s32 (*open)(const char* path, u32 n, u32 access);
+} g_openers[] = {{"NANDOpen", open_}, {"NANDOpenAsync", open_async}, {"NANDSafeOpenAsync", safe_open}};
+
+#define OPENERS (sizeof(g_openers) / sizeof(g_openers[0]))
+
+/** Records a failed check named by its ID, the entry kind, the call and the access. */
+static void check_open(bool condition, const char* id, Special kind, u32 opener, u32 access) {
+    static const char* const accesses[] = {"", "READ", "WRITE", "RW"};
+    char what[160];
+    snprintf(what, sizeof(what), "%s %s%s, %s for %s", id, g_special_names[kind], g_no_permission ? " of mode 0" : "",
+             g_openers[opener].name, accesses[access]);
+    check(condition, what);
+}
+
+/**
+ * Exchanges a regular file for each kind of entry between the look and the open, for every open call; again with mode
+ * 0, a link excepted.
+ */
+static void test_exchanged(void) {
+    start_root("r-sp1", "ZZZZ01", true);
+    nand_set_open_hook(open_hook);
+    put_file(host("special-target"), "target");
+    char path[1024];
+    snprintf(path, sizeof(path), "%s", in_home("x"));
+    for (u32 round = 0; round < 2u * SPECIAL_COUNT - 1u; round++) {
+        const u32 kind = round % SPECIAL_COUNT;
+        g_no_permission = round >= SPECIAL_COUNT;
+        for (u32 opener = 0; opener < OPENERS; opener++) {
+            for (u32 access = A_READ; access <= A_RW; access++) {
+                put_file(path, "regular");
+                make_special(host("staged"), (Special)kind);
+                g_staged = host("staged");
+                g_hook_runs = 0;
+                g_hook_failed = false;
+                const long mark = log_mark();
+                const s32 result = g_openers[opener].open("x", 0, access);
+                check_open(result == (kind == DIRECTORY ? INVALID : ACCESS), "S1a result of an exchanged entry",
+                           (Special)kind, opener, access);
+                check_open(g_hook_runs == 1u && !g_hook_failed && is_special(path, (Special)kind),
+                           "S1b the exchange ran once and its entry is left in place", (Special)kind, opener, access);
+                check_open(fifo_kept(), "S1c nothing read from or written to it", (Special)kind, opener, access);
+                check_open(close_(0) == INVALID && !exists(in_home(".thawmere-work.x")),
+                           "S1d no handle and no working copy", (Special)kind, opener, access);
+                check_open(logged_since(mark, kind == DIRECTORY ? "-> INVALID (a directory)"
+                                              : kind == SYMLINK ? "-> ACCESS (symbolic link in the path)"
+                                                                : "-> ACCESS (not a file or directory on the host)"),
+                           "S1e report line", (Special)kind, opener, access);
+                if (remove(path) != 0)
+                    exit(2);
+            }
+        }
+    }
+    g_no_permission = false;
+    check(strcmp(file_text(host("special-target")), "target") == 0, "S1f the link's target is unchanged");
+    nand_shutdown();
+}
+
+/** Makes the calls of the status, type, delete and create group on a special entry; true when all give ACCESS. */
+static bool others_refused(const char* path) {
+    u8 t = 0;
+    bool ok = true;
+    memset(ram(OUT, 8), 0xEE, 8);
+    ok = ok && status(path) == ACCESS;
+    ok = ok && acall(F_PRIVATE_STATUS_ASYNC, str(path), OUT, CALLBACK_FN, BLOCK, 0, 0, 0) == ACCESS;
+    ok = ok && rd32(OUT) == 0xEEEEEEEEu && rd32(OUT + 4u) == 0xEEEEEEEEu;
+    ok = ok && type(path, &t) == ACCESS && t == 0xFF;
+    ok = ok && call(F_DELETE, str(path), 0, 0, 0, 0, 0, 0) == ACCESS && del(path) == ACCESS;
+    ok = ok && acall(F_DELETE_ASYNC, str(path), CALLBACK_FN, BLOCK, 0, 0, 0, 0) == ACCESS;
+    ok = ok && create(path) == ACCESS && mkdir_(path) == ACCESS;
+    ok = ok && acall(F_CREATE_ASYNC, str(path), 0x30, 0, CALLBACK_FN, BLOCK, 0, 0) == ACCESS;
+    return ok && acall(F_CREATE_DIR_ASYNC, str(path), 0x30, 0, CALLBACK_FN, BLOCK, 0, 0) == ACCESS;
+}
+
+/** Calls on special entries that were there beforehand: final entry, working-copy name, middle component, contents. */
+static void test_planted(void) {
+    static const Special kinds[] = {FIFO_ALONE, FIFO_HELD, SOCKET};
+    start_root("r-sp2", "ZZZZ01", true);
+    nand_set_open_hook(open_hook);
+    for (u32 k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+        const Special kind = kinds[k];
+        make_special(in_home("s"), kind);
+        for (u32 opener = 0; opener < OPENERS; opener++) {
+            for (u32 access = A_READ; access <= A_RW; access++) {
+                g_hook_runs = 0;
+                const long mark = log_mark();
+                check_open(g_openers[opener].open("s", 0, access) == ACCESS && close_(0) == INVALID,
+                           "S2a a planted entry gives ACCESS", kind, opener, access);
+                check_open(g_hook_runs == 0, "S2b a planted entry is not opened at all", kind, opener, access);
+                check_open(logged_since(mark, " path=\"s\" -> ACCESS (not a file or directory on the host)"),
+                           "S2c report line", kind, opener, access);
+            }
+        }
+        check(others_refused("s"),
+              "S3a status, type, delete, create and create dir on a planted entry give ACCESS, no output written");
+        check(is_special(in_home("s"), kind) && fifo_kept(), "S3b the planted entry is left as it was");
+        if (remove(in_home("s")) != 0)
+            exit(2);
+    }
+    for (u32 k = 0; k < 2u; k++) {
+        const Special kind = kinds[k];
+        u8 t = 0xFF;
+        put_file(in_home("w"), "original");
+        make_special(in_home(".thawmere-work.w"), kind);
+        check(safe_open("w", 0, A_WRITE) == ACCESS && safe_open("w", 0, A_RW) == ACCESS,
+              "S4a a FIFO at a leftover working-copy name gives ACCESS");
+        check(is_special(in_home(".thawmere-work.w"), kind) && fifo_kept() &&
+                  strcmp(file_text(in_home("w")), "original") == 0,
+              "S4b the FIFO and the original are left as they were");
+        if (remove(in_home(".thawmere-work.w")) != 0)
+            exit(2);
+
+        make_special(in_home("m"), kind);
+        for (u32 opener = 0; opener < OPENERS; opener++)
+            for (u32 access = A_READ; access <= A_RW; access++)
+                check_open(g_openers[opener].open("m/f", 0, access) == NOEXISTS, "S5a a middle component", kind, opener,
+                           access);
+        check(status("m/f") == NOEXISTS && type("m/f", &t) == NOEXISTS && t == 0 && create("m/f") == NOEXISTS &&
+                  mkdir_("m/f") == NOEXISTS && del("m/f") == NOEXISTS,
+              "S5b a FIFO as a middle component gives NOEXISTS to the other path calls");
+        check(is_special(in_home("m"), kind) && fifo_kept(), "S5c the FIFO is left as it was");
+        if (remove(in_home("m")) != 0)
+            exit(2);
+
+        check(mkdir_("d") == OK, "S6a prepare a directory");
+        make_special(in_home("d/p"), kind);
+        check(del("d") == OK && !exists(in_home("d")), "S6b deleting a directory that holds a FIFO removes both");
+        check(fifo_kept(), "S6c the FIFO in it is not read or written");
+    }
+    nand_shutdown();
+}
+
+/** Returns the status flags of the one open descriptor of the host file, or -1 unless there is exactly one. */
+static int flags_of(const char* path) {
+    struct stat want;
+    struct stat st;
+    int flags = -1;
+    if (stat(path, &want) != 0)
+        return -1;
+    for (int fd = 0; fd < 1024; fd++) {
+        if (fstat(fd, &st) != 0 || st.st_dev != want.st_dev || st.st_ino != want.st_ino)
+            continue;
+        if (flags >= 0)
+            return -1;
+        flags = fcntl(fd, F_GETFL);
+    }
+    return flags;
+}
+
+/** Regular files: the kept descriptor is a blocking one that reads and writes, and a lease refuses the open. */
+static void test_kept_descriptor(void) {
+    static const int modes[] = {0, O_RDONLY, O_WRONLY, O_RDWR};
+    start_root("r-sp3", "ZZZZ01", true);
+    nand_set_open_hook(open_hook);
+    for (u32 opener = 0; opener < OPENERS; opener++) {
+        for (u32 access = A_READ; access <= A_RW; access++) {
+            const bool working = g_openers[opener].open == safe_open && access != A_READ;
+            char what[96];
+            put_file(in_home("r"), "abcd");
+            g_hook_runs = 0;
+            const s32 result = g_openers[opener].open("r", 0, access);
+            const int flags = flags_of(in_home(working ? ".thawmere-work.r" : "r"));
+            snprintf(what, sizeof(what), "S7a %s access %u of a regular file: open, blocking, in its mode",
+                     g_openers[opener].name, access);
+            check(result == OK && g_hook_runs == 1u && flags >= 0 && !(flags & O_NONBLOCK) &&
+                      (flags & O_ACCMODE) == (working ? O_RDWR : modes[access]),
+                  what);
+            snprintf(what, sizeof(what), "S7b %s access %u of a regular file reads and writes", g_openers[opener].name,
+                     access);
+            check(read_(0, BUFFER, 2) == (access == A_WRITE ? ACCESS : 2) &&
+                      write_(0, "XY") == (access == A_READ ? ACCESS : 2) &&
+                      (g_openers[opener].open == safe_open ? safe_close(0) : close_(0)) == OK &&
+                      strcmp(file_text(in_home("r")), access == A_READ    ? "abcd"
+                                                      : access == A_WRITE ? "XYcd"
+                                                                          : "abXY") == 0,
+                  what);
+        }
+    }
+
+    signal(SIGIO, SIG_IGN);
+    const int holder = open(in_home("r"), O_RDWR | O_CLOEXEC);
+    if (holder < 0)
+        exit(2);
+    if (fcntl(holder, F_SETLEASE, F_WRLCK) != 0) {
+        printf("no lease on this file system: S8 not tested\n");
+    } else {
+        const long mark = log_mark();
+        check(open_("r", 0, A_READ) == UNKNOWN && logged_since(mark, "-> UNKNOWN (host error"),
+              "S8a an open refused because of a lease gives the mapped host error and does not wait");
+        fcntl(holder, F_SETLEASE, F_UNLCK);
+        check(open_("r", 0, A_READ) == OK && close_(0) == OK, "S8b without the lease it opens");
+    }
+    close(holder);
+    signal(SIGIO, SIG_DFL);
+    nand_shutdown();
+}
+
 static void test_log(void) {
     long mark = log_mark();
     const char* roots[] = {"r-", "rel", "xdg/", "home/", "rootf", "rootl", "plainfile", "missing-dir"};
@@ -1287,13 +1584,8 @@ static void test_log(void) {
     nand_shutdown();
 }
 
-int main(void) {
-    snprintf(g_base, sizeof(g_base), "/tmp/thawmere-nand-test-XXXXXX");
-    if (!mkdtemp(g_base)) {
-        perror("mkdtemp");
-        return 2;
-    }
-    snprintf(g_log_path, sizeof(g_log_path), "%s/stderr.log", g_base);
+/** Runs every test with standard error captured in the log file; returns the exit code. */
+static int run_tests(void) {
     fflush(stderr);
     const int saved_stderr = dup(2);
     const int log_fd = open(g_log_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -1312,6 +1604,7 @@ int main(void) {
         g_cpu.exram_size = BOOT_MEM2_SIZE;
         g_own_mem2 = true;
     }
+    signal(SIGALRM, on_time_limit);
     events_set_runner(record_call);
     make_map(&g_map, -1);
     snprintf(g_home, sizeof(g_home), "/title/00010000/%02x%02x%02x%02x/data", 'Z', 'Z', 'Z', 'Z');
@@ -1335,12 +1628,13 @@ int main(void) {
     test_startup();
     test_log();
     test_host_read();
+    test_exchanged();
+    test_planted();
+    test_kept_descriptor();
 
     fflush(stderr);
     dup2(saved_stderr, 2);
     close(saved_stderr);
-    if (test_failures())
-        printf("stderr of the run: %s (kept)\n", g_log_path);
     free(g_map.entries);
     if (g_own_mem2) {
         free(g_cpu.exram);
@@ -1348,11 +1642,43 @@ int main(void) {
         g_cpu.exram_size = 0;
     }
     cpu_free(&g_cpu);
-    if (!test_failures()) {
-        char command[256];
-        snprintf(command, sizeof(command), "rm -rf '%s'", g_base);
-        if (system(command) != 0)
-            printf("could not remove %s\n", g_base);
-    }
     return test_finish("nand test: passed");
+}
+
+/** Copies the captured standard error to standard output. */
+static void print_log(void) {
+    char line[512];
+    FILE* f = fopen(g_log_path, "rb");
+    if (!f)
+        return;
+    puts("stderr of the run:");
+    while (fgets(line, sizeof(line), f))
+        fputs(line, stdout);
+    fclose(f);
+}
+
+/** Runs the tests in a child process and removes the temporary directory however the child ends. */
+int main(void) {
+    snprintf(g_base, sizeof(g_base), "/tmp/thawmere-nand-test-XXXXXX");
+    if (!mkdtemp(g_base)) {
+        perror("mkdtemp");
+        return 2;
+    }
+    snprintf(g_log_path, sizeof(g_log_path), "%s/stderr.log", g_base);
+    int state = 0;
+    int code = 2;
+    const pid_t child = fork();
+    if (child == 0)
+        exit(run_tests());
+    if (child > 0 && waitpid(child, &state, 0) == child)
+        code = WIFEXITED(state) ? WEXITSTATUS(state) : 128 + WTERMSIG(state);
+    if (code != 0)
+        print_log();
+    char command[256];
+    snprintf(command, sizeof(command), "chmod -R u+rwX '%s' && rm -rf '%s'", g_base, g_base);
+    if (system(command) != 0) {
+        printf("could not remove %s\n", g_base);
+        code = code ? code : 2;
+    }
+    return code;
 }

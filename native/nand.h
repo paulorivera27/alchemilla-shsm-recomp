@@ -22,6 +22,9 @@ typedef struct NandHostSpace {
 /** Fills space with the host's free room; returns 0, or an error number when it cannot be read (space then unused). */
 typedef int (*NandSpaceFn)(int root_fd, NandHostSpace* space);
 
+/** Called with the host directory and name of a final entry seen to be a regular file, just before it is opened. */
+typedef void (*NandOpenFn)(int dir_fd, const char* name);
+
 /**
  * Chooses the host root from THAWMERE_NAND, or in a play session from the default data directory, opens its
  * directory descriptor and prints the start line. disc_id gives the home directory (its first four characters).
@@ -62,6 +65,9 @@ void nand_hooks_init(const SymMap* map);
 
 /** Replaces the host free-room query (tests only); NULL restores the file system query. */
 void nand_set_space_query(NandSpaceFn fn);
+
+/** Sets a function to run between the look at a final entry and its open (tests only); NULL removes it. */
+void nand_set_open_hook(NandOpenFn fn);
 
 /** Prints the count of each call and result. */
 void nand_report(void);
