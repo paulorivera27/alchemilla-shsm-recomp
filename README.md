@@ -48,7 +48,7 @@ Put your own dump of the game in `private/`, then run `scripts/extract-disc.sh` 
 build, `scripts/run-tests.sh` runs the unit tests and the guard self-test.
 
 The runner links Aurora, so the build needs SDL3, libxxhash, GoogleTest, abseil, zlib, zlib-ng, libpng, freetype, sqlite3
-and zstd installed, and a first configure downloads Aurora's prebuilt Dawn package, imgui and Tracy into `build/`.
+and zstd installed, and a first configure downloads Aurora's prebuilt Dawn package, imgui, RmlUi and Tracy into `build/`.
 
 The build makes the level 3 game module in `build/linux-x86_64/modules-o3` (`MODULES=3` in `scripts/build-linux.sh`);
 `MODULES="0 3"` also makes the level 0 module in `build/linux-x86_64/modules`, and `MODULES=0` only that one, for a

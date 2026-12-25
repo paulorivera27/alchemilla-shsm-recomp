@@ -60,10 +60,12 @@ files, which were then changed here:
 - `scripts/extract-disc.sh` downloads a pinned release of the third-party tool nodtool to `build/`; it is not part
   of the tree and not redistributed. Its licence is MIT OR Apache-2.0 (`license` field of its `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release; licence files `LICENSE-MIT` and `LICENSE-APACHE` in its repository root, file bodies not read).
 - The runner links Aurora, which sits inside the `lib/ModernGekko` submodule under its own
-  MIT licence (`GXRuntime/graphics/aurora/LICENSE`, Luke Street). Its configure step downloads three pinned packages to
+  MIT licence (`GXRuntime/graphics/aurora/LICENSE`, Luke Street). Its configure step downloads four pinned packages to
   `build/`, not tracked and not redistributed: the prebuilt Dawn package at tag v20260618.032059 (BSD-3-Clause
   upstream; the package ships no licence file; Aurora pins no hash, so `patches/recompcore/` pins the x86-64 Linux one),
-  imgui v1.91.9b-docking (MIT, hash pinned) and Tracy at commit 6789e7d (BSD-3-Clause). It links installed system
+  imgui v1.91.9b-docking (MIT, hash pinned), RmlUi at commit f9b8c9e (MIT, as are the container headers it bundles; hash
+  pinned; Aurora changes one of its files while configuring; its debugger library, built with it but linked into no
+  program here, embeds the font Courier Prime Code, OFL-1.1) and Tracy at commit 6789e7d (BSD-3-Clause). It links installed system
   libraries: SDL3 (Zlib), libxxhash
   (BSD-2-Clause), GoogleTest (BSD-3-Clause), abseil (Apache-2.0), zlib (Zlib), libpng (libpng-2.0), FreeType (used
   under the FTL), SQLite (public domain) and zstd (used under BSD-3-Clause). Aurora's graphics API layer mirrors the

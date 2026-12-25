@@ -199,7 +199,7 @@ set(AURORA_SDL3_PROVIDER system CACHE STRING "" FORCE)
 set(AURORA_SDL3_LINKAGE shared CACHE STRING "" FORCE)
 set(AURORA_ENABLE_CARD OFF CACHE BOOL "" FORCE)
 set(AURORA_ENABLE_DVD OFF CACHE BOOL "" FORCE)
-set(AURORA_ENABLE_RMLUI OFF CACHE BOOL "" FORCE)
+set(AURORA_ENABLE_RMLUI ON CACHE BOOL "" FORCE)
 add_subdirectory("${GXR}/graphics/aurora" aurora EXCLUDE_FROM_ALL SYSTEM)
 # The SDL input layer is tested against fake SDL entry points: the headers only, no SDL library.
 thawmere_add_test(host-sdl host_sdl/host_sdl_test.c host_sdl.c host_input.c pad_script.c)
