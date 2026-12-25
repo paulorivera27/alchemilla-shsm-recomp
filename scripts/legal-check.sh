@@ -12,11 +12,11 @@
 # Never overridable (hard): paths under private/, build/, modules/, dolrecomp-output/, Claude configs and key
 # files; restricted names in a path; disc, executable, archive, build-artifact and save extensions; ELF, RVZ, WIA,
 # WBFS, CISO, save state and Wii/GameCube disc magic; Git LFS pointers; PowerPC disassembly; key-looking strings.
-# Approvable: media extensions, binary content, large text, very long lines, game-address dumps, symbol-map
-# lines, byte dumps, long hex strings and restricted names in content. A file passes these only when the local,
-# never-committed file $GIT_DIR/legal-approved.txt holds the line "<sha256>  <path>  <date>  <reason>" for the
-# file's exact content and path, so any later edit needs a new review.
-# Any git failure makes the check fail.
+# Approvable: media extensions, binary content (a NUL byte or invalid UTF-8), large text, very long lines,
+# game-address dumps, symbol-map lines, byte dumps, long hex strings and restricted names in content. A file passes
+# these only when the local, never-committed file $GIT_DIR/legal-approved.txt holds the line
+# "<sha256>  <path>  <date>  <reason>" for the file's exact content and path, so any later edit needs a new review.
+# A missing iconv, like any git failure, makes the check fail.
 set -u
 
 ROOT=$(git rev-parse --show-toplevel) || exit 2
@@ -99,6 +99,8 @@ check_content() {
             fail "$f" "image/audio/video file (approve in .git/legal-approved.txt after review)"
         elif [ "$nulfree" -ne "$size" ]; then
             fail "$f" "binary file (approve in .git/legal-approved.txt after review)"
+        elif ! iconv -f UTF-8 -t UTF-8 <"$tmp" >/dev/null 2>&1; then
+            fail "$f" "not valid UTF-8 text, so binary or in another encoding (approve in .git/legal-approved.txt after review)"
         else
             [ "$size" -gt "$MAX_TEXT_BYTES" ] && fail "$f" "text file over $MAX_TEXT_BYTES bytes: generated or extracted output? (approve after review)"
             awk -v n="$MAX_LINE_CHARS" 'length($0) > n { f = 1 } END { exit !f }' "$tmp" && fail "$f" "line over $MAX_LINE_CHARS characters: encoded blob or dump? (approve after review)"

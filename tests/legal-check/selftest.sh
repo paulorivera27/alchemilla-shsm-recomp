@@ -56,6 +56,10 @@ python3 -I -c "open('big2.txt','w').write('a\n'*300000)"; add big2.txt; staged f
 python3 -I -c "open('mixed.txt','wb').write(b'a\n'*180000 + bytes(range(256))*200)"; add mixed.txt; staged fail "text followed by binary"
 python3 -I -c "
 d=bytearray(64); d[24:28]=bytes.fromhex('5d1c9ea3'); open('disc.txt','wb').write(bytes(d))"; add disc.txt; staged fail "Wii disc magic"
+printf 'a\377\376b\n' >nonul.txt; add nonul.txt; staged fail "binary without a NUL byte"
+printf 'caf\351\n' >latin1.txt; add latin1.txt; staged fail "text in another encoding"
+printf 'caf\303\251 \342\202\254\n' >utf8.txt; add utf8.txt; staged pass "UTF-8 text beyond ASCII"
+sha=$(sha256sum nonul.txt | cut -d' ' -f1); printf '%s  nonul.txt  2026-01-01  t\n' "$sha" >.git/legal-approved.txt; add nonul.txt; staged pass "approved binary without a NUL byte"; rm -f .git/legal-approved.txt
 printf '\177ELF....' >prog.txt; add prog.txt; staged fail "ELF magic"
 printf 'THWSTATE....' >slot.txt; add slot.txt; staged fail "save state magic"
 printf 'x' >slot.state; add slot.state; staged fail "save state extension"
