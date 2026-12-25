@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,7 @@
 #define RUMBLE_MS 400u
 #define RUMBLE_REFRESH_FRAMES 15u
 #define PAD_LABEL_SIZE 160u
+#define AXIS_LET_GO 0.25f
 
 static bool g_started;
 static bool g_rumbling[HOST_PADS];
@@ -30,6 +32,13 @@ static bool g_mouse_pending;
 static bool g_mouse_on;
 static uint64_t g_mouse_retrace;
 static float g_mouse_at[2];
+
+static bool g_away;
+static float g_axis_at[HOST_PADS][HOST_PAD_AXIS_COUNT];
+static bool g_blocked[HOST_PADS][HOST_PAD_AXIS_COUNT];
+static bool g_pointer_inside;
+static SDL_WindowID g_pointer_window;
+static float g_pointer_at[2];
 
 /** Makes the folder at path with mode 0700 when it is missing; false when it cannot be made. */
 static bool make_folder(const char* path) {
@@ -90,6 +99,8 @@ static void take_pad(HostInput* input, SDL_JoystickID id) {
     memcpy(g_pad_label[slot], label, sizeof(label));
     g_rumbling[slot] = false;
     g_rumble_age[slot] = 0;
+    memset(g_axis_at[slot], 0, sizeof(g_axis_at[slot]));
+    memset(g_blocked[slot], 0, sizeof(g_blocked[slot]));
     fprintf(stderr, "[input] gamepad added: slot %d, %s\n", slot + 1, label);
 }
 
@@ -139,6 +150,10 @@ void host_sdl_start(void) {
     input->config = config;
     memset(g_rumbling, 0, sizeof(g_rumbling));
     memset(g_rumble_age, 0, sizeof(g_rumble_age));
+    memset(g_axis_at, 0, sizeof(g_axis_at));
+    memset(g_blocked, 0, sizeof(g_blocked));
+    g_away = false;
+    g_pointer_inside = false;
     int count = 0;
     SDL_JoystickID* ids = SDL_GetGamepads(&count);
     for (int i = 0; ids && i < count; i++)
@@ -286,23 +301,93 @@ static float axis_value(Sint16 value) {
     return v < -1.0f ? -1.0f : v;
 }
 
+/** Returns the axis that belongs to the same stick; a trigger has none and gives itself. */
+static HostPadAxis stick_partner(HostPadAxis axis) {
+    switch (axis) {
+    case HOST_PAD_LEFTX:
+        return HOST_PAD_LEFTY;
+    case HOST_PAD_LEFTY:
+        return HOST_PAD_LEFTX;
+    case HOST_PAD_RIGHTX:
+        return HOST_PAD_RIGHTY;
+    case HOST_PAD_RIGHTY:
+        return HOST_PAD_RIGHTX;
+    default:
+        return axis;
+    }
+}
+
+/** Returns whether the stick or trigger an axis belongs to is let go. */
+static bool let_go(int32_t slot, HostPadAxis axis) {
+    return fabsf(g_axis_at[slot][axis]) < AXIS_LET_GO && fabsf(g_axis_at[slot][stick_partner(axis)]) < AXIS_LET_GO;
+}
+
+/**
+ * Keeps the value of an axis event and returns whether the game may have it: not while the input is away, nor from then
+ * until the stick or trigger was let go once.
+ */
+static bool axis_allowed(const HostInput* input, const SDL_GamepadAxisEvent* event) {
+    const int32_t slot = host_input_pad_slot(input, (uint32_t)event->which);
+    const HostPadAxis axis = pad_axis(event->axis);
+    if (slot < 0 || axis >= HOST_PAD_AXIS_COUNT)
+        return false;
+    g_axis_at[slot][axis] = axis_value(event->value);
+    if (g_away || let_go(slot, axis))
+        g_blocked[slot][axis] = g_blocked[slot][stick_partner(axis)] = !let_go(slot, axis);
+    return !g_away && !g_blocked[slot][axis];
+}
+
+/** Returns whether the game holds the key called name. */
+static bool key_held(const HostInput* input, const char* name) {
+    for (uint32_t i = 0; i < input->key_count; i++)
+        if (strcmp(input->keys_down[i], name) == 0)
+            return true;
+    return false;
+}
+
+/** Returns whether the event is one the game gets while its input is away: a gamepad that comes or goes. */
+static bool passes_while_away(const SDL_Event* event) {
+    return event->type == SDL_EVENT_GAMEPAD_ADDED || event->type == SDL_EVENT_GAMEPAD_REMOVED;
+}
+
+/** Keeps where the mouse is, for the pointer's return after the input was away. */
+static void keep_pointer(const SDL_Event* event) {
+    if (event->type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
+        g_pointer_inside = false;
+    } else if (event->type == SDL_EVENT_MOUSE_MOTION) {
+        g_pointer_inside = true;
+        g_pointer_window = event->motion.windowID;
+        g_pointer_at[0] = event->motion.x;
+        g_pointer_at[1] = event->motion.y;
+    }
+}
+
 void host_sdl_event(const SDL_Event* event) {
     HostInput* input = wpad_host_input();
+    keep_pointer(event);
+    if (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && !axis_allowed(input, &event->gaxis))
+        return;
+    if (g_away && !passes_while_away(event))
+        return;
     switch (event->type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
         if (!event->key.repeat) {
             const char* name = SDL_GetScancodeName(event->key.scancode);
-            host_input_key(input, name, event->type == SDL_EVENT_KEY_DOWN);
-            log_press("key", name, event->type == SDL_EVENT_KEY_DOWN);
+            const bool down = event->type == SDL_EVENT_KEY_DOWN;
+            const bool changes = down || key_held(input, name);
+            host_input_key(input, name, down);
+            if (changes)
+                log_press("key", name, down);
         }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP: {
         const HostMouseButton button = mouse_button(event->button.button);
         const bool down = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        const bool changes = button < HOST_MOUSE_BUTTON_COUNT && (down || (input->mouse_buttons & 1u << button) != 0);
         host_input_mouse_button(input, button, down);
-        if (button < HOST_MOUSE_BUTTON_COUNT)
+        if (changes)
             log_press("button", host_mouse_button_name(button), down);
         break;
     }
@@ -334,7 +419,7 @@ void host_sdl_event(const SDL_Event* event) {
 }
 
 void host_sdl_frame(void) {
-    if (!g_started)
+    if (!g_started || g_away)
         return;
     log_mouse();
     const HostInput* input = wpad_host_input();
@@ -353,11 +438,8 @@ void host_sdl_frame(void) {
     }
 }
 
-void host_sdl_stop(void) {
-    if (!g_started)
-        return;
-    log_mouse();
-    const HostInput* input = wpad_host_input();
+/** Stops every rumble and shows the cursor. */
+static void rest_devices(const HostInput* input) {
     for (uint32_t slot = 0; slot < HOST_PADS; slot++) {
         SDL_Gamepad* pad = g_rumbling[slot] ? SDL_GetGamepadFromID((SDL_JoystickID)input->pads[slot].id) : NULL;
         if (pad)
@@ -366,6 +448,59 @@ void host_sdl_stop(void) {
     }
     if (g_cursor_hidden)
         g_cursor_hidden = !SDL_ShowCursor();
+}
+
+/** Lets go of everything the game holds; the axes that are not at rest are blocked until they are. */
+static void release_all(HostInput* input) {
+    for (uint32_t left = input->key_count; left > 0; left--) {
+        char name[HOST_NAME_MAX];
+        memcpy(name, input->keys_down[left - 1u], sizeof(name));
+        host_input_key(input, name, false);
+        log_press("key", name, false);
+    }
+    for (int button = 0; button < HOST_MOUSE_BUTTON_COUNT; button++) {
+        if (!(input->mouse_buttons & 1u << button))
+            continue;
+        host_input_mouse_button(input, (HostMouseButton)button, false);
+        log_press("button", host_mouse_button_name((HostMouseButton)button), false);
+    }
+    for (uint32_t slot = 0; slot < HOST_PADS; slot++) {
+        const HostPad pad = input->pads[slot];
+        if (!pad.connected)
+            continue;
+        for (int button = 0; button < HOST_PAD_BUTTON_COUNT; button++)
+            if (pad.buttons & 1u << button)
+                host_input_pad_button(input, pad.id, (HostPadButton)button, false);
+        for (int axis = 0; axis < HOST_PAD_AXIS_COUNT; axis++) {
+            g_blocked[slot][axis] = !let_go((int32_t)slot, (HostPadAxis)axis);
+            host_input_pad_axis(input, pad.id, (HostPadAxis)axis, 0.0f);
+        }
+    }
+    const bool pointed = input->mouse_on;
+    host_input_mouse_move(input, -1.0f, -1.0f, 0, 0, 0, 0);
+    if (pointed)
+        keep_mouse(false, 0, 0);
+}
+
+void host_sdl_set_away(bool away) {
+    if (!g_started || away == g_away)
+        return;
+    HostInput* input = wpad_host_input();
+    g_away = away;
+    if (away) {
+        release_all(input);
+        rest_devices(input);
+    } else if (g_pointer_inside) {
+        mouse_moved(input, g_pointer_window, g_pointer_at[0], g_pointer_at[1]);
+    }
+}
+
+void host_sdl_stop(void) {
+    if (!g_started)
+        return;
+    log_mouse();
+    rest_devices(wpad_host_input());
     host_input_set_live(wpad_host_input(), false);
+    g_away = false;
     g_started = false;
 }

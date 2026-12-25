@@ -87,6 +87,10 @@ bool player_fps_counter(void) {
     return read_choice("THAWMERE_FPS", "0", "1");
 }
 
+bool player_menu(void) {
+    return read_choice("THAWMERE_MENU", "0", "1");
+}
+
 uint32_t player_volume(void) {
     const char* text = value_of("THAWMERE_VOLUME");
     if (!text)

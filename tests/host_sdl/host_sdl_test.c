@@ -282,7 +282,7 @@ static void test_input_log(void) {
     key.type = unnamed.type = SDL_EVENT_KEY_DOWN;
     key.key.scancode = SDL_SCANCODE_SPACE;
     unnamed.key.scancode = SDL_SCANCODE_W;
-    button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     button.button.button = SDL_BUTTON_RIGHT;
     leave.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
     for (int i = 0; i < 4; i++) {
@@ -311,7 +311,7 @@ static void test_input_log(void) {
         host_sdl_stop();
         capture_end(saved, text, sizeof(text));
         check(strcmp(text, i == 3 ? "[input] r70 key down Space\n[input] r70 mouse 0.000/0.000\n"
-                                    "[input] r70 button up right\n[input] r70 mouse -1.000/-1.000\n"
+                                    "[input] r70 button down right\n[input] r70 mouse -1.000/-1.000\n"
                                     "[input] r71 mouse 0.500/0.000\n[input] r71 mouse off\n[input] r72 mouse off\n"
                                   : "") == 0,
               "input log lines");
@@ -370,6 +370,149 @@ static void test_narrow_picture(void) {
     g_shape = (PictureAspect){4, 3};
 }
 
+/** Sends a press or release of the fake key, of a gamepad's south button or of the left mouse button. */
+static void hold(bool down) {
+    SDL_Event event = {0};
+    event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    event.key.scancode = SDL_SCANCODE_SPACE;
+    host_sdl_event(&event);
+    event = (SDL_Event){0};
+    event.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+    event.gbutton.which = 3;
+    event.gbutton.button = SDL_GAMEPAD_BUTTON_SOUTH;
+    host_sdl_event(&event);
+    event = (SDL_Event){0};
+    event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+    event.button.button = SDL_BUTTON_LEFT;
+    host_sdl_event(&event);
+}
+
+/** Moves an axis of gamepad 3 to value. */
+static void move_axis(Uint8 axis, Sint16 value) {
+    SDL_Event event = {0};
+    event.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    event.gaxis.which = 3;
+    event.gaxis.axis = axis;
+    event.gaxis.value = value;
+    host_sdl_event(&event);
+}
+
+/** Moves the left stick of gamepad 3 to the right by value. */
+static void stick(Sint16 value) {
+    move_axis(SDL_GAMEPAD_AXIS_LEFTX, value);
+}
+
+/** Returns whether the game holds nothing. */
+static bool nothing_held(void) {
+    return g_input.key_count == 0 && g_input.mouse_buttons == 0 && g_input.pads[0].buttons == 0 &&
+           g_input.pads[0].axes[HOST_PAD_LEFTX] == 0.0f;
+}
+
+/** Input taken away for the menu lets go of everything; what is still held then waits until it was let go once. */
+static void test_away(void) {
+    g_listed[0] = 3;
+    g_listed_count = 1;
+    g_open[3] = true;
+    host_input_init(&g_input, NULL);
+    host_sdl_start();
+    hold(true);
+    stick(32767);
+    motion(WINDOW_W / 2.0f, WINDOW_H / 2.0f);
+    check(!nothing_held() && g_input.mouse_on, "the game holds the input");
+    host_sdl_set_away(true);
+    check(nothing_held() && !g_input.mouse_on, "taking the input away lets go of everything");
+    hold(true);
+    stick(30000);
+    motion(WINDOW_W * 0.75f, WINDOW_H / 2.0f);
+    host_sdl_frame();
+    check(nothing_held() && !g_input.mouse_on, "events change nothing while the input is away");
+    host_sdl_set_away(false);
+    check(g_input.mouse_on && g_input.mouse_pos[0] == 0.5f, "the pointer is back where the mouse is");
+    stick(31000);
+    check(g_input.pads[0].axes[HOST_PAD_LEFTX] == 0.0f, "a stick held since before does not reach the game");
+    hold(false);
+    check(nothing_held(), "releases change nothing");
+    stick(1000);
+    stick(32767);
+    hold(true);
+    check(g_input.pads[0].axes[HOST_PAD_LEFTX] == 1.0f && g_input.key_count == 1 && g_input.pads[0].buttons != 0 &&
+              g_input.mouse_buttons != 0,
+          "after it was let go once, input reaches the game");
+    host_sdl_set_away(true);
+    stick(0);
+    host_sdl_set_away(false);
+    stick(32767);
+    check(g_input.pads[0].axes[HOST_PAD_LEFTX] == 1.0f, "a stick let go in the menu is free at once");
+    host_sdl_set_away(true);
+    SDL_Event event = {0};
+    event.type = SDL_EVENT_GAMEPAD_REMOVED;
+    event.gdevice.which = 3;
+    host_sdl_event(&event);
+    check(!g_input.pads[0].connected, "a gamepad that goes is noticed while the input is away");
+    event.type = SDL_EVENT_GAMEPAD_ADDED;
+    host_sdl_event(&event);
+    check(g_input.pads[0].connected, "a gamepad that comes is noticed while the input is away");
+    host_sdl_set_away(false);
+    host_sdl_stop();
+    g_open[3] = false;
+    g_listed_count = 0;
+}
+
+/** A stick held in one direction stays blocked in both; the other stick and the triggers are free on their own. */
+static void test_away_sticks(void) {
+    const float* axes = g_input.pads[0].axes;
+    g_listed[0] = 3;
+    g_listed_count = 1;
+    g_open[3] = true;
+    host_input_init(&g_input, NULL);
+    host_sdl_start();
+    move_axis(SDL_GAMEPAD_AXIS_LEFTY, -32767);
+    move_axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 32767);
+    host_sdl_set_away(true);
+    host_sdl_set_away(false);
+    move_axis(SDL_GAMEPAD_AXIS_LEFTX, 32767);
+    move_axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 30000);
+    check(axes[HOST_PAD_LEFTX] == 0.0f && axes[HOST_PAD_LTRIGGER] == 0.0f, "a held stick is blocked in both axes");
+    move_axis(SDL_GAMEPAD_AXIS_RIGHTX, 32767);
+    move_axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767);
+    check(axes[HOST_PAD_RIGHTX] == 1.0f && axes[HOST_PAD_RTRIGGER] == 1.0f, "what was not held is free");
+    move_axis(SDL_GAMEPAD_AXIS_LEFTY, 0);
+    move_axis(SDL_GAMEPAD_AXIS_LEFTX, 30000);
+    check(axes[HOST_PAD_LEFTX] == 0.0f, "one axis let go does not free the stick");
+    move_axis(SDL_GAMEPAD_AXIS_LEFTX, 0);
+    move_axis(SDL_GAMEPAD_AXIS_LEFTX, 32767);
+    move_axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0);
+    move_axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 32767);
+    check(axes[HOST_PAD_LEFTX] == 1.0f && axes[HOST_PAD_LTRIGGER] == 1.0f, "let go once, both count again");
+    host_sdl_stop();
+    g_open[3] = false;
+    g_listed_count = 0;
+}
+
+/** The input log pairs every press with one release, also when the menu took the input away in between. */
+static void test_away_log(void) {
+    static char text[8192];
+    host_input_init(&g_input, NULL);
+    setenv("THAWMERE_INPUT_LOG", "1", 1);
+    int saved = capture_begin();
+    host_sdl_start();
+    capture_end(saved, text, sizeof(text));
+    g_retraces = 90;
+    saved = capture_begin();
+    hold(true);
+    host_sdl_set_away(true);
+    hold(false);
+    hold(true);
+    host_sdl_set_away(false);
+    hold(false);
+    host_sdl_stop();
+    capture_end(saved, text, sizeof(text));
+    check(strcmp(text, "[input] r90 key down Space\n[input] r90 button down left\n"
+                       "[input] r90 key up Space\n[input] r90 button up left\n") == 0,
+          "each press is logged with one release");
+    unsetenv("THAWMERE_INPUT_LOG");
+}
+
 int main(void) {
     char dir[] = "/tmp/thawmere-host-sdl-XXXXXX";
     if (!mkdtemp(dir))
@@ -384,6 +527,9 @@ int main(void) {
     test_input_log();
     test_button_log();
     test_narrow_picture();
+    test_away();
+    test_away_sticks();
+    test_away_log();
     remove(path);
     rmdir(dir);
     return test_finish("host sdl test passed");

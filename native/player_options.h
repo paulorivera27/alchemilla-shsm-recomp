@@ -52,6 +52,9 @@ bool player_area_scaling(void);
 /** THAWMERE_FPS: 0 or 1; default off. */
 bool player_fps_counter(void);
 
+/** THAWMERE_MENU: 1 for the menu over the game; default off. */
+bool player_menu(void);
+
 /** THAWMERE_VOLUME: 0 to 100 percent; default 100. */
 uint32_t player_volume(void);
 

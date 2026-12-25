@@ -208,7 +208,7 @@ add_subdirectory("${GXR}/graphics/aurora" aurora EXCLUDE_FROM_ALL SYSTEM)
 thawmere_add_test(host-sdl host_sdl/host_sdl_test.c host_sdl.c host_input.c pad_script.c)
 target_include_directories(thawmere-host-sdl-test PRIVATE
   "$<TARGET_PROPERTY:${AURORA_SDL3_TARGET},INTERFACE_INCLUDE_DIRECTORIES>")
-target_sources(thawmere-native PRIVATE gx_aurora.cpp gx_copies.cpp gx_hooks.cpp gx_layout.cpp gx_shadow.cpp picture.c player_options.c realtime.c host_sdl.c)
+target_sources(thawmere-native PRIVATE game_menu.cpp gx_aurora.cpp gx_copies.cpp gx_hooks.cpp gx_layout.cpp gx_shadow.cpp picture.c player_options.c realtime.c host_sdl.c)
 target_compile_features(thawmere-native PRIVATE cxx_std_20)
 target_include_directories(thawmere-native PRIVATE "${GXR}/graphics/aurora/lib")
 target_link_libraries(thawmere-native PRIVATE aurora::core aurora::gx aurora::vi PNG::PNG zlib-ng::zlib xxhash ${AURORA_SDL3_TARGET})

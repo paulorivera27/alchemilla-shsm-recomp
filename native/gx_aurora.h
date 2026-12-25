@@ -22,9 +22,11 @@ extern "C" {
  * screenshot holds the rendered framebuffer, so with a render size other than auto it is not stretched to the aspect
  * ratio. The window's mode and size, vsync, texture filtering, output scaling and the FPS counter come from
  * player_options.h; F11 switches between the window and fullscreen. In every window run it also stops ImGui from
- * changing the mouse cursor, for any Aurora overlay too. Returns false when Aurora cannot start.
+ * changing the mouse cursor, for any Aurora overlay too. With THAWMERE_MENU, Escape and the Guide button open the menu:
+ * the game is held at the end of its present and the last picture shown again under the menu until it is closed, or
+ * until stopped returns true. Returns false when Aurora cannot start.
  */
-bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir);
+bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool (*stopped)(void));
 
 /**
  * Gives Aurora the TV mode and embedded frame buffer size of the render mode the game configures; does nothing while

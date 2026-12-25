@@ -35,6 +35,14 @@ void host_sdl_event(const SDL_Event* event);
  */
 void host_sdl_frame(void);
 
+/**
+ * Takes the input away from the game (true) or gives it back (false). Taking it away releases every key, button, stick
+ * and trigger the game holds, takes the pointer off the picture, stops rumble and shows the cursor. Until it is given
+ * back, events change nothing but which gamepads are connected. A key, button, stick or trigger held at that moment
+ * reaches the game only after it was let go once; the pointer returns where the mouse is.
+ */
+void host_sdl_set_away(bool away);
+
 /** Stops every rumble, shows the cursor again and ends live input. */
 void host_sdl_stop(void);
 

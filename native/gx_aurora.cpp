@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gx_aurora.h"
 
+#include "game_menu.hpp"
+
 extern "C" {
 #include "dvd.h"
 #include "pace.h"
@@ -13,6 +15,7 @@ extern "C" {
 #include "host_sdl.h"
 #include "picture.h"
 #include "player_options.h"
+#include "realtime.h"
 #include "sc.h"
 #include "state.h"
 #include "timers.h"
@@ -21,8 +24,12 @@ extern "C" {
 #include <aurora/aurora.h>
 #include <aurora/event.h>
 #include <aurora/gfx.h>
+#include <aurora/rmlui.hpp>
 #include <dolphin/vi.h>
 #include <imgui.h>
+
+#include <RmlUi/Core/Context.h>
+#include <SDL3/SDL_events.h>
 
 #include "gx/fifo.hpp"
 #include "gx/recomp.hpp"
@@ -50,11 +57,14 @@ namespace {
 constexpr u32 kMem2Base = 0x10000000u;
 constexpr u32 kLogShown = 20u;
 constexpr auto kReadbackWait = std::chrono::seconds(5);
+constexpr int kMenuShortestWait = 8;
+constexpr int kMenuLongestWait = 100;
 
 CPUState* g_cpu;
 bool g_open;
 bool g_frame_open;
 bool g_closed;
+bool (*g_stopped)(void);
 u64 g_frames;
 u64 g_copies;
 u64 g_frames_skipped;
@@ -129,6 +139,13 @@ struct Hitch {
     std::chrono::steady_clock::duration worst{};
 };
 Hitch g_hitch;
+/** THAWMERE_MENU_TEST: the retrace after which the menu opens by itself, and the pictures shown until it closes. */
+struct MenuTest {
+    u64 retrace = ~0ull;
+    u64 pictures = 0;
+};
+MenuTest g_menu_test;
+u64 g_menu_holds;
 /** The FPS counter: whether it is shown, and the frames rendered since the start of the current measurement. */
 struct FpsCounter {
     bool shown = false;
@@ -474,6 +491,23 @@ void parse_skip() {
     std::printf("[gx] frames after the presents at retraces %llu to %llu are not begun\n", first, last);
 }
 
+/** Reads THAWMERE_MENU_TEST, "<retrace>:<pictures>"; an invalid value is reported and ignored. */
+void parse_menu_test() {
+    const char* text = std::getenv("THAWMERE_MENU_TEST");
+    if (!text || !*text)
+        return;
+    unsigned long long retrace = 0;
+    unsigned pictures = 0;
+    char rest = 0;
+    const char* colon = std::strchr(text, ':');
+    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    if (digit(*text) && colon && digit(colon[1]) &&
+        std::sscanf(text, "%19llu:%5u%c", &retrace, &pictures, &rest) == 2 && pictures > 0)
+        g_menu_test = {retrace, pictures};
+    else
+        std::fprintf(stderr, "[gx] THAWMERE_MENU_TEST \"%s\" is not <retrace>:<pictures>; ignored\n", text);
+}
+
 /**
  * Measures the frame that ends with this present: from the end of the previous present to end. When it took longer than
  * THAWMERE_HITCH milliseconds, prints one [hitch] line: the frame time, the game's retraces signalled since the
@@ -541,8 +575,9 @@ void note_hitch(u64 retrace, bool skipped, std::chrono::steady_clock::time_point
         totals->drawCallCount, totals->createdTextureCount, totals->textureUploadBytes, totals->texelHashBytes);
 }
 
-/** Waits for the framebuffer readback requested for this frame and writes it to the shot folder. */
-void write_shot(u64 retrace) {
+/** Waits for the framebuffer readback requested for this frame and writes it to the shot folder; suffix ends its name.
+ */
+void write_shot(u64 retrace, const std::string& suffix = "") {
     const uint8_t* rgba = nullptr;
     uint32_t width = 0;
     uint32_t height = 0;
@@ -553,7 +588,7 @@ void write_shot(u64 retrace) {
         aurora_pump_framebuffer_readback();
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    const std::string path = g_shot_dir + "/retrace-" + std::to_string(retrace) + ".png";
+    const std::string path = g_shot_dir + "/retrace-" + std::to_string(retrace) + suffix + ".png";
     if (!got)
         std::fprintf(stderr, "[gx] readback for retrace %" PRIu64 " never completed\n", retrace);
     else if (!write_png(path, rgba, width, height))
@@ -707,11 +742,19 @@ AuroraBackend backend_from_env() {
     return BACKEND_AUTO;
 }
 
+/** Returns whether the menu is open, and then tells the player to close it first. */
+bool refused_by_menu() {
+    if (!game_menu_open())
+        return false;
+    gx_aurora_notice("close the menu first");
+    return true;
+}
+
 /**
  * Handles the runner's own keys: the press of F9 asks for a capture of the next frame (and of the frames of a burst),
  * the press of F11 switches between the window and fullscreen, and F5, F6 and F8 save a state, change its slot and load
- * it. Returns whether the event belongs to one of them, their
- * repeats and releases included.
+ * it; while the menu is open, saving and loading only tell the player to close it first. Returns whether the event
+ * belongs to one of them, their repeats and releases included.
  */
 bool handle_runner_key(const SDL_Event& event) {
     if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP)
@@ -727,7 +770,7 @@ bool handle_runner_key(const SDL_Event& event) {
         }
         return true;
     case SDL_SCANCODE_F5:
-        if (pressed)
+        if (pressed && !refused_by_menu())
             state_request_save();
         return true;
     case SDL_SCANCODE_F6:
@@ -735,7 +778,7 @@ bool handle_runner_key(const SDL_Event& event) {
             state_next_slot();
         return true;
     case SDL_SCANCODE_F8:
-        if (pressed)
+        if (pressed && !refused_by_menu())
             state_request_load();
         return true;
     case SDL_SCANCODE_F11:
@@ -754,7 +797,7 @@ bool handle_runner_key(const SDL_Event& event) {
 void pump_events() {
     g_last_pump = std::chrono::steady_clock::now();
     for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++) {
-        if (event->type == AURORA_SDL_EVENT && !handle_runner_key(event->sdl))
+        if (event->type == AURORA_SDL_EVENT && !game_menu_event(event->sdl) && !handle_runner_key(event->sdl))
             host_sdl_event(&event->sdl);
         if (event->type == AURORA_WINDOW_RESIZED && !VIGetWindowFullscreen())
             g_window_size = {event->windowSize.width, event->windowSize.height};
@@ -869,6 +912,60 @@ void draw_notice() {
     draw_text(g_notice.text.c_str(), size / 2.0f, ImGui::GetIO().DisplaySize.y - size * 1.5f, size);
 }
 
+/** Moves a time on by held, unless it was never set. */
+void move_time(std::chrono::steady_clock::time_point& time, std::chrono::steady_clock::duration held) {
+    if (time.time_since_epoch().count() != 0)
+        time += held;
+}
+
+/** Sleeps until there is an event or the menu needs its next picture. */
+void wait_for_menu() {
+    const double delay = aurora::rmlui::get_context()->GetNextUpdateDelay() * 1000.0;
+    SDL_WaitEventTimeout(nullptr, static_cast<int>(std::clamp<double>(delay, kMenuShortestWait, kMenuLongestWait)));
+}
+
+/**
+ * While the menu is open, shows the last picture with the menu over it and handles events. No game code runs and no
+ * game time passes, so call it between two frames. Afterwards the pace and the sound start anew and the measurements
+ * go on as if the time had not passed; it is added to start.
+ */
+void hold_for_menu(u64 retrace, std::chrono::steady_clock::time_point& start) {
+    const bool test = retrace >= g_menu_test.retrace;
+    if (test) {
+        g_menu_test.retrace = ~0ull;
+        game_menu_set_open(true);
+    }
+    if (!game_menu_open())
+        return;
+    const auto opened = std::chrono::steady_clock::now();
+    u64 pictures = 0;
+    host_sdl_set_away(true);
+    while (game_menu_open() && !g_closed && !g_stopped()) {
+        if (aurora_begin_repeated_frame()) {
+            if (test)
+                aurora_request_framebuffer_readback();
+            draw_notice();
+            aurora_end_frame();
+            pictures++;
+            if (test)
+                write_shot(retrace, "-menu-" + std::to_string(pictures));
+        }
+        if (test && pictures >= g_menu_test.pictures)
+            game_menu_set_open(false);
+        else
+            wait_for_menu();
+        pump_events();
+    }
+    host_sdl_set_away(false);
+    realtime_restart();
+    g_menu_holds++;
+    const auto held = std::chrono::steady_clock::now() - opened;
+    for (auto* time : {&start, &g_last_present, &g_first_present, &g_fps.since})
+        move_time(*time, held);
+    std::printf("[menu] open for %.1f s after retrace %" PRIu64 ", %" PRIu64 " pictures\n",
+                std::chrono::duration<double>(held).count(), retrace, pictures);
+}
+
 /** Decodes every queued command, stamped with the retrace, and adds the time it took to the drain totals. */
 std::chrono::steady_clock::duration timed_drain(u64 retrace) {
     const auto start = std::chrono::steady_clock::now();
@@ -882,12 +979,12 @@ std::chrono::steady_clock::duration timed_drain(u64 retrace) {
 
 /**
  * Decodes the queued bytes (a draw sync token held inside a by-name draw is written first), writes the texture copies
- * read back since the last rendered frame to guest memory, presents the frame, saves a screenshot if one is due and
- * opens the next frame. While no frame is open the queued bytes are decoded in state-only
- * mode: register state, tokens and invalidations apply, draws and copies are skipped.
+ * read back since the last rendered frame to guest memory, presents the frame, saves a screenshot if one is due, holds
+ * the game while the menu is open and opens the next frame. While no frame is open the queued bytes are decoded in
+ * state-only mode: register state, tokens and invalidations apply, draws and copies are skipped.
  */
 void present(u64 retrace) {
-    const auto present_start = std::chrono::steady_clock::now();
+    auto present_start = std::chrono::steady_clock::now();
     std::chrono::steady_clock::duration drain_time{};
     const bool rendered = g_frame_open;
     if (g_first_present.time_since_epoch().count() == 0)
@@ -959,6 +1056,7 @@ void present(u64 retrace) {
     }
     g_presents++;
     pump_events();
+    hold_for_menu(retrace, present_start);
     host_sdl_frame();
     begin_frame(retrace);
     start_capture(retrace);
@@ -999,12 +1097,14 @@ bool copy_display(CPUState* cpu) {
 
 } // namespace
 
-bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
+bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool (*stopped)(void)) {
     g_cpu = cpu;
+    g_stopped = stopped;
     g_shot_dir = shot_dir;
     parse_shots();
     parse_dump();
     parse_skip();
+    parse_menu_test();
     parse_number("THAWMERE_HITCH", g_hitch.threshold_ms);
     if (g_hitch.threshold_ms > 60000) {
         std::fprintf(stderr, "[gx] THAWMERE_HITCH %" PRIu64 " is over 60000 ms; ignored\n", g_hitch.threshold_ms);
@@ -1024,6 +1124,11 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     config.logLevel = LOG_WARNING;
     config.mem1Size = 0;
     config.mem2Size = 0;
+    const bool menu = player_menu();
+    if (menu) {
+        config.enableRmlUi = true;
+        config.resourcesPath = game_menu_resources();
+    }
     char arg0[] = "thawmere-native";
     char* argv[] = {arg0, nullptr};
     const AuroraInfo info = aurora_initialize(1, argv, &config);
@@ -1032,6 +1137,10 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
         return false;
     }
     g_open = true;
+    if (!(menu && game_menu_load(aurora::rmlui::get_context())) && g_menu_test.pictures > 0) {
+        std::fprintf(stderr, "[gx] THAWMERE_MENU_TEST needs the menu (THAWMERE_MENU=1); ignored\n");
+        g_menu_test = {};
+    }
     g_window_size = config.startFullscreen ? window : PlayerWindowSize{info.windowSize.width, info.windowSize.height};
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     const bool area_scaling = player_area_scaling();
@@ -1184,6 +1293,8 @@ void gx_aurora_report(void) {
                 g_log[LOG_DEBUG], g_log[LOG_INFO], g_log[LOG_WARNING], g_log[LOG_ERROR], g_log[LOG_FATAL]);
     std::printf("Aurora draws  : %" PRIu64 " in all, at most %u in a frame; %u screenshots written\n", g_draws,
                 g_peak_draws, g_shots_written);
+    if (g_menu_holds)
+        std::printf("Menu          : opened %" PRIu64 " times\n", g_menu_holds);
     const aurora::gx::fifo::DrawGuardCounts guards = aurora::gx::fifo::draw_guard_counts();
     std::printf("Short draws   : skipped quads %" PRIu64 ", triangles %" PRIu64 ", strips %" PRIu64 ", fans %" PRIu64
                 ", lines %" PRIu64 ", line strips %" PRIu64 ", points %" PRIu64 ", other %" PRIu64 "; %" PRIu64

@@ -306,6 +306,7 @@ picture width.
 
 | Variable | Values | Effect |
 |---|---|---|
+| `THAWMERE_MENU` | `0\|1` | With `THAWMERE_GX=aurora`: `1` lets Escape and a gamepad's Guide button pause the game: the last picture stays with a menu over it, and no game time passes until the same key closes it. A key, button or stick held at that moment reaches the game after it was let go once. F5 and F8 do nothing while the menu is open. The Guide button is no longer HOME then; bind HOME to another input if you need it on a gamepad (default `0`) |
 | `THAWMERE_VOLUME` | `0` to `100` | With `THAWMERE_GX=aurora`: the volume of everything played, the Remote speaker included, in percent of the full level (default `100`). The file of `THAWMERE_AUDIO_SINK_FILE` keeps the full level |
 | `THAWMERE_RVLAX_POISON` | `links\|internal\|all` | Fills the library's private words with a marker, to find reads of state it should not need |
 | `THAWMERE_RVLAX_DUMP` | `1` | After the native audio library's report, prints the state it keeps on the host side (depop values and each owned voice's processing record), to compare two runs where guest memory cannot show a difference |
@@ -318,7 +319,7 @@ picture width.
 |---|---|---|
 | `THAWMERE_PAD` | `<retrace:mask,...>` | Scripted controller for testing, with optional pointer, roll, stick, extension and gesture items; the controller library is native by default; see Details |
 | `THAWMERE_INPUT` | `<file>` | With `THAWMERE_GX=aurora`: the bindings file (default `$XDG_CONFIG_HOME/Thawmere/input.ini`, else `~/.config/Thawmere/input.ini`); set but empty is reported and the default used; see Details |
-| `THAWMERE_INPUT_LOG` | `0\|1` | In the window mode, on stderr with the retrace the event arrived at (the game usually gets it in the same one): each press and release of a key (F5, F6, F8, F9 and F11 excepted) or mouse button, and the mouse position in the picture (`x/y`, -1 to 1, x to the right, y downwards, or `off` outside it), the last one of a retrace and the one before each press. Gamepad input is not logged |
+| `THAWMERE_INPUT_LOG` | `0\|1` | In the window mode, on stderr with the retrace the event arrived at (the game usually gets it in the same one): each press and release of a key (F5, F6, F8, F9, F11 and, with `THAWMERE_MENU=1`, Escape excepted) or mouse button, and the mouse position in the picture (`x/y`, -1 to 1, x to the right, y downwards, or `off` outside it), the last one of a retrace and the one before each press. Gamepad input is not logged |
 | `THAWMERE_SPEAKER` | `0\|1` | The Remote speaker's sound in the window mode's live output (default `1`); any other value, the empty one included, is reported and `1` used; see Details |
 | `THAWMERE_SPEAKER_GAIN` | `<n>`, 0 to 200 | The Remote speaker's level in percent (default 100); an invalid value, the empty one included, is reported and 100 used |
 | `THAWMERE_SPEAKER_MUTE` | `honour\|ignore` | Whether muting the Remote speaker silences it on the host (default `honour`); any other value, the empty one included, is reported and `honour` used; see Details |
@@ -343,6 +344,7 @@ picture width.
 | `THAWMERE_GX_THREAD` | `on\|off` | With `THAWMERE_GX=aurora`: `on` (the default) decodes the graphics commands on their own thread, `off` decodes them at each present on the game's thread. Thread on takes the decoding off the game's thread but is not repeatable to the pixel, because the game reacts to how far the decoder has got; compare pictures between `off` runs, or between runs with `THAWMERE_GX_TOKEN_WAIT=1`. Without the setting, `THAWMERE_GX_DUMP` and `THAWMERE_GX_DRAWLOG` turn the thread off; with `on`, the dump is dropped and the draw log captures the frame after its retrace. `THAWMERE_GX_BYNAME` works with either. Any other value is reported and the default used |
 | `THAWMERE_GX_TOKEN_WAIT` | `0\|1` | Test mode with `THAWMERE_GX=aurora` and the decode thread: `1` makes the game's draw sync token reads wait until the decoder reaches the token, so the game sees the same token as with `THAWMERE_GX_THREAD=off` (in the runs measured, the pictures then matched `off` and each other to the pixel), at the cost of the waits; reads still short of the token after the wait are counted in the report; any other value is reported and ignored |
 | `THAWMERE_GX_THREAD_STRESS` | `<n>`, 1 to 4096 | Test mode with `THAWMERE_GX=aurora` and the decode thread, with `THAWMERE_GX_BYNAME=0` (in the by-name mode the setting is reported and ignored): the command bytes go to the decoder in pieces of 1 to `n` bytes; an invalid value is reported and ignored |
+| `THAWMERE_MENU_TEST` | `<retrace>:<pictures>` | Test mode with `THAWMERE_MENU=1`: the menu opens at the first present from this retrace on and closes after that many pictures; each is saved like a screenshot, without the menu, as `retrace-<n>-menu-<k>.png`. A malformed value is reported and ignored |
 | `THAWMERE_GX_SKIP` | `<first>[-<last>]` | Test mode with `THAWMERE_GX=aurora`: no frame is begun after the presents at these retraces, as when the window cannot be drawn to; the commands of those frames are decoded for their state only. A malformed value is reported and ignored |
 | `THAWMERE_GX_OMIT` | `<name,...>` | With `THAWMERE_GX=shadow`: leaves these hooks out (a name that is not a hook is reported); `GXInit` cannot be left out |
 | `THAWMERE_GX_DUMP_AT` | `<n>` | With `THAWMERE_GX=shadow`: prints both command streams and the differing compare points from compare point `n` - 3; a value that is not a number is reported and ignored |
@@ -463,7 +465,7 @@ picture width.
   the others do not move up, so `gamepad = 2` means slot 2, not the second gamepad still connected. stderr says which
   slot each gamepad got.
 - Bindings: `<target> = <input>, <input>, ...` (up to 8) or `none`; a line replaces the target's bindings.
-  Inputs: `key:<SDL scancode name>` (such as `key:Space`, `key:Left Shift`; `key:F5`, `key:F6`, `key:F8`, `key:F9` and `key:F11` have no effect),
+  Inputs: `key:<SDL scancode name>` (such as `key:Space`, `key:Left Shift`; `key:F5`, `key:F6`, `key:F8`, `key:F9`, `key:F11` and, with `THAWMERE_MENU=1`, `key:Escape` and `pad:guide` have no effect),
   `mouse:left|right|middle|x1|x2`,
   `pad:<button>` (`south`, `east`, `west`, `north`, `back`, `guide`, `start`, `lstick`, `rstick`, `lshoulder`,
   `rshoulder`, `dpup`, `dpdown`, `dpleft`, `dpright`), `pad:left|right` (sticks) and

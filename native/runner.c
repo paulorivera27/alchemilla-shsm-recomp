@@ -107,6 +107,11 @@ static void on_signal(int sig) {
     g_interrupted = 1;
 }
 
+/** Returns whether the run has been asked to end. */
+static bool is_interrupted(void) {
+    return g_interrupted;
+}
+
 /** Ends the run at the game's own request, with its own stop reason. */
 static void stop_for_game(void) {
     g_rt.game_stopped = true;
@@ -782,7 +787,7 @@ int main(int argc, char** argv) {
     signal(SIGHUP, on_signal);
     if (gx_aurora) {
         if ((gx_byname && !gx_byname_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) ||
-            !gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots")) {
+            !gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots", is_interrupted)) {
             gx_aurora_shutdown();
             return stop_before_run(&cpu, handle, 1);
         }
