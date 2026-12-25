@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/**
+ * @file
+ * The pages of the launcher: Play, Display, Graphics, Audio, System and Saves. They show the settings and tell a
+ * PageHost what the player asks for; they know neither the window nor how the game is started.
+ */
+#pragma once
+
+#include "backups.hpp"
+#include "game.hpp"
+#include "pad_keys.hpp"
+#include "settings.hpp"
+
+#include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/Types.h>
+
+#include <cstddef>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace Rml {
+class Context;
+class Element;
+class ElementDocument;
+} // namespace Rml
+
+namespace launcher {
+
+/** What the pages ask of the program that shows them. */
+class PageHost {
+  public:
+    virtual ~PageHost() = default;
+    virtual const GameFiles& game_files() = 0;
+    virtual void play() = 0;
+    virtual void quit() = 0;
+    virtual void settings_changed() = 0;
+    virtual std::vector<SaveCopy> save_copies() = 0;
+    virtual std::string copies_folder() = 0;
+    virtual void back_up() = 0;
+    virtual void restore(const std::string& name) = 0;
+};
+
+/** One button of a question; action runs after the question has closed. */
+struct Answer {
+    std::string label;
+    std::function<void()> action;
+};
+
+class Pages : private Rml::EventListener {
+  public:
+    /** settings and host must outlive the pages. */
+    Pages(Settings& settings, PageHost& host);
+    ~Pages() override;
+    Pages(const Pages&) = delete;
+    Pages& operator=(const Pages&) = delete;
+
+    /** Loads the document from the context's file interface and shows the first page. Returns false on failure. */
+    bool open(Rml::Context& context);
+
+    /** Handles a key of the gamepad or the keyboard. */
+    void press(PageKey key);
+
+    /** Builds the page in view again, after something it shows has changed. */
+    void refresh();
+
+    /** Shows a line at the bottom of the window until the next action. */
+    void notify(const std::string& text);
+
+    /** Shows the end of the last session on the Play page; an empty message removes it. */
+    void show_end(const SessionEnd& end, const std::string& log);
+
+    /** Asks a question over the page. The last answer is also the one for going back. */
+    void ask(const std::string& title, const std::string& text, std::vector<Answer> answers);
+
+  private:
+    void ProcessEvent(Rml::Event& event) override;
+
+    void show_page(std::size_t index);
+    void activate(Rml::Element* item);
+    void change(Rml::Element* item, int direction, bool wrap);
+    void update_values();
+    void update_value(Rml::Element* item);
+    void show_help(Rml::Element* item);
+    void answer(std::size_t index);
+    void focus(Rml::Element* item);
+    void move(int direction);
+    bool in_group(const char* group) const;
+    Rml::ElementList items(const char* group) const;
+    Rml::Element* focused_item() const;
+
+    std::string play_page();
+    std::string options_page(Page page);
+    std::string saves_page();
+    std::string page_content(std::size_t index);
+
+    Settings& m_settings;
+    PageHost& m_host;
+    Rml::ElementDocument* m_document = nullptr;
+    std::size_t m_page = 0;
+    SessionEnd m_end;
+    std::string m_log;
+    std::vector<Answer> m_answers;
+    /** The item of the page that had the focus before the question, counted from 0; -1 for the page's tab. */
+    std::ptrdiff_t m_before_question = -1;
+};
+
+} // namespace launcher

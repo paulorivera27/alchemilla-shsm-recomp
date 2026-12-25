@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "pages.hpp"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Input.h>
+#include <RmlUi/Core/StringUtilities.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+
+namespace launcher {
+
+namespace {
+
+struct PageEntry {
+    const char* title;
+    const char* intro;
+};
+
+constexpr std::array<PageEntry, 6> kPages = {{
+    {"Play", ""},
+    {"Display", "The window and the shape of the picture."},
+    {"Graphics", "How the picture is drawn. A preset sets the three options below it."},
+    {"Audio", "What you hear."},
+    {"System", "What the game is told about the console."},
+    {"Saves", "Copies of your save."},
+}};
+constexpr const char* kPresetKey = "preset";
+constexpr const char* kTabs = "#tabs";
+constexpr const char* kContent = "#content";
+constexpr const char* kQuestion = "#question";
+
+/** Text made safe for a document. */
+std::string safe(const std::string& text) {
+    return Rml::StringUtilities::EncodeRml(text);
+}
+
+/** A button of the page: action names what activate() does. */
+std::string button(const std::string& action, const std::string& label, const std::string& style = "",
+                   const std::string& argument = "") {
+    return "<div class=\"item button " + style + "\" action=\"" + action + "\" argument=\"" + safe(argument) + "\">" +
+           safe(label) + "</div>";
+}
+
+/** An option's row; the value is filled in by update_value(). */
+std::string row(const std::string& key, const std::string& label, bool has_bar) {
+    return "<div class=\"item row\" option=\"" + key + "\"><div class=\"name\">" + safe(label) +
+           "<div class=\"note\"></div></div>" + (has_bar ? "<div class=\"bar\"><div class=\"fill\"></div></div>" : "") +
+           "<div class=\"stepper\"><div class=\"arrow less\">&lt;</div><div class=\"value\"></div>"
+           "<div class=\"arrow more\">&gt;</div></div></div>";
+}
+
+/** A size in the unit that suits it. */
+std::string size_text(std::uintmax_t bytes) {
+    char text[32];
+    if (bytes < 1024u * 1024u)
+        std::snprintf(text, sizeof(text), "%.0f KB", static_cast<double>(bytes) / 1024.0);
+    else
+        std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    return text;
+}
+
+/** The item at or above element, or nullptr. */
+Rml::Element* item_of(Rml::Element* element) {
+    while (element && !element->IsClassSet("item"))
+        element = element->GetParentNode();
+    return element;
+}
+
+/** The key the pages use for a key of the keyboard. */
+PageKey key_of(Rml::Input::KeyIdentifier key) {
+    switch (key) {
+    case Rml::Input::KI_UP:
+        return PageKey::Up;
+    case Rml::Input::KI_DOWN:
+        return PageKey::Down;
+    case Rml::Input::KI_LEFT:
+        return PageKey::Left;
+    case Rml::Input::KI_RIGHT:
+        return PageKey::Right;
+    case Rml::Input::KI_RETURN:
+    case Rml::Input::KI_NUMPADENTER:
+    case Rml::Input::KI_SPACE:
+        return PageKey::Accept;
+    case Rml::Input::KI_ESCAPE:
+        return PageKey::Back;
+    case Rml::Input::KI_PRIOR:
+        return PageKey::PreviousPage;
+    case Rml::Input::KI_NEXT:
+        return PageKey::NextPage;
+    default:
+        return PageKey::None;
+    }
+}
+
+} // namespace
+
+Pages::Pages(Settings& settings, PageHost& host) : m_settings(settings), m_host(host) {}
+
+Pages::~Pages() {
+    if (!m_document)
+        return;
+    for (const char* event : {"click", "mouseover", "keydown"})
+        m_document->RemoveEventListener(event, this);
+    m_document->Close();
+}
+
+bool Pages::open(Rml::Context& context) {
+    m_document = context.LoadDocument("launcher.rml");
+    if (!m_document)
+        return false;
+    for (const char* event : {"click", "mouseover", "keydown"})
+        m_document->AddEventListener(event, this);
+    std::string tabs;
+    for (std::size_t i = 0; i < kPages.size(); i++)
+        tabs += "<div class=\"item tab\" action=\"page\" argument=\"" + std::to_string(i) + "\">" + kPages[i].title +
+                "</div>";
+    m_document->GetElementById("tabs")->SetInnerRML(tabs);
+    m_document->Show();
+    show_page(0);
+    const Rml::ElementList content = items(kContent);
+    focus(content.empty() ? items(kTabs).front() : content.front());
+    return true;
+}
+
+Rml::ElementList Pages::items(const char* group) const {
+    Rml::ElementList list;
+    m_document->QuerySelectorAll(list, std::string(group) + " .item");
+    return list;
+}
+
+Rml::Element* Pages::focused_item() const {
+    return item_of(m_document->GetContext()->GetFocusElement());
+}
+
+bool Pages::in_group(const char* group) const {
+    const Rml::ElementList list = items(group);
+    return std::find(list.begin(), list.end(), focused_item()) != list.end();
+}
+
+void Pages::focus(Rml::Element* item) {
+    if (!item)
+        return;
+    item->Focus(true);
+    item->ScrollIntoView(Rml::ScrollIntoViewOptions(Rml::ScrollAlignment::Nearest));
+    show_help(item);
+}
+
+void Pages::show_help(Rml::Element* item) {
+    std::string text;
+    if (item && item->HasAttribute("option")) {
+        const std::string key = item->GetAttribute<Rml::String>("option", "");
+        if (const Option* option = find_option(key))
+            text = option->help;
+        else if (key == kPresetKey)
+            text = "Original looks like the console, Standard is the default. High and Ultra need a faster graphics "
+                   "card.";
+    }
+    m_document->GetElementById("help")->SetInnerRML(safe(text));
+}
+
+void Pages::notify(const std::string& text) {
+    m_document->GetElementById("help")->SetInnerRML("<span class=\"news\">" + safe(text) + "</span>");
+}
+
+void Pages::show_page(std::size_t index) {
+    m_page = index;
+    const Rml::ElementList tabs = items(kTabs);
+    for (std::size_t i = 0; i < tabs.size(); i++)
+        tabs[i]->SetClass("open", i == index);
+    m_document->GetElementById("title")->SetInnerRML(kPages[index].title);
+    m_document->GetElementById("intro")->SetInnerRML(kPages[index].intro);
+    Rml::Element* content = m_document->GetElementById("content");
+    content->SetInnerRML(page_content(index));
+    content->SetScrollTop(0.0f);
+    update_values();
+}
+
+void Pages::refresh() {
+    const Rml::ElementList before = items(kContent);
+    const auto at = std::find(before.begin(), before.end(), focused_item());
+    const std::size_t position = static_cast<std::size_t>(at - before.begin());
+    const bool inside = at != before.end();
+    show_page(m_page);
+    if (!inside)
+        return;
+    const Rml::ElementList after = items(kContent);
+    focus(after.empty() ? items(kTabs)[m_page] : after[std::min(position, after.size() - 1)]);
+}
+
+std::string Pages::page_content(std::size_t index) {
+    switch (index) {
+    case 0:
+        return play_page();
+    case 1:
+        return options_page(Page::Display);
+    case 2:
+        return row(kPresetKey, "Preset", false) + "<div class=\"gap\"></div>" + options_page(Page::Graphics);
+    case 3:
+        return options_page(Page::Audio);
+    case 4:
+        return options_page(Page::System);
+    default:
+        return saves_page();
+    }
+}
+
+std::string Pages::play_page() {
+    const GameFiles& files = m_host.game_files();
+    std::string text;
+    if (!files.missing.empty()) {
+        text = "<div class=\"card\"><h3>The game cannot start yet</h3>";
+        for (const Missing& missing : files.missing)
+            text += "<p class=\"missing\">" + safe(missing.what) + " is missing. <span class=\"soft\">" +
+                    safe(missing.how) + "</span></p>";
+        return text + "</div>" + button("check", "Check again");
+    }
+    text = button("play", "Play", "primary");
+    std::string summary;
+    for (const char* key : {"graphics.resolution", "display.mode", "audio.volume"}) {
+        const Option& option = *find_option(key);
+        summary += "<div class=\"fact\"><div class=\"soft\">" + safe(std::string(option.label)) + "</div>" +
+                   safe(m_settings.label(option)) + "</div>";
+    }
+    text += "<div class=\"facts\">" + summary + "</div>";
+    if (!m_end.message.empty()) {
+        text += "<div class=\"card bad\"><h3>" + safe(m_end.message) + "</h3>";
+        for (const std::string& line : m_end.log_lines)
+            text += "<p class=\"log\">" + safe(line) + "</p>";
+        text += "<p class=\"soft path\">Whole log: " + safe(m_log) + "</p></div>";
+    }
+    return text;
+}
+
+std::string Pages::options_page(Page page) {
+    std::string text;
+    for (const Option& option : options())
+        if (option.page == page)
+            text += row(std::string(option.key), std::string(option.label), option.choices.empty());
+    return text + button("reset", "Back to the defaults", "small", std::to_string(static_cast<int>(page)));
+}
+
+std::string Pages::saves_page() {
+    std::string text;
+    for (const Option& option : options())
+        if (option.page == Page::Saves)
+            text += row(std::string(option.key), std::string(option.label), false);
+    text += button("backup", "Back up now", "small");
+    text += "<div class=\"heading\">Copies</div>";
+    const std::vector<SaveCopy> copies = m_host.save_copies();
+    if (copies.empty())
+        text += "<p class=\"soft\">There are no copies yet.</p>";
+    for (const SaveCopy& copy : copies)
+        text += "<div class=\"copy\"><div class=\"name\">" + safe(copy.time) + "</div><div class=\"soft kind\">" +
+                (copy.kind == CopyKind::Manual ? "made by you" : "automatic") + "</div><div class=\"soft size\">" +
+                size_text(copy.bytes) + "</div>" + button("restore", "Restore", "small", copy.name) + "</div>";
+    const std::string folder = m_host.copies_folder();
+    return text + "<p class=\"soft path\">" +
+           (folder.empty() ? "There is no save storage, so there is nothing to copy." : "Folder: " + safe(folder)) +
+           "</p>";
+}
+
+void Pages::update_values() {
+    for (Rml::Element* item : items(kContent))
+        if (item->HasAttribute("option"))
+            update_value(item);
+}
+
+void Pages::update_value(Rml::Element* item) {
+    const std::string key = item->GetAttribute<Rml::String>("option", "");
+    std::string label;
+    if (const Option* option = find_option(key)) {
+        label = m_settings.label(*option);
+        const bool locked = Settings::is_locked(*option);
+        item->SetClass("locked", locked);
+        item->QuerySelector(".note")->SetInnerRML(
+            safe(locked ? "Set by the variable " + std::string(option->variable) : std::string(option->note)));
+        item->SetClass("first", !m_settings.has_step(*option, -1));
+        item->SetClass("last", !m_settings.has_step(*option, 1));
+        if (Rml::Element* fill = item->QuerySelector(".fill")) {
+            const double part = std::atof(m_settings.value(*option).c_str()) / option->range.max;
+            fill->SetProperty("width", std::to_string(std::clamp(part, 0.0, 1.0) * 100.0) + "%");
+        }
+    } else {
+        const Preset* preset = m_settings.current_preset();
+        label = preset ? std::string(preset->label) : "Custom";
+        item->SetClass("first", preset == &presets().front());
+        item->SetClass("last", preset == &presets().back());
+    }
+    item->QuerySelector(".value")->SetInnerRML(safe(label));
+}
+
+void Pages::change(Rml::Element* item, int direction, bool wrap) {
+    const std::string key = item->GetAttribute<Rml::String>("option", "");
+    bool changed = false;
+    if (const Option* option = find_option(key)) {
+        changed = m_settings.step(*option, direction);
+        if (!changed && wrap && !option->choices.empty())
+            changed = m_settings.choose(*option, option->choices.front().value);
+    } else {
+        const std::vector<Preset>& list = presets();
+        const Preset* current = m_settings.current_preset();
+        std::ptrdiff_t next = current ? current - list.data() + direction : 1;
+        const std::ptrdiff_t count = static_cast<std::ptrdiff_t>(list.size());
+        if (wrap && next >= count)
+            next = 0;
+        if (next >= 0 && next < count) {
+            m_settings.apply(list[static_cast<std::size_t>(next)]);
+            changed = true;
+        }
+    }
+    show_help(item);
+    if (!changed)
+        return;
+    m_host.settings_changed();
+    update_values();
+}
+
+void Pages::activate(Rml::Element* item) {
+    if (!m_answers.empty() && !item->Closest(kQuestion))
+        return;
+    if (item->HasAttribute("option")) {
+        change(item, 1, true);
+        return;
+    }
+    const std::string action = item->GetAttribute<Rml::String>("action", "");
+    const std::string argument = item->GetAttribute<Rml::String>("argument", "");
+    if (action == "page") {
+        show_page(static_cast<std::size_t>(std::atoi(argument.c_str())));
+    } else if (action == "answer") {
+        answer(static_cast<std::size_t>(std::atoi(argument.c_str())));
+    } else if (action == "play") {
+        m_host.play();
+    } else if (action == "quit") {
+        m_host.quit();
+    } else if (action == "check") {
+        refresh();
+    } else if (action == "reset") {
+        m_settings.reset(static_cast<Page>(std::atoi(argument.c_str())));
+        m_host.settings_changed();
+        update_values();
+        notify("This page is back to the defaults.");
+    } else if (action == "backup") {
+        m_host.back_up();
+    } else if (action == "restore") {
+        SaveCopy chosen;
+        for (const SaveCopy& copy : m_host.save_copies())
+            if (copy.name == argument)
+                chosen = copy;
+        ask("Restore this copy?",
+            "Your save becomes the one of " + chosen.time + ". A copy of the present save is made first.",
+            {{"Restore", [this, argument] { m_host.restore(argument); }}, {"Cancel", {}}});
+    }
+}
+
+void Pages::ask(const std::string& title, const std::string& text, std::vector<Answer> answers) {
+    if (m_answers.empty()) {
+        const Rml::ElementList content = items(kContent);
+        const auto at = std::find(content.begin(), content.end(), focused_item());
+        m_before_question = at == content.end() ? -1 : at - content.begin();
+    }
+    m_answers = std::move(answers);
+    std::string content = "<h3>" + safe(title) + "</h3><p>" + safe(text) + "</p><div class=\"answers\">";
+    for (std::size_t i = 0; i < m_answers.size(); i++)
+        content += button("answer", m_answers[i].label, "small", std::to_string(i));
+    m_document->GetElementById("question")->SetInnerRML(content + "</div>");
+    m_document->GetElementById("shade")->SetClass("shown", true);
+    focus(items(kQuestion).back());
+}
+
+void Pages::answer(std::size_t index) {
+    if (index >= m_answers.size())
+        return;
+    const std::function<void()> action = std::move(m_answers[index].action);
+    m_answers.clear();
+    m_document->GetElementById("shade")->SetClass("shown", false);
+    m_document->GetElementById("question")->SetInnerRML("");
+    const Rml::ElementList content = items(kContent);
+    const bool in_content = m_before_question >= 0 && m_before_question < static_cast<std::ptrdiff_t>(content.size());
+    focus(in_content ? content[static_cast<std::size_t>(m_before_question)] : items(kTabs)[m_page]);
+    if (action)
+        action();
+}
+
+void Pages::show_end(const SessionEnd& end, const std::string& log) {
+    m_end = end;
+    m_log = log;
+    refresh();
+}
+
+void Pages::move(int direction) {
+    const char* group = !m_answers.empty() ? kQuestion : in_group(kContent) ? kContent : "#side";
+    const Rml::ElementList list = items(group);
+    const auto at = std::find(list.begin(), list.end(), focused_item());
+    if (list.empty())
+        return;
+    const std::ptrdiff_t next = at == list.end() ? 0 : at - list.begin() + direction;
+    if (next < 0 || next >= static_cast<std::ptrdiff_t>(list.size()))
+        return;
+    Rml::Element* item = list[static_cast<std::size_t>(next)];
+    focus(item);
+    if (item->GetAttribute<Rml::String>("action", "") == "page")
+        activate(item);
+}
+
+void Pages::press(PageKey key) {
+    Rml::Element* item = focused_item();
+    const bool asking = !m_answers.empty();
+    const bool inside = !asking && in_group(kContent);
+    const bool is_row = inside && item->HasAttribute("option");
+    switch (key) {
+    case PageKey::Up:
+        move(-1);
+        break;
+    case PageKey::Down:
+        move(1);
+        break;
+    case PageKey::Left:
+        if (asking)
+            move(-1);
+        else if (is_row)
+            change(item, -1, false);
+        else if (inside)
+            focus(items(kTabs)[m_page]);
+        break;
+    case PageKey::Right:
+        if (asking) {
+            move(1);
+        } else if (is_row) {
+            change(item, 1, false);
+        } else if (!inside) {
+            const Rml::ElementList content = items(kContent);
+            if (!content.empty())
+                focus(content.front());
+        }
+        break;
+    case PageKey::Accept:
+        if (!asking && item && item->GetAttribute<Rml::String>("action", "") == "page")
+            press(PageKey::Right);
+        else if (item)
+            activate(item);
+        break;
+    case PageKey::Back:
+        if (asking)
+            answer(m_answers.size() - 1);
+        else if (inside)
+            focus(items(kTabs)[m_page]);
+        break;
+    case PageKey::PreviousPage:
+    case PageKey::NextPage: {
+        if (asking)
+            break;
+        const std::size_t step = key == PageKey::NextPage ? 1 : kPages.size() - 1;
+        show_page((m_page + step) % kPages.size());
+        focus(items(kTabs)[m_page]);
+        break;
+    }
+    case PageKey::None:
+        break;
+    }
+}
+
+void Pages::ProcessEvent(Rml::Event& event) {
+    Rml::Element* target = event.GetTargetElement();
+    if (event.GetId() == Rml::EventId::Keydown) {
+        const auto pressed = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
+        const bool shift = event.GetParameter<int>("shift_key", 0) != 0;
+        const PageKey key = pressed == Rml::Input::KI_TAB ? (shift ? PageKey::Up : PageKey::Down) : key_of(pressed);
+        if (key != PageKey::None) {
+            event.StopPropagation();
+            press(key);
+        }
+        return;
+    }
+    Rml::Element* item = item_of(target);
+    if (!item || (!m_answers.empty() && !item->Closest(kQuestion)))
+        return;
+    if (event.GetId() == Rml::EventId::Mouseover) {
+        if (item->HasAttribute("option"))
+            show_help(item);
+        return;
+    }
+    if (event.GetId() != Rml::EventId::Click)
+        return;
+    event.StopPropagation();
+    focus(item);
+    if (!item->HasAttribute("option"))
+        activate(item);
+    else if (target->IsClassSet("less"))
+        change(item, -1, false);
+    else if (target->IsClassSet("more"))
+        change(item, 1, false);
+}
+
+} // namespace launcher

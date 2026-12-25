@@ -13,6 +13,7 @@ project licence or that of the code they patch. This file records only licence a
 | `native/dvd.c` (the three `DRIVE_*` values) | The drive information answer in Dolphin's `Source/Core/Core/HW/DVD/DVDInterface.cpp`; inferred from equal values and order, stated in the file header | GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
 | `native/boot.c` (low-memory fields) | Names and order close to `src/boot.c` of GXRuntime in `lib/ModernGekko`; inferred from the comparison, stated in the file header | GPL-3.0-or-later |
 | `patches/` | Changes against ModernGekko, DolRecomp and the Aurora copy in the vendored runtime, applied to the local checkout by `scripts/apply-patches.sh` | Same licence as the code they patch |
+| `launcher/ui/fonts/NotoSans-Regular.ttf`, `NotoSans-Bold.ttf` | Noto Sans 2.015, Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic), unchanged from the Arch Linux package noto-fonts 1:2026.12.01-1. The licence is the one named in the fonts' own name table; the package's licence file names Apache-2.0 instead | OFL-1.1 (`launcher/ui/fonts/OFL.txt`); bundled with, not part of, the GPL code |
 | `tests/fpu/madd_test.c` (the `ref_*` functions) | Copies, changed only by formatting, of `ni_madd_msub`, `ppc_fmadd_op`, `ppc_ps_madd_op`, `ppc_ps_madds0` and `ppc_ps_madds1` from `GXRuntime/src/core/cpu_interpreter_float.c` in `lib/ModernGekko` (GXRuntime's `THIRD_PARTY.md` says its PPC core follows Dolphin's interpreter, GPL-2.0-or-later), kept as the reference the live code is compared with; the file header states the derivation | GPL-3.0-or-later |
 
 ## Code from the author's earlier project
@@ -50,6 +51,8 @@ files, which were then changed here:
   timer part of `native/timers.[ch]`. The replaced functions of `native/dvd.c` started from chainbound. The author had
   read the disassembly of the functions to identify them; no code was transcribed from it, but this was not a clean-room
   process.
+- The launcher (`launcher/`) was written here. Another project's launcher was looked at for its appearance only; no code,
+  art, logo or font was taken from it.
 - New host-side code that replaces no library function: `native/gx_aurora.{cpp,h}`, `native/gx_layout.[ch]pp`,
   `native/gx_copies.[ch]pp`, `native/audio.[ch]`, `native/audio_sink.[ch]`, `native/host_sdl.[ch]`, `native/pace.[ch]`,
   `native/realtime.[ch]`, `native/picture.[ch]`, `native/player_options.[ch]`, `native/pad_script.[ch]`, `native/speaker.[ch]`, `native/module_path.[ch]`, and the

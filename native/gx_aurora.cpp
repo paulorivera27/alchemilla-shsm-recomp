@@ -136,6 +136,8 @@ struct FpsCounter {
     double rate = 0.0;
 };
 FpsCounter g_fps;
+/** The size the window had last while it was not fullscreen, in the desktop's units. */
+PlayerWindowSize g_window_size;
 u32 g_shots_written;
 constexpr u32 kKinds = 7u;
 u64 g_resolved[kKinds];
@@ -725,13 +727,15 @@ bool handle_runner_key(const SDL_Event& event) {
 
 /**
  * Handles pending window events: keyboard, mouse and gamepad events go to the host input layer, except the runner's own
- * keys (handle_runner_key); closing the window stops the run the way an interrupt does.
+ * keys (handle_runner_key); the size of the window is noted; closing it stops the run the way an interrupt does.
  */
 void pump_events() {
     g_last_pump = std::chrono::steady_clock::now();
     for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++) {
         if (event->type == AURORA_SDL_EVENT && !handle_runner_key(event->sdl))
             host_sdl_event(&event->sdl);
+        if (event->type == AURORA_WINDOW_RESIZED && !VIGetWindowFullscreen())
+            g_window_size = {event->windowSize.width, event->windowSize.height};
         if (event->type == AURORA_EXIT && !g_closed) {
             g_closed = true;
             std::printf("[gx] window closed; stopping\n");
@@ -983,6 +987,7 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
         return false;
     }
     g_open = true;
+    g_window_size = config.startFullscreen ? window : PlayerWindowSize{info.windowSize.width, info.windowSize.height};
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     const bool area_scaling = player_area_scaling();
     aurora_set_resampler(area_scaling ? SAMPLER_AREA : SAMPLER_BILINEAR);
@@ -1084,6 +1089,7 @@ void gx_aurora_report(void) {
     std::printf("\nGX (Aurora)   : %" PRIu64 " pipe bytes, %" PRIu64 " frames presented, %" PRIu64
                 " not begun, %" PRIu64 " display copies\n",
                 g_bytes, g_frames, g_frames_skipped, g_copies);
+    std::printf("window size at the end: %ux%u\n", g_window_size.width, g_window_size.height);
     const aurora::gx::fifo::StateOnlyCounts state_only = aurora::gx::fifo::state_only_counts();
     std::printf(
         "Without frame : %" PRIu64 " not begun by THAWMERE_GX_SKIP; skipped %" PRIu64 " draws, %" PRIu64

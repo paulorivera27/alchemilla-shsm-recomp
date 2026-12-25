@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "settings.hpp"
+#include "paths.hpp"
+#include "scratch.hpp"
+#include "test_util.h"
+
+#include <cstdlib>
+#include <set>
+#include <unistd.h>
+
+using namespace launcher;
+
+namespace {
+
+/** The option with this key, which must exist. */
+const Option& option(const char* key) {
+    const Option* found = find_option(key);
+    if (!found)
+        std::abort();
+    return *found;
+}
+
+/** The value environment() gives a variable, or "-" when it is not in it. */
+std::string passed(const Settings& settings, const std::string& variable) {
+    for (const auto& [name, value] : settings.environment())
+        if (name == variable)
+            return value;
+    return "-";
+}
+
+/** Every option is complete, and its standard value is one of its values. */
+void test_table() {
+    std::set<std::string_view> keys;
+    for (const Option& entry : options()) {
+        check(keys.insert(entry.key).second, "a key is used once");
+        check(is_valid(entry, entry.standard), "the standard value is valid");
+        check(!entry.label.empty() && !entry.help.empty(), "an option has a label and a help text");
+        check(entry.choices.empty() == (entry.range.step > 0), "an option has choices or a range");
+    }
+    for (const Preset& preset : presets())
+        for (const auto& [key, value] : preset.values)
+            check(is_valid(option(std::string(key).c_str()), value), "a preset holds valid values");
+}
+
+/** Nothing chosen passes nothing on; an explicit choice is passed on even when it equals the default. */
+void test_environment(const Scratch& scratch) {
+    Settings settings(scratch / "none.ini");
+    check(settings.environment().empty(), "defaults set no variable");
+    check(settings.choose(option("display.aspect"), "16:9"), "a valid value is taken");
+    check(passed(settings, "THAWMERE_ASPECT") == "16:9", "an explicit choice is passed on");
+    check(settings.choose(option("display.aspect"), ""), "automatic can be chosen");
+    check(settings.environment().empty(), "automatic sets no variable");
+    check(!settings.choose(option("display.aspect"), "21:9"), "an unknown value is refused");
+    check(settings.choose(option("saves.keep"), "5"), "a launcher option is taken");
+    check(settings.environment().empty(), "a launcher option sets no variable");
+    check(settings.choose(option("display.window"), kLastWindow), "last window size");
+    check(passed(settings, "THAWMERE_WINDOW") == "-", "no last size is known yet");
+    settings.remember_window("10x10");
+    check(passed(settings, "THAWMERE_WINDOW") == "-", "a size out of range is not remembered");
+    settings.remember_window("1234x777");
+    check(passed(settings, "THAWMERE_WINDOW") == "1234x777", "the last size is passed on");
+}
+
+/** Steps stop at both ends; numbers go in steps and stay in range. */
+void test_steps(const Scratch& scratch) {
+    Settings settings(scratch / "none.ini");
+    const Option& mode = option("display.mode");
+    check(!settings.step(mode, -1), "no value before the first");
+    check(settings.step(mode, 1) && settings.value(mode) == "fullscreen", "the next value");
+    check(!settings.step(mode, 1), "no value after the last");
+    const Option& volume = option("audio.volume");
+    check(!settings.step(volume, 1), "100 is the most");
+    check(settings.step(volume, -1) && settings.value(volume) == "95", "one step down");
+    check(settings.label(volume) == "95%", "a number is shown in percent");
+    check(settings.choose(volume, "3") && settings.step(volume, -1) && settings.value(volume) == "0", "0 is the least");
+    for (const char* bad : {"", "-1", "101", "5 ", "x", "1e1", "99999999999"})
+        check(!settings.choose(volume, bad), "a bad number is refused");
+}
+
+/** A variable set outside wins, is not passed on and cannot be changed. */
+void test_locked(const Scratch& scratch) {
+    Settings settings(scratch / "none.ini");
+    const Option& resolution = option("graphics.resolution");
+    settings.choose(resolution, "720p");
+    setenv("THAWMERE_RES", "3x", 1);
+    check(Settings::is_locked(resolution) && settings.value(resolution) == "3x", "the variable wins");
+    check(settings.label(resolution) == "3x", "its own text is shown");
+    check(passed(settings, "THAWMERE_RES") == "-", "it is inherited, not passed on");
+    check(!settings.choose(resolution, "480p") && !settings.step(resolution, 1), "a locked option does not change");
+    settings.apply(presets().front());
+    settings.reset(Page::Graphics);
+    check(settings.current_preset() == nullptr, "a value of its own is no preset");
+    setenv("THAWMERE_RES", "", 1);
+    check(!Settings::is_locked(resolution) && settings.value(resolution) == "720p", "the choice is kept meanwhile");
+    unsetenv("THAWMERE_RES");
+}
+
+/** Presets are found by their values and leave the other options alone. */
+void test_presets(const Scratch& scratch) {
+    Settings settings(scratch / "none.ini");
+    check(settings.current_preset() && settings.current_preset()->name == "standard", "the defaults are Standard");
+    settings.choose(option("display.aspect"), "4:3");
+    for (const Preset& preset : presets()) {
+        settings.apply(preset);
+        check(settings.current_preset() == &preset, "an applied preset is recognised");
+    }
+    check(settings.value(option("display.aspect")) == "4:3", "a preset leaves the aspect alone");
+    settings.choose(option("graphics.scaling"), "smooth");
+    check(settings.current_preset() == nullptr, "any other combination is custom");
+}
+
+/** What is written is read again; unknown settings stay, bad values fall back, a failed write keeps the old file. */
+void test_file(const Scratch& scratch) {
+    const std::filesystem::path file = scratch / "config/settings.ini";
+    put(file, "# note\n[display]\nmode=fullscreen\r\n vsync = maybe \nlast_window = 900x700\nrubbish\n"
+              "[controls]\nfuture = 1\n");
+    Settings settings(file);
+    check(settings.value(option("display.mode")) == "fullscreen", "a value is read");
+    check(settings.value(option("display.vsync")) == "0", "a bad value gives the default");
+    check(passed(settings, "THAWMERE_VSYNC") == "-", "a bad value is not passed on");
+    settings.choose(option("display.window"), kLastWindow);
+    settings.choose(option("audio.volume"), "40");
+    check(settings.save(), "saved");
+    const Settings again(file);
+    check(again.value(option("audio.volume")) == "40", "a saved value comes back");
+    check(passed(again, "THAWMERE_WINDOW") == "900x700", "the last window size comes back");
+    check(get(file).find("[controls]\nfuture = 1") != std::string::npos, "an unknown setting is kept");
+    if (geteuid() != 0) {
+        std::filesystem::permissions(file, std::filesystem::perms::none);
+        check(!Settings(file).save(), "a file that cannot be read is not replaced");
+        std::filesystem::permissions(file, std::filesystem::perms::owner_read);
+        check(get(file).find("volume = 40") != std::string::npos, "it is as it was");
+    }
+    put(scratch / "file", "x");
+    check(!Settings(scratch / "file/settings.ini").save(), "a file that cannot be written is reported");
+}
+
+/** The console's storage: the variable, without a slash at its end, else the user's data folder. */
+void test_storage() {
+    setenv("THAWMERE_NAND", "/some/where/nand/", 1);
+    check(storage_folder() == "/some/where/nand", "a slash at the end is dropped");
+    setenv("THAWMERE_NAND", "", 1);
+    check(storage_folder().empty(), "an empty variable is no storage");
+    unsetenv("THAWMERE_NAND");
+    setenv("XDG_DATA_HOME", "/data", 1);
+    check(storage_folder() == "/data/Thawmere/nand", "the user's data folder");
+    setenv("XDG_DATA_HOME", "relative", 1);
+    setenv("HOME", "/home/x", 1);
+    check(storage_folder() == "/home/x/.local/share/Thawmere/nand", "a relative data folder is ignored");
+}
+
+} // namespace
+
+int main() {
+    for (const Option& entry : options())
+        if (!entry.variable.empty())
+            unsetenv(std::string(entry.variable).c_str());
+    const Scratch scratch;
+    test_table();
+    test_environment(scratch);
+    test_steps(scratch);
+    test_locked(scratch);
+    test_presets(scratch);
+    test_file(scratch);
+    test_storage();
+    return test_finish("launcher settings: ok");
+}

@@ -29,6 +29,7 @@ nothing.
 |---|---|
 | `CMakeLists.txt` | Root CMake project that wires in ModernGekko |
 | `native/` | The runner: loads the recompiled module, sets up memory, runs it and replaces system functions by name through a private symbol map |
+| `launcher/` | The launcher: a window for the settings, the save backups and starting the game |
 | `lib/ModernGekko` | Git submodule (GPL-3.0-or-later): DolRecomp, the module tooling and the runtime pieces, pinned to a commit |
 | `tools/` | Python helpers: DOL and RVZ inspection, SDK symbol map builder (`sdk_symbols/`), reverse-engineering scripts (`re/`) |
 | `patches/` | Fixes for third-party code (ModernGekko, DolRecomp, Aurora) applied to the local checkout by `scripts/apply-patches.sh` |
@@ -75,6 +76,34 @@ reason` line instead. Later builds use the profile while the game, the recompile
 `MARCH` stay the same. Without a matching profile the build makes the module without one and prints why. `PGO=0`
 ignores the profile.
 
+## Launcher
+
+```sh
+build/linux-x86_64/launcher/thawmere-launcher
+```
+
+It shows the pages Play, Display, Graphics, Audio, System and Saves and starts the runner in a window with the variables
+of the settings you changed. It works with the mouse, the keyboard (arrow keys, Enter, Escape, Page Up and Page Down)
+and a gamepad (directional pad or left stick, lower button, right button, shoulder buttons). It hides while the game
+runs and comes back when it ends; when the game stopped because of a problem, the Play page shows the last error lines.
+When something the game needs is missing, the Play page lists it instead of the Play button. `--runner FILE` starts
+another build of the runner.
+
+- Each setting stands for one variable of the tables below. A variable that is already set in the environment wins and
+  is shown as such. A setting you never changed sets no variable, so the runner's default counts.
+- The settings are in `$XDG_CONFIG_HOME/Thawmere/settings.ini` (else `~/.config/Thawmere/settings.ini`). A value that is
+  not valid is reported on stderr and the default used. The controller bindings stay in `input.ini`.
+- The presets of the Graphics page set the render size, the output scaling and the texture filtering, nothing else:
+  Original 480p, smooth, 4x; Standard (the default) 1080p, smooth, 16x; High 1440p, area, 16x; Ultra 2160p, area, 16x.
+- The runner's output goes to `$XDG_STATE_HOME/Thawmere/game.log` (else `~/.local/state/Thawmere/game.log`); the log of
+  the run before is kept as `game.log.previous`.
+- **Backups:** the game's save folder is copied before the game starts and after it closes, unless it has not changed
+  since the newest copy. The copies are in the folder `backups` beside the save storage (see `THAWMERE_NAND`), by default
+  `~/.local/share/Thawmere/backups`, with names in UTC. The 10 newest automatic copies are kept (the number is a setting);
+  copies made with "Back up now" are never removed. A copy is compared with the save before it gets its name; a save that
+  cannot be read makes no copy and removes none. Restoring first copies the present save and then replaces it in one
+  step, and is refused while the runner runs or another program has the save storage open. A runner started from a terminal makes no backups.
+
 ## Running
 
 ```sh
@@ -97,9 +126,9 @@ build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*
 
 The run is headless unless `THAWMERE_GX=aurora` is set, and prints a report when it stops: stop reason, call stack and
 every hardware register access by device. Ctrl-C, `SIGTERM` and `SIGHUP` (a closed terminal) stop the run and print the
-report. A game that switches the console off or restarts it ends the run the same way, with that as the stop reason. The
-exit status is 0 only when the game itself went idle with nothing pending; every other stop gives 1, and a run that
-could not start 1 or 2.
+report, and so does closing the window. A game that switches the console off or restarts it ends the run the same way,
+with that as the stop reason. The exit status is 0 when one of these ended the run or the game went idle with nothing
+pending; every other stop gives 1, and a run that could not start 1 or 2.
 
 The symbol map must name `__OSInitSTM`, `OSSetResetCallback`, `OSSetPowerCallback`, `__OSSetVIForceDimming`,
 `__OSUnRegisterStateEvent`, `__OSShutdownToSBY` and `__OSHotReset` (the verified map may supply them); the runner does not

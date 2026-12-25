@@ -94,7 +94,6 @@ set(THAWMERE_RUNNER_CORE
   "${GXR}/src/core/cpu_interpreter_float.c"
   "${GXR}/src/core/cpu_interpreter_integer.c")
 
-enable_testing()
 add_custom_target(thawmere-tests)
 
 # thawmere_add_test(<name> [CORE] <source>...): a test program thawmere-<name>-test, built on request. Sources ending

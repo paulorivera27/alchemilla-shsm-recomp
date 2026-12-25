@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds the DolRecomp tool, the native runner and the recompiled game module on Linux.
+# Builds the DolRecomp tool, the native runner, the launcher and the recompiled game module on Linux.
 # Output: build/linux-<arch>/. Extracts the disc from private/ first if needed (scripts/extract-disc.sh).
 # Installs the repository's git hooks (scripts/install-hooks.sh) when run inside a git checkout.
 # Needs: cmake ninja clang lld git python3 (see lib/ModernGekko for the rest) and, for the Aurora graphics backend the
@@ -12,7 +12,7 @@
 #                       request, 0 (unoptimised, build/.../modules; the runner falls back to it when no level 3 module
 #                       is recorded); "0" alone for a faster first build, "0 3" for both
 #   TOOLCHAIN=clang     compiler for the game module; clang adds link-time optimisation, gcc does not
-#   TARGETS=...         cmake targets to build (default: moderngekko-port thawmere-native)
+#   TARGETS=...         cmake targets to build (default: moderngekko-port thawmere-native thawmere-launcher)
 #   PGO=1               1 optimises the level 3 module with the profile of scripts/module-profile.sh when there is a
 #                       matching one, and says so when there is not; 0 ignores the profile
 #   KEEP_MODULES=2      game module builds kept per level after a build: the active one and the newest others; older
@@ -70,7 +70,7 @@ scripts/apply-patches.sh
 
 cmake -S . -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DGAME_DISC_ID="$DISC_ID" \
   -DCMAKE_C_FLAGS="-march=$MARCH" -DCMAKE_CXX_FLAGS="-march=$MARCH"
-cmake --build "$OUT" --target ${TARGETS:-moderngekko-port thawmere-native}
+cmake --build "$OUT" --target ${TARGETS:-moderngekko-port thawmere-native thawmere-launcher}
 
 # build_module LEVEL DIR [FLAGS]: builds the game module of one level into build/.../DIR with extra compiler flags.
 build_module() {

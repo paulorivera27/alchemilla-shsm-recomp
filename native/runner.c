@@ -810,5 +810,5 @@ int main(int argc, char** argv) {
     dlclose(handle);
     free(cpu.exram);
     cpu_free(&cpu);
-    return stop == STOP_IDLE ? 0 : 1;
+    return stop == STOP_IDLE || stop == STOP_SIGNAL || stop == STOP_GAME ? 0 : 1;
 }

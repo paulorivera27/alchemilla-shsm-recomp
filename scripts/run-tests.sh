@@ -15,7 +15,7 @@ trap 'rm -rf "$SCRATCH"' EXIT
 mkdir "$SCRATCH/nand" "$SCRATCH/data"
 status=0
 env SDL_AUDIO_DRIVER=dummy THAWMERE_NAND="$SCRATCH/nand" XDG_DATA_HOME="$SCRATCH/data" \
-  ctest --test-dir "$BUILD/native" -L thawmere --output-on-failure || status=1
+  ctest --test-dir "$BUILD" -L thawmere --no-tests=error --output-on-failure || status=1
 "$BUILD/native/aurora/tests/gx_fifo_tests" --gtest_brief=1 || status=1
 tests/legal-check/selftest.sh || status=1
 exit $status
