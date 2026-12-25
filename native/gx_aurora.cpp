@@ -12,6 +12,7 @@ extern "C" {
 #include "hooks.h"
 #include "host_sdl.h"
 #include "picture.h"
+#include "player_options.h"
 #include "sc.h"
 #include "timers.h"
 }
@@ -24,6 +25,7 @@ extern "C" {
 
 #include "gx/fifo.hpp"
 #include "gx/recomp.hpp"
+#include "webgpu/gpu.hpp"
 
 #include <png.h>
 
@@ -126,6 +128,14 @@ struct Hitch {
     std::chrono::steady_clock::duration worst{};
 };
 Hitch g_hitch;
+/** The FPS counter: whether it is shown, and the frames rendered since the start of the current measurement. */
+struct FpsCounter {
+    bool shown = false;
+    std::chrono::steady_clock::time_point since{};
+    u32 frames = 0;
+    double rate = 0.0;
+};
+FpsCounter g_fps;
 u32 g_shots_written;
 constexpr u32 kKinds = 7u;
 u64 g_resolved[kKinds];
@@ -686,25 +696,41 @@ AuroraBackend backend_from_env() {
     return BACKEND_AUTO;
 }
 
-/** Returns whether an SDL event is the press of the capture key, F9. */
-bool is_capture_key(const SDL_Event& event) {
-    return event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.scancode == SDL_SCANCODE_F9;
-}
-
 /**
- * Handles pending window events: keyboard, mouse and gamepad events go to the host input layer, except the capture key,
- * which asks for a capture of the next frame (and of the frames of a burst); closing the window stops the run the way
- * an interrupt does.
+ * Handles the runner's own keys: the press of F9 asks for a capture of the next frame (and of the frames of a burst),
+ * the press of F11 switches between the window and fullscreen. Returns whether the event belongs to one of them, their
+ * repeats and releases included.
  */
-void pump_events() {
-    g_last_pump = std::chrono::steady_clock::now();
-    for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++) {
-        if (event->type == AURORA_SDL_EVENT && is_capture_key(event->sdl)) {
+bool handle_runner_key(const SDL_Event& event) {
+    if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP)
+        return false;
+    const bool pressed = event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat;
+    switch (event.key.scancode) {
+    case SDL_SCANCODE_F9:
+        if (pressed) {
             g_capture_requested = true;
             g_burst_left = g_burst_count - 1;
             g_burst_wait = 0;
             std::printf("[capture] requested at retrace %" PRIu64 "\n", timers_retraces());
-        } else if (event->type == AURORA_SDL_EVENT)
+        }
+        return true;
+    case SDL_SCANCODE_F11:
+        if (pressed)
+            VISetWindowFullscreen(!VIGetWindowFullscreen());
+        return true;
+    default:
+        return false;
+    }
+}
+
+/**
+ * Handles pending window events: keyboard, mouse and gamepad events go to the host input layer, except the runner's own
+ * keys (handle_runner_key); closing the window stops the run the way an interrupt does.
+ */
+void pump_events() {
+    g_last_pump = std::chrono::steady_clock::now();
+    for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++) {
+        if (event->type == AURORA_SDL_EVENT && !handle_runner_key(event->sdl))
             host_sdl_event(&event->sdl);
         if (event->type == AURORA_EXIT && !g_closed) {
             g_closed = true;
@@ -762,6 +788,38 @@ void begin_frame(u64 retrace) {
     if (!g_frame_open)
         g_frames_skipped++;
     aurora::gx::fifo::set_state_only(!g_frame_open);
+}
+
+/**
+ * Counts a rendered frame and, with THAWMERE_FPS, draws the frames per second in the top left corner of the window,
+ * over the picture and outside every screenshot. The number is the mean of the last half second or more; none is drawn
+ * before the first one. Call while a frame is open.
+ */
+void draw_fps_counter() {
+    if (!g_fps.shown)
+        return;
+    const auto now = std::chrono::steady_clock::now();
+    if (g_fps.since.time_since_epoch().count() == 0) {
+        g_fps.since = now;
+        return;
+    }
+    g_fps.frames++;
+    const double seconds = std::chrono::duration<double>(now - g_fps.since).count();
+    if (seconds >= 0.5) {
+        g_fps.rate = g_fps.frames / seconds;
+        g_fps.frames = 0;
+        g_fps.since = now;
+    }
+    if (g_fps.rate <= 0.0)
+        return;
+    char text[32];
+    std::snprintf(text, sizeof text, "%.1f FPS", g_fps.rate);
+    const float size = std::max(16.0f, ImGui::GetIO().DisplaySize.y / 45.0f);
+    const float margin = size / 2.0f;
+    const float shadow = size / 16.0f;
+    ImDrawList* list = ImGui::GetForegroundDrawList();
+    list->AddText(ImGui::GetFont(), size, ImVec2(margin + shadow, margin + shadow), IM_COL32(0, 0, 0, 255), text);
+    list->AddText(ImGui::GetFont(), size, ImVec2(margin, margin), IM_COL32(255, 255, 255, 255), text);
 }
 
 /** Decodes every queued command, stamped with the retrace, and adds the time it took to the drain totals. */
@@ -829,6 +887,7 @@ void present(u64 retrace) {
         }
         if (shot)
             aurora_request_framebuffer_readback();
+        draw_fps_counter();
         aurora_end_frame();
         g_copy_readbacks_up_to = aurora_copy_readbacks_requested();
         g_frame_open = false;
@@ -866,6 +925,22 @@ void display_copied(CPUState*, void*) {
     present(timers_retraces());
 }
 
+/** Names how finished frames reach the screen: whether they wait for its refresh. */
+const char* present_mode_name() {
+    switch (aurora::webgpu::g_graphicsConfig.surfaceConfiguration.presentMode) {
+    case wgpu::PresentMode::Fifo:
+        return "vsync (fifo)";
+    case wgpu::PresentMode::FifoRelaxed:
+        return "vsync (relaxed fifo)";
+    case wgpu::PresentMode::Immediate:
+        return "no vsync (immediate)";
+    case wgpu::PresentMode::Mailbox:
+        return "no vsync (mailbox)";
+    default:
+        return "unknown";
+    }
+}
+
 /** Lets GXCopyDisp run and presents the frame when it returns. */
 bool copy_display(CPUState* cpu) {
     if (!hooks_after(cpu, display_copied, nullptr))
@@ -890,8 +965,12 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     config.appName = "Thawmere";
     config.desiredBackend = backend_from_env();
     config.allowCpuAdapter = true;
-    config.windowWidth = 1920;
-    config.windowHeight = 1080;
+    const PlayerWindowSize window = player_window_size();
+    config.windowWidth = window.width;
+    config.windowHeight = window.height;
+    config.startFullscreen = player_fullscreen();
+    config.vsync = player_vsync();
+    config.maxTextureAnisotropy = player_anisotropy();
     config.logCallback = on_log;
     config.logLevel = LOG_WARNING;
     config.mem1Size = 0;
@@ -905,6 +984,9 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     }
     g_open = true;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+    const bool area_scaling = player_area_scaling();
+    aurora_set_resampler(area_scaling ? SAMPLER_AREA : SAMPLER_BILINEAR);
+    g_fps.shown = player_fps_counter();
     const bool wide = sc_aspect_wide();
     picture_init(wide);
     const PictureAspect aspect = picture_aspect();
@@ -954,6 +1036,9 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir) {
     else
         std::printf("gx: Aurora started (backend %d, picture %s, %d of %d samples wide, render size of the window)\n",
                     static_cast<int>(info.backend), wide ? "16:9" : "4:3", picture_line_width(), PICTURE_LINE_SAMPLES);
+    std::printf("gx: window %ux%u, %s, presents with %s, texture filtering %ux, %s output scaling\n", window.width,
+                window.height, config.startFullscreen ? "fullscreen" : "windowed", present_mode_name(),
+                config.maxTextureAnisotropy, area_scaling ? "area" : "smooth");
     return true;
 }
 

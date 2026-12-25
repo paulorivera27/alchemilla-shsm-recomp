@@ -19,8 +19,9 @@ extern "C" {
  * The picture keeps the aspect ratio the console setting reports to the game (THAWMERE_ASPECT), centred in the window
  * and narrower when THAWMERE_PICTURE_WIDTH asks for it; THAWMERE_RES sets the render size (picture.h has both). A
  * screenshot holds the rendered framebuffer, so with a render size other than auto it is not stretched to the aspect
- * ratio. In every window run it also stops ImGui from changing the mouse cursor, for any Aurora overlay too. Returns
- * false when Aurora cannot start.
+ * ratio. The window's mode and size, vsync, texture filtering, output scaling and the FPS counter come from
+ * player_options.h; F11 switches between the window and fullscreen. In every window run it also stops ImGui from
+ * changing the mouse cursor, for any Aurora overlay too. Returns false when Aurora cannot start.
  */
 bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir);
 

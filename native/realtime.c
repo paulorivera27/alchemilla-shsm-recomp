@@ -3,6 +3,7 @@
 
 #include "audio.h"
 #include "pace.h"
+#include "player_options.h"
 #include "wpad.h"
 
 #include <SDL3/SDL.h>
@@ -28,6 +29,7 @@ static uint64_t g_extra_ns;
 static uint64_t g_level_ns;
 static float g_ratio;
 static float g_slowest;
+static uint32_t g_volume = 100;
 static uint64_t g_starved;
 static uint64_t g_dropped;
 static uint64_t g_guard_waits;
@@ -129,6 +131,7 @@ void realtime_start(void) {
     else if (pace && *pace && strcmp(pace, "1") != 0)
         fprintf(stderr, "THAWMERE_PACE=%s is not 0 or 1; pacing to the wall clock\n", pace);
     pace_init(&g_pace);
+    g_volume = player_volume();
     g_started = true;
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         fprintf(stderr, "[realtime] no audio (%s); running silent\n", SDL_GetError());
@@ -143,6 +146,10 @@ void realtime_start(void) {
         g_stream = NULL;
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
         return;
+    }
+    if (g_volume != 100 && !SDL_SetAudioStreamGain(g_stream, (float)g_volume / 100.0f)) {
+        fprintf(stderr, "[realtime] cannot set the volume (%s); playing at 100%%\n", SDL_GetError());
+        g_volume = 100;
     }
     SDL_AudioSpec device = {0};
     int period = 0;
@@ -191,7 +198,7 @@ void realtime_report(void) {
            g_paced ? "wall clock" : "off", g_pace.waits, g_pace.rebases, (uint64_t)(PACE_LATE_NS / 1000000ull));
     printf("live audio    : %s, %" PRIu64 " blocks (%" PRIu64 " frames), %" PRIu64
            " found the queue running dry, %" PRIu64 " dropped, %" PRIu64 " waits for a full queue, %" PRIu64
-           " failed, slowest playback %.3f\n",
+           " failed, slowest playback %.3f, volume %u%%\n",
            g_opened ? "on" : "off", g_blocks, g_frames, g_starved, g_dropped, g_guard_waits, g_put_failures,
-           g_opened ? (double)g_slowest : 1.0);
+           g_opened ? (double)g_slowest : 1.0, g_volume);
 }

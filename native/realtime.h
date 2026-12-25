@@ -12,7 +12,8 @@ extern "C" {
 /**
  * Starts real-time output for the window mode: reads THAWMERE_PACE (unset, empty or 1 paces retraces to the wall clock,
  * 0 runs unpaced, anything else is reported and paced) and opens the default playback device through SDL for the
- * sink's samples. A device that cannot open is reported and the run goes on silent. Call after the window exists.
+ * sink's samples, at the volume THAWMERE_VOLUME gives (player_options.h); a capture of the sink keeps its own level. A
+ * device that cannot open is reported and the run goes on silent. Call after the window exists.
  */
 void realtime_start(void);
 

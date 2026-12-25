@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/**
+ * @file
+ * The player's options, each read from one environment variable. Unset or empty is the default; any other value that is
+ * not listed is reported on stderr and the default used.
+ */
+#ifndef THAWMERE_PLAYER_OPTIONS_H
+#define THAWMERE_PLAYER_OPTIONS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Smallest and largest window size in window units, and the default. */
+#define PLAYER_WINDOW_WIDTH_MIN 640u
+#define PLAYER_WINDOW_HEIGHT_MIN 480u
+#define PLAYER_WINDOW_WIDTH_MAX 7680u
+#define PLAYER_WINDOW_HEIGHT_MAX 4320u
+#define PLAYER_WINDOW_WIDTH_DEFAULT 1920u
+#define PLAYER_WINDOW_HEIGHT_DEFAULT 1080u
+
+/** The dispatch limit of a run that is neither a play session nor given a limit of its own. */
+#define PLAYER_DISPATCH_LIMIT_DEFAULT 200000000ull
+
+/** A window size in window units. */
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+} PlayerWindowSize;
+
+/** THAWMERE_DISPLAY: true for fullscreen, false for windowed (the default). */
+bool player_fullscreen(void);
+
+/** THAWMERE_WINDOW: <width>x<height> within the limits above; default 1920x1080. */
+PlayerWindowSize player_window_size(void);
+
+/** THAWMERE_VSYNC: 0 or 1; default off. */
+bool player_vsync(void);
+
+/**
+ * THAWMERE_ANISOTROPY: 16, 8 or 4, the samples used where the game asks for its highest filtering, and half of them
+ * where it asks for the middle level; default 16.
+ */
+uint16_t player_anisotropy(void);
+
+/** THAWMERE_SCALING: true for area, false for smooth (the default). */
+bool player_area_scaling(void);
+
+/** THAWMERE_FPS: 0 or 1; default off. */
+bool player_fps_counter(void);
+
+/** THAWMERE_VOLUME: 0 to 100 percent; default 100. */
+uint32_t player_volume(void);
+
+/**
+ * Returns the number of dispatches after which the run stops, UINT64_MAX for no limit: given (from --limit) when it is
+ * not NULL, else no limit when the run is a play session or ends at a retrace, else PLAYER_DISPATCH_LIMIT_DEFAULT.
+ */
+uint64_t player_dispatch_limit(const uint64_t* given, bool stops_at_retrace, bool play_session);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

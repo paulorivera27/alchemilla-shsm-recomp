@@ -25,6 +25,7 @@
 #include "module_path.h"
 #include "nand.h"
 #include "os.h"
+#include "player_options.h"
 #include "realtime.h"
 #include "rvlax_hooks.h"
 #include "sc.h"
@@ -536,7 +537,7 @@ int main(int argc, char** argv) {
     const char* ax_layout_arg = NULL;
     const char* kpad_layout_arg = NULL;
     const char* mesh_layout_arg = NULL;
-    u64 dispatch_limit = 200000000ull;
+    u64 given_limit = 0;
     u64 retrace_limit = UINT64_MAX;
     bool limit_given = false;
     bool retraces_given = false;
@@ -557,7 +558,7 @@ int main(int argc, char** argv) {
         else if (strcmp(argv[i], "--mesh-layout") == 0 && i + 1 < argc)
             mesh_layout_arg = argv[++i];
         else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc) {
-            dispatch_limit = strtoull(argv[++i], NULL, 0);
+            given_limit = strtoull(argv[++i], NULL, 0);
             limit_given = true;
         } else if (strcmp(argv[i], "--retraces") == 0 && i + 1 < argc) {
             retrace_limit = strtoull(argv[++i], NULL, 0);
@@ -571,8 +572,6 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (retraces_given && !limit_given)
-        dispatch_limit = UINT64_MAX;
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     char game_dir[4096];
@@ -682,7 +681,8 @@ int main(int argc, char** argv) {
     const char* gx_mode = getenv("THAWMERE_GX");
     const bool gx_aurora = gx_mode && strcmp(gx_mode, "aurora") == 0;
     const bool gx_byname = gx_aurora && gx_byname_requested(true);
-    nand_setup(boot.disc_id, nand_play_session(gx_aurora, limit_given || retraces_given));
+    const bool play_session = nand_play_session(gx_aurora, limit_given || retraces_given);
+    nand_setup(boot.disc_id, play_session);
     const char* pace = getenv("THAWMERE_PACE");
     if (!gx_aurora && pace && *pace)
         fprintf(stderr, "THAWMERE_PACE needs THAWMERE_GX=aurora; ignored\n");
@@ -769,8 +769,11 @@ int main(int argc, char** argv) {
     if (g_rt.module->on_state_loaded)
         g_rt.module->on_state_loaded(&cpu);
 
-    printf("running from %08x (limit %" PRIu64 " dispatches)\n", cpu.pc, dispatch_limit);
-    g_rt.dispatch_limit = dispatch_limit;
+    g_rt.dispatch_limit = player_dispatch_limit(limit_given ? &given_limit : NULL, retraces_given, play_session);
+    if (g_rt.dispatch_limit == UINT64_MAX)
+        printf("running from %08x (no dispatch limit)\n", cpu.pc);
+    else
+        printf("running from %08x (limit %" PRIu64 " dispatches)\n", cpu.pc, g_rt.dispatch_limit);
     g_rt.retrace_limit = retrace_limit;
     const RunStop stop = run(&cpu);
     report(&cpu, stop);

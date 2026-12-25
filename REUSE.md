@@ -52,7 +52,7 @@ files, which were then changed here:
   process.
 - New host-side code that replaces no library function: `native/gx_aurora.{cpp,h}`, `native/gx_layout.[ch]pp`,
   `native/gx_copies.[ch]pp`, `native/audio.[ch]`, `native/audio_sink.[ch]`, `native/host_sdl.[ch]`, `native/pace.[ch]`,
-  `native/realtime.[ch]`, `native/picture.[ch]`, `native/pad_script.[ch]`, `native/speaker.[ch]`, `native/module_path.[ch]`, and the
+  `native/realtime.[ch]`, `native/picture.[ch]`, `native/player_options.[ch]`, `native/pad_script.[ch]`, `native/speaker.[ch]`, `native/module_path.[ch]`, and the
   measuring tools `native/axprobe.[ch]` and `native/kpadprobe.[ch]`.
 
 ## External tools and references

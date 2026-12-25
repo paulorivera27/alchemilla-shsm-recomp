@@ -92,7 +92,7 @@ build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*
 | `--ax-layout FILE` | The audio layout descriptor |
 | `--kpad-layout FILE` | The controller tuning layout |
 | `--mesh-layout FILE` | The mesh layout |
-| `--limit N` | Dispatch limit after which the run stops (default 200000000); giving it also rules out a play session (see `THAWMERE_NAND`) |
+| `--limit N` | Dispatch limit after which the run stops (default 200000000; none in a play session, which a window run with `THAWMERE_NAND` set also is when nothing else rules it out); giving it also rules out a play session (see `THAWMERE_NAND`) |
 | `--retraces N` | Stops the run at the N-th signalled retrace, so runs of different module builds end at the same retrace; without `--limit` there is then no dispatch limit. Giving it also rules out a play session (see `THAWMERE_NAND`) |
 
 The run is headless unless `THAWMERE_GX=aurora` is set, and prints a report when it stops: stop reason, call stack and
@@ -183,8 +183,9 @@ Environment variables. Rows are grouped by area; the Details section after the t
   `THAWMERE_INPUT_LOG` are switches: `1` is on;
   unset or `0` is off (for `THAWMERE_WPAD_STAGE1` also empty); any other value is reported and off is used.
   `THAWMERE_GX_BYNAME` is a switch whose default depends on the mode (see Details).
-- `THAWMERE_GX`, `THAWMERE_ASPECT`, `THAWMERE_PICTURE_WIDTH`, `THAWMERE_PACE` and `THAWMERE_RES` list their values: any
-  other value is reported and the default is used.
+- `THAWMERE_GX`, `THAWMERE_ASPECT`, `THAWMERE_PICTURE_WIDTH`, `THAWMERE_PACE`, `THAWMERE_RES` and the settings of the
+  Window table, `THAWMERE_ANISOTROPY`, `THAWMERE_SCALING` and `THAWMERE_VOLUME` list their values: any other value is
+  reported and the default is used.
 - `THAWMERE_LANGUAGE`, `THAWMERE_SOUND` and `THAWMERE_SCREENSAVER` take one of their listed words exactly, in lower
   case: any other value is reported and ignored, so the stored setting (see Details, `SYSCONF`) is used if it holds a
   valid one, else the default.
@@ -214,6 +215,18 @@ Environment variables. Rows are grouped by area; the Details section after the t
 | `THAWMERE_NAND_LOG` | `1` | Adds one line per call with its arguments and result, and the folder's path |
 | `THAWMERE_SC_LOG` | `1` | Adds one line per call of the console settings library with its arguments and answer; the Bluetooth device arrays log only their size and result |
 
+### Window
+
+These need `THAWMERE_GX=aurora`. Each is independent of the others and of the render size, the aspect ratio and the
+picture width.
+
+| Variable | Values | Effect |
+|---|---|---|
+| `THAWMERE_DISPLAY` | `windowed\|fullscreen` | How the window starts (default `windowed`); `fullscreen` covers the desktop at its own resolution. F11 switches between the two at any time and is kept for this: like F9 it never reaches the controller bindings |
+| `THAWMERE_WINDOW` | `<width>x<height>`, `640x480` to `7680x4320` | The size the window starts with (default `1920x1080`). It is in the desktop's units: on a desktop scaled to 125% a `1920x1080` window covers 2400x1350 pixels. A tiling desktop can choose another size |
+| `THAWMERE_VSYNC` | `0\|1` | `1` waits for the refresh of the display, `0` (the default) does not where the display system allows it; see Details |
+| `THAWMERE_FPS` | `0\|1` | `1` shows the frames per second in the top left corner of the window, renewed twice a second (default `0`). Screenshots do not include it |
+
 ### Video
 
 | Variable | Values | Effect |
@@ -231,6 +244,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
 
 | Variable | Values | Effect |
 |---|---|---|
+| `THAWMERE_VOLUME` | `0` to `100` | With `THAWMERE_GX=aurora`: the volume of everything played, the Remote speaker included, in percent of the full level (default `100`). The file of `THAWMERE_AUDIO_SINK_FILE` keeps the full level |
 | `THAWMERE_RVLAX_POISON` | `links\|internal\|all` | Fills the library's private words with a marker, to find reads of state it should not need |
 | `THAWMERE_RVLAX_DUMP` | `1` | After the native audio library's report, prints the state it keeps on the host side (depop values and each owned voice's processing record), to compare two runs where guest memory cannot show a difference |
 | `THAWMERE_AUDIO_SINK_FILE` | `<file>` | Writes the library's output as a 32 kHz 16-bit stereo WAV |
@@ -242,7 +256,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
 |---|---|---|
 | `THAWMERE_PAD` | `<retrace:mask,...>` | Scripted controller for testing, with optional pointer, roll, stick, extension and gesture items; the controller library is native by default; see Details |
 | `THAWMERE_INPUT` | `<file>` | With `THAWMERE_GX=aurora`: the bindings file (default `$XDG_CONFIG_HOME/Thawmere/input.ini`, else `~/.config/Thawmere/input.ini`); set but empty is reported and the default used; see Details |
-| `THAWMERE_INPUT_LOG` | `0\|1` | In the window mode, on stderr with the retrace the event arrived at (the game usually gets it in the same one): each press and release of a key (F9 excepted) or mouse button, and the mouse position in the picture (`x/y`, -1 to 1, x to the right, y downwards, or `off` outside it), the last one of a retrace and the one before each press. Gamepad input is not logged |
+| `THAWMERE_INPUT_LOG` | `0\|1` | In the window mode, on stderr with the retrace the event arrived at (the game usually gets it in the same one): each press and release of a key (F9 and F11 excepted) or mouse button, and the mouse position in the picture (`x/y`, -1 to 1, x to the right, y downwards, or `off` outside it), the last one of a retrace and the one before each press. Gamepad input is not logged |
 | `THAWMERE_SPEAKER` | `0\|1` | The Remote speaker's sound in the window mode's live output (default `1`); any other value, the empty one included, is reported and `1` used; see Details |
 | `THAWMERE_SPEAKER_GAIN` | `<n>`, 0 to 200 | The Remote speaker's level in percent (default 100); an invalid value, the empty one included, is reported and 100 used |
 | `THAWMERE_SPEAKER_MUTE` | `honour\|ignore` | Whether muting the Remote speaker silences it on the host (default `honour`); any other value, the empty one included, is reported and `honour` used; see Details |
@@ -283,6 +297,8 @@ Environment variables. Rows are grouped by area; the Details section after the t
 | `THAWMERE_SCREENSAVER` | `on\|off` | The console's screen saver setting reported to the game; when it is unset or empty the stored setting is used if it holds a valid one, else `off`. It is reported at the end of a run and does not change the picture in the window |
 | `THAWMERE_PICTURE_WIDTH` | `640` to `720` | With `THAWMERE_GX=aurora`: how much of the console's 720-sample line the picture fills (default `720`, the whole width of the aspect ratio). A smaller number makes the picture narrower in proportion to its height, in a 16:9 window with bars at the sides; the mouse pointer follows it. A game can draw its 3D scene for a line that is not filled; with that number its shapes have their right proportions |
 | `THAWMERE_RES` | `auto`, `native`, `2x` to `8x`, `480p` to `3840p` | Render size with `THAWMERE_GX=aurora` (default `1080p`, whatever the window's size; a larger size such as `1440p` or `2160p` (4K) also gives the game's shadows more detail and needs a faster graphics card; `auto` renders at the window's size): `native` is the game's own 640x480, `2x` to `8x` are multiples of native (`1x` is native), `480p` to `3840p` are a line count, such as `1080p`; the picture is then scaled to the window |
+| `THAWMERE_ANISOTROPY` | `16`, `8` or `4` | With `THAWMERE_GX=aurora`: how sharp slanted surfaces stay where the game asks for its highest texture filtering, in samples (default `16`), and half as many where it asks for the middle level; `4` is what the game asks for |
+| `THAWMERE_SCALING` | `smooth\|area` | With `THAWMERE_GX=aurora`: how the picture is scaled to the window: `smooth` (the default) blends the nearest pixels, `area` averages every pixel a window pixel covers, which is cleaner when the render size is larger than the window |
 
 ### Pacing
 
@@ -385,7 +401,8 @@ Environment variables. Rows are grouped by area; the Details section after the t
   the others do not move up, so `gamepad = 2` means slot 2, not the second gamepad still connected. stderr says which
   slot each gamepad got.
 - Bindings: `<target> = <input>, <input>, ...` (up to 8) or `none`; a line replaces the target's bindings.
-  Inputs: `key:<SDL scancode name>` (such as `key:Space`, `key:Left Shift`), `mouse:left|right|middle|x1|x2`,
+  Inputs: `key:<SDL scancode name>` (such as `key:Space`, `key:Left Shift`; `key:F9` and `key:F11` have no effect),
+  `mouse:left|right|middle|x1|x2`,
   `pad:<button>` (`south`, `east`, `west`, `north`, `back`, `guide`, `start`, `lstick`, `rstick`, `lshoulder`,
   `rshoulder`, `dpup`, `dpdown`, `dpleft`, `dpright`), `pad:left|right` (sticks) and
   `pad:leftx|lefty|rightx|righty|ltrigger|rtrigger` (axes; above half way counts as pressed).
@@ -598,6 +615,19 @@ Environment variables. Rows are grouped by area; the Details section after the t
 - The report lists the calls per function, the current settings and the retrace state; an internal function of the
   replaced library being entered, a retrace wait without its guard, or a wait before the first video initialisation is
   reported as it happens and counted.
+
+**`THAWMERE_VSYNC`**
+
+- The game keeps its own time (see `THAWMERE_PACE`), so `1` does not make it smoother or faster; it only prevents torn
+  pictures where the display system would show them.
+- `1` waits for the refresh of the display; where the display system offers it, a frame that comes too late is shown at
+  once and may tear. `0` replaces a waiting frame by a newer one where that is possible, else shows frames at once
+  (they may tear), else waits as `1` does. The start line `gx: window` names the way in use.
+- With `1` the display must refresh at least 59.94 times a second (a normal 60 Hz display is enough): on a slower one
+  the game slows down to it and the sound
+  breaks up.
+- With `1` the game can stand still, Ctrl-C included, while its window is hidden (measured on a wlroots desktop); it
+  goes on when the window is shown again.
 
 **`THAWMERE_PACE`**
 
