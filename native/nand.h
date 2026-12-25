@@ -3,6 +3,7 @@
 #define THAWMERE_NAND_H
 
 #include "core/cpu.h"
+#include "state_io.h"
 #include "sym_map.h"
 
 #ifdef __cplusplus
@@ -68,6 +69,15 @@ void nand_set_space_query(NandSpaceFn fn);
 
 /** Sets a function to run between the look at a final entry and its open (tests only); NULL removes it. */
 void nand_set_open_hook(NandOpenFn fn);
+
+/** Returns true while a file is open. A state is neither saved nor loaded then. */
+bool nand_busy(void);
+
+/**
+ * Saves or loads the permission and attribute bytes the game gave the files it created, which NANDPrivateGetStatus
+ * returns and the host's files do not hold. Nothing else is saved; the files stay as they are.
+ */
+void nand_state(StateIo* io);
 
 /** Prints the count of each call and result. */
 void nand_report(void);

@@ -11,7 +11,7 @@
 #
 # Never overridable (hard): paths under private/, build/, modules/, dolrecomp-output/, Claude configs and key
 # files; restricted names in a path; disc, executable, archive, build-artifact and save extensions; ELF, RVZ, WIA,
-# WBFS, CISO and Wii/GameCube disc magic; Git LFS pointers; PowerPC disassembly; key-looking strings.
+# WBFS, CISO, save state and Wii/GameCube disc magic; Git LFS pointers; PowerPC disassembly; key-looking strings.
 # Approvable: media extensions, binary content, large text, very long lines, game-address dumps, symbol-map
 # lines, byte dumps, long hex strings and restricted names in content. A file passes these only when the local,
 # never-committed file $GIT_DIR/legal-approved.txt holds the line "<sha256>  <path>  <date>  <reason>" for the
@@ -31,7 +31,7 @@ NAME_PATH_RE='Silent[ _.-]?Hill|Shattered[ _.-]?Memories|Konami|Climax|Nintendo'
 NAME_CONTENT_RE='Silent[ _.-]?Hill|Shattered[ _.-]?Memories|Konami|Climax'
 NAME_CONTENT_OK='^README\.md$'
 SELF_RE='^scripts/legal-check\.sh$'
-HARD_EXT_RE='\.(dol|rel|elf|rvz|wia|iso|gcm|gcz|ciso|wbfs|wad|tik|tmd|cert|bin|arc|u8|szs|brres|tpl|thp|sav|dtm|raw|bnr|zip|7z|rar|tar|gz|xz|bz2|zst|so|a|o|dylib|dll|exe|profdata|profraw)$|\.nkit\.|\.s[0-9][0-9]$'
+HARD_EXT_RE='\.(dol|rel|elf|rvz|wia|iso|gcm|gcz|ciso|wbfs|wad|tik|tmd|cert|bin|arc|u8|szs|brres|tpl|thp|sav|state|dtm|raw|bnr|zip|7z|rar|tar|gz|xz|bz2|zst|so|a|o|dylib|dll|exe|profdata|profraw)$|\.nkit\.|\.s[0-9][0-9]$'
 MEDIA_EXT_RE='\.(png|jpe?g|bmp|tga|dds|gif|webp|mp4|mkv|webm|wav|ogg|mp3|flac)$'
 MNEMONICS='lwz|lwzu|lbz|lhz|stw|stwu|stb|sth|lfs|stfs|lfd|stfd|mflr|mtlr|mtctr|addi|addis|lis|li|ori|mr|cmpwi|cmplwi|rlwinm|bl|bne|beq|blt|bgt|ble|bge'
 DISASM_RE="^[[:space:]]*([0-9A-Fa-f]{8}:?[[:space:]]+([0-9A-Fa-f]{8}[[:space:]]+)?)?(($MNEMONICS)[[:space:]]+(%?r[0-9]|%?f[0-9]|0x|-?[0-9])|blr|bctr|nop)"
@@ -79,6 +79,7 @@ check_content() {
         57494101) fail "$f" "WIA disc image magic"; return ;;
         57424653) fail "$f" "WBFS disc image magic"; return ;;
         4349534f) fail "$f" "CISO disc image magic"; return ;;
+        54485753) fail "$f" "save state magic (the console's memory)"; return ;;
         504b0304|377abcaf|55aa382d|59617a30) fail "$f" "archive magic (zip/7z/U8/Yaz0)"; return ;;
     esac
     [ "$(magic_at "$tmp" 24 4)" = 5d1c9ea3 ] && { fail "$f" "Wii disc header magic"; return; }

@@ -52,11 +52,13 @@ printf 'x' >m.profdata; add m.profdata; staged fail ".profdata extension"
 printf 'x' >m.profraw; add m.profraw; staged fail ".profraw extension"
 : >empty.iso; add empty.iso; staged fail "empty .iso"
 python3 -I -c "open('big2.txt','w').write('a\n'*300000)"; add big2.txt; staged fail "text over size limit"
-head -c 2000 /dev/urandom >data.txt; add data.txt; staged fail "binary with .txt name"
+{ head -c 2000 /dev/urandom; printf '\0'; } >data.txt; add data.txt; staged fail "binary with .txt name"
 python3 -I -c "open('mixed.txt','wb').write(b'a\n'*180000 + bytes(range(256))*200)"; add mixed.txt; staged fail "text followed by binary"
 python3 -I -c "
 d=bytearray(64); d[24:28]=bytes.fromhex('5d1c9ea3'); open('disc.txt','wb').write(bytes(d))"; add disc.txt; staged fail "Wii disc magic"
 printf '\177ELF....' >prog.txt; add prog.txt; staged fail "ELF magic"
+printf 'THWSTATE....' >slot.txt; add slot.txt; staged fail "save state magic"
+printf 'x' >slot.state; add slot.state; staged fail "save state extension"
 printf '\177ELF....' >'0:x.dol'; add '0:x.dol'; staged fail "path that looks like a stage reference"
 for i in 1 2 3 4 5 6 7 8; do echo "x = 0x80${i}00000;"; done >src/addr.c; add src/addr.c; staged fail "address dump"
 python3 -I -c "print(' '.join('0x80%06x' % i for i in range(100)))" >src/oneline.c; add src/oneline.c; staged fail "addresses on one line"
@@ -69,7 +71,7 @@ printf 'PNGDATA\0\0' >fig.png; add fig.png; staged fail "png without approval"
 sha=$(sha256sum fig.png | cut -d' ' -f1)
 printf '%s  fig.png  2026-01-01  test\n' "$sha" >.git/legal-approved.txt; add fig.png; staged pass "png with matching approval"
 printf 'changed\0' >fig.png; add fig.png; staged fail "approved file edited afterwards"
-head -c 3000 /dev/urandom >'dump|'; add 'dump|'; staged fail "binary named with a regex metacharacter"
+{ head -c 3000 /dev/urandom; printf '\0'; } >'dump|'; add 'dump|'; staged fail "binary named with a regex metacharacter"
 printf 'other\0' >'x|fig.png'; add 'x|fig.png'; staged fail "approval regex bypass"
 
 printf 'MZ' >a.dol; sha=$(sha256sum a.dol | cut -d' ' -f1); printf '%s  a.dol  2026-01-01  t\n' "$sha" >.git/legal-approved.txt; add a.dol; staged fail "approval cannot override a never-extension"
@@ -102,7 +104,7 @@ rm -f .git/legal-approved.txt
 
 fresh
 ln -s target link; git add link; git commit -qm link
-rm link; head -c 2000 /dev/urandom >link; git add link
+rm link; { head -c 2000 /dev/urandom; printf '\0'; } >link; git add link
 verdict --staged fail "symlink replaced by a binary file"
 
 fresh
@@ -116,7 +118,7 @@ verdict --all pass "private/ removed from the tree"
 verdict --history fail "private/ file still in history"
 
 fresh
-head -c 2000 /dev/urandom >blob; cp blob a.txt; mkdir -p private; cp blob private/p.txt; git add a.txt; git add -f private/p.txt; git commit -qm both
+{ head -c 2000 /dev/urandom; printf '\0'; } >blob; cp blob a.txt; mkdir -p private; cp blob private/p.txt; git add a.txt; git add -f private/p.txt; git commit -qm both
 git rm -q -r private a.txt; git commit -qm rm
 verdict --history fail "same blob under a clean path and private/"
 
@@ -132,7 +134,7 @@ verdict --history fail "restricted name in history content"
 
 fresh
 printf 'ok\n' >a.c; git add a.c; git commit -qm a
-head -c 2000 /dev/urandom >blob.txt; printf '\177ELF' | cat - blob.txt >elf.bin2
+{ head -c 2000 /dev/urandom; printf '\0'; } >blob.txt; printf '\177ELF' | cat - blob.txt >elf.bin2
 sha=$(git hash-object -w elf.bin2); git tag lite "$sha"
 verdict --history fail "lightweight tag to an ELF blob"
 git tag -d lite >/dev/null

@@ -29,6 +29,9 @@ const KpadCore* kpad_hooks_core(void);
 /** Pointer requests: refused by native WPAD, retried after a refusal, and completions of superseded requests. */
 void kpad_hooks_requests(u64* refused, u64* retried, u64* superseded);
 
+/** Saves or loads the connect callbacks, the pointer requests, the counts of the report and kpad_core_state. */
+void kpad_hooks_state(StateIo* io);
+
 /** Prints the native KPAD report: tuning numbers (never their values), channels, calls; nothing when it is off. */
 void kpad_hooks_report(void);
 

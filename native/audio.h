@@ -4,6 +4,7 @@
 
 #include "audio_sink.h"
 #include "core/cpu.h"
+#include "state_io.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,6 +30,9 @@ void audio_sink_finish(void);
 
 /** Prints how many periods the sink delivered, how many found no new buffer and the capture state. */
 void audio_report(void);
+
+/** Saves or loads whether the sink plays and the buffer armed for its next period. */
+void audio_state(StateIo* io);
 
 #ifdef __cplusplus
 }

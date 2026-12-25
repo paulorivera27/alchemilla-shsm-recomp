@@ -244,6 +244,30 @@ Environment variables. Rows are grouped by area; the Details section after the t
 | `THAWMERE_NAND_LOG` | `1` | Adds one line per call with its arguments and result, and the folder's path |
 | `THAWMERE_SC_LOG` | `1` | Adds one line per call of the console settings library with its arguments and answer; the Bluetooth device arrays log only their size and result |
 
+### Save states
+
+A save state keeps the whole moment of a run, so the game can be resumed there at any time, also by a rebuilt runner or
+at another render size. In the window F5 saves to the current slot, F8 loads it and F6 goes to the next slot (1 to 9);
+a line in the bottom left corner tells what happened. A save keeps the state the slot held before as
+`<game ID>-<slot>-before.state`; to go back to it, name it in `THAWMERE_STATE_LOAD` or rename it to
+`<game ID>-<slot>.state`. These keys never reach the controller bindings.
+
+| Variable | Values | Effect |
+|---|---|---|
+| `THAWMERE_STATE_LOAD` | `<file>` | Goes on from this state as soon as the game has started its libraries; gives up after 7200 frames (two minutes) |
+| `THAWMERE_STATE_SAVE` | `<retrace>:<file>` | Saves a state at the first quiet moment from that retrace on |
+
+The files are `$XDG_DATA_HOME/Thawmere/states/<game ID>-<slot>.state` (else under `~/.local/share`). They hold the
+console's memory, which is the game's own data: never share them. A state does not hold the game's save files, which
+stay as they are when one is loaded. The parts of the picture the game keeps from earlier frames are not in a state
+either; the game draws them again.
+
+A state is taken between two frames when nothing is under way that it cannot hold (an open save file, data being
+unpacked); the key waits up to ten seconds for that and then says what was in the way. A state fits runs of the same
+mode: one saved in the window does not load without it. A state written by a runner whose saved values have changed
+since is refused, and the game goes on from where it was. The file is checked against damage, not against tampering:
+load only your own states.
+
 ### Window
 
 These need `THAWMERE_GX=aurora`. Each is independent of the others and of the render size, the aspect ratio and the
@@ -285,7 +309,7 @@ picture width.
 |---|---|---|
 | `THAWMERE_PAD` | `<retrace:mask,...>` | Scripted controller for testing, with optional pointer, roll, stick, extension and gesture items; the controller library is native by default; see Details |
 | `THAWMERE_INPUT` | `<file>` | With `THAWMERE_GX=aurora`: the bindings file (default `$XDG_CONFIG_HOME/Thawmere/input.ini`, else `~/.config/Thawmere/input.ini`); set but empty is reported and the default used; see Details |
-| `THAWMERE_INPUT_LOG` | `0\|1` | In the window mode, on stderr with the retrace the event arrived at (the game usually gets it in the same one): each press and release of a key (F9 and F11 excepted) or mouse button, and the mouse position in the picture (`x/y`, -1 to 1, x to the right, y downwards, or `off` outside it), the last one of a retrace and the one before each press. Gamepad input is not logged |
+| `THAWMERE_INPUT_LOG` | `0\|1` | In the window mode, on stderr with the retrace the event arrived at (the game usually gets it in the same one): each press and release of a key (F5, F6, F8, F9 and F11 excepted) or mouse button, and the mouse position in the picture (`x/y`, -1 to 1, x to the right, y downwards, or `off` outside it), the last one of a retrace and the one before each press. Gamepad input is not logged |
 | `THAWMERE_SPEAKER` | `0\|1` | The Remote speaker's sound in the window mode's live output (default `1`); any other value, the empty one included, is reported and `1` used; see Details |
 | `THAWMERE_SPEAKER_GAIN` | `<n>`, 0 to 200 | The Remote speaker's level in percent (default 100); an invalid value, the empty one included, is reported and 100 used |
 | `THAWMERE_SPEAKER_MUTE` | `honour\|ignore` | Whether muting the Remote speaker silences it on the host (default `honour`); any other value, the empty one included, is reported and `honour` used; see Details |
@@ -430,7 +454,7 @@ picture width.
   the others do not move up, so `gamepad = 2` means slot 2, not the second gamepad still connected. stderr says which
   slot each gamepad got.
 - Bindings: `<target> = <input>, <input>, ...` (up to 8) or `none`; a line replaces the target's bindings.
-  Inputs: `key:<SDL scancode name>` (such as `key:Space`, `key:Left Shift`; `key:F9` and `key:F11` have no effect),
+  Inputs: `key:<SDL scancode name>` (such as `key:Space`, `key:Left Shift`; `key:F5`, `key:F6`, `key:F8`, `key:F9` and `key:F11` have no effect),
   `mouse:left|right|middle|x1|x2`,
   `pad:<button>` (`south`, `east`, `west`, `north`, `back`, `guide`, `start`, `lstick`, `rstick`, `lshoulder`,
   `rshoulder`, `dpup`, `dpdown`, `dpleft`, `dpright`), `pad:left|right` (sticks) and

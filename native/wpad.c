@@ -122,6 +122,8 @@ static bool g_speaker_tap;
 static u64 g_encoder_logged;
 static bool g_script_valid;
 static bool g_script_connected;
+static bool g_script_wanted;
+static bool g_script_attach;
 static u64 g_script_connect_retrace;
 static Reply g_replies[WPAD_REPLIES_MAX];
 static u32 g_reply_count;
@@ -490,8 +492,8 @@ static u32 script_device(void) {
 }
 
 /**
- * Moves the script controller to the current retrace: its buttons, a reconnect on a press after a disconnect, and an
- * extension change when an extension item of the script takes effect.
+ * Moves the script controller to the current retrace: its buttons, a reconnect on a press after a disconnect, an
+ * extension change when an extension item of the script takes effect, and taking over channel 0 after a loaded state.
  */
 static void script_step(void) {
     if (!g_script_valid || !g_script_connected)
@@ -505,6 +507,11 @@ static void script_step(void) {
         fprintf(stderr, "[wpad] r%" PRIu64 " script buttons %04x\n", timers_retraces(), buttons);
     c->last_buttons = buttons;
     c->script_raw.buttons = buttons;
+    if (g_script_attach) {
+        g_script_attach = false;
+        wpad_set_connected(WPAD_SCRIPT_CHANNEL, true, script_device());
+        return;
+    }
     if (!c->connected && c->waiting_press && pressed)
         wpad_set_connected(WPAD_SCRIPT_CHANNEL, true, script_device());
     else if (c->connected && g_input.script.item_count && c->device_type != script_device())
@@ -1087,6 +1094,7 @@ static void kpad_connect_registered(CPUState* cpu, void* context) {
 }
 
 bool wpad_script_connect(void) {
+    g_script_wanted = true;
     if (!g_script_valid || g_script_connected)
         return false;
     g_script_connected = true;
@@ -1104,6 +1112,7 @@ static bool kpad_set_connect_callback(CPUState* cpu) {
     const u32 channel = hook_arg(cpu, 0);
     const u32 fn = hook_arg(cpu, 1);
     note("KPADSetConnectCallback (watched)", 2, channel, fn, 0, 0);
+    g_script_wanted = g_script_wanted || (channel == WPAD_SCRIPT_CHANNEL && fn);
     if (!g_script_valid || g_script_connected || channel != WPAD_SCRIPT_CHANNEL || !fn)
         return false;
     g_script_connected = hooks_after(cpu, kpad_connect_registered, &g_script_connected);
@@ -1279,6 +1288,8 @@ bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) 
     g_copy_size = 0;
     g_error_copy_size = 0;
     g_script_connected = false;
+    g_script_wanted = false;
+    g_script_attach = false;
     g_script_connect_retrace = 0;
     g_sync_cb = 0;
     g_sync_starts = 0;
@@ -1375,6 +1386,124 @@ bool wpad_active(void) {
 void wpad_callbacks_lost(u64* sampling, u64* requests) {
     *sampling = g_sampling_lost;
     *requests = g_reply_callbacks_lost;
+}
+
+/** Saves or loads what the game knows of a channel, its latest sample and its counts. */
+static void channel_state(StateIo* io, Channel* c) {
+    STATE_VALUE(io, c->connected);
+    STATE_VALUE(io, c->device_type);
+    STATE_VALUE(io, c->format);
+    STATE_VALUE(io, c->dpd_command);
+    STATE_VALUE(io, c->speaker_on);
+    STATE_VALUE(io, c->speaker_pending);
+    STATE_VALUE(io, c->sampling_cb);
+    STATE_VALUE(io, c->connect_cb);
+    STATE_VALUE(io, c->extension_cb);
+    STATE_VALUE(io, c->sample);
+    STATE_VALUE(io, c->sample_format);
+    STATE_VALUE(io, c->sample_device);
+    STATE_VALUE(io, c->sample_error);
+    STATE_VALUE(io, c->stream_credit);
+    STATE_VALUE(io, c->waiting_press);
+    STATE_VALUE(io, c->connected_samples);
+    STATE_VALUE(io, c->samples);
+    STATE_VALUE(io, c->reads);
+    STATE_VALUE(io, c->presses);
+    STATE_VALUE(io, c->motor_samples);
+    STATE_VALUE(io, c->pointer_samples);
+    STATE_VALUE(io, c->packets_accepted);
+    STATE_VALUE(io, c->packets_refused);
+    STATE_VALUE(io, c->speaker_commands);
+    STATE_VALUE(io, c->callbacks_cancelled);
+    if (c->device_type > WPAD_DEV_CLASSIC || c->format > WPAD_FORMAT_MAX || c->sample_format > WPAD_FORMAT_MAX)
+        state_fail(io);
+}
+
+/** Saves or loads the pending requests. */
+static void replies_state(StateIo* io) {
+    u32 count = g_reply_count;
+    STATE_VALUE(io, count);
+    if (count > WPAD_REPLIES_MAX)
+        state_fail(io);
+    if (!state_ok(io))
+        return;
+    g_reply_count = count;
+    state_bytes(io, g_replies, count * sizeof(g_replies[0]));
+    for (u32 i = 0; i < count; i++)
+        if ((u32)g_replies[i].kind > REPLY_SPEAKER || g_replies[i].channel > WPAD_NO_CHANNEL)
+            state_fail(io);
+}
+
+/** Saves or loads the speaker volume, the encoder calls not yet sent and the mutes; a load empties the queues. */
+static void speaker_state(StateIo* io) {
+    bool muted[WPAD_CHANNELS];
+    for (u32 ch = 0; ch < WPAD_CHANNELS; ch++)
+        muted[ch] = g_speaker.q[ch].muted;
+    STATE_VALUE(io, g_volume);
+    STATE_VALUE(io, g_speaker.taps);
+    STATE_VALUE(io, g_speaker.tap_next);
+    STATE_VALUE(io, muted);
+    bool valid = g_speaker.tap_next < SPEAKER_TAPS;
+    for (u32 i = 0; i < SPEAKER_TAPS; i++)
+        valid = valid && g_speaker.taps[i].count <= SPEAKER_TAP_SAMPLES;
+    if (!valid)
+        state_fail(io);
+    if (!state_loading(io) || !state_ok(io))
+        return;
+    speaker_set_volume(&g_speaker, g_volume);
+    for (u32 ch = 0; ch < WPAD_CHANNELS; ch++) {
+        speaker_disconnect(&g_speaker, ch);
+        if (muted[ch])
+            speaker_command(&g_speaker, ch, SPEAKER_COMMAND_MUTE);
+    }
+}
+
+/** Puts the script at the current retrace after a load and lets it take channel 0 at the next sample. */
+static void resume_script(void) {
+    if (!g_script_valid)
+        return;
+    const u64 now = timers_retraces();
+    Channel* c = &g_ch[WPAD_SCRIPT_CHANNEL];
+    host_input_script_seek(&g_input, now);
+    c->last_buttons = now ? (u16)pad_script_buttons(&g_input.script.pad, now - 1u) : 0;
+    c->script_raw.buttons = c->last_buttons;
+    const bool before = g_script_connected;
+    g_script_connected = g_script_wanted || c->connected || c->connected_samples;
+    g_script_attach = g_script_connected && !c->waiting_press;
+    if (g_script_connected && !before)
+        g_script_connect_retrace = now;
+}
+
+void wpad_state(StateIo* io) {
+    bool started = g_started;
+    state_begin(io, "wpad", 1);
+    STATE_VALUE(io, started);
+    STATE_VALUE(io, g_script_wanted);
+    STATE_VALUE(io, g_motor_enabled);
+    STATE_VALUE(io, g_sync_cb);
+    STATE_VALUE(io, g_alloc);
+    STATE_VALUE(io, g_free);
+    for (u32 ch = 0; ch < WPAD_CHANNELS; ch++)
+        channel_state(io, &g_ch[ch]);
+    replies_state(io);
+    speaker_state(io);
+    STATE_VALUE(io, g_refused_pointers);
+    STATE_VALUE(io, g_blc_calls);
+    STATE_VALUE(io, g_wbc_calls);
+    STATE_VALUE(io, g_reply_overflow);
+    STATE_VALUE(io, g_sampling_lost);
+    STATE_VALUE(io, g_reply_callbacks_lost);
+    STATE_VALUE(io, g_sync_starts);
+    state_end(io);
+    if (started != g_started)
+        state_fail(io);
+    if (!state_loading(io) || !state_ok(io))
+        return;
+    for (u32 ch = 0; ch < WPAD_CHANNELS; ch++) {
+        g_ch[ch].motor = false;
+        host_input_set_motor(&g_input, ch, false);
+    }
+    resume_script();
 }
 
 void wpad_report(void) {

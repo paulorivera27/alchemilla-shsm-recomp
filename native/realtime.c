@@ -202,3 +202,16 @@ void realtime_report(void) {
            g_opened ? "on" : "off", g_blocks, g_frames, g_starved, g_dropped, g_guard_waits, g_put_failures,
            g_opened ? (double)g_slowest : 1.0, g_volume);
 }
+
+void realtime_restart(void) {
+    if (!g_started)
+        return;
+    const uint64_t waits = g_pace.waits;
+    const uint64_t rebases = g_pace.rebases;
+    pace_init(&g_pace);
+    g_pace.waits = waits;
+    g_pace.rebases = rebases;
+    if (g_stream)
+        SDL_ClearAudioStream(g_stream);
+    g_level_ns = PACE_CUSHION_NS + g_extra_ns;
+}

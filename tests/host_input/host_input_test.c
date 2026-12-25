@@ -1907,6 +1907,37 @@ static void test_push_defaults(void) {
     fclose(report);
 }
 
+/** Returns how many gestures channel 0 has started after samples of the script at retrace. */
+static uint64_t fired_at(HostInput* in, uint64_t retrace, uint32_t samples) {
+    KpadHostSample s;
+    for (uint32_t i = 0; i < samples; i++) {
+        host_input_advance(in, 0.01f);
+        host_input_script_sample(in, retrace, 0, &s);
+    }
+    return in->ch[0].gestures_fired;
+}
+
+static void test_script_seek(void) {
+    HostInput in;
+    host_input_init(&in, NULL);
+    host_input_script_seek(&in, 100);
+    check(in.ch[0].gestures_fired == 0, "a seek without a script does nothing");
+    check(host_input_set_script(&in, "10:gesture=push,20:release=push,30:gesture=shake,40:gesture=down"),
+          "a script with gestures");
+    host_input_script_seek(&in, 15);
+    check(fired_at(&in, 15, 2) == 0, "a gesture of an earlier retrace does not run after a seek");
+    host_input_script_seek(&in, 10);
+    check(fired_at(&in, 10, 1) == 1, "one of the retrace sought starts");
+    host_input_script_seek(&in, 5);
+    check(fired_at(&in, 5, 1) == 1 && fired_at(&in, 10, 1) == 2, "after a seek backwards a later one starts in time");
+    host_input_script_seek(&in, 35);
+    KpadHostSample s;
+    host_input_script_sample(&in, 35, 0, &s);
+    host_input_script_sample(&in, 35, 0, &s);
+    check(in.ch[0].gestures_fired == 2 && s.ext_acc[1] != -1.0f, "a held shake goes on without a new start");
+    check(fired_at(&in, 40, 1) == 3, "the next gesture starts in time");
+}
+
 int main(void) {
     test_script_compat();
     test_script_items();
@@ -1937,5 +1968,6 @@ int main(void) {
     test_motion_queue();
     test_flick();
     test_push_defaults();
+    test_script_seek();
     return test_finish("host input test passed");
 }

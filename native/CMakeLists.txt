@@ -35,6 +35,9 @@ add_executable(thawmere-native
   pad_script.c
   host_input.c
   speaker.c
+  state.c
+  state_file.c
+  state_io.c
   stm.c
   wpad.c
   kpadprobe.c
@@ -85,6 +88,7 @@ set(THAWMERE_RUNNER_CORE
   gx.c
   hooks.c
   ios_info.c
+  state_io.c
   sym_map.c
   timers.c
   "${GXR}/src/core/cpu.c"
@@ -153,12 +157,12 @@ thawmere_add_test(gx-layout gx_hooks/layout_test.cpp gx_layout.cpp)
 thawmere_add_test(gx-indices gx/primitive_indices_test.cpp)
 target_include_directories(thawmere-gx-indices-test PRIVATE "${GXR}/graphics/aurora/include" "${GXR}/graphics/aurora/lib")
 thawmere_add_test(gxfifo CORE gxfifo/gxfifo_test.c gxfifo.c)
-thawmere_add_test(rvlax rvlax/core_test.c rvlax.c rvlax_dsp.c rvlax_layout.c)
+thawmere_add_test(rvlax rvlax/core_test.c rvlax.c state_io.c rvlax_dsp.c rvlax_layout.c)
 target_compile_options(thawmere-rvlax-test PRIVATE
   -fsanitize=float-cast-overflow
   -fno-sanitize-recover=float-cast-overflow)
 target_link_options(thawmere-rvlax-test PRIVATE -fsanitize=float-cast-overflow)
-thawmere_add_test(rvlax-voice rvlax/voice_test.c rvlax.c rvlax_dsp.c rvlax_layout.c)
+thawmere_add_test(rvlax-voice rvlax/voice_test.c rvlax.c state_io.c rvlax_dsp.c rvlax_layout.c)
 thawmere_add_test(rvlax-glue CORE rvlax/glue_test.c rvlax.c rvlax_dsp.c rvlax_hooks.c rvlax_layout.c)
 thawmere_add_test(sink audio/sink_test.c audio_sink.c)
 thawmere_add_test(fanout CORE audio/fanout_test.c)
@@ -218,3 +222,7 @@ target_include_directories(thawmere-gx-palette-test PRIVATE "${GXR}/graphics/aur
 target_link_libraries(thawmere-gx-palette-test PRIVATE aurora::core aurora::gx aurora::vi xxhash)
 thawmere_add_test(inflate CORE inflate/inflate_test.c inflate_hooks.c)
 target_link_libraries(thawmere-inflate-test PRIVATE zlib-ng::zlib)
+thawmere_add_test(state CORE state/state_test.c state_file.c)
+target_link_libraries(thawmere-state-test PRIVATE zlib-ng::zlib)
+thawmere_add_test(state-requests state/requests_test.c state.c state_file.c state_io.c)
+target_link_libraries(thawmere-state-requests-test PRIVATE zlib-ng::zlib)

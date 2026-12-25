@@ -289,6 +289,21 @@ void kpad_hooks_requests(u64* refused, u64* retried, u64* superseded) {
     *superseded = g_dpd_superseded;
 }
 
+void kpad_hooks_state(StateIo* io) {
+    state_begin(io, "kpad_hooks", 1);
+    STATE_VALUE(io, g_connect_cb);
+    STATE_VALUE(io, g_request);
+    STATE_VALUE(io, g_retry);
+    STATE_VALUE(io, g_refused_buffers);
+    STATE_VALUE(io, g_dpd_refused);
+    STATE_VALUE(io, g_dpd_retried);
+    STATE_VALUE(io, g_dpd_superseded);
+    for (size_t i = 0; i < NAME_COUNT; i++)
+        STATE_VALUE(io, g_names[i].calls);
+    state_end(io);
+    kpad_core_state(&g_core, io);
+}
+
 void kpad_hooks_report(void) {
     if (!g_active)
         return;

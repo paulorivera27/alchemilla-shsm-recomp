@@ -3,6 +3,7 @@
 #define THAWMERE_GX_AURORA_H
 
 #include "core/cpu.h"
+#include "state_io.h"
 #include "sym_map.h"
 
 #ifdef __cplusplus
@@ -42,6 +43,25 @@ bool gx_aurora_capturing(void);
  * is receiving vertex bytes.
  */
 void gx_aurora_frame(u64 retrace);
+
+/** Returns the number of presents so far, frames that could not be opened included. */
+u64 gx_aurora_presents(void);
+
+/**
+ * Waits for the decoder and returns whether the graphics state can be saved or loaded now (gx_hooks_busy). Always true
+ * without a window.
+ */
+bool gx_aurora_state_ready(void);
+
+/**
+ * Saves or loads the graphics state (gx_hooks_state), after the timers. A save first writes the texture copies on their
+ * way back to guest memory there, so save that memory later; a load drops them, and the screenshots of retraces before
+ * the one loaded. Nothing without a window.
+ */
+void gx_aurora_state(StateIo* io);
+
+/** Shows a line of text over the picture for three seconds. */
+void gx_aurora_notice(const char* text);
 
 /** Prints the bytes, frames and Aurora log counts. */
 void gx_aurora_report(void);

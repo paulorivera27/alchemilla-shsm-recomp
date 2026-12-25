@@ -3,6 +3,7 @@
 #define THAWMERE_GXFIFO_H
 
 #include "core/cpu.h"
+#include "state_io.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -38,6 +39,9 @@ u64 gxfifo_redirects(void);
 
 /** Returns the number of bytes stored to the write-gather pipe. */
 u64 gxfifo_bytes(void);
+
+/** Saves or loads the FIFO registers, the unfinished burst and the pipe byte count. */
+void gxfifo_state(StateIo* io);
 
 #ifdef __cplusplus
 }

@@ -3,6 +3,7 @@
 #define THAWMERE_RVLAX_HOOKS_H
 
 #include "core/cpu.h"
+#include "state_io.h"
 #include "sym_map.h"
 
 #ifdef __cplusplus
@@ -57,6 +58,15 @@ u64 rvlax_hooks_guard_skipped(void);
 
 /** Returns the entry address of the pure function that last violated the guard, 0 if none; for tests. */
 u32 rvlax_hooks_guard_last_function(void);
+
+/** Returns true while a guarded call, a frame or a guest call of the library is in progress. */
+bool rvlax_hooks_busy(void);
+
+/**
+ * Saves or loads the library's state (rvlax_state) and the counts of the guard and the tripwire. A state is refused
+ * when the output buffers are at another address.
+ */
+void rvlax_hooks_state(StateIo* io);
 
 /** Returns true when rvlax_hooks_init turned the native library on. */
 bool rvlax_active(void);

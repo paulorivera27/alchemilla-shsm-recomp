@@ -36,6 +36,7 @@ dolrecomp-output/
 *.tpl
 *.thp
 *.sav
+*.state
 *.s[0-9][0-9]
 *.dtm
 *.raw

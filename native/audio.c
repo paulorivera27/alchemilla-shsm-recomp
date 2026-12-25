@@ -2,6 +2,7 @@
 #include "audio.h"
 
 #include "audio_sink.h"
+#include "state_io.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -85,4 +86,13 @@ void audio_report(void) {
     printf("audio sink    : %" PRIu64 " periods sent (%" PRIu64 " frames), %" PRIu64 " unfed, %" PRIu64 " oversize%s\n",
            g_sink.periods_sent, g_sink.frames_sent, g_sink.periods_unfed, g_sink.oversize,
            g_sink_file ? ", capturing" : "");
+}
+
+void audio_state(StateIo* io) {
+    state_begin(io, "audio-sink", 1);
+    STATE_VALUE(io, g_sink.started);
+    STATE_VALUE(io, g_sink.armed);
+    STATE_VALUE(io, g_sink.address);
+    STATE_VALUE(io, g_sink.length);
+    state_end(io);
 }

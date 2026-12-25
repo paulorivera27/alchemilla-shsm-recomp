@@ -3,6 +3,7 @@
 #define THAWMERE_EVENTS_H
 
 #include "core/cpu.h"
+#include "state_io.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -75,6 +76,12 @@ u64 events_delivered(void);
 
 /** Returns the number of callbacks run so far that a timer raised. */
 u64 events_timer_delivered(void);
+
+/** Saves or loads the queued callbacks, the counts and the guest contexts the delivery uses. */
+void events_state(StateIo* io);
+
+/** Returns whether a callback is running, which no state can hold. */
+bool events_busy(void);
 
 #ifdef __cplusplus
 }

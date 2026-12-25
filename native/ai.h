@@ -4,6 +4,7 @@
 
 #include "core/cpu.h"
 #include "sym_map.h"
+#include "state_io.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,6 +24,9 @@ bool ai_hooks_init(const SymMap* map);
 
 /** Prints the state and counts of the native library; prints nothing when it is not in use. */
 void ai_report(void);
+
+/** Saves or loads the audio interface: its callback, its buffer and whether it plays. */
+void ai_state(StateIo* io);
 
 #ifdef __cplusplus
 }

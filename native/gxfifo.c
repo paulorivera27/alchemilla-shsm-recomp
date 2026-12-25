@@ -2,6 +2,8 @@
 // Adapted from the GX FIFO of the chainbound project at cc6ab72 (same author, GPL-3.0-or-later).
 #include "gxfifo.h"
 
+#include "state_io.h"
+
 #include <string.h>
 
 #define WGPIPE 0xCC008000u
@@ -129,4 +131,20 @@ u64 gxfifo_redirects(void) {
 
 u64 gxfifo_bytes(void) {
     return g_bytes;
+}
+
+void gxfifo_state(StateIo* io) {
+    state_begin(io, "gx-fifo", 1);
+    STATE_VALUE(io, g_base);
+    STATE_VALUE(io, g_end);
+    STATE_VALUE(io, g_wptr);
+    STATE_VALUE(io, g_wrapped);
+    STATE_VALUE(io, g_base_set);
+    STATE_VALUE(io, g_end_set);
+    STATE_VALUE(io, g_burst);
+    STATE_VALUE(io, g_burst_fill);
+    if (g_burst_fill >= BURST)
+        state_fail(io);
+    STATE_VALUE(io, g_bytes);
+    state_end(io);
 }

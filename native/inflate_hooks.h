@@ -51,6 +51,9 @@ InflateHooksStats inflate_hooks_stats(void);
  */
 void inflate_hooks_report(void);
 
+/** Returns whether a decompression is under way, which no state can hold. */
+bool inflate_hooks_busy(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -29,6 +29,7 @@
 #include "realtime.h"
 #include "rvlax_hooks.h"
 #include "sc.h"
+#include "state.h"
 #include "stm.h"
 #include "sym_map.h"
 #include "system.h"
@@ -98,6 +99,7 @@ typedef struct Runtime {
 } Runtime;
 
 static Runtime g_rt;
+static CPUState* g_cpu;
 static volatile sig_atomic_t g_interrupted;
 
 static void on_signal(int sig) {
@@ -326,6 +328,53 @@ static void window_retrace(u64 retrace) {
     gx_aurora_frame(retrace);
 }
 
+/** Saves or loads the CPU, the run loop's own state and the console's memory. */
+static void runner_state(StateIo* io) {
+    CPUState* cpu = g_cpu;
+    state_begin(io, "cpu", 1);
+    STATE_VALUE(io, cpu->gpr);
+    STATE_VALUE(io, cpu->fpr);
+    STATE_VALUE(io, cpu->ps1);
+    STATE_VALUE(io, cpu->pc);
+    STATE_VALUE(io, cpu->lr);
+    STATE_VALUE(io, cpu->ctr);
+    STATE_VALUE(io, cpu->cr);
+    STATE_VALUE(io, cpu->xer);
+    STATE_VALUE(io, cpu->fpscr);
+    STATE_VALUE(io, cpu->msr);
+    STATE_VALUE(io, cpu->srr0);
+    STATE_VALUE(io, cpu->srr1);
+    STATE_VALUE(io, cpu->dar);
+    STATE_VALUE(io, cpu->dsisr);
+    STATE_VALUE(io, cpu->ear);
+    STATE_VALUE(io, cpu->hid2);
+    STATE_VALUE(io, cpu->timebase);
+    STATE_VALUE(io, cpu->sr);
+    STATE_VALUE(io, cpu->gqr);
+    STATE_VALUE(io, cpu->exception);
+    STATE_VALUE(io, cpu->program_exception);
+    STATE_VALUE(io, cpu->tlb_last_vps);
+    STATE_VALUE(io, cpu->tlb_last_index);
+    STATE_VALUE(io, cpu->tlb_invalidate_count);
+    STATE_VALUE(io, cpu->locked_cache_tag);
+    STATE_VALUE(io, cpu->locked_cache_valid);
+    STATE_VALUE(io, cpu->reserve_addr);
+    STATE_VALUE(io, cpu->reserve_valid);
+    STATE_VALUE(io, g_rt.cycle_remainder);
+    STATE_VALUE(io, g_rt.confirm_idle);
+    state_end(io);
+    state_begin(io, "memory", 1);
+    state_bytes(io, cpu->ram, cpu->ram_size);
+    state_bytes(io, cpu->exram, cpu->exram_size);
+    state_end(io);
+    if (!state_loading(io) || !state_ok(io))
+        return;
+    cpu->downcount = 0;
+    cpu->cycle_budget = 0;
+    if (g_rt.module->on_state_loaded)
+        g_rt.module->on_state_loaded(cpu);
+}
+
 static RunStop run(CPUState* cpu) {
     u64 heartbeat_at = HEARTBEAT_DISPATCHES;
     u64 quiet_activity = activity();
@@ -341,6 +390,8 @@ static RunStop run(CPUState* cpu) {
             fprintf(stderr, "[hb] pc=%08x %-28s dispatches=%" PRIu64 " mmio=%" PRIu64 " retraces=%" PRIu64 "\n",
                     cpu->pc, name ? name : "", g_rt.dispatches, g_rt.mmio_total, timers_retraces());
         }
+        if (g_state_wanted)
+            state_poll();
         if (cpu->timebase >= g_timers_due) {
             timers_poll(cpu);
             if (timers_retraces() >= g_rt.retrace_limit)
@@ -775,6 +826,8 @@ int main(int argc, char** argv) {
     else
         printf("running from %08x (limit %" PRIu64 " dispatches)\n", cpu.pc, g_rt.dispatch_limit);
     g_rt.retrace_limit = retrace_limit;
+    g_cpu = &cpu;
+    state_init(boot.disc_id, runner_state);
     const RunStop stop = run(&cpu);
     report(&cpu, stop);
     system_report();
@@ -799,6 +852,7 @@ int main(int argc, char** argv) {
     gx_hooks_report();
     gx_shadow_report();
     vi_native_report();
+    state_report();
     host_sdl_stop();
     realtime_stop();
     gx_aurora_shutdown();

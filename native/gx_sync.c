@@ -3,6 +3,7 @@
 
 #include "events.h"
 #include "gxfifo.h"
+#include "state_io.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -279,4 +280,17 @@ void gx_sync_report(void) {
     for (u32 i = 0; i < CALL_KINDS; i++)
         printf(" %s=%" PRIu64, kHooks[i].name, g_calls[i]);
     printf("\n");
+}
+
+void gx_sync_state(StateIo* io) {
+    state_begin(io, "gx-sync", 1);
+    STATE_VALUE(io, g_break_pending);
+    STATE_VALUE(io, g_break_pending_count);
+    if (g_break_pending_count > BREAK_PENDING_MAX)
+        state_fail(io);
+    STATE_VALUE(io, g_token);
+    STATE_VALUE(io, g_cpu_attached);
+    STATE_VALUE(io, g_cpu_fifo);
+    STATE_VALUE(io, g_bytes_at_attach);
+    state_end(io);
 }

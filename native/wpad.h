@@ -6,6 +6,7 @@
 #include "host_input.h"
 #include "kpad.h"
 #include "pad_script.h"
+#include "state_io.h"
 #include "sym_map.h"
 
 #ifdef __cplusplus
@@ -200,6 +201,17 @@ void wpad_script_raw(u32 channel, WpadRaw* out);
 
 /** Returns channel's data format and the pointer command in effect through the two pointers. */
 void wpad_channel_state(u32 channel, u32* format, u32* dpd_command);
+
+/**
+ * Saves or loads the console side of native WPAD: the channels as the game knows them, the callbacks, the pending
+ * requests, the motor gate, the speaker volume and mutes, the encoder calls not yet sent and the counts of the report.
+ * The input source stays that of this run. After a load the motors are off, the speaker queues are empty and a script
+ * is at the current retrace (host_input_script_seek), so timers_retraces must give the loaded number already; a script
+ * takes channel 0 at the next sample unless the game has not asked for a controller yet or has disconnected it. A
+ * state is refused when WPADInit was called in only one of the two runs and when a count, index, device type or format
+ * is out of range.
+ */
+void wpad_state(StateIo* io);
 
 /** Prints the native WPAD report, then the host input and speaker lines; nothing when it is off. */
 void wpad_report(void);

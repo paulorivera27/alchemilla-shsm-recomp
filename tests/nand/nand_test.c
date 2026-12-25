@@ -1584,6 +1584,79 @@ static void test_log(void) {
     nand_shutdown();
 }
 
+#define STATE_AT_VERSION 16u
+#define STATE_AT_VALUES 24u
+
+/** Loads size bytes of a saved state and returns whether they were accepted. */
+static bool state_loads(const uint8_t* data, size_t size) {
+    StateIo io;
+    state_io_load(&io, data, size);
+    nand_state(&io);
+    return state_ok(&io);
+}
+
+/** Saves the state into io and returns whether that worked. */
+static bool state_saves(StateIo* io) {
+    state_io_save(io);
+    nand_state(io);
+    return state_ok(io);
+}
+
+/** Returns whether the saved state is refused with value added to the byte at offset. */
+static bool state_refused_with(StateIo* saved, size_t offset, uint8_t value) {
+    saved->data[offset] = (uint8_t)(saved->data[offset] + value);
+    const bool refused = !state_loads(saved->data, saved->size);
+    saved->data[offset] = (uint8_t)(saved->data[offset] - value);
+    return refused;
+}
+
+/** Checks that a truncated state and one of another version are refused. */
+static void check_state_refusals(StateIo* saved) {
+    check(!state_loads(saved->data, saved->size - 1u) && !state_loads(saved->data, STATE_AT_VALUES + 2u) &&
+              !state_loads(saved->data, 0),
+          "a truncated state is refused");
+    check(state_refused_with(saved, STATE_AT_VERSION, 1), "a state of another version is refused");
+}
+
+#define STATE_AT_PATH (STATE_AT_VALUES + 4u)
+#define STATE_PATH_SIZE 64u
+
+/** Creates path with perm and attr. */
+static s32 create_with(const char* path, u32 perm, u32 attr) {
+    return call(F_PRIVATE_CREATE, str(path), perm, attr, 0, 0, 0, 0);
+}
+
+/** Returns whether the status of path gives perm and attr. */
+static bool status_is(const char* path, u8 perm, u8 attr) {
+    return status(path) == OK && *ram(OUT + 6u, 1) == attr && *ram(OUT + 7u, 1) == perm;
+}
+
+static void test_state(void) {
+    start_root("r-state", "ZZZZ01", true);
+    check(create_with("one", 0x3C, 5) == OK && create_with("two", 0x34, 6) == OK, "two files are created");
+    check(!nand_busy(), "nothing is open");
+    check(open_("one", 0, A_READ) == OK && nand_busy(), "an open file is busy");
+    check(close_(0) == OK && !nand_busy(), "and no longer after the close");
+    StateIo saved;
+    check(state_saves(&saved), "a state is saved");
+
+    check(del("one") == OK && create_with("one", 0x30, 0) == OK && create_with("three", 0x3F, 7) == OK,
+          "the run goes on after the state");
+    check(state_loads(saved.data, saved.size), "the state is loaded");
+    check(status_is("one", 0x3C, 5) && status_is("two", 0x34, 6), "the files have the bytes of the saved moment");
+    check(status_is("three", 0x30, 0), "a file the state does not know has the default ones");
+    start_root("r-state", "ZZZZ01", true);
+    check(status_is("two", 0x30, 0), "a new run does not know them");
+    check(state_loads(saved.data, saved.size) && status_is("two", 0x34, 6), "until the state is loaded");
+
+    check_state_refusals(&saved);
+    check(state_refused_with(&saved, STATE_AT_VALUES, 1), "a state with a bad count is refused");
+    memset(saved.data + STATE_AT_PATH, 'x', STATE_PATH_SIZE);
+    check(!state_loads(saved.data, saved.size), "a state with a path without an end is refused");
+    state_io_free(&saved);
+    nand_shutdown();
+}
+
 /** Runs every test with standard error captured in the log file; returns the exit code. */
 static int run_tests(void) {
     fflush(stderr);
@@ -1631,6 +1704,7 @@ static int run_tests(void) {
     test_exchanged();
     test_planted();
     test_kept_descriptor();
+    test_state();
 
     fflush(stderr);
     dup2(saved_stderr, 2);

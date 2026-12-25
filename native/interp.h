@@ -3,6 +3,7 @@
 #define THAWMERE_INTERP_H
 
 #include "core/cpu.h"
+#include "state_io.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,6 +26,9 @@ void interp_cache_control(CPUState* cpu, u8 operation, u32 ea, u32 cia);
 
 /** Returns the number of instructions that could not be decoded. */
 u64 interp_unhandled(void);
+
+/** Saves or loads the special purpose registers kept outside the CPU state. */
+void interp_state(StateIo* io);
 
 #ifdef __cplusplus
 }

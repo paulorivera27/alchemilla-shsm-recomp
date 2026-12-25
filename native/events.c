@@ -2,6 +2,7 @@
 #include "events.h"
 
 #include "boot.h"
+#include "state_io.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -258,4 +259,32 @@ bool events_call_value(CPUState* cpu, u32 fn, const u32* args, u32 argc, u32* va
 
 bool events_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
     return events_call_value(cpu, fn, args, argc, NULL);
+}
+
+void events_state(StateIo* io) {
+    state_begin(io, "events", 1);
+    STATE_VALUE(io, g_count);
+    if (g_count > EVENT_QUEUE_MAX)
+        state_fail(io);
+    for (u32 i = 0; i < g_count && state_ok(io); i++) {
+        Event* event = &g_queue[state_loading(io) ? i : (g_head + i) % EVENT_QUEUE_MAX];
+        STATE_VALUE(io, event->fn);
+        STATE_VALUE(io, event->args);
+        STATE_VALUE(io, event->argc);
+        if (event->argc > EVENT_ARG_MAX)
+            state_fail(io);
+        STATE_VALUE(io, event->timer);
+        STATE_VALUE(io, event->owner);
+    }
+    if (state_loading(io))
+        g_head = 0;
+    STATE_VALUE(io, g_delivered);
+    STATE_VALUE(io, g_timer_delivered);
+    STATE_VALUE(io, g_interrupt_context);
+    STATE_VALUE(io, g_resume_context);
+    state_end(io);
+}
+
+bool events_busy(void) {
+    return g_delivering;
 }

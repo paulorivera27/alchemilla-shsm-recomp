@@ -3,6 +3,7 @@
 
 #include "events.h"
 #include "hooks.h"
+#include "state_io.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -397,6 +398,10 @@ void timers_set_retrace_observer(void (*observer)(u64 retrace)) {
     g_retrace_observer = observer;
 }
 
+bool timers_retrace_running(void) {
+    return g_retrace_state == RETRACE_RUNNING;
+}
+
 u64 timers_retraces(void) {
     return g_retraces;
 }
@@ -426,4 +431,39 @@ void timers_report(CPUState* cpu) {
                g_native_source ? g_native_count() : mem_read32(cpu, g_retrace_count));
         break;
     }
+}
+
+void timers_state(StateIo* io) {
+    state_begin(io, "timers", 1);
+    STATE_VALUE(io, g_dec_value);
+    STATE_VALUE(io, g_dec_loaded_at);
+    STATE_VALUE(io, g_dec_armed);
+    STATE_VALUE(io, g_dec_exceptions);
+    u32 retrace_state = g_retrace_state;
+    STATE_VALUE(io, retrace_state);
+    if (state_loading(io) && (retrace_state != RETRACE_RUNNING || g_retrace_state != RETRACE_RUNNING))
+        state_fail(io);
+    STATE_VALUE(io, g_retrace_start);
+    STATE_VALUE(io, g_next_slot);
+    STATE_VALUE(io, g_next_retrace);
+    STATE_VALUE(io, g_retraces);
+    STATE_VALUE(io, g_retraces_held);
+    STATE_VALUE(io, g_retrace_held);
+    STATE_VALUE(io, g_retrace_released);
+    STATE_VALUE(io, g_tick_running);
+    STATE_VALUE(io, g_tick_next);
+    STATE_VALUE(io, g_tick_period);
+    STATE_VALUE(io, g_tick_handled);
+    STATE_VALUE(io, g_tick_skipped);
+    STATE_VALUE(io, g_clock_running);
+    STATE_VALUE(io, g_clock_next);
+    STATE_VALUE(io, g_clock_period);
+    STATE_VALUE(io, g_clock_handled);
+    STATE_VALUE(io, g_clock_skipped);
+    if (state_loading(io) &&
+        ((g_tick_running && (!g_tick_fn || !g_tick_period)) || (g_clock_running && (!g_clock_fn || !g_clock_period))))
+        state_fail(io);
+    state_end(io);
+    if (state_loading(io))
+        refresh_due();
 }

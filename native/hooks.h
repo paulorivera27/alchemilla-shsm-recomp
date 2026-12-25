@@ -4,6 +4,7 @@
 
 #include "core/cpu.h"
 #include "sym_map.h"
+#include "state_io.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -133,6 +134,12 @@ void hook_return(CPUState* cpu, u32 value);
  * the bound check. A size of 0 needs only the address to be mapped.
  */
 u8* guest_range(CPUState* cpu, u32 addr, u32 size);
+
+/** Saves or loads the calls let through whose dispatch is still to come. */
+void hooks_state(StateIo* io);
+
+/** Returns whether a watched return is pending, which no state can hold. */
+bool hooks_busy(void);
 
 #ifdef __cplusplus
 }

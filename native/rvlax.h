@@ -4,6 +4,7 @@
 
 #include "rvlax_dsp.h"
 #include "rvlax_layout.h"
+#include "state_io.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -153,6 +154,13 @@ void rvlax_init(Rvlax* rx);
  * and all voices; every other entry point is inactive until the next init. Makes no guest callback of its own.
  */
 void rvlax_quit(Rvlax* rx);
+
+/**
+ * Saves or loads everything the library keeps apart from guest memory: voices, callbacks, volumes, mix and Remote
+ * stores and counters. The guest access, layout, wiring, poison setting and conversion tables stay those of rx. A state
+ * is refused while a frame or a guest call of the library is in progress, and when an index or count is out of range.
+ */
+void rvlax_state(Rvlax* rx, StateIo* io);
 
 /** AXIsInit. */
 bool rvlax_is_init(const Rvlax* rx);

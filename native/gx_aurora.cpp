@@ -14,6 +14,7 @@ extern "C" {
 #include "picture.h"
 #include "player_options.h"
 #include "sc.h"
+#include "state.h"
 #include "timers.h"
 }
 
@@ -139,6 +140,13 @@ FpsCounter g_fps;
 /** The size the window had last while it was not fullscreen, in the desktop's units. */
 PlayerWindowSize g_window_size;
 u32 g_shots_written;
+/** A short text over the picture and the time it goes away. */
+struct Notice {
+    std::string text;
+    std::chrono::steady_clock::time_point until{};
+};
+Notice g_notice;
+u64 g_presents;
 constexpr u32 kKinds = 7u;
 u64 g_resolved[kKinds];
 u64 g_unresolved[kKinds];
@@ -700,7 +708,8 @@ AuroraBackend backend_from_env() {
 
 /**
  * Handles the runner's own keys: the press of F9 asks for a capture of the next frame (and of the frames of a burst),
- * the press of F11 switches between the window and fullscreen. Returns whether the event belongs to one of them, their
+ * the press of F11 switches between the window and fullscreen, and F5, F6 and F8 save a state, change its slot and load
+ * it. Returns whether the event belongs to one of them, their
  * repeats and releases included.
  */
 bool handle_runner_key(const SDL_Event& event) {
@@ -715,6 +724,18 @@ bool handle_runner_key(const SDL_Event& event) {
             g_burst_wait = 0;
             std::printf("[capture] requested at retrace %" PRIu64 "\n", timers_retraces());
         }
+        return true;
+    case SDL_SCANCODE_F5:
+        if (pressed)
+            state_request_save();
+        return true;
+    case SDL_SCANCODE_F6:
+        if (pressed)
+            state_next_slot();
+        return true;
+    case SDL_SCANCODE_F8:
+        if (pressed)
+            state_request_load();
         return true;
     case SDL_SCANCODE_F11:
         if (pressed)
@@ -794,6 +815,19 @@ void begin_frame(u64 retrace) {
     aurora::gx::fifo::set_state_only(!g_frame_open);
 }
 
+/** Draws text over the picture and outside every screenshot, with a shadow, its top left corner at x and y. */
+void draw_text(const char* text, float x, float y, float size) {
+    const float shadow = size / 16.0f;
+    ImDrawList* list = ImGui::GetForegroundDrawList();
+    list->AddText(ImGui::GetFont(), size, ImVec2(x + shadow, y + shadow), IM_COL32(0, 0, 0, 255), text);
+    list->AddText(ImGui::GetFont(), size, ImVec2(x, y), IM_COL32(255, 255, 255, 255), text);
+}
+
+/** Returns the size of the text drawn over the picture. */
+float overlay_text_size() {
+    return std::max(16.0f, ImGui::GetIO().DisplaySize.y / 45.0f);
+}
+
 /**
  * Counts a rendered frame and, with THAWMERE_FPS, draws the frames per second in the top left corner of the window,
  * over the picture and outside every screenshot. The number is the mean of the last half second or more; none is drawn
@@ -818,12 +852,20 @@ void draw_fps_counter() {
         return;
     char text[32];
     std::snprintf(text, sizeof text, "%.1f FPS", g_fps.rate);
-    const float size = std::max(16.0f, ImGui::GetIO().DisplaySize.y / 45.0f);
-    const float margin = size / 2.0f;
-    const float shadow = size / 16.0f;
-    ImDrawList* list = ImGui::GetForegroundDrawList();
-    list->AddText(ImGui::GetFont(), size, ImVec2(margin + shadow, margin + shadow), IM_COL32(0, 0, 0, 255), text);
-    list->AddText(ImGui::GetFont(), size, ImVec2(margin, margin), IM_COL32(255, 255, 255, 255), text);
+    const float size = overlay_text_size();
+    draw_text(text, size / 2.0f, size / 2.0f, size);
+}
+
+/** Draws the notice in the bottom left corner until its time is over. Call while a frame is open. */
+void draw_notice() {
+    if (g_notice.text.empty())
+        return;
+    if (std::chrono::steady_clock::now() >= g_notice.until) {
+        g_notice.text.clear();
+        return;
+    }
+    const float size = overlay_text_size();
+    draw_text(g_notice.text.c_str(), size / 2.0f, ImGui::GetIO().DisplaySize.y - size * 1.5f, size);
 }
 
 /** Decodes every queued command, stamped with the retrace, and adds the time it took to the drain totals. */
@@ -892,6 +934,7 @@ void present(u64 retrace) {
         if (shot)
             aurora_request_framebuffer_readback();
         draw_fps_counter();
+        draw_notice();
         aurora_end_frame();
         g_copy_readbacks_up_to = aurora_copy_readbacks_requested();
         g_frame_open = false;
@@ -913,6 +956,7 @@ void present(u64 retrace) {
         if (aurora::gx::fifo::reached_token() != gx_hooks_last_draw_sync())
             g_skip_token_mismatches++;
     }
+    g_presents++;
     pump_events();
     host_sdl_frame();
     begin_frame(retrace);
@@ -1076,6 +1120,41 @@ void gx_aurora_frame(u64 retrace) {
     else if (std::chrono::steady_clock::now() - g_last_pump > kPumpGap && wait_for_decoder(g_wait_pump)) {
         pump_events();
     }
+}
+
+u64 gx_aurora_presents(void) {
+    return g_presents;
+}
+
+bool gx_aurora_state_ready(void) {
+    WaitStat wait{};
+    return !g_open || (wait_for_decoder(wait) && !gx_hooks_busy());
+}
+
+void gx_aurora_state(StateIo* io) {
+    if (!g_open)
+        return;
+    if (!state_loading(io))
+        apply_copy_readbacks();
+    gx_hooks_state(g_cpu, io);
+    if (!state_loading(io) || !state_ok(io))
+        return;
+    g_token_held = false;
+    const uint64_t requested = aurora_copy_readbacks_requested();
+    const auto deadline = std::chrono::steady_clock::now() + kReadbackWait;
+    while (aurora_copy_readbacks_pending(requested) && std::chrono::steady_clock::now() < deadline)
+        aurora_pump_framebuffer_readback();
+    aurora_take_copy_readbacks(
+        requested, [](const void*, const uint8_t*, uint32_t, uint32_t, uint32_t, uint32_t, void*) {}, nullptr);
+    g_copy_readbacks_up_to = requested;
+    const u64 retrace = timers_retraces();
+    g_shot_next = static_cast<size_t>(std::lower_bound(g_shot_retraces.begin(), g_shot_retraces.end(), retrace) -
+                                      g_shot_retraces.begin());
+    g_hitch.retrace = retrace;
+}
+
+void gx_aurora_notice(const char* text) {
+    g_notice = {text, std::chrono::steady_clock::now() + std::chrono::seconds(3)};
 }
 
 void gx_aurora_report(void) {

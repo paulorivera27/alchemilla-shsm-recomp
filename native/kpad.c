@@ -423,6 +423,29 @@ void kpad_core_enable_aiming(KpadCore* core, uint32_t channel) {
         core->ch[channel].aiming = true;
 }
 
+/** Returns true when the indexes, counts and device type of c are in range. */
+static bool channel_valid(const KpadChannel* c) {
+    return c->head < KPAD_RING && c->pending <= c->samples && c->last_bad <= c->samples &&
+           c->device_type <= KPAD_DEV_CLASSIC;
+}
+
+void kpad_core_state(KpadCore* core, StateIo* io) {
+    bool initialised = core->initialised;
+    state_begin(io, "kpad", 1);
+    STATE_VALUE(io, initialised);
+    STATE_VALUE(io, core->ch);
+    STATE_VALUE(io, core->revise_values);
+    STATE_VALUE(io, core->revise_counts);
+    STATE_VALUE(io, core->revise_value_count);
+    STATE_VALUE(io, core->revise_other);
+    state_end(io);
+    bool valid = initialised == core->initialised && core->revise_value_count <= KPAD_REVISE_VALUES_MAX;
+    for (uint32_t i = 0; i < KPAD_CHANNELS; i++)
+        valid = valid && channel_valid(&core->ch[i]);
+    if (!valid)
+        state_fail(io);
+}
+
 static void put32(uint8_t* p, uint32_t v) {
     p[0] = (uint8_t)(v >> 24);
     p[1] = (uint8_t)(v >> 16);

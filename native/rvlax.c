@@ -318,6 +318,45 @@ void rvlax_quit(Rvlax* rx) {
     guest_call(rx, rx->wiring.ai_register_callback, none, 1);
 }
 
+/** Returns true when rx is between two frames and every index, count and enumeration it holds is in range. */
+static bool state_valid(const Rvlax* rx) {
+    for (uint32_t i = 0; i < RVLAX_VOICES_MAX; i++)
+        if ((uint32_t)rx->voices[i].state > RVLAX_VOICE_RESERVED)
+            return false;
+    return !rx->depth && !rx->in_frame && rx->buffer_next < RVLAX_BUFFERS && rx->remote_head < RVLAX_REMOTE_CAPACITY &&
+           rx->remote_left <= RVLAX_REMOTE_CAPACITY;
+}
+
+void rvlax_state(Rvlax* rx, StateIo* io) {
+    state_begin(io, "rvlax", 1);
+    STATE_VALUE(io, rx->initialised);
+    STATE_VALUE(io, rx->epoch);
+    STATE_VALUE(io, rx->voices);
+    STATE_VALUE(io, rx->frame_callback);
+    STATE_VALUE(io, rx->aux_callback);
+    STATE_VALUE(io, rx->aux_context);
+    STATE_VALUE(io, rx->mode);
+    STATE_VALUE(io, rx->master_volume);
+    STATE_VALUE(io, rx->master_previous);
+    STATE_VALUE(io, rx->aux_volume);
+    STATE_VALUE(io, rx->aux_previous);
+    STATE_VALUE(io, rx->cycle_limit);
+    STATE_VALUE(io, rx->buffer_next);
+    STATE_VALUE(io, rx->depop);
+    STATE_VALUE(io, rx->acc);
+    STATE_VALUE(io, rx->remote_depop);
+    STATE_VALUE(io, rx->remote_acc);
+    STATE_VALUE(io, rx->depth);
+    STATE_VALUE(io, rx->in_frame);
+    STATE_VALUE(io, rx->remote);
+    STATE_VALUE(io, rx->remote_head);
+    STATE_VALUE(io, rx->remote_left);
+    STATE_VALUE(io, rx->counters);
+    state_end(io);
+    if (!state_valid(rx))
+        state_fail(io);
+}
+
 bool rvlax_is_init(const Rvlax* rx) {
     return rx->initialised;
 }

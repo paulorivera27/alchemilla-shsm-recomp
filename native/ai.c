@@ -5,6 +5,7 @@
 #include "audio_sink.h"
 #include "events.h"
 #include "hooks.h"
+#include "state_io.h"
 #include "timers.h"
 
 #include <inttypes.h>
@@ -203,4 +204,15 @@ void ai_report(void) {
            g_ai.initialised ? "initialised" : "not initialised", g_ai.started ? "DMA started" : "DMA stopped",
            g_ai.periods, skipped, g_ai.callbacks_queued, g_ai.callbacks_cancelled, g_ai.registrations, g_ai.inits,
            g_ai.stack_given);
+}
+
+void ai_state(StateIo* io) {
+    state_begin(io, "ai", 1);
+    STATE_VALUE(io, g_ai.initialised);
+    STATE_VALUE(io, g_ai.started);
+    STATE_VALUE(io, g_ai.callback);
+    STATE_VALUE(io, g_ai.address);
+    STATE_VALUE(io, g_ai.length);
+    STATE_VALUE(io, g_ai.playing_length);
+    state_end(io);
 }

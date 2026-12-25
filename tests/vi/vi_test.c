@@ -860,6 +860,84 @@ static void test_log(void) {
     unsetenv("THAWMERE_VI_LOG");
 }
 
+#define STATE_AT_VERSION 16u
+#define STATE_AT_VALUES 24u
+
+/** Loads size bytes of a saved state and returns whether they were accepted. */
+static bool state_loads(const uint8_t* data, size_t size) {
+    StateIo io;
+    state_io_load(&io, data, size);
+    vi_state(&io);
+    return state_ok(&io);
+}
+
+/** Saves the state into io and returns whether that worked. */
+static bool state_saves(StateIo* io) {
+    state_io_save(io);
+    vi_state(io);
+    return state_ok(io);
+}
+
+/** Returns whether the saved state is refused with value added to the byte at offset. */
+static bool state_refused_with(StateIo* saved, size_t offset, uint8_t value) {
+    saved->data[offset] = (uint8_t)(saved->data[offset] + value);
+    const bool refused = !state_loads(saved->data, saved->size);
+    saved->data[offset] = (uint8_t)(saved->data[offset] - value);
+    return refused;
+}
+
+/** Checks that a truncated state and one of another version are refused. */
+static void check_state_refusals(StateIo* saved) {
+    check(!state_loads(saved->data, saved->size - 1u) && !state_loads(saved->data, STATE_AT_VALUES + 2u) &&
+              !state_loads(saved->data, 0),
+          "a truncated state is refused");
+    check(state_refused_with(saved, STATE_AT_VERSION, 1), "a state of another version is refused");
+}
+
+#define STATE_AT_QUEUE (STATE_AT_VALUES + 1u)
+#define STATE_AT_SCAN (STATE_AT_VALUES + 26u)
+
+static void test_state(void) {
+    check(fresh(), "registration for a state");
+    init_at(START_TB);
+    call("VISetPreRetraceCallback", PRE_CALLBACK);
+    configure(6, 608, 448);
+    poll_at(retrace_at(1));
+    poll_at(retrace_at(2));
+    deliver();
+    call("VISetBlack", 0);
+    call("VIFlush", 0);
+    StateIo saved;
+    check(state_saves(&saved), "a state is saved");
+
+    configure(0, 640, 480);
+    call("VISetPreRetraceCallback", 0);
+    call("VISetPostRetraceCallback", POST_CALLBACK);
+    poll_at(retrace_at(3));
+    deliver();
+    call("VISetBlack", 1);
+    check(!vi_native_black(), "the run went on after the state");
+    g_configured = 0;
+    check(state_loads(saved.data, saved.size), "the state is loaded");
+    check(g_configured == 1 && g_tv_mode == 6 && g_width == 608 && g_height == 448,
+          "a load passes the loaded render mode on");
+    check(call("VIGetScanMode", 0) == 2 && call("VIGetTvFormat", 0) == 1 && call("VIGetRetraceCount", 0) == 2 &&
+              vi_native_black(),
+          "the getters answer as at the saved moment");
+    poll_at(retrace_at(4));
+    check(deliver() == 2 && call_is(0, PRE_CALLBACK, 3) && call_is(1, OS_WAKEUP, QUEUE),
+          "the next retrace counts on and runs the saved callback only");
+    check(!vi_native_black(), "the flush pending in the state applies at the next retrace");
+
+    check_state_refusals(&saved);
+    check(state_refused_with(&saved, STATE_AT_QUEUE, 8), "a state with another wait queue is refused");
+    check(state_refused_with(&saved, STATE_AT_SCAN, 1), "a state with an unknown scan mode is refused");
+    check(state_loads(saved.data, saved.size), "the unchanged state is still accepted");
+    check(fresh() && !state_loads(saved.data, saved.size) && g_configured == 0,
+          "a state is refused before VIInit and configures nothing");
+    state_io_free(&saved);
+}
+
 int main(void) {
     snprintf(g_base, sizeof(g_base), "/tmp/thawmere-vi-test-XXXXXX");
     if (!mkdtemp(g_base)) {
@@ -892,6 +970,7 @@ int main(void) {
     test_wait_lines();
     test_internal();
     test_log();
+    test_state();
 
     fflush(stderr);
     dup2(saved_stderr, 2);

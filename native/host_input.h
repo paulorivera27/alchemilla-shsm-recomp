@@ -384,6 +384,12 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out);
  */
 void host_input_script_sample(HostInput* input, uint64_t retrace, uint16_t buttons, KpadHostSample* out);
 
+/**
+ * Moves the script to retrace as if it had been followed until then: its gestures of earlier retraces are held or
+ * released without running now, and those of retrace and later start in time. Does nothing without a script.
+ */
+void host_input_script_seek(HostInput* input, uint64_t retrace);
+
 /** Sets whether the motor of channel runs. */
 void host_input_set_motor(HostInput* input, uint32_t channel, bool on);
 

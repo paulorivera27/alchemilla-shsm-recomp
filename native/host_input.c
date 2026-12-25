@@ -1898,6 +1898,20 @@ void host_input_script_sample(HostInput* input, uint64_t retrace, uint16_t butto
         c->pointer_samples++;
 }
 
+void host_input_script_seek(HostInput* input, uint64_t retrace) {
+    if (!input->script_valid)
+        return;
+    HostChannel* c = &input->ch[0];
+    const HostScript* s = &input->script;
+    clear_motion(c);
+    memset(c->gestures, 0, sizeof(c->gestures));
+    for (uint32_t i = 0; i < s->item_count && s->items[i].retrace < retrace; i++)
+        if (s->items[i].kind == SI_GESTURE || s->items[i].kind == SI_RELEASE)
+            c->gestures[s->items[i].u].held = s->items[i].kind == SI_GESTURE;
+    c->gestures[HOST_GESTURE_REPEAT].running = c->gestures[HOST_GESTURE_REPEAT].held;
+    c->gestures[HOST_GESTURE_SHAKE].running = c->gestures[HOST_GESTURE_SHAKE].held;
+}
+
 void host_input_set_motor(HostInput* input, uint32_t channel, bool on) {
     if (channel < HOST_CHANNELS)
         input->ch[channel].motor = on;

@@ -5,6 +5,7 @@
 #include "core/cpu.h"
 #include "hooks.h"
 #include "sym_map.h"
+#include "state_io.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -52,6 +53,9 @@ void gx_hooks_frame_end(u32 frame_bytes);
 
 /** Prints how often and where in a frame the game flushes, waits for draw done, sets and reads draw syncs. */
 void gx_hooks_report(void);
+
+/** Saves or loads the pending break points and the draw sync token of the runs without the by-name library. */
+void gx_state(StateIo* io);
 
 #ifdef __cplusplus
 }

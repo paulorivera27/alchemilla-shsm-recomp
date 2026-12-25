@@ -4,6 +4,7 @@
 
 #include "kpad_sample.h"
 #include "kpad_tuning.h"
+#include "state_io.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -185,6 +186,12 @@ void kpad_core_set_revise(KpadCore* core, uint32_t channel, int32_t mode);
 
 /** KPADEnableAimingMode: recorded; it changes no record. */
 void kpad_core_enable_aiming(KpadCore* core, uint32_t channel);
+
+/**
+ * Saves or loads the channels and the revise mode counts; the tuning numbers stay those of core. A state is refused
+ * when KPADInit was called in only one of the two runs and when an index, count or device type is out of range.
+ */
+void kpad_core_state(KpadCore* core, StateIo* io);
 
 /** Encodes status as the 0xB0-byte big-endian record, unused bytes 0. */
 void kpad_encode_status(const KpadStatus* status, uint8_t out[KPAD_RECORD_SIZE]);

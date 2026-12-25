@@ -4,6 +4,7 @@
 
 #include "core/cpu.h"
 #include "hooks.h"
+#include "state_io.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -47,6 +48,14 @@ bool vi_native_register(CPUState* cpu, const SymMap* map, const SymMap* verified
 
 /** Returns the black state in force (VISetBlack applies at the first retrace after VIFlush); true before any change. */
 bool vi_native_black(void);
+
+/**
+ * Saves or loads the state of native video: the current and pending settings, a pending flush, the retrace count, the
+ * callbacks, the gamma and the counts of the report. A load passes the loaded render mode, if one was configured, to
+ * the configure function. A state is refused when VIInit was called in only one of the two runs, when the wait queue is
+ * at another address and when a render mode is out of range.
+ */
+void vi_state(StateIo* io);
 
 /** Prints the calls per name, the settings and the retrace state; prints nothing when native video is not registered.
  */

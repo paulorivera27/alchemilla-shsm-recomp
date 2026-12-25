@@ -3,6 +3,7 @@
 #define THAWMERE_LOCKED_CACHE_H
 
 #include "core/cpu.h"
+#include "state_io.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,6 +27,9 @@ typedef void (*LockedCacheBarrierFn)(void);
 
 /** Sets the write barrier; NULL removes it. */
 void locked_cache_set_write_barrier(LockedCacheBarrierFn fn);
+
+/** Saves or loads the locked cache and its DMA registers. */
+void locked_cache_state(StateIo* io);
 
 #ifdef __cplusplus
 }

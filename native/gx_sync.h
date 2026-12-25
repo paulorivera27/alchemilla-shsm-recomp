@@ -6,6 +6,7 @@
 #include "gx.h"
 #include "hooks.h"
 #include "sym_map.h"
+#include "state_io.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -73,6 +74,9 @@ void gx_sync_flush(void);
 
 /** Prints the calls handled per replacement. */
 void gx_sync_report(void);
+
+/** Saves or loads the pending break points, the draw sync token and the recorded CPU FIFO object. */
+void gx_sync_state(StateIo* io);
 
 #ifdef __cplusplus
 }

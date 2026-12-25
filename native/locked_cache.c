@@ -2,6 +2,8 @@
 // Adapted from the locked cache of the chainbound project at 081d55b (same author, GPL-3.0-or-later).
 #include "locked_cache.h"
 
+#include "state_io.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -121,4 +123,12 @@ bool locked_cache_spr_read(u16 spr, u32* out) {
         return true;
     }
     return false;
+}
+
+void locked_cache_state(StateIo* io) {
+    state_begin(io, "locked-cache", 1);
+    STATE_VALUE(io, g_cache);
+    STATE_VALUE(io, g_dmau);
+    STATE_VALUE(io, g_dmal);
+    state_end(io);
 }

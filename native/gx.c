@@ -3,6 +3,7 @@
 
 #include "events.h"
 #include "hooks.h"
+#include "state_io.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -227,4 +228,14 @@ void gx_hooks_init(const SymMap* map) {
     } else {
         fprintf(stderr, "[gx] GXDisableBreakPt not found in the map, break points not hooked\n");
     }
+}
+
+void gx_state(StateIo* io) {
+    state_begin(io, "gx", 1);
+    STATE_VALUE(io, g_break_pending);
+    STATE_VALUE(io, g_break_pending_count);
+    if (g_break_pending_count > BREAK_PENDING_MAX)
+        state_fail(io);
+    STATE_VALUE(io, g_draw_sync_token);
+    state_end(io);
 }

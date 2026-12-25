@@ -26,6 +26,9 @@ void realtime_stop(void);
 /** Prints the pacing and live output counts; prints nothing when realtime_start was not called. */
 void realtime_report(void);
 
+/** Starts the pace afresh at the next retrace and drops the queued audio, for a jump to another point of the game. */
+void realtime_restart(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -3,6 +3,7 @@
 #define THAWMERE_GX_HOOKS_H
 
 #include "core/cpu.h"
+#include "state_io.h"
 #include "sym_map.h"
 
 #ifdef __cplusplus
@@ -111,6 +112,19 @@ bool gx_byname_draw_open(void);
  * while a replaced call is still open.
  */
 void gx_shadow_report(void);
+
+/**
+ * Returns whether the graphics state cannot be saved or loaded now: outside the by-name mode, inside a draw, or with a
+ * command or a display list unfinished. Call with the decoder idle.
+ */
+bool gx_hooks_busy(void);
+
+/**
+ * Saves or loads the graphics state: the records of the by-name library and the registers Aurora holds. A load forgets
+ * the texture copies and has every texture read again from guest memory at its next use. Call with the
+ * decoder idle and gx_hooks_busy false.
+ */
+void gx_hooks_state(CPUState* cpu, StateIo* io);
 
 #ifdef __cplusplus
 }

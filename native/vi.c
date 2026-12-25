@@ -658,6 +658,39 @@ bool vi_native_black(void) {
     return g_current.black;
 }
 
+/** Returns true when the render mode of settings is one VIConfigure accepts, or none was configured. */
+static bool settings_valid(const Settings* s) {
+    return s->scan <= SCAN_PROGRESSIVE && s->width <= EFB_WIDTH_MAX && s->height <= EFB_HEIGHT_MAX &&
+           !s->width == !s->height;
+}
+
+void vi_state(StateIo* io) {
+    bool initialised = g_initialised;
+    u32 queue = g_queue;
+    state_begin(io, "vi", 1);
+    STATE_VALUE(io, initialised);
+    STATE_VALUE(io, queue);
+    STATE_VALUE(io, g_flush_pending);
+    STATE_VALUE(io, g_retrace_count);
+    STATE_VALUE(io, g_pre_callback);
+    STATE_VALUE(io, g_post_callback);
+    STATE_VALUE(io, g_gamma);
+    STATE_VALUE(io, g_current);
+    STATE_VALUE(io, g_pending);
+    STATE_VALUE(io, g_calls);
+    STATE_VALUE(io, g_refused);
+    STATE_VALUE(io, g_frame_buffer_changes);
+    STATE_VALUE(io, g_waits);
+    STATE_VALUE(io, g_waits_before_init);
+    STATE_VALUE(io, g_unguarded);
+    STATE_VALUE(io, g_peak_pending);
+    state_end(io);
+    if (initialised != g_initialised || queue != g_queue || !settings_valid(&g_current) || !settings_valid(&g_pending))
+        state_fail(io);
+    if (state_loading(io) && state_ok(io) && g_configure && g_current.width)
+        g_configure(g_current.tv_format << 2 | g_current.scan, g_current.width, g_current.height);
+}
+
 /** Prints the calls of the names from first up to (not including) end on one line, or nothing when there are none. */
 static bool print_calls(const char* label, ViFn first, ViFn end) {
     bool any = false;

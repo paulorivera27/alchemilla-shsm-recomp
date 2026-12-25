@@ -3,6 +3,7 @@
 #include "interp.h"
 
 #include "locked_cache.h"
+#include "state_io.h"
 #include "timers.h"
 
 #include <stdio.h>
@@ -499,4 +500,10 @@ void interp_instruction(CPUState* cpu, u32 raw, u32 cia) {
     }
     if (cpu->pc == cia)
         cpu->pc = next;
+}
+
+void interp_state(StateIo* io) {
+    state_begin(io, "spr", 1);
+    STATE_VALUE(io, g_spr);
+    state_end(io);
 }

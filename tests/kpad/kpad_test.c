@@ -1199,6 +1199,146 @@ static void test_hooks(CPUState* cpu) {
     deliver(cpu);
 }
 
+#define STATE_AT_VERSION 16u
+#define STATE_AT_VALUES 24u
+
+/** Loads size bytes of a saved state and returns whether they were accepted. */
+static bool state_loads(const uint8_t* data, size_t size) {
+    StateIo io;
+    state_io_load(&io, data, size);
+    kpad_hooks_state(&io);
+    return state_ok(&io);
+}
+
+/** Saves the state into io and returns whether that worked. */
+static bool state_saves(StateIo* io) {
+    state_io_save(io);
+    kpad_hooks_state(io);
+    return state_ok(io);
+}
+
+/** Returns whether the saved state is refused with value added to the byte at offset. */
+static bool state_refused_with(StateIo* saved, size_t offset, uint8_t value) {
+    saved->data[offset] = (uint8_t)(saved->data[offset] + value);
+    const bool refused = !state_loads(saved->data, saved->size);
+    saved->data[offset] = (uint8_t)(saved->data[offset] - value);
+    return refused;
+}
+
+/** Checks that a truncated state and one of another version are refused. */
+static void check_state_refusals(StateIo* saved) {
+    check(!state_loads(saved->data, saved->size - 1u) && !state_loads(saved->data, STATE_AT_VALUES + 2u) &&
+              !state_loads(saved->data, 0),
+          "a truncated state is refused");
+    check(state_refused_with(saved, STATE_AT_VERSION, 1), "a state of another version is refused");
+}
+
+/** Loads a saved core state into core and returns whether it was accepted. */
+static bool core_loads(KpadCore* core, const StateIo* saved) {
+    StateIo io;
+    state_io_load(&io, saved->data, saved->size);
+    kpad_core_state(core, &io);
+    return state_ok(&io);
+}
+
+/** Saves core into io and returns whether it was accepted. */
+static bool core_saves(KpadCore* core, StateIo* io) {
+    state_io_save(io);
+    kpad_core_state(core, io);
+    return state_ok(io);
+}
+
+/** Pushes samples with changing buttons and pointer and reads them; the encoded records go to out, zero after them. */
+static void play_on(KpadCore* core, uint8_t out[KPAD_RING * KPAD_RECORD_SIZE]) {
+    memset(out, 0, KPAD_RING * KPAD_RECORD_SIZE);
+    for (uint32_t i = 0; i < 6u; i++) {
+        KpadHostSample h = rest_host(KPAD_DEV_NUNCHUK);
+        h.buttons = i & 1u ? BUTTON_A : BUTTON_B;
+        h.pointer = true;
+        h.pos[0] = (float)i / 10.0f;
+        kpad_core_push(core, 0, &h, true);
+    }
+    KpadStatus rec[KPAD_RING];
+    const uint32_t k = kpad_core_read(core, 0, rec, 16);
+    for (uint32_t i = 0; i < k; i++)
+        kpad_encode_status(&rec[i], out + i * KPAD_RECORD_SIZE);
+}
+
+static void test_core_state(void) {
+    static uint8_t expected[KPAD_RING * KPAD_RECORD_SIZE];
+    static uint8_t got[KPAD_RING * KPAD_RECORD_SIZE];
+    KpadCore core;
+    fresh(&core, KPAD_DEV_NUNCHUK);
+    kpad_core_set_pos_param(&core, 0, 0.1f, 0.5f);
+    kpad_core_set_revise(&core, 0, 1);
+    kpad_core_enable_aiming(&core, 0);
+    play_on(&core, got);
+    StateIo saved;
+    check(core_saves(&core, &saved), "a core state is saved");
+    play_on(&core, expected);
+
+    connected(&core, KPAD_DEV_CORE);
+    check(core_loads(&core, &saved), "another core loads it");
+    check(core.tuning.f1 == 0.1f && core.ch[0].aiming && core.ch[0].revise == 1, "the tuning stays, the modes load");
+    play_on(&core, got);
+    check(memcmp(got, expected, sizeof(got)) == 0, "the records after a load are those of the run never left");
+    KpadCore before_init;
+    kpad_core_reset(&before_init);
+    check(!core_loads(&before_init, &saved), "a state is refused before KPADInit");
+    state_io_free(&saved);
+
+    const KpadCore good = core;
+    for (uint32_t i = 0; i < 4u; i++) {
+        core = good;
+        if (i == 0)
+            core.ch[1].head = KPAD_RING;
+        else if (i == 1)
+            core.ch[1].pending = core.ch[1].samples + 1u;
+        else if (i == 2)
+            core.ch[1].device_type = KPAD_DEV_CLASSIC + 1u;
+        else
+            core.revise_value_count = KPAD_REVISE_VALUES_MAX + 1u;
+        core_saves(&core, &saved);
+        core = good;
+        check(!core_loads(&core, &saved), "a state with a bad index, count or device type is refused");
+        state_io_free(&saved);
+    }
+}
+
+/** The state of the hooks with a pointer request pending on native WPAD's side. */
+static void test_hooks_state(CPUState* cpu) {
+    check(start(cpu, "1:800", NULL), "native KPAD starts for a state");
+    deliver(cpu);
+    call(cpu, "KPADInit", 0, 0, 0);
+    call(cpu, "KPADSetConnectCallback", 0, FAKE_KPAD_CB, 0);
+    deliver(cpu);
+    StateIo saved;
+    check(state_saves(&saved), "a state of the hooks is saved");
+    StateIo wpad;
+    state_io_save(&wpad);
+    wpad_state(&wpad);
+    check(state_ok(&wpad), "and one of native WPAD");
+
+    call(cpu, "KPADSetConnectCallback", 0, 0, 0);
+    wpad_set_connected(0, true, WPAD_DEV_CLASSIC);
+    wpad_retrace(1);
+    check(kpad_hooks_core()->ch[0].format == 8, "the run goes on with another device");
+    check(state_loads(saved.data, saved.size), "the state is loaded");
+    StateIo load;
+    state_io_load(&load, wpad.data, wpad.size);
+    wpad_state(&load);
+    check(state_ok(&load) && kpad_hooks_core()->ch[0].format == 0, "with native WPAD's");
+    deliver(cpu);
+    wpad_retrace(2);
+    check(kpad_hooks_core()->ch[0].format == 5 && call(cpu, "wpad_get_dpd_command", 0, 0, 0) == 1,
+          "the pointer request pending in the state completes and sets the format");
+    check(call(cpu, "KPADSetConnectCallback", 0, FAKE_KPAD_CB, 0) == FAKE_KPAD_CB, "the connect callback is back");
+    deliver(cpu);
+    check_state_refusals(&saved);
+    state_io_free(&saved);
+    state_io_free(&wpad);
+}
+
 int main(void) {
     test_v1_edges();
     test_v2_queue();
@@ -1217,6 +1357,7 @@ int main(void) {
     test_v18_fields();
     test_v18_init();
     test_v20_limit();
+    test_core_state();
     CPUState cpu;
     if (!cpu_init(&cpu))
         return 2;
@@ -1225,6 +1366,7 @@ int main(void) {
     if (!g_map.entries)
         return 2;
     test_hooks(&cpu);
+    test_hooks_state(&cpu);
     free(g_map.entries);
     cpu_free(&cpu);
     return test_finish("kpad test: all tests passed");

@@ -4,6 +4,7 @@
 
 #include "core/cpu.h"
 #include "sym_map.h"
+#include "state_io.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -121,6 +122,9 @@ void timers_dec_write(CPUState* cpu, u32 value);
 /** Returns the number of decrementer exceptions raised. */
 u64 timers_dec_exceptions(void);
 
+/** Returns whether the retrace tick runs. */
+bool timers_retrace_running(void);
+
 /** Returns the number of retraces signalled. */
 u64 timers_retraces(void);
 
@@ -130,6 +134,12 @@ void timers_set_retrace_observer(void (*observer)(u64 retrace));
 
 /** Prints the decrementer and retrace state. */
 void timers_report(CPUState* cpu);
+
+/**
+ * Saves or loads the decrementer, the retrace grid with the retrace count, the native tick and the second clock. A load
+ * fails while the retrace tick, or a tick or clock the state has running, was never started in this process.
+ */
+void timers_state(StateIo* io);
 
 #ifdef __cplusplus
 }

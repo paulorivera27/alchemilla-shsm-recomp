@@ -1758,6 +1758,32 @@ void nand_hooks_init(const SymMap* map) {
             fprintf(stderr, "[nand] %s is not in the map; left to game code\n", g_calls[i].name);
 }
 
+bool nand_busy(void) {
+    for (u32 i = 0; i < NAND_HANDLE_MAX; i++)
+        if (g_handles[i].used)
+            return true;
+    return false;
+}
+
+void nand_state(StateIo* io) {
+    u32 count = g_meta_count;
+    state_begin(io, "nand", 1);
+    STATE_VALUE(io, count);
+    if (state_loading(io) && state_ok(io))
+        g_meta_count = 0;
+    for (u32 i = 0; i < count && state_ok(io); i++) {
+        Meta meta = {0};
+        if (!state_loading(io))
+            meta = g_meta[i];
+        STATE_VALUE(io, meta);
+        if (!memchr(meta.path, 0, sizeof(meta.path)))
+            state_fail(io);
+        else if (state_loading(io) && state_ok(io))
+            set_meta(meta.path, meta.perm, meta.attr);
+    }
+    state_end(io);
+}
+
 /** Returns the report label of count row i: a call name, or the label of a library entry point. */
 static const char* count_label(u32 i) {
     if (i == CALL_HOST_READ)

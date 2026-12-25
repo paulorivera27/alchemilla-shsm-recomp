@@ -575,3 +575,12 @@ void inflate_hooks_report(void) {
         printf("[zlib] check: first mismatch at comparison %llu: %s\n", (unsigned long long)g_first_mismatch,
                g_first_detail);
 }
+
+bool inflate_hooks_busy(void) {
+    if (g_pending.active)
+        return true;
+    for (u32 i = 0; i < STREAMS_MAX; i++)
+        if (g_streams[i].used)
+            return true;
+    return false;
+}

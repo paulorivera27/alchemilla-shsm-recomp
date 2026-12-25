@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "hooks.h"
 
+#include "state_io.h"
+
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -496,4 +498,17 @@ void hooks_report(const SymMap* map) {
         printf("  %08x %-34s %-8s %" PRIu64 "\n", g_log[i].address, name ? name : "", g_log[i].handled ? "HOOKED" : "",
                g_log[i].count);
     }
+}
+
+void hooks_state(StateIo* io) {
+    state_begin(io, "hooks", 1);
+    STATE_VALUE(io, g_passed);
+    STATE_VALUE(io, g_passed_count);
+    if (g_passed_count > PASSED_MAX)
+        state_fail(io);
+    state_end(io);
+}
+
+bool hooks_busy(void) {
+    return g_return_count != 0;
 }

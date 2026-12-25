@@ -565,6 +565,70 @@ static void test_native_setters(CPUState* cpu) {
     free(map.entries);
 }
 
+#define STATE_AT_VERSION 16u
+#define STATE_AT_VALUES 24u
+
+/** Loads size bytes of a saved state and returns whether they were accepted. */
+static bool state_loads(const uint8_t* data, size_t size) {
+    StateIo io;
+    state_io_load(&io, data, size);
+    rvlax_hooks_state(&io);
+    return state_ok(&io);
+}
+
+/** Saves the state into io and returns whether that worked. */
+static bool state_saves(StateIo* io) {
+    state_io_save(io);
+    rvlax_hooks_state(io);
+    return state_ok(io);
+}
+
+/** Returns whether the saved state is refused with value added to the byte at offset. */
+static bool state_refused_with(StateIo* saved, size_t offset, uint8_t value) {
+    saved->data[offset] = (uint8_t)(saved->data[offset] + value);
+    const bool refused = !state_loads(saved->data, saved->size);
+    saved->data[offset] = (uint8_t)(saved->data[offset] - value);
+    return refused;
+}
+
+/** Checks that a truncated state and one of another version are refused. */
+static void check_state_refusals(StateIo* saved) {
+    check(!state_loads(saved->data, saved->size - 1u) && !state_loads(saved->data, STATE_AT_VALUES + 2u) &&
+              !state_loads(saved->data, 0),
+          "a truncated state is refused");
+    check(state_refused_with(saved, STATE_AT_VERSION, 1), "a state of another version is refused");
+}
+
+/** Saves, changes and loads the state of the running library, whose voice 0 is owned. */
+static void test_state(CPUState* cpu) {
+    check(!rvlax_hooks_busy(), "G50 the library is idle between calls");
+    call(cpu, FN_PURE, ARRAY_BASE, 0, 0);
+    check(rvlax_hooks_busy(), "G51 a guarded call in progress is busy");
+    cpu->pc = HOOKS_RETURN_TRAP;
+    hooks_return(cpu);
+    check(!rvlax_hooks_busy(), "G52 and no longer after its return");
+    u64 calls = 0;
+    u64 violations = 0;
+    rvlax_hooks_guard_counts(&calls, &violations);
+    StateIo saved;
+    check(state_saves(&saved), "G53 a state is saved");
+    call(cpu, FN_ACQUIRE, 5, 0, 0);
+    check(cpu->gpr[3] == ARRAY_BASE + STRIDE, "G54 the run goes on: the second voice is taken");
+    call(cpu, FN_PURE, ARRAY_BASE, 0, 0);
+    cpu->pc = HOOKS_RETURN_TRAP;
+    hooks_return(cpu);
+    check(state_loads(saved.data, saved.size), "G55 the state is loaded");
+    u64 calls_now = 0;
+    rvlax_hooks_guard_counts(&calls_now, &violations);
+    check(calls_now == calls, "G56 the counts are those of the saved moment");
+    call(cpu, FN_ACQUIRE, 5, 0, 0);
+    check(cpu->gpr[3] == ARRAY_BASE + STRIDE, "G57 the second voice is free again");
+    check_state_refusals(&saved);
+    check(state_refused_with(&saved, STATE_AT_VALUES, 32), "G58 a state with other output buffers is refused");
+    check(state_loads(saved.data, saved.size), "G59 the unchanged state is still accepted");
+    state_io_free(&saved);
+}
+
 int main(void) {
     CPUState cpu;
     if (!cpu_init(&cpu))
@@ -861,6 +925,7 @@ int main(void) {
     check(voiced && mem_read32(&cpu, area + 0x7Au) == 0x180000u + 96u && mem_read32(&cpu, ARRAY_BASE + 0x30u) == 0,
           "G35b a frame through the hooks plays an owned voice from guest memory and writes its address back");
     call(&cpu, FN_FRAME, 0, 0, 0);
+    test_state(&cpu);
     check(call(&cpu, FN_AXQUIT, 0, 0, 0), "G36 AXQuit is replaced");
     check(g_timers_due == TIMERS_NO_DEADLINE, "G37 quit stops the DMA through the AI function and the clock stops");
     check(call(&cpu, FN_ACQUIRE, 5, 0, 0) && cpu.gpr[3] == 0, "G38 acquire returns 0 after quit");

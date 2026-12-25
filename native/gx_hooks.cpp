@@ -26,6 +26,8 @@ extern "C" {
 #include <xxhash.h>
 
 #include <algorithm>
+#include <array>
+#include <bitset>
 #include <cerrno>
 #include <iterator>
 #include <cinttypes>
@@ -2309,4 +2311,108 @@ void gx_shadow_report(void) {
         std::printf(" %s=%" PRIu64, name.c_str(), n);
     std::printf("\n");
     g_cmp.report();
+}
+
+namespace {
+
+/** Moves one block of a state for Aurora; user is the StateIo. */
+void state_value(void* user, void* data, std::size_t size) {
+    state_bytes(static_cast<StateIo*>(user), data, size);
+}
+
+/** Returns the guest address of a host pointer for Aurora; one outside guest memory has none. */
+std::uint32_t state_to_guest(void*, const void* host) {
+    return host_to_phys(host);
+}
+
+/** Returns the host pointer of a guest address of a state, or nullptr and a failed load for one outside RAM. */
+const void* state_to_host(void* user, std::uint32_t address) {
+    const u8* host = avail_at(address) ? host_at(address, 1) : nullptr;
+    if (!host)
+        state_fail(static_cast<StateIo*>(user));
+    return host;
+}
+
+/** Moves the palettes recorded by name. */
+void palettes_state(StateIo* io) {
+    u32 count = static_cast<u32>(g_palettes.size());
+    STATE_VALUE(io, count);
+    if (!state_loading(io)) {
+        for (auto [name, value] : std::map<u32, u32>(g_palettes.begin(), g_palettes.end())) {
+            u32 pair[2] = {name, value};
+            STATE_VALUE(io, pair);
+        }
+        return;
+    }
+    g_palettes.clear();
+    for (u32 i = 0; i < count && state_ok(io); i++) {
+        u32 pair[2] = {};
+        STATE_VALUE(io, pair);
+        g_palettes[pair[0]] = pair[1];
+    }
+}
+
+/** Moves the valid flags of a register file as bytes. */
+template <std::size_t N> void valid_state(StateIo* io, std::bitset<N>& valid) {
+    std::array<u8, N> flags{};
+    for (std::size_t i = 0; i < N; i++)
+        flags[i] = valid[i];
+    STATE_VALUE(io, flags);
+    for (std::size_t i = 0; i < N; i++)
+        valid[i] = flags[i] != 0;
+}
+
+/** Moves the registers decoded from the commands sent to Aurora. */
+void sent_file_state(StateIo* io) {
+    gx_shadow::RegFile& file = g_sent_file;
+    STATE_VALUE(io, file.bp);
+    STATE_VALUE(io, file.cp);
+    STATE_VALUE(io, file.xf);
+    valid_state(io, file.bp_valid);
+    valid_state(io, file.cp_valid);
+    valid_state(io, file.xf_valid);
+    STATE_VALUE(io, file.bp_mask);
+    STATE_VALUE(io, file.ext_copy_dst);
+    STATE_VALUE(io, file.ext_dst_width);
+    STATE_VALUE(io, file.ext_dst_height);
+    STATE_VALUE(io, file.ext_dst_format);
+    STATE_VALUE(io, file.ext_copy_dest);
+    STATE_VALUE(io, file.ext_dest);
+}
+
+} // namespace
+
+bool gx_hooks_busy(void) {
+    return g_mode != Mode::ByName || g_vtx_open || g_in_begin || g_sent_held || aurora::gx::fifo::command_open();
+}
+
+void gx_hooks_state(CPUState* cpu, StateIo* io) {
+    g_cpu = cpu;
+    state_begin(io, "gx-names", 1);
+    palettes_state(io);
+    STATE_VALUE(io, g_copy_src_width);
+    STATE_VALUE(io, g_copy_src_height);
+    STATE_VALUE(io, g_copy_src_valid);
+    STATE_VALUE(io, g_copy_format);
+    STATE_VALUE(io, g_copy_box);
+    STATE_VALUE(io, g_copy_dst_valid);
+    STATE_VALUE(io, g_copy_dst_width);
+    STATE_VALUE(io, g_vp);
+    STATE_VALUE(io, g_vp_valid);
+    STATE_VALUE(io, g_zscale);
+    STATE_VALUE(io, g_zoffset);
+    STATE_VALUE(io, g_z_valid);
+    sent_file_state(io);
+    state_end(io);
+    state_begin(io, "aurora-gx", aurora::gx::recomp::StateVersion);
+    if (state_ok(io) &&
+        !aurora::gx::recomp::transfer_state({state_loading(io), io, state_value, state_to_guest, state_to_host}))
+        state_fail(io);
+    state_end(io);
+    if (state_loading(io) && state_ok(io)) {
+        g_copies = {};
+        g_textures = {};
+        g_tex_versions.clear();
+        g_sent_cursor = 0;
+    }
 }

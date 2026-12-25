@@ -1228,6 +1228,288 @@ static void test_evidence(CPUState* cpu) {
     unsetenv("THAWMERE_WPAD_LOG");
 }
 
+#define STATE_AT_VERSION 16u
+#define STATE_AT_VALUES 24u
+
+/** Loads size bytes of a saved state and returns whether they were accepted. */
+static bool state_loads(const uint8_t* data, size_t size) {
+    StateIo io;
+    state_io_load(&io, data, size);
+    wpad_state(&io);
+    return state_ok(&io);
+}
+
+/** Saves the state into io and returns whether that worked. */
+static bool state_saves(StateIo* io) {
+    state_io_save(io);
+    wpad_state(io);
+    return state_ok(io);
+}
+
+/** Returns whether the saved state is refused with value added to the byte at offset. */
+static bool state_refused_with(StateIo* saved, size_t offset, uint8_t value) {
+    saved->data[offset] = (uint8_t)(saved->data[offset] + value);
+    const bool refused = !state_loads(saved->data, saved->size);
+    saved->data[offset] = (uint8_t)(saved->data[offset] - value);
+    return refused;
+}
+
+/** Checks that a truncated state and one of another version are refused. */
+static void check_state_refusals(StateIo* saved) {
+    check(!state_loads(saved->data, saved->size - 1u) && !state_loads(saved->data, STATE_AT_VALUES + 2u) &&
+              !state_loads(saved->data, 0),
+          "a truncated state is refused");
+    check(state_refused_with(saved, STATE_AT_VERSION, 1), "a state of another version is refused");
+}
+
+#define STATE_SPEAKER_ON_COMMAND 1u
+#define STATE_SPEAKER_MUTE_COMMAND 2u
+
+/** Polls the timers until the retrace number is retrace. */
+static void poll_until(CPUState* cpu, u64 retrace) {
+    while (timers_retraces() < retrace)
+        poll_at(cpu, cpu->timebase + wpad_sample_period() / 4u);
+}
+
+/** Writes script with base added to every retrace number into out. */
+static void shift_script(const char* script, u64 base, char* out, size_t size) {
+    size_t n = 0;
+    out[0] = 0;
+    while (*script && n < size) {
+        char* rest = NULL;
+        const u64 retrace = base + strtoull(script, &rest, 10);
+        const int length = (int)strcspn(rest, ",");
+        const char* comma = rest[length] ? "," : "";
+        n += (size_t)snprintf(out + n, size - n, "%llu%.*s%s", (unsigned long long)retrace, length, rest, comma);
+        script = rest + length + strlen(comma);
+    }
+}
+
+/**
+ * Starts native WPAD under native KPAD with a running clock and polls for passed retraces. The retraces of script (NULL
+ * for none) count from the start, whose retrace number is returned through base when it is not NULL.
+ */
+static HostInput* start_at(CPUState* cpu, const char* script, u64 passed, u64* base) {
+    const u64 first = timers_retraces();
+    char text[256];
+    if (script)
+        shift_script(script, first, text, sizeof(text));
+    HostInput* in = start_native(cpu, script ? text : NULL);
+    start_clock(cpu);
+    poll_until(cpu, first + passed);
+    deliver(cpu);
+    if (base)
+        *base = first;
+    return in;
+}
+
+/** Registers the callbacks of channel 0 and connects its script. */
+static void connect_script(CPUState* cpu) {
+    call(cpu, "WPADSetConnectCallback", 0, FAKE_CONNECT_CB0, 0);
+    call(cpu, "WPADSetExtensionCallback", 0, FAKE_CB2, 0);
+    check(wpad_script_connect(), "the script connects");
+    deliver(cpu);
+}
+
+/** Samples once at the current retrace and returns the buttons the sink got. */
+static u16 sampled_buttons(CPUState* cpu) {
+    wpad_set_kpad_sink(&g_capture_sink);
+    g_expected_script = NULL;
+    memset(&g_host_last, 0, sizeof(g_host_last));
+    tick(cpu);
+    wpad_set_kpad_sink(NULL);
+    return g_host_last.buttons;
+}
+
+/** The game's side: callbacks, pending requests, format, motor, speaker and refusals. */
+static void test_state(CPUState* cpu) {
+    start_at(cpu, "0:0", 0, NULL);
+    connect_script(cpu);
+    call(cpu, "WPADSetSamplingCallback", 0, FAKE_SAMPLING_CB, 0);
+    call(cpu, "WPADSetDataFormat", 0, 5, 0);
+    call(cpu, "WPADControlSpeaker", 0, STATE_SPEAKER_ON_COMMAND, 0);
+    wpad_retrace(1);
+    call(cpu, "WPADControlSpeaker", 0, STATE_SPEAKER_MUTE_COMMAND, 0);
+    wpad_retrace(2);
+    call(cpu, "WPADSetSpeakerVolume", 50, 0, 0);
+    call(cpu, "WPADControlMotor", 0, 1, 0);
+    call(cpu, "WPADControlDpd", 0, 3, FAKE_CB);
+    call(cpu, "WPADSetSimpleSyncCallback", FAKE_SYNC_CB, 0, 0);
+    tick(cpu);
+    StateIo saved;
+    check(state_saves(&saved), "a state is saved");
+
+    HostInput* in = start_at(cpu, "0:0", 0, NULL);
+    connect_script(cpu);
+    call(cpu, "WPADEnableMotor", 0, 0, 0);
+    host_input_set_motor(in, 0, true);
+    check(state_loads(saved.data, saved.size), "another run loads it");
+    check(!events_pending(), "a load queues nothing");
+    check(wpad_sampling_callback(0) == FAKE_SAMPLING_CB && wpad_connect_callback(0) == FAKE_CONNECT_CB0 &&
+              wpad_extension_callback(0) == FAKE_CB2,
+          "the callbacks are back");
+    check(call(cpu, "WPADGetDataFormat", 0, 0, 0) == 5 && call(cpu, "WPADIsSpeakerEnabled", 0, 0, 0) == 1 &&
+              call(cpu, "WPADGetSpeakerVolume", 0, 0, 0) == 50 && call(cpu, "WPADIsMotorEnabled", 0, 0, 0) == 1 &&
+              call(cpu, "WPADSetSimpleSyncCallback", 0, 0, 0) == FAKE_SYNC_CB,
+          "the getters answer as at the saved moment");
+    check(!in->ch[0].motor, "the motor is off after a load");
+    check(call(cpu, "WPADIsDpdEnabled", 0, 0, 0) == 0, "the pointer command is still pending");
+    wpad_retrace(3);
+    check(one_call(cpu, FAKE_CB, 0, 0) && call(cpu, "wpad_get_dpd_command", 0, 0, 0) == 3,
+          "it completes at the next retrace");
+    check(tick(cpu) == 1 && g_calls[0].fn == FAKE_SAMPLING_CB, "the next sample calls only the sampling callback");
+
+    check_state_refusals(&saved);
+    const size_t device_type = STATE_AT_VALUES + 3u + 3u * sizeof(u32) + 1u;
+    check(state_refused_with(&saved, device_type, 9), "a state with a bad device type is refused");
+    check(state_refused_with(&saved, device_type + sizeof(u32), 9), "a state with a bad data format is refused");
+    check(state_loads(saved.data, saved.size), "the unchanged state is still accepted");
+    start_native(cpu, "0:0");
+    check(!state_loads(saved.data, saved.size), "a state is refused before WPADInit");
+    state_io_free(&saved);
+
+    start_native(cpu, "0:0");
+    wpad_force_connected(0, true, WPAD_DEV_NUNCHUK);
+    for (u32 i = 0; i < REQUESTS_MAX; i++)
+        call(cpu, "WPADControlDpd", 0, 1, 0);
+    check(state_saves(&saved) && state_loads(saved.data, saved.size) &&
+              call(cpu, "WPADControlDpd", 0, 1, 0) == (u32)WPAD_BUSY,
+          "a full request queue is saved and loaded");
+    const u32 value = REQUESTS_MAX;
+    size_t at = 0;
+    for (size_t i = STATE_AT_VALUES; i + sizeof(value) < saved.size && !at; i++)
+        if (memcmp(saved.data + i, &value, sizeof(value)) == 0)
+            at = i;
+    check(at && state_refused_with(&saved, at, 1), "a state with too many requests is refused");
+    check(at && state_refused_with(&saved, at + sizeof(value), 7), "a state with an unknown request is refused");
+    state_io_free(&saved);
+}
+
+/** Mixes the speaker and returns whether anything sounds. */
+static bool speaker_sounds(void) {
+    s16 block[MIX_FRAMES * 2u];
+    memset(block, 0, sizeof(block));
+    wpad_speaker_mix(block, MIX_FRAMES, MIX_RATE);
+    return !silent(block, MIX_FRAMES);
+}
+
+/** The speaker: the mute and an encoder call not yet sent are loaded, the queues are emptied. */
+static void test_state_speaker(CPUState* cpu) {
+    char dir[] = "/tmp/thawmere-wpad-test-XXXXXX";
+    if (!mkdtemp(dir)) {
+        test_fail("a scratch folder");
+        return;
+    }
+    char path[128];
+    snprintf(path, sizeof(path), "%s/verified.map", dir);
+    start_native(cpu, NULL);
+    check(write_verified(path, addr("WENCGetEncodeData")) && wpad_speaker_tap_init(&g_map, path),
+          "the encoder is observed");
+    remove(path);
+    rmdir(dir);
+    wpad_force_connected(0, true, WPAD_DEV_NUNCHUK);
+    cpu->timebase = START_TB;
+    call(cpu, "WPADControlSpeaker", 0, STATE_SPEAKER_ON_COMMAND, 0);
+    wpad_retrace(1);
+    wpad_speaker_set_live(true);
+    for (u32 i = 0; i < TAP_SAMPLES; i++)
+        mem_write16(cpu, FAKE_PCM + i * 2u, (u16)TAP_LEVEL);
+    for (u32 i = 0; i < 2u; i++)
+        encode_and_send(cpu);
+    cpu->timebase += MS_TICKS * 7u;
+    encode(cpu, TAP_SAMPLES);
+    StateIo open;
+    check(state_saves(&open), "a state with a packet encoded and not sent");
+    call(cpu, "WPADControlSpeaker", 0, STATE_SPEAKER_MUTE_COMMAND, 0);
+    wpad_retrace(2);
+    StateIo muted;
+    check(state_saves(&muted), "a state with the speaker muted");
+
+    check(state_loads(open.data, open.size), "the first state is loaded");
+    check(call(cpu, "WPADSendStreamData", 0, FAKE_BUFFER, TAP_SAMPLES / 2u) == 0, "its packet is sent");
+    encode_and_send(cpu);
+    check(!speaker_sounds(), "the packets queued before the state are gone: two are too few to start");
+    encode_and_send(cpu);
+    check(speaker_sounds(), "with a third, the unsent one among them, the speaker plays unmuted");
+    check(state_loads(muted.data, muted.size), "the second state is loaded");
+    for (u32 i = 0; i < 4u; i++)
+        encode_and_send(cpu);
+    check(!speaker_sounds(), "the speaker is muted again");
+    wpad_speaker_set_live(false);
+    state_io_free(&open);
+    state_io_free(&muted);
+}
+
+/** A script before, at and after the loaded retrace, whatever source the state was saved with. */
+static void test_state_script(CPUState* cpu) {
+    HostInput* in = start_at(cpu, NULL, 0, NULL);
+    host_input_set_live(in, true);
+    call(cpu, "WPADSetConnectCallback", 0, FAKE_CONNECT_CB0, 0);
+    call(cpu, "WPADSetExtensionCallback", 0, FAKE_CB2, 0);
+    tick(cpu);
+    check(probed(cpu) == WPAD_DEV_NUNCHUK, "a live device is connected at the saved moment");
+    StateIo live;
+    check(state_saves(&live), "its state is saved");
+
+    u64 base = 0;
+    in = start_at(cpu, "5:800,9:400,10:gesture=push,30:c00,30:gesture=down", 20, &base);
+    check(state_loads(live.data, live.size) && probed(cpu) == WPAD_DEV_NUNCHUK,
+          "a script not yet connected takes the connected channel over at once");
+    check(sampled_buttons(cpu) == 0x400 && g_call_count == 0, "it holds the last buttons of the earlier retraces");
+    check(in->ch[0].gestures_fired == 0, "a gesture of an earlier retrace does not run");
+    check(!wpad_script_connect(), "it counts as connected");
+    poll_until(cpu, base + 31u);
+    check(sampled_buttons(cpu) == 0xC00 && in->ch[0].gestures_fired == 1, "a later step and gesture happen in time");
+    check(state_loads(live.data, live.size) && sampled_buttons(cpu) == 0xC00 && in->ch[0].gestures_fired == 1,
+          "a second load repeats no earlier gesture");
+
+    start_at(cpu, "0:0,20:800,40:0", 20, NULL);
+    check(state_loads(live.data, live.size) && sampled_buttons(cpu) == 0x800, "a step at the loaded retrace counts");
+
+    start_at(cpu, "0:0,5:ext=classic", 20, NULL);
+    check(state_loads(live.data, live.size) && probed(cpu) == WPAD_DEV_NUNCHUK, "the state's device type first");
+    check(tick(cpu) == 1 && g_calls[0].fn == FAKE_CB2 && g_calls[0].args[1] == WPAD_DEV_CLASSIC &&
+              probed(cpu) == WPAD_DEV_CLASSIC,
+          "another device type of the script comes as an extension change with the next sample");
+
+    in = start_at(cpu, NULL, 3, NULL);
+    check(state_loads(live.data, live.size) && probed(cpu) == WPAD_DEV_NUNCHUK, "a live run loads it");
+    host_input_set_live(in, true);
+    check(tick(cpu) == 0 && probed(cpu) == WPAD_DEV_NUNCHUK, "its device goes on without a new connect");
+    host_input_set_live(in, false);
+    in->live = true;
+    in->config.profile_count = 0;
+    check(tick(cpu) == 1 && g_calls[0].fn == FAKE_CONNECT_CB0 && probed(cpu) == -1,
+          "without a device the channel disconnects at the next sample");
+    state_io_free(&live);
+}
+
+/** Channel 0 not connected in the state: before the game asks for it, and after WPADDisconnect. */
+static void test_state_disconnected(CPUState* cpu) {
+    start_at(cpu, "0:0", 0, NULL);
+    StateIo early;
+    check(state_saves(&early), "a state from before the registration");
+    connect_script(cpu);
+    check(state_loads(early.data, early.size) && tick(cpu) == 0 && probed(cpu) == -1,
+          "nothing connects before the registration of the loaded run");
+    check(wpad_script_connect() && probed(cpu) == WPAD_DEV_NUNCHUK, "the registration connects the script again");
+    deliver(cpu);
+    call(cpu, "WPADDisconnect", 0, 0, 0);
+    deliver(cpu);
+    StateIo waiting;
+    check(state_saves(&waiting), "a state after WPADDisconnect");
+
+    u64 base = 0;
+    start_at(cpu, "5:800,30:0,40:400", 20, &base);
+    check(state_loads(waiting.data, waiting.size) && tick(cpu) == 0 && probed(cpu) == -1,
+          "a button held since an earlier retrace does not reconnect");
+    poll_until(cpu, base + 41u);
+    check(probed(cpu) == WPAD_DEV_NUNCHUK, "the next press does");
+    deliver(cpu);
+    state_io_free(&early);
+    state_io_free(&waiting);
+}
+
 int main(void) {
     CPUState cpu;
     if (!cpu_init(&cpu))
@@ -1260,6 +1542,10 @@ int main(void) {
     test_invalid_script(&cpu);
     test_speaker_settings(&cpu);
     test_evidence(&cpu);
+    test_state(&cpu);
+    test_state_speaker(&cpu);
+    test_state_script(&cpu);
+    test_state_disconnected(&cpu);
     free(g_map.entries);
     cpu_free(&cpu);
     return test_finish("wpad test passed");

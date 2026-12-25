@@ -873,6 +873,28 @@ u64 rvlax_hooks_tripwire_count(void) {
     return g_trip_total;
 }
 
+bool rvlax_hooks_busy(void) {
+    for (u32 i = 0; i < g_guard_depth; i++)
+        if (hooks_return_pending(&g_guard_slots[i]))
+            return true;
+    return g_rx.depth || g_rx.in_frame;
+}
+
+void rvlax_hooks_state(StateIo* io) {
+    u32 output_base = g_rx.wiring.output_base;
+    state_begin(io, "rvlax_hooks", 1);
+    STATE_VALUE(io, output_base);
+    STATE_VALUE(io, g_guard_calls);
+    STATE_VALUE(io, g_guard_skipped);
+    STATE_VALUE(io, g_guard_violations);
+    STATE_VALUE(io, g_guard_last_function);
+    STATE_VALUE(io, g_trip_total);
+    state_end(io);
+    if (output_base != g_rx.wiring.output_base)
+        state_fail(io);
+    rvlax_state(&g_rx, io);
+}
+
 bool rvlax_active(void) {
     return g_active;
 }

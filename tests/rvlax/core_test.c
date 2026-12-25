@@ -1341,6 +1341,116 @@ static void test_setter_layout(void) {
           "N20 a missing set mask");
 }
 
+#define STATE_AT_VERSION 16u
+#define STATE_AT_VALUES 24u
+
+/** Loads size bytes of a saved state and returns whether they were accepted. */
+static bool state_loads(const uint8_t* data, size_t size) {
+    StateIo io;
+    state_io_load(&io, data, size);
+    rvlax_state(&g_rx, &io);
+    return state_ok(&io);
+}
+
+/** Saves the state into io and returns whether that worked. */
+static bool state_saves(StateIo* io) {
+    state_io_save(io);
+    rvlax_state(&g_rx, io);
+    return state_ok(io);
+}
+
+/** Returns whether the saved state is refused with value added to the byte at offset. */
+static bool state_refused_with(StateIo* saved, size_t offset, uint8_t value) {
+    saved->data[offset] = (uint8_t)(saved->data[offset] + value);
+    const bool refused = !state_loads(saved->data, saved->size);
+    saved->data[offset] = (uint8_t)(saved->data[offset] - value);
+    return refused;
+}
+
+/** Checks that a truncated state and one of another version are refused. */
+static void check_state_refusals(StateIo* saved) {
+    check(!state_loads(saved->data, saved->size - 1u) && !state_loads(saved->data, STATE_AT_VALUES + 2u) &&
+              !state_loads(saved->data, 0),
+          "a truncated state is refused");
+    check(state_refused_with(saved, STATE_AT_VERSION, 1), "a state of another version is refused");
+}
+
+/** Starts voice k on 16-bit samples in the scratch memory, which hold a ramp. */
+static void play_ramp(uint32_t k) {
+    for (uint32_t j = 0; j < 1024u; j++)
+        host_write16(NULL, SCRATCH + 2u * j, (uint16_t)(20u * j));
+    const uint32_t area = voice(k) + PARAM;
+    const uint32_t first = (SCRATCH & 0x3FFFFFFFu) / 2u;
+    host_write16(NULL, area + RVLAX_PARAM_CONVERTER_TYPE, 2);
+    host_write32(NULL, area + RVLAX_PARAM_MIXER_CONTROL, 1);
+    host_write16(NULL, area + RVLAX_PARAM_RUNNING, 1);
+    host_write16(NULL, area + RVLAX_PARAM_MIX_SLOTS, 0x4000);
+    host_write16(NULL, area + RVLAX_PARAM_ENVELOPE_LEVEL, 0x8000);
+    host_write16(NULL, area + RVLAX_PARAM_FORMAT, 0x000A);
+    host_write16(NULL, area + RVLAX_PARAM_GAIN, 0x0800);
+    host_write32(NULL, area + RVLAX_PARAM_END_ADDRESS, first + 1000u);
+    host_write32(NULL, area + RVLAX_PARAM_CURRENT_ADDRESS, first);
+    host_write32(NULL, voice(k) + 0x30u, 1);
+}
+
+/** Runs four frames, freeing voice k after the second, and copies the memory image to out. */
+static void run_on(uint32_t k, uint8_t* out) {
+    for (uint32_t i = 0; i < 4u; i++) {
+        rvlax_frame(&g_rx);
+        if (i == 1u)
+            rvlax_free(&g_rx, voice(k));
+    }
+    memcpy(out, g_image, sizeof(g_image));
+}
+
+static void test_state(void) {
+    static uint8_t at_save[IMAGE_SIZE];
+    static uint8_t expected[IMAGE_SIZE];
+    static uint8_t got[IMAGE_SIZE];
+    started("");
+    rvlax_acquire(&g_rx, 5, 0x80300000u, 1);
+    rvlax_acquire(&g_rx, 7, 0, 2);
+    play_ramp(1);
+    rvlax_frame(&g_rx);
+    rvlax_set_master_volume(&g_rx, 0x4000);
+    const int16_t samples[RVLAX_REMOTE_CHANNELS] = {1, 2, 3, 4};
+    rvlax_remote_append(&g_rx, samples);
+    const uint32_t remote_left = rvlax_remote_left(&g_rx);
+    StateIo saved;
+    check(state_saves(&saved), "S1 a state is saved");
+    memcpy(at_save, g_image, sizeof(g_image));
+    run_on(1, expected);
+    check(memcmp(expected, at_save, sizeof(expected)) != 0 && g_rx.counters.sounding_frames > 1u,
+          "S2 the frames after the state sound");
+
+    fresh("");
+    memcpy(g_image, at_save, sizeof(g_image));
+    check(state_loads(saved.data, saved.size), "S3 a new instance loads the state");
+    check(rvlax_is_init(&g_rx) && rvlax_owned_count(&g_rx) == 2u && rvlax_get_master_volume(&g_rx) == 0x4000u &&
+              rvlax_remote_left(&g_rx) == remote_left,
+          "S4 it answers as at the saved moment");
+    run_on(1, got);
+    check(memcmp(got, expected, sizeof(got)) == 0, "S5 the frames after a load are those of the run never left");
+    check(g_out_of_range == 0, "S6 no access outside the image");
+
+    check_state_refusals(&saved);
+    state_io_free(&saved);
+    const Rvlax good = g_rx;
+    for (uint32_t i = 0; i < 6u; i++) {
+        g_rx = good;
+        g_rx.depth = i == 0;
+        g_rx.in_frame = i == 1;
+        g_rx.buffer_next = i == 2 ? RVLAX_BUFFERS : 0;
+        g_rx.remote_head = i == 3 ? RVLAX_REMOTE_CAPACITY : 0;
+        g_rx.remote_left = i == 4 ? RVLAX_REMOTE_CAPACITY + 1u : 0;
+        g_rx.voices[3].state = i == 5 ? (RvlaxVoiceState)(RVLAX_VOICE_RESERVED + 1) : RVLAX_VOICE_FREE;
+        check(!state_saves(&saved), "S7 a call or frame in progress or a bad index is not saved");
+        g_rx = good;
+        check(!state_loads(saved.data, saved.size), "S8 and refused when loading");
+        state_io_free(&saved);
+    }
+}
+
 int main(void) {
     test_layout();
     test_hv1();
@@ -1361,5 +1471,6 @@ int main(void) {
     test_setter_layout();
     test_setters();
     test_lpf_coefs();
+    test_state();
     return test_finish("rvlax core: all checks passed");
 }
