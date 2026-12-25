@@ -5,6 +5,7 @@
 #include "test_util.h"
 
 #include <cstdlib>
+#include <map>
 #include <set>
 #include <unistd.h>
 
@@ -167,6 +168,75 @@ void test_storage() {
     check(storage_folder() == "/home/x/.local/share/Thawmere/nand", "a relative data folder is ignored");
 }
 
+/** Reading the file again takes another program's changes, and loses nothing when that is not possible. */
+void test_reload(const Scratch& scratch) {
+    const std::filesystem::path file = scratch / "reload.ini";
+    Settings settings(file);
+    settings.choose(option("saves.keep"), "50");
+    settings.reload();
+    check(settings.value(option("saves.keep")) == "50", "a missing file changes nothing");
+    check(settings.save(), "saved");
+    Settings other(file);
+    other.choose(option("audio.volume"), "30");
+    check(other.save(), "changed by another program");
+    settings.reload();
+    check(settings.value(option("audio.volume")) == "30" && settings.value(option("saves.keep")) == "50",
+          "the changes are taken");
+    if (geteuid() != 0) {
+        std::filesystem::permissions(file, std::filesystem::perms::none);
+        settings.reload();
+        check(settings.value(option("saves.keep")) == "50", "an unreadable file changes nothing");
+        check(!settings.save(), "and it is not replaced");
+        Settings blind(file);
+        check(!blind.save(), "a file that could not be read at the start is not replaced");
+        std::filesystem::permissions(file, std::filesystem::perms::owner_all);
+        blind.reload();
+        check(blind.value(option("audio.volume")) == "30" && blind.save(), "the file counts once it can be read");
+        check(Settings(file).value(option("audio.volume")) == "30", "the file is as it was");
+        settings = Settings(file);
+        std::filesystem::create_directory(scratch / "reload.ini.new");
+        settings.choose(option("saves.keep"), "20");
+        check(!settings.save(), "the file cannot be written");
+        settings.reload();
+        check(settings.value(option("saves.keep")) == "20", "a choice that could not be saved stays");
+    }
+    Settings none({});
+    check(!none.save() && !std::filesystem::exists("settings.ini"), "without a folder nothing is written");
+}
+
+/** The game's menu may change what the launcher passed on, but not what the player's own environment sets. */
+void test_session(const Scratch& scratch) {
+    Settings settings(scratch / "session.ini");
+    settings.choose(option("audio.volume"), "40");
+    settings.choose(option("display.fps"), "1");
+    std::map<std::string, std::string> session;
+    for (const auto& [name, value] : settings.session_environment())
+        session[name] = value;
+    check(session["THAWMERE_VOLUME"] == "40" && session["THAWMERE_MENU"] == "1", "a session has the menu");
+    for (const auto& [name, value] : Settings(scratch / "none.ini").session_environment())
+        check(name != "THAWMERE_MENU_OPTIONS" || value.empty(), "without choices the list is empty");
+    setenv("THAWMERE_MENU_OPTIONS", "", 1);
+    setenv("THAWMERE_VSYNC", "1", 1);
+    check(Settings::is_locked(option("display.vsync")), "an empty list frees nothing");
+    unsetenv("THAWMERE_VSYNC");
+    setenv("THAWMERE_MENU", "0", 1);
+    for (const auto& [name, value] : settings.session_environment())
+        check(name != "THAWMERE_MENU", "the environment decides about the menu");
+    setenv("THAWMERE_MENU_OPTIONS", session["THAWMERE_MENU_OPTIONS"].c_str(), 1);
+    setenv("THAWMERE_VOLUME", "40", 1);
+    setenv("THAWMERE_VSYNC", "1", 1);
+    check(!Settings::is_locked(option("audio.volume")), "a variable from the settings locks nothing");
+    check(settings.step(option("audio.volume"), 1) && settings.value(option("audio.volume")) == "45",
+          "it can be changed, and the change counts");
+    check(Settings::is_locked(option("display.vsync")), "a variable of the player locks its option");
+    for (const char* name : {"THAWMERE_MENU", "THAWMERE_MENU_OPTIONS", "THAWMERE_VOLUME", "THAWMERE_VSYNC"})
+        unsetenv(name);
+    int at_once = 0;
+    for (const Option& entry : options())
+        at_once += applies_at_once(entry);
+    check(at_once == 6, "each option that applies at once exists");
+}
+
 } // namespace
 
 int main() {
@@ -182,5 +252,7 @@ int main() {
     test_file(scratch);
     test_language(scratch);
     test_storage();
+    test_session(scratch);
+    test_reload(scratch);
     return test_finish("launcher settings: ok");
 }

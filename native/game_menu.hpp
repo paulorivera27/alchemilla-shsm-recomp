@@ -1,31 +1,57 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * @file
- * The menu over the running game (THAWMERE_MENU). It knows whether the player wants it open; the window code shows it
- * and holds the game.
+ * The menu over the running game (THAWMERE_MENU): the launcher's pages, shown by the runner. It knows whether the menu
+ * is open and turns events into page keys; the window code shows it, holds the game and applies the options.
  */
 #pragma once
 
 #include <SDL3/SDL_events.h>
 
+#include <functional>
+#include <string>
+#include <string_view>
+
 namespace Rml {
 class Context;
 }
 
-/** Returns the folder with the menu's fonts, for Aurora's resourcesPath. */
+/** What the menu asks of the window code. */
+struct GameMenuActions {
+    /** Puts the new value of an option that applies at once (launcher::applies_at_once) into force; key names it. */
+    std::function<void(std::string_view key, const std::string& value)> apply;
+    /** Ends the run. */
+    std::function<void()> quit;
+};
+
+/** Returns the folder with the pages and their fonts, for Aurora's resourcesPath. */
 const char* game_menu_resources();
 
 /** Loads the menu, closed, into the context. Returns false, with the reason on stderr, when it cannot. */
-bool game_menu_load(Rml::Context* context);
+bool game_menu_load(Rml::Context* context, GameMenuActions actions);
+
+/** Removes the menu; call it before Aurora ends. */
+void game_menu_unload();
 
 /**
- * Opens or closes the menu when the event is the press of Escape or of a gamepad's Guide button. Returns whether the
- * event belongs to one of them, repeats and releases included. Does nothing without a loaded menu.
+ * Handles an event: the press of Escape or of a gamepad's Guide button opens the menu, Guide closes it, and Escape goes
+ * back in it. While it is open a gamepad's other keys work the pages. The keyboard and the mouse reach the pages
+ * through Aurora. Returns whether the event belongs to Escape or Guide, repeats and releases included. Does nothing
+ * without a loaded menu.
  */
 bool game_menu_event(const SDL_Event& event);
 
+/** Repeats a direction held on a gamepad; returns whether one is held. Call it for every picture of the open menu. */
+bool game_menu_repeat();
+
 /** Opens or closes the menu; does nothing without a loaded menu. */
 void game_menu_set_open(bool open);
+
+/**
+ * Tells the menu whether the window is fullscreen now, whoever changed it: the pages then show that as the display
+ * mode, and it is saved with the next change of a setting.
+ */
+void game_menu_set_mode(bool fullscreen);
 
 /** Returns whether the menu is open. */
 bool game_menu_open();

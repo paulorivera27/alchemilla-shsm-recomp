@@ -165,6 +165,11 @@ void realtime_start(void) {
     wpad_speaker_set_live(true);
 }
 
+void realtime_set_volume(uint32_t percent) {
+    if (g_stream && SDL_SetAudioStreamGain(g_stream, (float)percent / 100.0f))
+        g_volume = percent;
+}
+
 void realtime_retrace(uint64_t retrace) {
     if (!g_started || !g_paced)
         return;

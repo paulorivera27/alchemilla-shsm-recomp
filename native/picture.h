@@ -37,6 +37,9 @@ PictureAspect picture_aspect(void);
  */
 float picture_render_scale(void);
 
+/** Returns what picture_render_scale gives for the value text of THAWMERE_RES; NULL is unset. */
+float picture_scale_of(const char* text);
+
 #ifdef __cplusplus
 }
 #endif

@@ -11,6 +11,11 @@ body {
     decorator: linear-gradient(160deg, #1b2831 0%, #10181e 45%, #0a0f13 100%);
 }
 
+body.game {
+    background-color: #0a0f13ec;
+    decorator: none;
+}
+
 div, p, h1, h3 {
     display: block;
     box-sizing: border-box;

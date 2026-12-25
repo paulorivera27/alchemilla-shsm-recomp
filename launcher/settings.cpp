@@ -5,6 +5,7 @@
 #include "player_options.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +17,10 @@ namespace launcher {
 namespace {
 
 constexpr std::string_view kLastWindowKey = "display.last_window";
+constexpr std::string_view kMenuVariable = "THAWMERE_MENU";
+constexpr std::string_view kFromSettingsVariable = "THAWMERE_MENU_OPTIONS";
+constexpr std::array<std::string_view, 6> kAtOnce = {"display.mode",     "display.vsync",       "display.fps",
+                                                     "graphics.scaling", "graphics.resolution", "audio.volume"};
 
 /** Reads text as a whole decimal number. */
 std::optional<int> read_number(std::string_view text) {
@@ -38,6 +43,12 @@ std::string_view trim(std::string_view text) {
 std::string_view variable_value(std::string_view name) {
     const char* text = name.empty() ? nullptr : std::getenv(std::string(name).c_str());
     return text ? text : "";
+}
+
+/** True when the launcher set the variable from the settings of the player. */
+bool is_from_settings(std::string_view name) {
+    const std::string list = "," + std::string(variable_value(kFromSettingsVariable)) + ",";
+    return list.find("," + std::string(name) + ",") != std::string::npos;
 }
 
 } // namespace
@@ -188,6 +199,10 @@ const std::vector<Option>& options() {
     return table;
 }
 
+bool applies_at_once(const Option& option) {
+    return std::find(kAtOnce.begin(), kAtOnce.end(), option.key) != kAtOnce.end();
+}
+
 const Option* find_option(std::string_view key) {
     for (const Option& option : options())
         if (option.key == key)
@@ -235,11 +250,36 @@ bool is_window_size(std::string_view text) {
 }
 
 Settings::Settings(std::filesystem::path file) : m_file(std::move(file)) {
-    std::ifstream in(m_file);
     std::error_code error;
-    m_unreadable = !in.is_open() && std::filesystem::exists(m_file, error);
+    m_unreadable = !read(m_values) && std::filesystem::exists(m_file, error);
     if (m_unreadable)
         std::fprintf(stderr, "cannot read %s; the defaults are used and the file is left alone\n", m_file.c_str());
+}
+
+std::string save_problem() {
+    const std::string file = settings_file().string();
+    return file.empty() ? "There is no folder for the settings: neither XDG_CONFIG_HOME nor HOME names one."
+                        : file + " cannot be written.";
+}
+
+void Settings::reload() {
+    std::map<std::string, std::string, std::less<>> values;
+    std::error_code error;
+    const bool readable = read(values);
+    m_unreadable = !readable && std::filesystem::exists(m_file, error);
+    if (m_unsaved || !readable) {
+        if (m_unsaved || m_unreadable)
+            std::fprintf(stderr, "%s was not read again; the settings stay as they are\n", m_file.c_str());
+        return;
+    }
+    m_values = std::move(values);
+}
+
+/** Reads the file into values; false when it cannot be read. Lines that are not settings are reported. */
+bool Settings::read(std::map<std::string, std::string, std::less<>>& values) const {
+    std::ifstream in(m_file);
+    if (m_file.empty() || !in.is_open())
+        return false;
     std::string section;
     std::string line;
     for (int number = 1; std::getline(in, line); number++) {
@@ -262,13 +302,15 @@ Settings::Settings(std::filesystem::path file) : m_file(std::move(file)) {
         if (option && !is_valid(*option, value))
             std::fprintf(stderr, "%s:%d: \"%s\" is not a value of %s; the default is used\n", m_file.c_str(), number,
                          value.c_str(), key.c_str());
-        m_values[key] = value;
+        values[key] = value;
     }
+    return !in.bad();
 }
 
-bool Settings::save() const {
-    if (m_unreadable)
+bool Settings::save() {
+    if (m_unreadable || m_file.empty())
         return false;
+    m_unsaved = true;
     std::string text = "# Written by the launcher. The controller bindings are in input.ini.\n";
     std::string section;
     for (const auto& [key, value] : m_values) {
@@ -280,8 +322,10 @@ bool Settings::save() const {
         text += key.substr(dot + 1) + " = " + value + "\n";
     }
     std::string reason;
-    if (write_file(m_file, text, reason))
+    if (write_file(m_file, text, reason)) {
+        m_unsaved = false;
         return true;
+    }
     std::fprintf(stderr, "cannot write %s: %s\n", m_file.c_str(), reason.c_str());
     return false;
 }
@@ -301,7 +345,7 @@ std::string Settings::label(const Option& option) const {
 }
 
 bool Settings::is_locked(const Option& option) {
-    return !variable_value(option.variable).empty();
+    return !variable_value(option.variable).empty() && !is_from_settings(option.variable);
 }
 
 bool Settings::is_chosen(const Option& option) const {
@@ -386,6 +430,17 @@ Environment Settings::environment() const {
         }
         result.emplace_back(option.variable, chosen);
     }
+    return result;
+}
+
+Environment Settings::session_environment() const {
+    Environment result = environment();
+    std::string names;
+    for (const auto& [name, value] : result)
+        names += (names.empty() ? "" : ",") + name;
+    result.emplace_back(kFromSettingsVariable, names);
+    if (variable_value(kMenuVariable).empty())
+        result.emplace_back(kMenuVariable, "1");
     return result;
 }
 

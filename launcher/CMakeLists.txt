@@ -1,5 +1,5 @@
 # The launcher: thawmere-launcher-logic (settings, backups, reading the disc image, starting the game), thawmere-pages
-# (the pages, also meant for a menu inside the game) and the program thawmere-launcher.
+# (the pages, also used by the menu in the game) and the program thawmere-launcher.
 add_library(thawmere-launcher-logic STATIC
   backups.cpp
   disc_import.cpp

@@ -98,6 +98,13 @@ starts another build of the runner.
   enough on another computer: the compiled game is built from it with `scripts/build-linux.sh`, and the maps in
   `private/maps` are not part of the disc or of this repository.
 
+- **Menu in the game:** Escape or a gamepad's Guide button pauses the game and shows the same pages over it; Resume,
+  Escape, Guide or the gamepad's right button go on with the game. Display mode, VSync, the FPS counter, render size,
+  output scaling and the volume change at once. The other settings of the game are saved and count from its next
+  start, which their rows say; those of the Saves page count when the game ends. F11 also changes the display mode
+  shown there, which is saved with the next change. Copies of the save are made and restored in the launcher only,
+  while the game is closed. The launcher switches the menu on with `THAWMERE_MENU=1`, unless that variable is already
+  set.
 - Each setting stands for one variable of the tables below. A variable that is already set in the environment wins and
   is shown as such. A setting you never changed sets no variable, so the runner's default counts.
 - The settings are in `$XDG_CONFIG_HOME/Thawmere/settings.ini` (else `~/.config/Thawmere/settings.ini`). A value that is
@@ -306,7 +313,8 @@ picture width.
 
 | Variable | Values | Effect |
 |---|---|---|
-| `THAWMERE_MENU` | `0\|1` | With `THAWMERE_GX=aurora`: `1` lets Escape and a gamepad's Guide button pause the game: the last picture stays with a menu over it, and no game time passes until the same key closes it. A key, button or stick held at that moment reaches the game after it was let go once. F5 and F8 do nothing while the menu is open. The Guide button is no longer HOME then; bind HOME to another input if you need it on a gamepad (default `0`) |
+| `THAWMERE_MENU` | `0\|1` | With `THAWMERE_GX=aurora`: `1` lets Escape and a gamepad's Guide button pause the game: the last picture stays with the launcher's pages over it, and no game time passes until they are closed. A key, button or stick held at that moment reaches the game after it was let go once. F5 and F8 do nothing while the menu is open. The Guide button is no longer HOME then; bind HOME to another input if you need it on a gamepad. The pages show and change the launcher's settings file; a run started without the launcher does not take its options from that file, so the pages can then show values that are not in force (default `0`; the launcher sets `1`) |
+| `THAWMERE_MENU_OPTIONS` | `<name>,...` | Set by the launcher: the variables that come from its settings, which the menu may therefore change |
 | `THAWMERE_VOLUME` | `0` to `100` | With `THAWMERE_GX=aurora`: the volume of everything played, the Remote speaker included, in percent of the full level (default `100`). The file of `THAWMERE_AUDIO_SINK_FILE` keeps the full level |
 | `THAWMERE_RVLAX_POISON` | `links\|internal\|all` | Fills the library's private words with a marker, to find reads of state it should not need |
 | `THAWMERE_RVLAX_DUMP` | `1` | After the native audio library's report, prints the state it keeps on the host side (depop values and each owned voice's processing record), to compare two runs where guest memory cannot show a difference |

@@ -66,6 +66,9 @@ inline constexpr std::string_view kLastWindow = "last";
 /** Every option, in the order the pages show them. */
 const std::vector<Option>& options();
 
+/** True when a running game takes a change of the option at once; the others count from the game's next start. */
+bool applies_at_once(const Option& option);
+
 /** The option with this key, or nullptr. */
 const Option* find_option(std::string_view key);
 
@@ -78,12 +81,16 @@ bool is_valid(const Option& option, std::string_view value);
 /** True when text is a window size the runner accepts, <width>x<height>. */
 bool is_window_size(std::string_view text);
 
+/** The sentence shown when the settings file cannot be written. */
+std::string save_problem();
+
 /** The chosen values. Every change is written with save(). */
 class Settings {
   public:
     /**
      * Reads file; a missing file is an empty one. Lines that are not settings are reported on stderr and left out. A
-     * file that exists but cannot be read is reported, and save() then leaves it alone.
+     * file that exists but cannot be read is reported, and save() then leaves it alone. An empty path is no file: there
+     * is nothing to read, and save() fails.
      */
     explicit Settings(std::filesystem::path file);
 
@@ -91,7 +98,14 @@ class Settings {
      * Writes the file through a temporary one, so that a failure keeps the old file. Settings the launcher does not
      * know are kept. Returns false when it cannot be written.
      */
-    bool save() const;
+    bool save();
+
+    /**
+     * Takes the values of the file, which another program may have changed. Keeps the present ones when the file is
+     * missing or cannot be read, or when the last write failed. A file that cannot be read is then left alone by
+     * save().
+     */
+    void reload();
 
     /** The value in force: the environment's when the variable is set, else the chosen one, else the standard one. */
     std::string value(const Option& option) const;
@@ -99,7 +113,10 @@ class Settings {
     /** The text shown for the value in force. */
     std::string label(const Option& option) const;
 
-    /** True when the environment already sets the option's variable, which then wins over the settings. */
+    /**
+     * True when the environment already sets the option's variable, which then wins over the settings. A variable that
+     * the launcher set from these settings (session_environment) does not count.
+     */
     static bool is_locked(const Option& option);
 
     /** True when a valid value was chosen. */
@@ -129,11 +146,19 @@ class Settings {
     /** The runner's variables for every chosen value that the environment does not set already. */
     Environment environment() const;
 
+    /**
+     * environment() for a game with its own menu: also switches the menu on, unless the environment decides that, and
+     * names the variables that come from these settings, so that the menu can change them.
+     */
+    Environment session_environment() const;
+
   private:
+    bool read(std::map<std::string, std::string, std::less<>>& values) const;
     std::optional<std::string> neighbour(const Option& option, int direction) const;
 
     std::filesystem::path m_file;
     bool m_unreadable = false;
+    bool m_unsaved = false;
     std::map<std::string, std::string, std::less<>> m_values;
 };
 

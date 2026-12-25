@@ -14,7 +14,7 @@ namespace launcher {
  */
 std::filesystem::path user_folder(const char* variable, std::string_view fallback);
 
-/** The settings file: settings.ini in the user's configuration folder. */
+/** The settings file: settings.ini in the user's configuration folder; empty when there is no such folder. */
 std::filesystem::path settings_file();
 
 /**

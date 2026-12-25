@@ -123,11 +123,27 @@ bool Pages::open(Rml::Context& context) {
         tabs += "<div class=\"item tab\" action=\"page\" argument=\"" + std::to_string(i) + "\">" + kPages[i].title +
                 "</div>";
     m_document->GetElementById("tabs")->SetInnerRML(tabs);
+    if (m_host.in_game()) {
+        m_document->SetClass("game", true);
+        m_document->GetElementById("leave")->SetInnerRML("Quit the game");
+    }
+    show();
+    return true;
+}
+
+void Pages::show() {
+    if (!m_answers.empty())
+        answer(m_answers.size() - 1);
+    m_shown = true;
     m_document->Show();
     show_page(0);
     const Rml::ElementList content = items(kContent);
     focus(content.empty() ? items(kTabs).front() : content.front());
-    return true;
+}
+
+void Pages::hide() {
+    m_shown = false;
+    m_document->Hide();
 }
 
 Rml::ElementList Pages::items(const char* group) const {
@@ -279,20 +295,26 @@ void Pages::show_import() {
     }
 }
 
+/** The options most worth seeing before a session, with their values. */
+std::string Pages::summary() const {
+    std::string text;
+    for (const char* key : {"graphics.resolution", "display.mode", "audio.volume"}) {
+        const Option& option = *find_option(key);
+        text += "<div class=\"fact\"><div class=\"soft\">" + safe(std::string(option.label)) + "</div>" +
+                safe(m_settings.label(option)) + "</div>";
+    }
+    return "<div class=\"facts\">" + text + "</div>";
+}
+
 std::string Pages::play_page() {
+    if (m_host.in_game())
+        return button("play", "Resume", "primary") + summary();
     if (m_import.running())
         return import_page();
     const GameFiles& files = m_host.game_files();
     if (!files.missing.empty())
         return missing_page(files);
-    std::string text = button("play", "Play", "primary");
-    std::string summary;
-    for (const char* key : {"graphics.resolution", "display.mode", "audio.volume"}) {
-        const Option& option = *find_option(key);
-        summary += "<div class=\"fact\"><div class=\"soft\">" + safe(std::string(option.label)) + "</div>" +
-                   safe(m_settings.label(option)) + "</div>";
-    }
-    text += "<div class=\"facts\">" + summary + "</div>";
+    std::string text = button("play", "Play", "primary") + summary();
     if (!m_end.message.empty()) {
         text += "<div class=\"card bad\"><h3>" + safe(m_end.message) + "</h3>";
         for (const std::string& line : m_end.log_lines)
@@ -315,6 +337,9 @@ std::string Pages::saves_page() {
     for (const Option& option : options())
         if (option.page == Page::Saves)
             text += row(std::string(option.key), std::string(option.label), false);
+    if (m_host.in_game())
+        return text +
+               "<p class=\"soft path\">Copies are made and restored in the launcher, while the game is closed.</p>";
     text += button("backup", "Back up now", "small");
     text += "<div class=\"heading\">Copies</div>";
     const std::vector<SaveCopy> copies = m_host.save_copies();
@@ -330,6 +355,15 @@ std::string Pages::saves_page() {
            "</p>";
 }
 
+/** The short line below the option's label. */
+std::string Pages::option_note(const Option& option) const {
+    if (Settings::is_locked(option))
+        return "Set by the variable " + std::string(option.variable);
+    if (m_host.in_game() && !option.variable.empty() && !applies_at_once(option))
+        return "A change counts from the next start of the game";
+    return std::string(option.note);
+}
+
 void Pages::update_values() {
     for (Rml::Element* item : items(kContent))
         if (item->HasAttribute("option"))
@@ -341,10 +375,8 @@ void Pages::update_value(Rml::Element* item) {
     std::string label;
     if (const Option* option = find_option(key)) {
         label = m_settings.label(*option);
-        const bool locked = Settings::is_locked(*option);
-        item->SetClass("locked", locked);
-        item->QuerySelector(".note")->SetInnerRML(
-            safe(locked ? "Set by the variable " + std::string(option->variable) : std::string(option->note)));
+        item->SetClass("locked", Settings::is_locked(*option));
+        item->QuerySelector(".note")->SetInnerRML(safe(option_note(*option)));
         item->SetClass("first", !m_settings.has_step(*option, -1));
         item->SetClass("last", !m_settings.has_step(*option, 1));
         if (Rml::Element* fill = item->QuerySelector(".fill")) {
@@ -519,6 +551,8 @@ void Pages::press(PageKey key) {
     case PageKey::Back:
         if (asking)
             answer(m_answers.size() - 1);
+        else if (m_host.in_game())
+            m_host.leave();
         else if (inside)
             focus(items(kTabs)[m_page]);
         break;
@@ -537,6 +571,8 @@ void Pages::press(PageKey key) {
 }
 
 void Pages::ProcessEvent(Rml::Event& event) {
+    if (!m_shown)
+        return;
     Rml::Element* target = event.GetTargetElement();
     if (event.GetId() == Rml::EventId::Keydown) {
         const auto pressed = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));

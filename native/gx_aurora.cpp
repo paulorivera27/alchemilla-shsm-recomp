@@ -782,12 +782,21 @@ bool handle_runner_key(const SDL_Event& event) {
             state_request_load();
         return true;
     case SDL_SCANCODE_F11:
-        if (pressed)
-            VISetWindowFullscreen(!VIGetWindowFullscreen());
+        if (pressed) {
+            const bool fullscreen = !VIGetWindowFullscreen();
+            VISetWindowFullscreen(fullscreen);
+            game_menu_set_mode(fullscreen);
+        }
         return true;
     default:
         return false;
     }
+}
+
+/** Ends the run the way an interrupt does. */
+void stop_run() {
+    g_closed = true;
+    std::raise(SIGINT);
 }
 
 /**
@@ -802,9 +811,8 @@ void pump_events() {
         if (event->type == AURORA_WINDOW_RESIZED && !VIGetWindowFullscreen())
             g_window_size = {event->windowSize.width, event->windowSize.height};
         if (event->type == AURORA_EXIT && !g_closed) {
-            g_closed = true;
             std::printf("[gx] window closed; stopping\n");
-            std::raise(SIGINT);
+            stop_run();
         }
     }
 }
@@ -912,6 +920,23 @@ void draw_notice() {
     draw_text(g_notice.text.c_str(), size / 2.0f, ImGui::GetIO().DisplaySize.y - size * 1.5f, size);
 }
 
+/** Puts an option of the menu that applies at once into force; the values are those of the launcher's settings. */
+void apply_option(std::string_view key, const std::string& value) {
+    std::printf("[menu] %.*s = %s\n", static_cast<int>(key.size()), key.data(), value.c_str());
+    if (key == "display.mode")
+        VISetWindowFullscreen(value == "fullscreen");
+    else if (key == "display.vsync")
+        aurora_enable_vsync(value == "1");
+    else if (key == "display.fps")
+        g_fps = {value == "1"};
+    else if (key == "graphics.scaling")
+        aurora_set_resampler(value == "area" ? SAMPLER_AREA : SAMPLER_BILINEAR);
+    else if (key == "graphics.resolution")
+        VISetFrameBufferScale(picture_scale_of(value.c_str()));
+    else if (key == "audio.volume")
+        realtime_set_volume(static_cast<uint32_t>(std::atoi(value.c_str())));
+}
+
 /** Moves a time on by held, unless it was never set. */
 void move_time(std::chrono::steady_clock::time_point& time, std::chrono::steady_clock::duration held) {
     if (time.time_since_epoch().count() != 0)
@@ -921,7 +946,8 @@ void move_time(std::chrono::steady_clock::time_point& time, std::chrono::steady_
 /** Sleeps until there is an event or the menu needs its next picture. */
 void wait_for_menu() {
     const double delay = aurora::rmlui::get_context()->GetNextUpdateDelay() * 1000.0;
-    SDL_WaitEventTimeout(nullptr, static_cast<int>(std::clamp<double>(delay, kMenuShortestWait, kMenuLongestWait)));
+    const int longest = game_menu_repeat() ? kMenuShortestWait : kMenuLongestWait;
+    SDL_WaitEventTimeout(nullptr, static_cast<int>(std::clamp<double>(delay, kMenuShortestWait, longest)));
 }
 
 /**
@@ -940,6 +966,7 @@ void hold_for_menu(u64 retrace, std::chrono::steady_clock::time_point& start) {
     const auto opened = std::chrono::steady_clock::now();
     u64 pictures = 0;
     host_sdl_set_away(true);
+    game_menu_set_mode(VIGetWindowFullscreen());
     while (game_menu_open() && !g_closed && !g_stopped()) {
         if (aurora_begin_repeated_frame()) {
             if (test)
@@ -1137,7 +1164,7 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
         return false;
     }
     g_open = true;
-    if (!(menu && game_menu_load(aurora::rmlui::get_context())) && g_menu_test.pictures > 0) {
+    if (!(menu && game_menu_load(aurora::rmlui::get_context(), {apply_option, stop_run})) && g_menu_test.pictures > 0) {
         std::fprintf(stderr, "[gx] THAWMERE_MENU_TEST needs the menu (THAWMERE_MENU=1); ignored\n");
         g_menu_test = {};
     }
@@ -1355,6 +1382,7 @@ void gx_aurora_shutdown(void) {
         aurora_end_frame();
         g_frame_open = false;
     }
+    game_menu_unload();
     aurora_shutdown();
     g_open = false;
 }

@@ -38,7 +38,8 @@ std::filesystem::path user_folder(const char* variable, std::string_view fallbac
 }
 
 std::filesystem::path settings_file() {
-    return user_folder("XDG_CONFIG_HOME", ".config") / "settings.ini";
+    const std::filesystem::path folder = user_folder("XDG_CONFIG_HOME", ".config");
+    return folder.empty() ? folder : folder / "settings.ini";
 }
 
 std::filesystem::path storage_folder() {

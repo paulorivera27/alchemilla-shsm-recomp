@@ -53,8 +53,11 @@ PictureAspect picture_aspect(void) {
 }
 
 float picture_render_scale(void) {
+    return picture_scale_of(getenv("THAWMERE_RES"));
+}
+
+float picture_scale_of(const char* text) {
     const float default_scale = (float)DEFAULT_LINES / (float)NATIVE_LINES;
-    const char* text = getenv("THAWMERE_RES");
     if (!text || !*text)
         return default_scale;
     if (strcmp(text, "auto") == 0)

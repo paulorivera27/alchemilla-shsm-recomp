@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * @file
- * The pages of the launcher: Play, Display, Graphics, Audio, System and Saves. They show the settings and tell a
- * PageHost what the player asks for; they know neither the window nor how the game is started.
+ * The pages of the launcher and of the menu in the game: Play, Display, Graphics, Audio, System and Saves. They show
+ * the settings and tell a PageHost what the player asks for; they know neither the window nor how the game is started.
  */
 #pragma once
 
@@ -32,6 +32,10 @@ namespace launcher {
 class PageHost {
   public:
     virtual ~PageHost() = default;
+    /** True for the menu over a running game: play() goes on with it, and what needs a closed game is left out. */
+    virtual bool in_game() const { return false; }
+    /** The player goes back from the pages; only in the game. */
+    virtual void leave() {}
     virtual const GameFiles& game_files() = 0;
     virtual void play() = 0;
     /** The disc image offered without asking for one; empty when there is none. */
@@ -65,6 +69,12 @@ class Pages : private Rml::EventListener {
 
     /** Loads the document from the context's file interface and shows the first page. Returns false on failure. */
     bool open(Rml::Context& context);
+
+    /** Shows the pages again, from the Play page and without an open question. */
+    void show();
+
+    /** Hides the pages; they take no input until they are shown again. */
+    void hide();
 
     /** Handles a key of the gamepad or the keyboard. */
     void press(PageKey key);
@@ -104,6 +114,8 @@ class Pages : private Rml::EventListener {
     Rml::Element* focused_item() const;
 
     std::string play_page();
+    std::string summary() const;
+    std::string option_note(const Option& option) const;
     std::string missing_page(const GameFiles& files);
     std::string import_page() const;
     void update_import();
@@ -114,6 +126,7 @@ class Pages : private Rml::EventListener {
     Settings& m_settings;
     PageHost& m_host;
     Rml::ElementDocument* m_document = nullptr;
+    bool m_shown = false;
     std::size_t m_page = 0;
     ImportState m_import;
     SessionEnd m_end;

@@ -175,8 +175,7 @@ std::vector<SaveCopy> Launcher::save_copies() {
 
 void Launcher::settings_changed() {
     if (!m_settings.save())
-        m_pages.ask("The settings could not be saved", settings_file().string() + " cannot be written.",
-                    {{"Close", {}}});
+        m_pages.ask("The settings could not be saved", save_problem(), {{"Close", {}}});
 }
 
 bool Launcher::refuse_while_running() {
@@ -256,7 +255,7 @@ void Launcher::play() {
 
 void Launcher::start_game() {
     std::string message;
-    if (!m_session.start(m_paths.runner, m_settings.environment(), message)) {
+    if (!m_session.start(m_paths.runner, m_settings.session_environment(), message)) {
         m_pages.show_end({message, {}, {}}, m_session.log().string());
         return;
     }
@@ -274,6 +273,7 @@ void Launcher::start_game() {
 void Launcher::game_ended() {
     m_waiter.join();
     m_playing = false;
+    m_settings.reload();
     if (!m_end.window_size.empty()) {
         m_settings.remember_window(m_end.window_size);
         m_settings.save();

@@ -26,6 +26,9 @@ void realtime_stop(void);
 /** Prints the pacing and live output counts; prints nothing when realtime_start was not called. */
 void realtime_report(void);
 
+/** Sets the volume of the live output to 0 to 100 percent; does nothing without a playback device. */
+void realtime_set_volume(uint32_t percent);
+
 /** Starts the pace afresh at the next retrace and drops the queued audio, for a jump to another point of the game. */
 void realtime_restart(void);
 
