@@ -338,8 +338,8 @@ bool thread_decided(ThreadChoice choice) {
 }
 
 /** Counts Aurora's log lines by level and prints the first warnings and errors of each module; the packet peak,
- * staging, texel hash, hash check, array size check and skipped short draw lines are always printed (the last matched
- * by the wording of Aurora patch 0022's warning, which must stay in step). */
+ * staging, texel hash, hash check, array size check, draw merge check and skipped short draw lines are always printed
+ * (the last matched by the wording of Aurora patch 0022's warning, which must stay in step). */
 void on_log(AuroraLogLevel level, const char* module, const char* message, unsigned int len) {
     if (level < LOG_DEBUG || level > LOG_FATAL)
         return;
@@ -351,6 +351,7 @@ void on_log(AuroraLogLevel level, const char* module, const char* message, unsig
             const bool always = level == LOG_FATAL || line.starts_with("staging: ") ||
                                 line.starts_with("packet peak: ") || line.starts_with("texel hashes ") ||
                                 line.starts_with("texture hash check: ") || line.starts_with("array size check: ") ||
+                                line.starts_with("draw merge check: ") ||
                                 line.find(" draws nothing; skipped ") != std::string_view::npos;
             if (always || g_log_shown[module ? module : ""]++ < kLogShown)
                 std::fprintf(stderr, "[aurora] %s: %.*s\n", module ? module : "", static_cast<int>(len), message);
@@ -1187,10 +1188,11 @@ void gx_aurora_report(void) {
     std::printf("Short draws   : skipped quads %" PRIu64 ", triangles %" PRIu64 ", strips %" PRIu64 ", fans %" PRIu64
                 ", lines %" PRIu64 ", line strips %" PRIu64 ", points %" PRIu64 ", other %" PRIu64 "; %" PRIu64
                 " lists with %" PRIu64 " leftover vertices; merges refused: %" PRIu64 " for 16-bit indices, %" PRIu64
-                " after a line or point draw\n",
+                " after a line or point draw, %" PRIu64 " for another vertex format, %" PRIu64 " for an array upload\n",
                 guards.skippedQuads, guards.skippedTriangles, guards.skippedStrips, guards.skippedFans,
                 guards.skippedLines, guards.skippedLineStrips, guards.skippedPoints, guards.skippedOther,
-                guards.leftoverDraws, guards.leftoverVertices, guards.mergesRefused, guards.mergesRefusedAfterLines);
+                guards.leftoverDraws, guards.leftoverVertices, guards.mergesRefused, guards.mergesRefusedAfterLines,
+                guards.mergesRefusedOtherFormat, guards.mergesRefusedArrayUpload);
     if (g_first_present.time_since_epoch().count() != 0 && g_last_present > g_first_present) {
         using seconds = std::chrono::duration<double>;
         const double wall = seconds(g_last_present - g_first_present).count();
