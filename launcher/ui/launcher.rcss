@@ -146,6 +146,12 @@ h1 {
     background-color: #ffffff1c;
 }
 
+.wide {
+    width: 420dp;
+    height: 9dp;
+    margin: 14dp 0;
+}
+
 .fill {
     height: 5dp;
     border-radius: 2dp;

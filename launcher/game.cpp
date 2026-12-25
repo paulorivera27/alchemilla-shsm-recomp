@@ -14,6 +14,8 @@ extern "C" {
 #include <fcntl.h>
 #include <fstream>
 #include <functional>
+#include <iterator>
+#include <set>
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -31,14 +33,18 @@ namespace {
 constexpr std::size_t kLinesShown = 6;
 constexpr std::string_view kWindowLine = "window size at the end: ";
 
-/** The extracted games below the source tree: folders that hold sys/main.dol. */
+/** The endings of the maps the runner reads from private/maps. */
+constexpr std::string_view kMapKinds[] = {"map", "verified.map", "ax-layout", "gx-layout", "kpad-layout"};
+
+/** The extracted games below the source tree: folders that hold sys/main.dol. The script's hidden ones do not count. */
 std::vector<fs::path> extracted_games(const fs::path& source) {
     std::vector<fs::path> games;
     std::error_code error;
     for (fs::directory_iterator at(source / "private/extracted", error), end; !error && at != end;
          at.increment(error)) {
         std::error_code ignored;
-        if (fs::is_regular_file(at->path() / "sys/main.dol", ignored))
+        if (!at->path().filename().string().starts_with('.') &&
+            fs::is_regular_file(at->path() / "sys/main.dol", ignored))
             games.push_back(at->path());
     }
     return games;
@@ -48,27 +54,31 @@ std::vector<fs::path> extracted_games(const fs::path& source) {
 std::string read_disc_id(const fs::path& game) {
     char id[6];
     std::ifstream in(game / "sys/boot.bin", std::ios::binary);
-    if (!in.read(id, sizeof(id)))
+    if (!in.read(id, sizeof(id)) || !is_disc_id({id, sizeof(id)}))
         return {};
-    const bool plain =
-        std::all_of(id, id + sizeof(id), [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); });
-    return plain ? std::string(id, sizeof(id)) : std::string{};
+    return std::string(id, sizeof(id));
 }
 
-/** Adds what is missing of the module and the maps of a game. */
-void check_derived_files(const GamePaths& paths, GameFiles& files) {
+/** Adds what is missing of the module and the maps of a game; an empty disc_id stands for a game nothing is there for.
+ */
+void check_derived_files(const GamePaths& paths, const std::string& disc_id, GameFiles& files) {
     char module[4400];
-    const ModuleChoice choice =
-        module_default_path(paths.build.c_str(), paths.source.c_str(), files.disc_id.c_str(), module, sizeof(module));
     std::error_code ignored;
-    if (choice == MODULE_NONE || !fs::is_regular_file(module, ignored))
-        files.missing.push_back({"The compiled game", "Run scripts/build-linux.sh."});
-    const fs::path maps = paths.source / "private/maps";
-    for (const char* kind : {"map", "verified.map", "ax-layout", "gx-layout", "kpad-layout"}) {
-        const fs::path map = maps / (files.disc_id + "." + kind);
-        if (!fs::is_regular_file(map, ignored))
-            files.missing.push_back({map.filename().string(), "It belongs in private/maps."});
+    if (disc_id.empty() ||
+        module_default_path(paths.build.c_str(), paths.source.c_str(), disc_id.c_str(), module, sizeof(module)) ==
+            MODULE_NONE ||
+        !fs::is_regular_file(module, ignored))
+        files.missing.push_back({"The compiled game is missing.",
+                                 "It is built on this computer from the game's files: run scripts/build-linux.sh."});
+    std::string names;
+    for (const std::string_view kind : kMapKinds) {
+        const std::string name = disc_id + "." + std::string(kind);
+        if (disc_id.empty() || !fs::is_regular_file(paths.source / "private/maps" / name, ignored))
+            names += (names.empty() ? "" : ", ") + (disc_id.empty() ? "*" + name : name);
     }
+    if (!names.empty())
+        files.missing.push_back({"The game's maps are missing.",
+                                 "They belong in private/maps and do not come from the disc: " + names + "."});
 }
 
 /** True when test holds for the /proc folder of one of the running processes. */
@@ -89,26 +99,73 @@ bool is_progress(const std::string& line) {
 
 } // namespace
 
+bool is_disc_id(std::string_view text) {
+    return text.size() == 6 && std::all_of(text.begin(), text.end(),
+                                           [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); });
+}
+
+std::vector<std::string> known_discs(const GamePaths& paths) {
+    std::set<std::string> found;
+    const auto look = [&found](const fs::path& folder, const auto& id_of) {
+        std::error_code error;
+        for (fs::directory_iterator at(folder, error), end; !error && at != end; at.increment(error)) {
+            const std::string id = id_of(at->path());
+            if (is_disc_id(id))
+                found.insert(id);
+        }
+    };
+    look(paths.source / "private/maps", [](const fs::path& file) -> std::string {
+        const std::string name = file.filename().string();
+        const std::size_t dot = std::min(name.find('.'), name.size());
+        const std::string_view kind = std::string_view(name).substr(std::min(dot + 1, name.size()));
+        return std::find(std::begin(kMapKinds), std::end(kMapKinds), kind) != std::end(kMapKinds) ? name.substr(0, dot)
+                                                                                                  : std::string{};
+    });
+    for (const char* modules : {"modules-o3", "modules"})
+        look(paths.build / modules, [](const fs::path& folder) {
+            std::error_code ignored;
+            return fs::is_directory(folder, ignored) ? folder.filename().string() : std::string{};
+        });
+    return {found.begin(), found.end()};
+}
+
 GameFiles find_game(const GamePaths& paths) {
     GameFiles files;
     if (access(paths.runner.c_str(), X_OK) != 0)
-        files.missing.push_back({"The game program", "Run scripts/build-linux.sh."});
+        files.missing.push_back({"The game program is missing.", "Run scripts/build-linux.sh."});
     const std::vector<fs::path> games = extracted_games(paths.source);
     if (games.empty()) {
-        files.missing.push_back({"The game's files", "Put your own dump in private/ and run scripts/extract-disc.sh."});
+        files.needs_disc = true;
+        files.missing.push_back({"The game's files are missing.", "Select the image of your own disc."});
+    } else if (games.size() > 1) {
+        std::string names;
+        for (const fs::path& game : games)
+            names += (names.empty() ? "" : ", ") + game.filename().string();
+        files.missing.push_back({"There are several games in private/extracted.", "Keep one of them: " + names + "."});
+    } else {
+        files.disc_id = read_disc_id(games.front());
+        const std::string name = games.front().filename().string();
+        std::error_code ignored;
+        const bool complete = !files.disc_id.empty() && fs::is_directory(games.front() / "files", ignored);
+        files.needs_disc = !complete && is_disc_id(name);
+        if (files.needs_disc)
+            files.missing.push_back({"The game's files are incomplete.", "Select the image of your own disc again."});
+        else if (!complete)
+            files.missing.push_back(
+                {"The game's files are incomplete.", "Remove the folder private/extracted/" + name + "."});
+    }
+    if (!files.disc_id.empty()) {
+        check_derived_files(paths, files.disc_id, files);
         return files;
     }
-    if (games.size() > 1) {
-        files.missing.push_back({"One single game", "There are several in private/extracted; keep one."});
-        return files;
-    }
-    files.disc_id = read_disc_id(games.front());
-    std::error_code ignored;
-    if (files.disc_id.empty() || !fs::is_directory(games.front() / "files", ignored)) {
-        files.missing.push_back({"A complete copy of the game's files", "Run scripts/extract-disc.sh again."});
-        return files;
-    }
-    check_derived_files(paths, files);
+    const std::vector<std::string> known = known_discs(paths);
+    const bool one_is_complete = std::any_of(known.begin(), known.end(), [&paths](const std::string& id) {
+        GameFiles derived;
+        check_derived_files(paths, id, derived);
+        return derived.missing.empty();
+    });
+    if (!one_is_complete)
+        check_derived_files(paths, known.size() == 1 ? known.front() : std::string{}, files);
     return files;
 }
 

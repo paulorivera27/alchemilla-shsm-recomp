@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace launcher {
@@ -17,7 +18,7 @@ struct GamePaths {
     std::filesystem::path runner;
 };
 
-/** One thing the game needs and does not have. */
+/** One thing the game needs and does not have: a sentence that says so and one that says what to do. */
 struct Missing {
     std::string what;
     std::string how;
@@ -27,10 +28,21 @@ struct Missing {
 struct GameFiles {
     std::string disc_id;
     std::vector<Missing> missing;
+    /** True when the game's own files are missing or incomplete, which a disc image mends. */
+    bool needs_disc = false;
 };
 
-/** Looks for the runner, the extracted game, its module and its maps at the runner's default places. */
+/**
+ * Looks for the runner, the extracted game, its module and its maps at the runner's default places. Without an
+ * extracted game, the module and the maps are looked for under the disc ID this computer has some for.
+ */
 GameFiles find_game(const GamePaths& paths);
+
+/** The disc IDs that this computer has a compiled game or maps for, sorted. */
+std::vector<std::string> known_discs(const GamePaths& paths);
+
+/** True for the six capital letters and digits of a disc ID. */
+bool is_disc_id(std::string_view text);
 
 /** The folder of the game's own save files below the console's save storage. */
 std::filesystem::path save_folder(const std::filesystem::path& storage, const std::string& disc_id);

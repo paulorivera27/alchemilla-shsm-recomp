@@ -7,6 +7,7 @@
 #pragma once
 
 #include "backups.hpp"
+#include "disc_import.hpp"
 #include "game.hpp"
 #include "pad_keys.hpp"
 #include "settings.hpp"
@@ -33,6 +34,13 @@ class PageHost {
     virtual ~PageHost() = default;
     virtual const GameFiles& game_files() = 0;
     virtual void play() = 0;
+    /** The disc image offered without asking for one; empty when there is none. */
+    virtual std::string found_image() = 0;
+    /** Lets the player choose a disc image and imports it. */
+    virtual void select_disc() = 0;
+    virtual void import_disc(const std::string& image) = 0;
+    virtual void cancel_import() = 0;
+    virtual ImportState import_state() = 0;
     virtual void quit() = 0;
     virtual void settings_changed() = 0;
     virtual std::vector<SaveCopy> save_copies() = 0;
@@ -64,6 +72,12 @@ class Pages : private Rml::EventListener {
     /** Builds the page in view again, after something it shows has changed. */
     void refresh();
 
+    /**
+     * Shows how far the import of the disc image is and builds the page again when its step has changed. The end of
+     * the import moves the focus to the page's tab, so that a press meant for Cancel starts nothing.
+     */
+    void show_import();
+
     /** Shows a line at the bottom of the window until the next action. */
     void notify(const std::string& text);
 
@@ -90,6 +104,9 @@ class Pages : private Rml::EventListener {
     Rml::Element* focused_item() const;
 
     std::string play_page();
+    std::string missing_page(const GameFiles& files);
+    std::string import_page() const;
+    void update_import();
     std::string options_page(Page page);
     std::string saves_page();
     std::string page_content(std::size_t index);
@@ -98,6 +115,7 @@ class Pages : private Rml::EventListener {
     PageHost& m_host;
     Rml::ElementDocument* m_document = nullptr;
     std::size_t m_page = 0;
+    ImportState m_import;
     SessionEnd m_end;
     std::string m_log;
     std::vector<Answer> m_answers;

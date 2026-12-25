@@ -60,8 +60,10 @@ std::string size_text(std::uintmax_t bytes) {
     char text[32];
     if (bytes < 1024u * 1024u)
         std::snprintf(text, sizeof(text), "%.0f KB", static_cast<double>(bytes) / 1024.0);
-    else
+    else if (bytes < 1024u * 1024u * 1024u)
         std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    else
+        std::snprintf(text, sizeof(text), "%.2f GB", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
     return text;
 }
 
@@ -179,6 +181,7 @@ void Pages::show_page(std::size_t index) {
     content->SetInnerRML(page_content(index));
     content->SetScrollTop(0.0f);
     update_values();
+    update_import();
 }
 
 void Pages::refresh() {
@@ -210,17 +213,79 @@ std::string Pages::page_content(std::size_t index) {
     }
 }
 
-std::string Pages::play_page() {
-    const GameFiles& files = m_host.game_files();
+/** The page shown while something the game needs is missing. */
+std::string Pages::missing_page(const GameFiles& files) {
     std::string text;
-    if (!files.missing.empty()) {
-        text = "<div class=\"card\"><h3>The game cannot start yet</h3>";
-        for (const Missing& missing : files.missing)
-            text += "<p class=\"missing\">" + safe(missing.what) + " is missing. <span class=\"soft\">" +
-                    safe(missing.how) + "</span></p>";
-        return text + "</div>" + button("check", "Check again");
+    if (m_import.step == ImportStep::Failed) {
+        text = "<div class=\"card bad\"><h3>" + safe(m_import.message) + "</h3>";
+        for (const std::string& line : m_import.log_lines)
+            text += "<p class=\"log\">" + safe(line) + "</p>";
+        text += "</div>";
     }
-    text = button("play", "Play", "primary");
+    text += "<div class=\"card\"><h3>The game cannot start yet</h3>";
+    for (const Missing& missing : files.missing)
+        text +=
+            "<p class=\"missing\">" + safe(missing.what) + " <span class=\"soft\">" + safe(missing.how) + "</span></p>";
+    text += "</div>";
+    if (files.needs_disc) {
+        const std::string image = m_host.found_image();
+        if (!image.empty())
+            text += button("import", "Use " + image.substr(image.rfind('/') + 1), "", image);
+        text += button("select-disc", "Select disc image");
+    }
+    return text + button("check", "Check again");
+}
+
+/** The page shown while the game's files are copied from the disc image. */
+std::string Pages::import_page() const {
+    const bool copying = m_import.step == ImportStep::Copying;
+    return std::string("<div class=\"card\"><h3>") +
+           (copying ? "Copying the game's files" : "Checking the disc image") + "</h3>" +
+           (copying ? "<div class=\"bar wide\"><div class=\"fill\" id=\"import-fill\"></div></div>"
+                      "<p class=\"soft\" id=\"import-text\"></p>"
+                    : "<p class=\"soft\">The first time, nodtool, which reads disc images, is downloaded.</p>") +
+           "</div>" + button("cancel-import", "Cancel");
+}
+
+void Pages::update_import() {
+    Rml::Element* fill = m_document->GetElementById("import-fill");
+    Rml::Element* text = m_document->GetElementById("import-text");
+    if (!fill || !text)
+        return;
+    const double part =
+        m_import.total == 0 ? 0.0 : static_cast<double>(m_import.copied) / static_cast<double>(m_import.total);
+    fill->SetProperty("width", std::to_string(part * 100.0) + "%");
+    text->SetInnerRML(m_import.total == 0 ? std::string("Starting")
+                                          : size_text(m_import.copied) + " of " + size_text(m_import.total));
+}
+
+void Pages::show_import() {
+    const bool was_running = m_import.running();
+    const ImportStep before = m_import.step;
+    m_import = m_host.import_state();
+    if (m_import.step != before) {
+        if (m_page == 0) {
+            const bool inside = in_group(kContent);
+            refresh();
+            if (inside && was_running && !m_import.running() && m_answers.empty())
+                focus(items(kTabs)[m_page]);
+        }
+        if (m_import.step == ImportStep::Done)
+            notify("The game's files were copied.");
+        else if (m_import.step == ImportStep::Cancelled)
+            notify("Nothing was copied.");
+    } else if (m_page == 0) {
+        update_import();
+    }
+}
+
+std::string Pages::play_page() {
+    if (m_import.running())
+        return import_page();
+    const GameFiles& files = m_host.game_files();
+    if (!files.missing.empty())
+        return missing_page(files);
+    std::string text = button("play", "Play", "primary");
     std::string summary;
     for (const char* key : {"graphics.resolution", "display.mode", "audio.volume"}) {
         const Option& option = *find_option(key);
@@ -338,6 +403,12 @@ void Pages::activate(Rml::Element* item) {
         m_host.play();
     } else if (action == "quit") {
         m_host.quit();
+    } else if (action == "select-disc") {
+        m_host.select_disc();
+    } else if (action == "import") {
+        m_host.import_disc(argument);
+    } else if (action == "cancel-import") {
+        m_host.cancel_import();
     } else if (action == "check") {
         refresh();
     } else if (action == "reset") {

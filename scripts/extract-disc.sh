@@ -1,11 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Extracts your disc image to private/extracted/<disc ID> with nodtool (github.com/encounter/nod).
-# Usage: scripts/extract-disc.sh [IMAGE]
+# Usage: scripts/extract-disc.sh [--id] [IMAGE]
+#   --id prints only the disc ID of the image and extracts nothing.
 #   IMAGE defaults to the first .rvz, .wia, .iso, .wbfs, .ciso, .gcz or .nfs file in private/.
 # nodtool comes from $NODTOOL, else the PATH, else build/tools/nodtool, which is downloaded from the
 # nod release on first use and checked against its pinned SHA-256. The disc ID is read from the image and
-# main.dol must exist before the extraction replaces the previous one.
+# main.dol must exist before the extraction replaces the previous one. The working folders
+# beside it, .<ID>.stage.<process> and .<ID>.old.<process>, are cleared by the next run when a run was killed.
+# Exit codes: 1 for a problem with the image or the copy, 3 when nodtool is not available.
 set -e
 NOD_VERSION=v2.0.0-alpha.10
 
@@ -24,6 +27,11 @@ sha256() {
   fi
 }
 
+only_id=
+if [ "$1" = --id ]; then
+  only_id=1
+  shift
+fi
 image=
 [ -n "$1" ] && image=$(absolute "$1")
 nodtool=
@@ -56,21 +64,29 @@ if [ -z "$nodtool" ]; then
         ;;
       *)
         echo "error: no prebuilt nodtool for this platform; install it and set NODTOOL." >&2
-        exit 1
+        exit 3
         ;;
     esac
     mkdir -p build/tools
-    echo "Downloading nodtool $NOD_VERSION ($asset)"
-    curl -fL --progress-bar -o "$nodtool.tmp" \
-      "https://github.com/encounter/nod/releases/download/$NOD_VERSION/$asset"
+    echo "Downloading nodtool $NOD_VERSION ($asset)" >&2
+    if ! curl -fL --progress-bar -o "$nodtool.tmp" \
+      "https://github.com/encounter/nod/releases/download/$NOD_VERSION/$asset"; then
+      rm -f "$nodtool.tmp"
+      echo "error: nodtool, which reads disc images, could not be downloaded (needs curl and a network connection)." >&2
+      exit 3
+    fi
     if [ "$(sha256 "$nodtool.tmp")" != "$digest" ]; then
       rm -f "$nodtool.tmp"
       echo "error: the downloaded $asset does not match its published SHA-256." >&2
-      exit 1
+      exit 3
     fi
     chmod +x "$nodtool.tmp"
     mv "$nodtool.tmp" "$nodtool"
   fi
+fi
+if [ ! -f "$nodtool" ] || [ ! -x "$nodtool" ]; then
+  echo "error: $nodtool, set to read disc images, is not a program." >&2
+  exit 3
 fi
 
 disc_id() {
@@ -101,18 +117,42 @@ case "$id" in
     exit 1
     ;;
 esac
+if [ -n "$only_id" ]; then
+  printf '%s\n' "$id"
+  exit 0
+fi
 OUT=private/extracted/$id
-STAGE=private/extracted/.$id.stage
+STAGE=private/extracted/.$id.stage.$$
+OLD=private/extracted/.$id.old.$$
 
+# Clears what killed runs left: an unfinished copy goes, a previous copy that was set aside comes back when none is
+# there.
+for left in private/extracted/."$id".stage.* private/extracted/."$id".old.*; do
+  if [ -e "$left" ] && ! kill -0 "${left##*.}" 2>/dev/null; then
+    case "$left" in
+      *.old.*) [ -e "$OUT" ] || mv "$left" "$OUT" ;;
+    esac
+    rm -rf "$left"
+  fi
+done
+
+trap 'rm -rf "$STAGE"' EXIT
+trap 'exit 1' HUP INT TERM
 echo "Extracting $image to $OUT"
-rm -rf "$STAGE"
 mkdir -p "$(dirname "$STAGE")"
 "$nodtool" --no-color extract -q "$image" "$STAGE"
 if [ ! -f "$STAGE/sys/main.dol" ]; then
-  rm -rf "$STAGE"
   echo "error: sys/main.dol is missing from the extracted $id." >&2
   exit 1
 fi
 echo "main.dol sha256: $(sha256 "$STAGE/sys/main.dol")"
-rm -rf "$OUT"
-mv "$STAGE" "$OUT"
+trap '' HUP INT TERM
+if [ -e "$OUT" ]; then
+  mv "$OUT" "$OLD"
+fi
+if ! mv "$STAGE" "$OUT"; then
+  [ ! -e "$OLD" ] || mv "$OLD" "$OUT"
+  echo "error: the copy could not be moved to $OUT." >&2
+  exit 1
+fi
+rm -rf "$OLD"

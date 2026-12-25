@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** @file The launcher's window: shows the pages, starts the game and backs the save up around each session. */
 #include "backups.hpp"
+#include "disc_import.hpp"
 #include "game.hpp"
 #include "pad_keys.hpp"
 #include "pages.hpp"
@@ -13,6 +14,8 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
+#include <SDL3/SDL_dialog.h>
+#include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
@@ -22,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <memory>
 #include <optional>
 #include <sys/file.h>
 #include <system_error>
@@ -49,7 +53,9 @@ class Launcher : public PageHost {
   public:
     explicit Launcher(GamePaths paths)
         : m_paths(std::move(paths)), m_settings(settings_file()), m_pages(m_settings, *this),
-          m_session(user_folder("XDG_STATE_HOME", ".local/state") / "game.log") {}
+          m_session(user_folder("XDG_STATE_HOME", ".local/state") / "game.log"),
+          m_import(m_paths, user_folder("XDG_STATE_HOME", ".local/state") / "disc.log",
+                   [this] { push(m_import_event); }) {}
 
     /** Shows the window until the player quits; returns the exit code. */
     int run(const std::filesystem::path& cache);
@@ -57,6 +63,11 @@ class Launcher : public PageHost {
   private:
     const GameFiles& game_files() override;
     void play() override;
+    std::string found_image() override { return find_image(m_paths).string(); }
+    void select_disc() override;
+    void import_disc(const std::string& image) override;
+    void cancel_import() override { m_import.cancel(); }
+    ImportState import_state() override { return m_import.state(); }
     void quit() override { m_quit = true; }
     void settings_changed() override;
     std::vector<SaveCopy> save_copies() override;
@@ -70,6 +81,8 @@ class Launcher : public PageHost {
     bool back_up_session();
     void start_game();
     void game_ended();
+    void image_chosen(const SDL_Event& event);
+    static void push(Uint32 type, Sint32 code = 0, std::string* text = nullptr);
     void handle(const AuroraEvent& event);
     void wait_for_event() const;
 
@@ -83,9 +96,62 @@ class Launcher : public PageHost {
     std::thread m_waiter;
     SessionEnd m_end;
     Uint32 m_end_event = 0;
+    /** Not a member of the object: the file window may answer from its own thread after the launcher is gone. */
+    static inline Uint32 s_image_event = 0;
+    Uint32 m_import_event = 0;
     bool m_quit = false;
     bool m_playing = false;
+    bool m_choosing = false;
+    DiscImport m_import;
 };
+
+/** Puts an event of the launcher in the queue, from any thread; text goes over to the one who handles it. */
+void Launcher::push(Uint32 type, Sint32 code, std::string* text) {
+    SDL_Event event{};
+    event.type = type;
+    event.user.code = code;
+    event.user.data1 = text;
+    if (!SDL_PushEvent(&event))
+        delete text;
+}
+
+/** Opens the system's file window; its answer arrives as an s_image_event with the file, or the error and code 1. */
+void Launcher::select_disc() {
+    if (m_choosing)
+        return;
+    m_choosing = true;
+    static const std::string pattern = [] {
+        std::string text;
+        for (const std::string_view kind : kImageKinds)
+            text += (text.empty() ? "" : ";") + std::string(kind);
+        return text;
+    }();
+    static const SDL_DialogFileFilter filters[] = {{"Disc images", pattern.c_str()}};
+    const auto answer = [](void*, const char* const* files, int) {
+        if (!files)
+            push(s_image_event, 1, new std::string(SDL_GetError()));
+        else
+            push(s_image_event, 0, new std::string(files[0] ? files[0] : ""));
+    };
+    SDL_ShowOpenFileDialog(answer, nullptr, m_window, filters, 1, nullptr, false);
+}
+
+void Launcher::image_chosen(const SDL_Event& event) {
+    const std::unique_ptr<std::string> text(static_cast<std::string*>(event.user.data1));
+    m_choosing = false;
+    if (event.user.code != 0)
+        m_pages.ask("The file window could not be opened",
+                    "Put your disc image in " + (m_paths.source / "private").string() + " and check again. (" + *text +
+                        ")",
+                    {{"Close", {}}});
+    else if (!text->empty())
+        import_disc(*text);
+}
+
+void Launcher::import_disc(const std::string& image) {
+    if (!refuse_while_running())
+        m_import.start(image);
+}
 
 const GameFiles& Launcher::game_files() {
     m_files = find_game(m_paths);
@@ -227,6 +293,10 @@ void Launcher::handle(const AuroraEvent& event) {
     } else if (event.type == AURORA_SDL_EVENT) {
         if (event.sdl.type == m_end_event)
             game_ended();
+        else if (event.sdl.type == s_image_event)
+            image_chosen(event.sdl);
+        else if (event.sdl.type == m_import_event)
+            m_pages.show_import();
         else if (!m_playing)
             m_pages.press(m_pad.event(event.sdl, SDL_GetTicks()));
     }
@@ -263,7 +333,9 @@ int Launcher::run(const std::filesystem::path& cache) {
         return 1;
     }
     m_window = info.window;
-    m_end_event = SDL_RegisterEvents(1);
+    m_end_event = SDL_RegisterEvents(3);
+    s_image_event = m_end_event + 1;
+    m_import_event = m_end_event + 2;
     if (!Rml::LoadFontFace("fonts/NotoSans-Regular.ttf") || !Rml::LoadFontFace("fonts/NotoSans-Bold.ttf") ||
         !m_pages.open(*context)) {
         std::fprintf(stderr, "error: the pages in %s could not be loaded\n", config.resourcesPath);

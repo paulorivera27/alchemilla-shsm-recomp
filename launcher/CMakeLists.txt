@@ -1,7 +1,8 @@
-# The launcher: thawmere-launcher-logic (settings, backups, starting the game), thawmere-pages (the pages, also meant
-# for a menu inside the game) and the program thawmere-launcher.
+# The launcher: thawmere-launcher-logic (settings, backups, reading the disc image, starting the game), thawmere-pages
+# (the pages, also meant for a menu inside the game) and the program thawmere-launcher.
 add_library(thawmere-launcher-logic STATIC
   backups.cpp
+  disc_import.cpp
   game.cpp
   pad_keys.cpp
   paths.cpp
@@ -24,13 +25,14 @@ foreach(target thawmere-launcher-logic thawmere-pages thawmere-launcher)
   target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/native")
 endforeach()
 
-foreach(name settings backups game pad_keys)
+foreach(name settings backups game disc_import pad_keys)
   string(REPLACE "_" "-" suffix ${name})
   set(target thawmere-launcher-${suffix}-test)
   add_executable(${target} EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/tests/launcher/${name}_test.cpp")
   target_link_libraries(${target} PRIVATE thawmere-launcher-logic)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow)
   target_include_directories(${target} PRIVATE "${CMAKE_SOURCE_DIR}/tests/common")
+  target_compile_definitions(${target} PRIVATE THAWMERE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   add_test(NAME ${target} COMMAND ${target})
   set_tests_properties(${target} PROPERTIES LABELS thawmere)
   add_dependencies(thawmere-tests ${target})

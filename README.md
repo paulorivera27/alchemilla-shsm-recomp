@@ -86,8 +86,17 @@ It shows the pages Play, Display, Graphics, Audio, System and Saves and starts t
 of the settings you changed. It works with the mouse, the keyboard (arrow keys, Enter, Escape, Page Up and Page Down)
 and a gamepad (directional pad or left stick, lower button, right button, shoulder buttons). It hides while the game
 runs and comes back when it ends; when the game stopped because of a problem, the Play page shows the last error lines.
-When something the game needs is missing, the Play page lists it instead of the Play button. `--runner FILE` starts
-another build of the runner.
+When something the game needs is missing, the Play page lists all of it instead of the Play button. `--runner FILE`
+starts another build of the runner.
+
+- **Disc image:** without the game's files, the Play page offers the first disc image in `private/` and "Select disc
+  image" for any other (`.rvz`, `.wia`, `.iso`, `.wbfs`, `.ciso`, `.gcz`, `.nfs`). It checks that the disc is the game and
+  the region this computer has maps or a compiled game for, that 4.8 GB are free, and then copies the files with
+  `scripts/extract-disc.sh`, which downloads `nodtool` the first time. A cancelled or failed copy is removed and leaves
+  earlier files as they were. The script's output is in `$XDG_STATE_HOME/Thawmere/disc.log`. Not checked: the
+  revision of the disc; and on a computer without any maps or compiled game, any disc is taken. A disc image alone is not
+  enough on another computer: the compiled game is built from it with `scripts/build-linux.sh`, and the maps in
+  `private/maps` are not part of the disc or of this repository.
 
 - Each setting stands for one variable of the tables below. A variable that is already set in the environment wins and
   is shown as such. A setting you never changed sets no variable, so the runner's default counts.
