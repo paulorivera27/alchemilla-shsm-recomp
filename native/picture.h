@@ -31,7 +31,7 @@ int picture_line_width(void);
 PictureAspect picture_aspect(void);
 
 /**
- * Reads THAWMERE_RES: 2160p when unset or empty, whatever the window's size; auto (render at the window's size), native
+ * Reads THAWMERE_RES: 1080p when unset or empty, whatever the window's size; auto (render at the window's size), native
  * (the game's own framebuffer size), Nx for N times native (1-8) or Np for N lines (480-3840). Returns the scale over
  * native, 0 for auto; any other value is reported and the default is used.
  */

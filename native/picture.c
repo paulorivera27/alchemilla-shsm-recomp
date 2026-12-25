@@ -7,7 +7,7 @@
 
 #define WIDTH_MIN 640ul
 #define NATIVE_LINES 480ul
-#define DEFAULT_LINES 2160ul
+#define DEFAULT_LINES 1080ul
 #define SCALE_MAX 8ul
 #define LINES_MAX (NATIVE_LINES * SCALE_MAX)
 
@@ -69,6 +69,6 @@ float picture_render_scale(void) {
         if (strcmp(rest, "p") == 0 && value >= NATIVE_LINES && value <= LINES_MAX)
             return (float)value / (float)NATIVE_LINES;
     }
-    fprintf(stderr, "[gx] THAWMERE_RES \"%s\" is not auto, native, 1x-8x or 480p-3840p; using 2160p\n", text);
+    fprintf(stderr, "[gx] THAWMERE_RES \"%s\" is not auto, native, 1x-8x or 480p-3840p; using 1080p\n", text);
     return default_scale;
 }
