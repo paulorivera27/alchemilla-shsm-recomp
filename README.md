@@ -8,7 +8,7 @@ Status: early. The headless runner starts the recompiled game, reads the disc fi
 audio period and plays the opening movies. Graphics through Aurora are opt-in and unfinished (`THAWMERE_GX=aurora`):
 the title screen and, with a scripted button press (`THAWMERE_PAD`), the first menu render, at the console's aspect
 ratio and a chosen render size. There is no save support. In the window mode the keyboard, the mouse and SDL gamepads
-drive the controller library through a bindings file (the gamepad layout and the gestures are not yet checked in play);
+drive the controller library through a bindings file (the gamepad layout and most of the gestures are not yet checked in play);
 a real Wii Remote is not supported. Audio runs through a native audio library that needs a private layout descriptor;
 its samples go to a WAV file on request and, in the window mode, to the default playback device through SDL. Headless
 runs are silent. There is no audio DSP: the OS start-up that would boot it is replaced by a native function that does
@@ -336,7 +336,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
   | `trig` | `l/r`, each 0 to 1 | Classic Controller triggers |
   | `cbtn` | hexadecimal mask up to `ffff` | Classic Controller buttons |
   | `ext` | `none`, `nunchuk` or `classic` | Extension from then on (an attach or detach); before the first, `THAWMERE_WPAD_DEVICE` |
-  | `gesture`, `release` | a gesture name (see the bindings file) | Presses or releases the gesture's binding |
+  | `gesture`, `release` | a gesture name (see the bindings file), not `flick` | Presses or releases the gesture's binding; `shove` takes its direction from the script's `stick` |
 
   For example `4500:c00,4510:0,4600:ptr=0/0,10000:800,10010:0`. A script without items behaves exactly as before.
 - With a valid script no live device drives controller 1, and that controller's motor does not reach a gamepad. The end
@@ -395,7 +395,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
   `c`, `stick` (a gamepad stick) and `stick.up|down|left|right`; Classic Controller `classic.a`, `classic.b`,
   `classic.x`, `classic.y`, `classic.l`, `classic.r`, `classic.zl`, `classic.zr`, `classic.plus`, `classic.minus`,
   `classic.home`, `classic.up|down|left|right`, `classic.lstick`, `classic.rstick` (and their `.up|down|left|right`),
-  `classic.ltrigger`, `classic.rtrigger`; `gesture.push|pull|left|right|down|repeat|grab|shake|twist`;
+  `classic.ltrigger`, `classic.rtrigger`; `gesture.shove|flick|push|pull|left|right|down|repeat|grab|shake|twist`;
   `roll.left`, `roll.right`, `roll` (an axis); `pointer.recenter`.
 - Gesture layer: `layer = <input>` names the layer input (`none` removes it), and `layer.<target> = <input>, ...` binds a
   target that applies only while the layer input is held. The layer input has no function of its own. A button (also a
@@ -406,8 +406,9 @@ Environment variables. Rows are grouped by area; the Details section after the t
   Controller gamepad profile has no gesture layer.
 - Default keyboard and mouse profile (controller 1, Wii Remote with Nunchuk, no gesture layer): mouse = pointer, left
   button or Space = A, right button or Left Shift = B, `1`, `2`, `=` (+), `-` (-), `H` (HOME), arrow keys = D-pad, `Q` =
-  Z, `E` = C, `W` `A` `S` `D` = stick; gestures `F` push, `R` pull, `Z` left, `X` right, `V` down, `G` repeat, `T` grab,
-  `C` Nunchuk shake, `Tab` twist; `[` and `]` roll; Backspace recenters a stick pointer.
+  Z, `E` = C, `W` `A` `S` `D` = stick; gestures `F` shove, middle button (held) mouse flick, `R` pull, `Z` left, `X`
+  right, `V` down, `G` repeat, `T` grab, `C` Nunchuk shake, `Tab` twist (`gesture.push` has no input: shove without the
+  stick is a push); `[` and `]` roll; Backspace recenters a stick pointer.
 - Default gamepad profile (controller 1, Wii Remote with Nunchuk; buttons named by position, south is the lower face
   button). The right shoulder is the gesture layer:
 
@@ -421,7 +422,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
   | right trigger | B | the same |
   | left shoulder | C | repeated motion (held) |
   | south | A | pull |
-  | east | B | right |
+  | east | shove | right |
   | west | 1 | left |
   | north | 2 | push |
   | start, back, guide | +, -, HOME | the same |
@@ -429,7 +430,7 @@ Environment variables. Rows are grouped by area; the Details section after the t
   | D-pad down | D-pad down | pull-down |
   | D-pad left, right | D-pad left, right | the same |
 
-  Which gestures the game needs, and whether one needs a button held that the layer replaces, is not yet known.
+  Whether a gesture of the layer needs a button held that the layer replaces is not yet known.
 - Classic Controller: a gamepad profile with `extension = classic` maps one to one by position (east = a, south = b,
   north = x, west = y, shoulders = ZL and ZR, triggers = L and R analog with the L and R buttons at full pull, start =
   +, back = -, guide = HOME, D-pad, both sticks; pointer = mouse; rumble drives the Wii Remote's motor). The game has no
@@ -451,15 +452,28 @@ Environment variables. Rows are grouped by area; the Details section after the t
   its controller is connected, not scripted, and the game has its pointer on; otherwise it shows.
 - Gestures add a made-up waveform to the acceleration (pointing axis, sideways axis, gravity axis; Nunchuk for the
   shake): one-shot gestures run once per press, `repeat` and `shake` run while held, `twist` turns the roll. Settings in
-  `[gestures]`: `<gesture>.peak` (g, radians for twist), `.samples` (1-400) and `.hz` (0.5-30). The defaults are not
-  yet checked against the game.
+  `[gestures]`: `<gesture>.peak` (g, radians for twist), `.samples` (1-400) and `.hz` (0.5-30); `shove` and `flick` have
+  none.
+- `push`, `pull`, `left` and `right` move the Wii Remote and the Nunchuk together: in the place tested, the game answered
+  only when both made the motion (without a Nunchuk the Wii Remote alone moves). `pull` and `left` were answered there.
+  `right` (it mirrors `left`), a push to the front and the other gestures are not checked in the game.
+- `shove` is the push control: it makes one of these four by the Nunchuk stick when it is pressed. Stick up or near the
+  centre (deflection under 0.3) = push, down = pull, left = left, right = right; the larger axis decides. The stick keeps
+  working as a stick. The motion has the settings of the gesture it became.
+- After one of these motions the game ignores the next for a while, so two of them start at least 70 samples apart (0.7 s
+  at the default rate). A press that comes too early is remembered, the latest one only, and starts when the time is up.
+- Mouse flick: while `gesture.flick` is held, the mouse pointer stays where it is, and a quick mouse movement (0.08 picture
+  heights within 0.25 s) makes the gesture in its direction (up push, down pull, left, right). One sweep gives one
+  gesture; the next counts after the mouse has rested for 0.12 s. After the release the pointer goes to the mouse at its
+  next movement. It works in keyboard and mouse profiles only; a gamepad profile takes the line, but it never acts.
 - A gamepad rumbles while the game runs the motor of its controller and its profile has `rumble = on`; it stops when the
   controller disconnects and at exit. `rumble = off` stops the gamepad's motors only: the game gets the same answers.
 - Lines on stderr as things happen, so that they are there after a crash: each gamepad added and removed (slot, instance,
   name, type, or that it is not used); each connect, disconnect and change of profile or device type of a controller
   (retrace, channel, profile or `script` or `none`, device type); the bindings path, or that there is none. With
   `THAWMERE_WPAD_LOG=1` also each change of a live controller's buttons.
-- End-of-run line per controller: host samples, samples with the pointer on, gestures fired and inputs ignored.
+- End-of-run line per controller: host samples, samples with the pointer on, gestures fired (with the number of each) and
+  inputs ignored.
 
 **Remote speaker**
 

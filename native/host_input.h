@@ -23,7 +23,11 @@ extern "C" {
 #define HOST_SCRIPT_TEXT_MAX 8192u
 #define HOST_DEVICE_DEFAULT 0xFFFFFFFFu
 
-/** The gestures of the host layer; each adds a made-up waveform to the Remote's or the Nunchuk's acceleration. */
+/**
+ * The gestures of the host layer. Those before HOST_GESTURE_COUNT add a made-up waveform to the acceleration of the
+ * Remote, the Nunchuk or both and have settings; push, pull, left and right move both. The others are inputs without
+ * settings that choose one of these four: shove by the Nunchuk stick, flick (not in scripts) by a quick mouse movement.
+ */
 typedef enum HostGesture {
     HOST_GESTURE_PUSH,
     HOST_GESTURE_PULL,
@@ -34,7 +38,10 @@ typedef enum HostGesture {
     HOST_GESTURE_GRAB,
     HOST_GESTURE_SHAKE,
     HOST_GESTURE_TWIST,
-    HOST_GESTURE_COUNT
+    HOST_GESTURE_COUNT,
+    HOST_GESTURE_SHOVE = HOST_GESTURE_COUNT,
+    HOST_GESTURE_FLICK,
+    HOST_GESTURE_INPUTS
 } HostGesture;
 
 /** The buttons of a gamepad, by position. */
@@ -105,6 +112,27 @@ typedef struct HostBind {
     char key[HOST_NAME_MAX];
 } HostBind;
 
+/** A held mouse pointer: on the picture or not, the position there and when it last moved. */
+typedef struct HostMousePointer {
+    bool on;
+    float pos[2];
+    uint64_t stamp;
+} HostMousePointer;
+
+/**
+ * The mouse flick of a profile. While holding, pointer replaces the mouse's own; it outlasts held until the next mouse
+ * event. sum is the movement in picture heights since since_us; spent marks a gesture made, after which movement is
+ * ignored until the mouse has rested.
+ */
+typedef struct HostFlick {
+    bool held;
+    bool holding;
+    bool spent;
+    HostMousePointer pointer;
+    float sum[2];
+    uint64_t since_us;
+} HostFlick;
+
 /** A profile of the bindings file (6.3) and its run-time state. */
 typedef struct HostProfile {
     char name[HOST_NAME_MAX];
@@ -124,6 +152,7 @@ typedef struct HostProfile {
     bool stick_used;
     float stick_pointer[2];
     uint64_t stick_stamp;
+    HostFlick flick;
 } HostProfile;
 
 /** The settings of one gesture: peak (g, radians for twist), duration in samples and frequency in Hz. */
@@ -163,6 +192,19 @@ typedef struct HostGestureRun {
     uint32_t step;
 } HostGestureRun;
 
+/**
+ * The push, pull, left or right that runs on a channel. pause counts down the samples until the next one may start;
+ * waiting marks the latest one pressed too early (next), which starts as soon as it may.
+ */
+typedef struct HostMotion {
+    bool running;
+    HostGesture gesture;
+    uint32_t step;
+    uint32_t pause;
+    bool waiting;
+    HostGesture next;
+} HostMotion;
+
 /** A gamepad slot: the n-th connected gamepad. */
 typedef struct HostPad {
     bool connected;
@@ -171,12 +213,19 @@ typedef struct HostPad {
     float axes[HOST_PAD_AXIS_COUNT];
 } HostPad;
 
-/** The run-time state of one channel. */
+/**
+ * The run-time state of one channel. flicks holds a bit per gesture the mouse flick asked for since the last sample;
+ * sampled says that the channel was sampled in this period.
+ */
 typedef struct HostChannel {
     float roll;
-    HostGestureRun gestures[HOST_GESTURE_COUNT];
+    HostGestureRun gestures[HOST_GESTURE_INPUTS];
+    HostMotion motion;
+    uint32_t flicks;
+    bool sampled;
     bool motor;
     uint64_t gestures_fired;
+    uint64_t fired_by[HOST_GESTURE_COUNT];
     uint64_t ignored;
     uint64_t samples;
     uint64_t pointer_samples;
@@ -193,6 +242,10 @@ typedef struct HostInput {
     bool mouse_on;
     float mouse_pos[2];
     uint64_t mouse_stamp;
+    bool mouse_known;
+    float mouse_at[2];
+    uint64_t mouse_moved_us;
+    uint64_t clock_us;
     uint64_t stamp;
     HostPad pads[HOST_PADS];
     HostChannel ch[HOST_CHANNELS];
@@ -274,6 +327,8 @@ void host_input_mouse_button(HostInput* input, HostMouseButton button, bool down
 /**
  * The mouse moved to (x, y) in window units; the game picture is the rectangle at (left, top) of size width x height.
  * Inside it the pointer is on, mapped linearly to -1..1 on both axes (x to the right, y downwards); outside it is off.
+ * A picture without a size means that the mouse left the window: the pointer is off, and the way to the position of the
+ * next call is no movement.
  */
 void host_input_mouse_move(HostInput* input, float x, float y, float left, float top, float width, float height);
 
@@ -289,7 +344,11 @@ void host_input_pad_button(HostInput* input, uint32_t id, HostPadButton button, 
 /** An axis of the gamepad with id moved (sticks -1..1 with y downwards, triggers 0..1). */
 void host_input_pad_axis(HostInput* input, uint32_t id, HostPadAxis axis, float value);
 
-/** Starts a sampling period of dt seconds; call once per period before the channels are sampled. */
+/**
+ * Starts a sampling period of dt seconds; call once per period before the channels are sampled. The clock of the mouse
+ * flick runs by dt. A channel not sampled in the period before was disconnected: its running and waiting push, pull,
+ * left or right end, and the next one may start at once.
+ */
 void host_input_advance(HostInput* input, float dt);
 
 /**

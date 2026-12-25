@@ -240,6 +240,8 @@ static bool same_config(const HostConfig* a, const HostConfig* b) {
                                        "stick.up",
                                        "gesture.push",
                                        "gesture.shake",
+                                       "gesture.shove",
+                                       "gesture.flick",
                                        "roll.left",
                                        "pointer.recenter",
                                        "layer",
@@ -293,10 +295,10 @@ static void test_bindings(void) {
               d.profiles[0].pointer == HOST_POINTER_MOUSE && d.profiles[1].pointer == HOST_POINTER_RSTICK &&
               d.profiles[1].rumble,
           "default profiles: both with a Nunchuk, mouse and right stick pointers, rumble on");
-    check(binds(&d, 1, "a", "pad:south") && binds(&d, 1, "b", "pad:rtrigger, pad:east") &&
-              binds(&d, 1, "z", "pad:ltrigger") && binds(&d, 1, "c", "pad:lshoulder") &&
-              binds(&d, 1, "layer", "pad:rshoulder") && binds(&d, 1, "layer.gesture.pull", "pad:south") &&
-              binds(&d, 1, "layer.roll", "pad:rightx") && binds(&d, 0, "layer", ""),
+    check(binds(&d, 1, "a", "pad:south") && binds(&d, 1, "b", "pad:rtrigger") && binds(&d, 1, "z", "pad:ltrigger") &&
+              binds(&d, 1, "c", "pad:lshoulder") && binds(&d, 1, "layer", "pad:rshoulder") &&
+              binds(&d, 1, "layer.gesture.pull", "pad:south") && binds(&d, 1, "layer.roll", "pad:rightx") &&
+              binds(&d, 0, "layer", ""),
           "the default gamepad layout with its gesture layer; the keyboard has none");
 
     const char* lines = "[profile pad2]\ndevice = gamepad\nchannel = 2\ngamepad = 2\nextension = nunchuk\n"
@@ -515,8 +517,8 @@ static void test_binding_limit(void) {
         n += (size_t)snprintf(text + n, sizeof(text) - n,
                               "%s = key:1, key:2, key:3, key:4, key:5, key:6, key:7, key:8\n", full[i]);
     const uint32_t lines = 2u + (uint32_t)(sizeof(full) / sizeof(full[0]));
-    check(host_config_parse(&before, text, NULL) == 0 && before.profiles[0].bind_count == 92u,
-          "a keyboard profile with 92 bindings");
+    check(host_config_parse(&before, text, NULL) == 0 && before.profiles[0].bind_count == 93u,
+          "a keyboard profile with 93 bindings");
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
         snprintf(longer, sizeof(longer), "%s%s = key:1, key:2, key:3, key:4, key:5, key:6, key:7\n", text, refused[i]);
         check(parse_reported(&after, longer, reported, sizeof(reported)) == 1 &&
@@ -526,9 +528,9 @@ static void test_binding_limit(void) {
                   same_config(&before, &after),
               "V28 a binding line past the limit leaves every target's bindings as they were");
     }
-    snprintf(longer, sizeof(longer), "%sleft = key:1, key:2, key:3, key:4, key:5\n", text);
+    snprintf(longer, sizeof(longer), "%sleft = key:1, key:2, key:3, key:4\n", text);
     check(host_config_parse(&after, longer, NULL) == 0 && after.profiles[0].bind_count == HOST_BINDS_MAX &&
-              binds(&after, 0, "left", "key:1, key:2, key:3, key:4, key:5"),
+              binds(&after, 0, "left", "key:1, key:2, key:3, key:4"),
           "a binding line that just reaches the limit is taken, its target's old bindings not counted");
 }
 
@@ -693,7 +695,7 @@ static void start_pad(HostInput* in, const HostConfig* config) {
 /** Returns the set of gestures whose binding is held on channel 1. */
 static uint32_t held_gestures(const HostInput* in) {
     uint32_t mask = 0;
-    for (uint32_t g = 0; g < HOST_GESTURE_COUNT; g++)
+    for (uint32_t g = 0; g < HOST_GESTURE_INPUTS; g++)
         if (in->ch[0].gestures[g].held)
             mask |= 1u << g;
     return mask;
@@ -755,7 +757,7 @@ static void test_default_pad(void) {
         HostPadButton button;
         uint16_t buttons;
     } base[] = {
-        {HOST_PAD_SOUTH, 0x0800},     {HOST_PAD_EAST, 0x0400},   {HOST_PAD_WEST, 0x0200},   {HOST_PAD_NORTH, 0x0100},
+        {HOST_PAD_SOUTH, 0x0800},     {HOST_PAD_EAST, 0},        {HOST_PAD_WEST, 0x0200},   {HOST_PAD_NORTH, 0x0100},
         {HOST_PAD_LSHOULDER, 0x4000}, {HOST_PAD_START, 0x0010},  {HOST_PAD_BACK, 0x1000},   {HOST_PAD_GUIDE, 0x8000},
         {HOST_PAD_DPUP, 0x0008},      {HOST_PAD_DPDOWN, 0x0004}, {HOST_PAD_DPLEFT, 0x0001}, {HOST_PAD_DPRIGHT, 0x0002},
         {HOST_PAD_LSTICK, 0},         {HOST_PAD_RSTICK, 0},      {HOST_PAD_RSHOULDER, 0},
@@ -765,7 +767,9 @@ static void test_default_pad(void) {
     for (size_t i = 0; i < sizeof(base) / sizeof(base[0]); i++) {
         host_input_pad_button(&in, PAD_ID, base[i].button, true);
         KpadHostSample s = samples(&in, 1);
-        const uint32_t gestures = base[i].button == HOST_PAD_LSTICK ? 1u << HOST_GESTURE_SHAKE : 0u;
+        const uint32_t gestures = base[i].button == HOST_PAD_LSTICK ? 1u << HOST_GESTURE_SHAKE
+                                  : base[i].button == HOST_PAD_EAST ? 1u << HOST_GESTURE_SHOVE
+                                                                    : 0u;
         check(s.buttons == base[i].buttons && held_gestures(&in) == gestures && s.stick[0] == 0 && s.stick[1] == 0 &&
                   s.classic_buttons == 0,
               "V21 a base button gives exactly its function");
@@ -1074,7 +1078,7 @@ static void test_gestures(void) {
     KpadHostSample s;
     host_input_key(&in, "F", true);
     float peak = 0, low = 0;
-    for (int i = 0; i < 60; i++) {
+    for (int i = 0; i < 80; i++) {
         host_input_sample(&in, 0, &s);
         peak = fmaxf(peak, s.acc[2]);
         low = fminf(low, s.acc[2]);
@@ -1317,6 +1321,592 @@ static void test_roll_max(void) {
           "V29 the written file lists the roll maximum of every profile as a comment");
 }
 
+/** Samples channel 1 for one period, as the sampling clock does. */
+static KpadHostSample period(HostInput* in) {
+    KpadHostSample s;
+    host_input_advance(in, DT);
+    host_input_sample(in, 0, &s);
+    return s;
+}
+
+/** Starts input in the window mode with the bindings file text and no gamepad, and takes one sample. */
+static void start_keyboard(HostInput* in, const char* text) {
+    HostConfig c;
+    check(host_config_parse(&c, text, NULL) == 0, "the test's bindings are valid");
+    host_input_init(in, &c);
+    host_input_set_live(in, true);
+    period(in);
+}
+
+/** Returns the push waveform of 6.5 for sample i of n at peak 1. */
+static double wave(uint32_t i, uint32_t n) {
+    const double pi = 3.14159265358979323846;
+    const uint32_t h = n / 2u;
+    return n == 1u ? 1.0 : i < h ? sin(pi * (i + 0.5) / h) : -0.5 * sin(pi * (i - h + 0.5) / (n - h));
+}
+
+/** Returns whether s is at rest except for sample i of n of gesture at peak, on the Nunchuk too when hands is 2. */
+static bool is_motion(const KpadHostSample* s, HostGesture gesture, double peak, uint32_t i, uint32_t n, int hands) {
+    const double w = peak * wave(i, n);
+    const bool sideways = gesture == HOST_GESTURE_LEFT || gesture == HOST_GESTURE_RIGHT;
+    const float x = (float)(gesture == HOST_GESTURE_LEFT ? -w : gesture == HOST_GESTURE_RIGHT ? w : 0);
+    const float z = (float)(sideways ? 0.75 * w : gesture == HOST_GESTURE_PULL ? -w : w);
+    const float ex = hands == 2 ? x : 0;
+    const float ez = hands == 2 ? z : 0;
+    return near(s->acc[0], x) && s->acc[1] == -1.0f && near(s->acc[2], z) && near(s->ext_acc[0], ex) &&
+           s->ext_acc[1] == -1.0f && near(s->ext_acc[2], ez) && s->roll == 0;
+}
+
+/** Returns whether s has the resting accelerations. */
+static bool still(const KpadHostSample* s) {
+    return s->acc[0] == 0 && s->acc[1] == -1.0f && s->acc[2] == 0 && s->ext_acc[0] == 0 && s->ext_acc[1] == -1.0f &&
+           s->ext_acc[2] == 0;
+}
+
+/** Takes n samples and returns whether they are the whole of gesture with its default settings on both hands. */
+static bool whole_motion(HostInput* in, HostGesture gesture) {
+    const double peak = gesture == HOST_GESTURE_LEFT || gesture == HOST_GESTURE_RIGHT ? 2.6 : 2.0;
+    bool good = true;
+    for (uint32_t i = 0; i < 20u; i++) {
+        const KpadHostSample s = period(in);
+        good = is_motion(&s, gesture, peak, i, 20, 2) && good;
+    }
+    return good;
+}
+
+/** Takes n samples and returns whether all of them rest. */
+static bool all_still(HostInput* in, int n) {
+    bool good = true;
+    for (int i = 0; i < n; i++) {
+        const KpadHostSample s = period(in);
+        good = still(&s) && good;
+    }
+    return good;
+}
+
+/** Presses and releases key between two samples of channel 1 and returns the first sample. */
+static KpadHostSample tap(HostInput* in, const char* key) {
+    host_input_key(in, key, true);
+    const KpadHostSample s = period(in);
+    host_input_key(in, key, false);
+    return s;
+}
+
+/** V30: push, pull, left and right move both hands. */
+static void test_both_hands(void) {
+    static const struct {
+        const char* name;
+        HostGesture gesture;
+    } moves[] = {{"push", HOST_GESTURE_PUSH},
+                 {"pull", HOST_GESTURE_PULL},
+                 {"left", HOST_GESTURE_LEFT},
+                 {"right", HOST_GESTURE_RIGHT}};
+    static const uint32_t lengths[] = {1, 2, 3, 12, 20, 21, 400};
+    HostInput in;
+    char text[256];
+    for (size_t m = 0; m < sizeof(moves) / sizeof(moves[0]); m++) {
+        for (size_t k = 0; k < sizeof(lengths) / sizeof(lengths[0]); k++) {
+            for (int hands = 1; hands <= 2; hands++) {
+                const uint32_t n = lengths[k];
+                snprintf(text, sizeof(text),
+                         "[profile keyboard]\nextension = %s\ngesture.%s = key:P\n[gestures]\n%s.samples = %u\n"
+                         "%s.peak = 1.5\n",
+                         hands == 2 ? "nunchuk" : "none", moves[m].name, moves[m].name, n, moves[m].name);
+                start_keyboard(&in, text);
+                check(all_still(&in, 5), "V30 before a gesture the samples rest");
+                host_input_key(&in, "P", true);
+                bool good = true;
+                bool wider = true;
+                for (uint32_t i = 0; i < n; i++) {
+                    const KpadHostSample s = period(&in);
+                    good = is_motion(&s, moves[m].gesture, 1.5, i, n, hands) && good;
+                    wider = fabsf(s.acc[0]) > fabsf(s.acc[2]) && wider;
+                }
+                check(good, hands == 2 ? "V30 both hands move by the waveform in the same samples"
+                                       : "V30 without a Nunchuk the Remote alone moves");
+                check(wider == (moves[m].gesture >= HOST_GESTURE_LEFT),
+                      "V30 left and right move more sideways than forward in every sample");
+                check(all_still(&in, 30), "V30 after it the samples rest, held or not");
+            }
+        }
+    }
+    host_input_init(&in, NULL);
+    const HostGestureSetting* g = in.config.gestures;
+    for (int i = HOST_GESTURE_PUSH; i <= HOST_GESTURE_RIGHT; i++)
+        check(g[i].peak == (i >= HOST_GESTURE_LEFT ? 2.6f : 2.0f) && g[i].samples == 20u,
+              "V30 the default peaks and samples");
+}
+
+/** V30: the gestures the revision does not name keep their samples. */
+static void test_other_gestures(void) {
+    static const struct {
+        const char* key;
+        uint32_t samples;
+    } others[] = {{"V", 20}, {"T", 20}, {"G", 45}, {"C", 45}, {"Tab", 30}};
+    for (uint32_t k = 0; k < sizeof(others) / sizeof(others[0]); k++) {
+        HostInput in;
+        start_keyboard(&in, "");
+        host_input_key(&in, others[k].key, true);
+        bool good = true;
+        for (uint32_t i = 0; i < others[k].samples; i++) {
+            const KpadHostSample s = period(&in);
+            const double once = sin(3.14159265358979 * (i + 0.5) / others[k].samples);
+            const double turn = 2 * 3.14159265358979 * i * 0.01;
+            const float down = (float)(k == 0 ? 2.0 * once : k == 2 ? 1.5 * sin(4 * turn) : 0);
+            const float back = (float)(k == 1 ? -2.0 * once : 0);
+            const float shake = (float)(k == 3 ? 1.5 * sin(6 * turn) : 0);
+            const float roll = (float)(k == 4 ? 0.8 * once : 0);
+            good = good && near(s.acc[0], sinf(roll)) && near(s.acc[1], down - cosf(roll)) && near(s.acc[2], back) &&
+                   s.ext_acc[0] == 0 && near(s.ext_acc[1], shake - 1.0f) && s.ext_acc[2] == 0 && near(s.roll, roll);
+        }
+        check(good, "V30 the other gestures give the samples they gave before");
+        host_input_key(&in, others[k].key, false);
+        check(all_still(&in, 3), "V30 and end at rest");
+    }
+    HostInput in;
+    start_keyboard(&in, "");
+    host_input_key(&in, "R", true);
+    host_input_key(&in, "V", true);
+    period(&in);
+    const KpadHostSample s = period(&in);
+    check(s.acc[2] < -0.5f && s.ext_acc[2] < -0.5f && s.acc[1] > -0.8f && s.ext_acc[1] == -1.0f,
+          "V30 another gesture adds to a running pull, on the Remote alone");
+}
+
+/** Returns the gesture that a shove with the Nunchuk stick at (x, y) of a gamepad starts, HOST_GESTURE_COUNT for none.
+ */
+static HostGesture shoved(float x, float y) {
+    HostInput in;
+    start_pad(&in, NULL);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, x);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, -y);
+    period(&in);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_EAST, true);
+    const KpadHostSample s = period(&in);
+    check(near(s.stick[0], x) && near(s.stick[1], y), "V31 the stick keeps working as a stick");
+    for (int g = 0; g < HOST_GESTURE_COUNT; g++)
+        if (in.ch[0].fired_by[g] == 1 && in.ch[0].gestures_fired == 1)
+            return (HostGesture)g;
+    return HOST_GESTURE_COUNT;
+}
+
+/** V31: the shove's direction. */
+static void test_shove(void) {
+    static const struct {
+        float x, y;
+        HostGesture gesture;
+    } sticks[] = {
+        {0, 0, HOST_GESTURE_PUSH},          {0.29f, 0, HOST_GESTURE_PUSH},     {0, -0.29f, HOST_GESTURE_PUSH},
+        {-0.2f, -0.2f, HOST_GESTURE_PUSH},  {0.3f, 0, HOST_GESTURE_RIGHT},     {0.31f, 0, HOST_GESTURE_RIGHT},
+        {-0.31f, 0, HOST_GESTURE_LEFT},     {0, -0.31f, HOST_GESTURE_PULL},    {0, 0.31f, HOST_GESTURE_PUSH},
+        {-0.25f, -0.2f, HOST_GESTURE_LEFT}, {1, 0, HOST_GESTURE_RIGHT},        {-1, 0, HOST_GESTURE_LEFT},
+        {0, 1, HOST_GESTURE_PUSH},          {0, -1, HOST_GESTURE_PULL},        {0.6f, -0.5f, HOST_GESTURE_RIGHT},
+        {-0.6f, 0.5f, HOST_GESTURE_LEFT},   {0.5f, -0.6f, HOST_GESTURE_PULL},  {-0.5f, 0.6f, HOST_GESTURE_PUSH},
+        {0.5f, 0.5f, HOST_GESTURE_PUSH},    {-0.5f, -0.5f, HOST_GESTURE_PULL},
+    };
+    for (size_t i = 0; i < sizeof(sticks) / sizeof(sticks[0]); i++)
+        check(shoved(sticks[i].x, sticks[i].y) == sticks[i].gesture, "V31 the stick chooses the shove's direction");
+
+    HostInput in;
+    start_keyboard(&in, "[gestures]\nright.peak = 3\nright.samples = 8\n");
+    host_input_key(&in, "D", true);
+    host_input_key(&in, "F", true);
+    bool good = true;
+    for (uint32_t i = 0; i < 8u; i++) {
+        const KpadHostSample s = period(&in);
+        good = is_motion(&s, HOST_GESTURE_RIGHT, 3, i, 8, 2) && good;
+        host_input_key(&in, "D", false);
+        host_input_key(&in, "S", true);
+    }
+    check(good, "V31 with keys: the chosen gesture's settings, and its direction kept when the stick changes");
+    check(all_still(&in, 5), "V31 and nothing after it");
+
+    start_pad(&in, NULL);
+    period(&in);
+    host_input_key(&in, "A", true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, 0.5f);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_EAST, true);
+    check(whole_motion(&in, HOST_GESTURE_LEFT), "V31 the sticks of all devices count together");
+
+    start_keyboard(&in, "[profile keyboard]\nextension = none\n");
+    host_input_key(&in, "S", true);
+    host_input_key(&in, "F", true);
+    period(&in);
+    check(in.ch[0].fired_by[HOST_GESTURE_PUSH] == 1, "V31 without a Nunchuk there is no stick: a push");
+
+    host_input_init(&in, NULL);
+    check(host_input_set_script(&in, "10:stick=0/-1,10:gesture=shove,15:stick=1/0,15:release=shove,90:gesture=shove"),
+          "V31 a script takes shove");
+    KpadHostSample s;
+    good = true;
+    for (uint32_t r = 0; r < 130u; r++) {
+        host_input_advance(&in, DT);
+        host_input_script_sample(&in, r, 0, &s);
+        good = good && (r >= 10u && r < 30u    ? is_motion(&s, HOST_GESTURE_PULL, 2.0, r - 10u, 20, 2)
+                        : r >= 90u && r < 110u ? is_motion(&s, HOST_GESTURE_RIGHT, 2.6, r - 90u, 20, 2)
+                                               : still(&s));
+    }
+    check(good, "V31 and shoves by its stick on both hands");
+    host_input_init(&in, NULL);
+    check(host_input_set_script(&in, "0:ext=none,0:stick=0/-1,1:gesture=shove"), "a script without a Nunchuk");
+    host_input_script_sample(&in, 0, 0, &s);
+    host_input_script_sample(&in, 1, 0, &s);
+    check(is_motion(&s, HOST_GESTURE_PUSH, 2.0, 0, 20, 1), "V31 a script without a Nunchuk pushes with the Remote");
+    check(!host_input_set_script(&in, "10:gesture=flick"), "V31 a script does not take the mouse flick");
+}
+
+/**
+ * Takes the samples from first to 69 after the start of a motion of gesture with its default settings and returns
+ * whether they are its waveform and then rest.
+ */
+static bool rest_of_interval(HostInput* in, HostGesture gesture, uint32_t first) {
+    const double peak = gesture == HOST_GESTURE_LEFT || gesture == HOST_GESTURE_RIGHT ? 2.6 : 2.0;
+    bool good = true;
+    for (uint32_t i = first; i < 70u; i++) {
+        const KpadHostSample s = period(in);
+        good = (i < 20u ? is_motion(&s, gesture, peak, i, 20, 2) : still(&s)) && good;
+    }
+    return good;
+}
+
+/** V32: a press at sample at after the start of a push starts then or, too early, 70 samples after that start. */
+static void test_motion_interval(void) {
+    static const uint32_t presses[] = {1, 10, 19, 20, 21, 40, 68, 69, 70, 71, 90};
+    for (size_t k = 0; k < sizeof(presses) / sizeof(presses[0]); k++) {
+        const uint32_t start = presses[k] < 70u ? 70u : presses[k];
+        HostInput in;
+        start_keyboard(&in, "[profile keyboard]\ngesture.push = key:P\n");
+        bool good = true;
+        for (uint32_t i = 0; i < start + 100u; i++) {
+            const KpadHostSample s = i == 0 ? tap(&in, "P") : i == presses[k] ? tap(&in, "R") : period(&in);
+            good = good && (i < 20u                         ? is_motion(&s, HOST_GESTURE_PUSH, 2.0, i, 20, 2)
+                            : i >= start && i < start + 20u ? is_motion(&s, HOST_GESTURE_PULL, 2.0, i - start, 20, 2)
+                                                            : still(&s));
+        }
+        check(good && in.ch[0].gestures_fired == 2,
+              "V32 the next motion starts at its press, but not before 70 samples from the last start");
+    }
+
+    HostInput in;
+    start_keyboard(&in, "[profile keyboard]\ngesture.push = key:P\n[gestures]\npush.samples = 100\n");
+    bool good = true;
+    for (uint32_t i = 0; i < 100u; i++) {
+        const KpadHostSample s = i == 0 ? tap(&in, "P") : i == 80u ? tap(&in, "R") : period(&in);
+        good = is_motion(&s, HOST_GESTURE_PUSH, 2.0, i, 100, 2) && good;
+    }
+    check(good && whole_motion(&in, HOST_GESTURE_PULL), "V32 after a motion longer than 70 the next starts at its end");
+}
+
+/** V32: presses that come too early, several at once, other gestures and disconnects. */
+static void test_motion_queue(void) {
+    static const char* const keys = "[profile keyboard]\ngesture.push = key:P\n";
+    HostInput in;
+    start_keyboard(&in, keys);
+    tap(&in, "P");
+    for (uint32_t i = 1; i < 70u; i++) {
+        if (i == 5u || i == 9u || i == 50u)
+            tap(&in, i == 5u ? "R" : i == 9u ? "Z" : "X");
+        else
+            period(&in);
+    }
+    check(whole_motion(&in, HOST_GESTURE_RIGHT), "V32 of several early presses the last one runs");
+    check(all_still(&in, 150) && in.ch[0].gestures_fired == 2 && in.ch[0].fired_by[HOST_GESTURE_PUSH] == 1 &&
+              in.ch[0].fired_by[HOST_GESTURE_RIGHT] == 1,
+          "V32 once; the dropped ones are not counted");
+
+    tap(&in, "P");
+    host_input_key(&in, "S", true);
+    tap(&in, "F");
+    host_input_key(&in, "S", false);
+    host_input_key(&in, "D", true);
+    check(rest_of_interval(&in, HOST_GESTURE_PUSH, 2), "V32 an early shove changes nothing yet");
+    host_input_key(&in, "D", false);
+    KpadHostSample s = tap(&in, "Z");
+    check(is_motion(&s, HOST_GESTURE_PULL, 2.0, 0, 20, 2) && rest_of_interval(&in, HOST_GESTURE_PULL, 1),
+          "V32 a remembered shove keeps the direction of its press");
+    check(whole_motion(&in, HOST_GESTURE_LEFT) && all_still(&in, 100),
+          "V32 a press in the sample a remembered motion starts in waits in its turn");
+
+    static const struct {
+        const char* keys[2];
+        HostGesture gesture;
+    } pairs[] = {{{"P", "F"}, HOST_GESTURE_PULL},
+                 {{"R", "P"}, HOST_GESTURE_PUSH},
+                 {{"Z", "R"}, HOST_GESTURE_PULL},
+                 {{"X", "Z"}, HOST_GESTURE_LEFT}};
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) {
+        if (i == 0)
+            host_input_key(&in, "S", true);
+        host_input_key(&in, pairs[i].keys[0], true);
+        host_input_key(&in, pairs[i].keys[1], true);
+        check(whole_motion(&in, pairs[i].gesture) && all_still(&in, 150),
+              "V32 of two in one sample the first in order runs, the other is dropped; held, they run once");
+        host_input_key(&in, pairs[i].keys[0], false);
+        host_input_key(&in, pairs[i].keys[1], false);
+        host_input_key(&in, "S", false);
+        period(&in);
+    }
+
+    tap(&in, "P");
+    for (uint32_t i = 1; i < 25u; i++)
+        period(&in);
+    const uint64_t downs = in.ch[0].fired_by[HOST_GESTURE_DOWN];
+    s = tap(&in, "V");
+    check(in.ch[0].fired_by[HOST_GESTURE_DOWN] == downs + 1u && s.acc[1] > -1.0f,
+          "V32 the other gestures are not delayed");
+    for (int i = 0; i < 20; i++)
+        period(&in);
+    s = tap(&in, "V");
+    check(s.acc[1] > -1.0f, "V32 nor by each other");
+
+    start_keyboard(&in, keys);
+    tap(&in, "P");
+    tap(&in, "R");
+    host_input_advance(&in, DT);
+    check(all_still(&in, 150), "V32 a channel not sampled for a period (disconnected) forgets both motions");
+    tap(&in, "P");
+    host_input_advance(&in, DT);
+    host_input_key(&in, "R", true);
+    check(whole_motion(&in, HOST_GESTURE_PULL), "V32 a press right after the reconnect starts at once");
+
+    start_pad(&in, NULL);
+    in.live = false;
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_EAST, true);
+    period(&in);
+    host_input_pad_removed(&in, PAD_ID);
+    host_input_sample(&in, 0, &s);
+    check(still(&s), "V32 without a device the motion ends at once");
+    host_input_pad_added(&in, PAD_ID);
+    check(all_still(&in, 50), "V32 and does not go on when it returns");
+}
+
+/** Moves the mouse to (x, y) in a window of 1600 x 1000 that the picture fills. */
+static void mouse_to(HostInput* in, float x, float y) {
+    host_input_mouse_move(in, x, y, 0, 0, 1600, 1000);
+}
+
+/** Starts the keyboard and mouse with the bindings text, puts the mouse at (800, 500) and lets it rest. */
+static void start_mouse(HostInput* in, const char* text) {
+    start_keyboard(in, text);
+    mouse_to(in, 800, 500);
+    for (int i = 0; i < 20; i++)
+        period(in);
+}
+
+/** V33: the mouse flick. */
+static void test_flick(void) {
+    static const struct {
+        float x, y;
+        int gesture;
+    } sweeps[] = {{0, -100, HOST_GESTURE_PUSH},
+                  {0, 100, HOST_GESTURE_PULL},
+                  {-100, 0, HOST_GESTURE_LEFT},
+                  {100, 0, HOST_GESTURE_RIGHT},
+                  {60, -60, HOST_GESTURE_PUSH},
+                  {-60, 60, HOST_GESTURE_PULL},
+                  {81, 0, HOST_GESTURE_RIGHT},
+                  {70, -50, HOST_GESTURE_RIGHT},
+                  {79, 0, -1},
+                  {0, 79, -1},
+                  {-50, 50, -1}};
+    HostInput in;
+    for (size_t i = 0; i < sizeof(sweeps) / sizeof(sweeps[0]); i++) {
+        start_mouse(&in, "");
+        host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+        for (int k = 1; k <= 4; k++)
+            mouse_to(&in, 800 + sweeps[i].x * (float)k / 4, 500 + sweeps[i].y * (float)k / 4);
+        if (sweeps[i].gesture < 0)
+            check(all_still(&in, 40), "V33 under the distance nothing happens");
+        else
+            check(whole_motion(&in, (HostGesture)sweeps[i].gesture) && all_still(&in, 100),
+                  "V33 a quick movement gives one gesture in its direction");
+    }
+
+    start_mouse(&in, "");
+    mouse_to(&in, 700, 500);
+    mouse_to(&in, 800, 500);
+    check(all_still(&in, 40), "V33 without the flick input a movement is no gesture");
+    mouse_to(&in, 740, 500);
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 680, 500);
+    check(all_still(&in, 1), "V33 the movement counts from the press on");
+
+    start_mouse(&in, "");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    bool rest = true;
+    for (int i = 1; i <= 100; i++) {
+        mouse_to(&in, 800 + 3.0f * (float)i, 500);
+        rest = all_still(&in, 1) && rest;
+    }
+    check(rest, "V33 a slow movement is no gesture");
+
+    for (int late = 0; late < 2; late++) {
+        start_mouse(&in, "");
+        host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+        mouse_to(&in, 850, 500);
+        rest = all_still(&in, 24 + late);
+        mouse_to(&in, 900, 500);
+        const KpadHostSample s = period(&in);
+        check(rest && still(&s) == (late == 1), "V33 the distance counts within 0.25 s, not later");
+    }
+
+    start_mouse(&in, "");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    for (int i = 1; i <= 60; i++) {
+        mouse_to(&in, 800 - 40.0f * (float)i, 500);
+        period(&in);
+    }
+    check(in.ch[0].gestures_fired == 1 && in.ch[0].fired_by[HOST_GESTURE_LEFT] == 1 && !in.ch[0].motion.waiting,
+          "V33 one sweep gives one gesture, also outside the picture");
+    for (int i = 0; i < 10; i++)
+        period(&in);
+    mouse_to(&in, -1500, 500);
+    period(&in);
+    check(in.ch[0].gestures_fired == 1 && !in.ch[0].motion.waiting, "V33 a rest under 0.12 s does not end the sweep");
+    for (int i = 0; i < 11; i++)
+        period(&in);
+    mouse_to(&in, -1500, 400);
+    check(whole_motion(&in, HOST_GESTURE_PUSH), "V33 after a rest of 0.12 s the next one counts");
+
+    start_mouse(&in, "");
+    mouse_to(&in, 1200, 250);
+    host_input_pad_added(&in, PAD_ID);
+    KpadHostSample s = period(&in);
+    check(s.pointer && near(s.pos[0], 0.5f) && near(s.pos[1], -0.5f), "V33 the pointer before the press");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 400, 750);
+    s = period(&in);
+    check(s.pointer && near(s.pos[0], 0.5f) && near(s.pos[1], -0.5f), "V33 held, the pointer keeps its position");
+    mouse_to(&in, 400, 1200);
+    host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
+    s = period(&in);
+    check(s.pointer && near(s.pos[0], 0.5f), "V33 also when the mouse leaves the picture and the window");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
+    s = period(&in);
+    check(s.pointer && near(s.pos[0], 0.5f) && near(s.pos[1], -0.5f), "V33 released, it waits for a mouse event");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
+    s = period(&in);
+    check(s.pointer && near(s.pos[0], 0.5f), "V33 a second press holds the same pointer");
+    mouse_to(&in, 400, 750);
+    s = period(&in);
+    check(s.pointer && near(s.pos[0], -0.5f) && near(s.pos[1], 0.5f), "V33 then it goes to the mouse");
+
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
+    period(&in);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
+    const float before = period(&in).pos[0];
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 410, 750);
+    check(before != -0.5f && period(&in).pos[0] == before, "V33 a flick does not take the pointer from a stick");
+
+    start_mouse(&in, "");
+    mouse_to(&in, 800, 1100);
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 800, 980);
+    s = period(&in);
+    check(!s.pointer && is_motion(&s, HOST_GESTURE_PUSH, 2.0, 0, 20, 2),
+          "V33 pressed with the pointer off, it stays off and the movement counts");
+
+    start_mouse(&in, "");
+    check(host_input_set_script(&in, "0:ptr=off"), "a script drives the channel");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 1000, 500);
+    host_input_script_sample(&in, 1, 0, &s);
+    check(still(&s) && in.ch[0].gestures_fired == 0, "V33 a script-driven channel takes no flick");
+    host_input_set_script(&in, NULL);
+    check(all_still(&in, 5), "V33 nor later");
+
+    start_mouse(&in, "[profile keyboard]\ngesture.flick = key:L\n");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 1000, 500);
+    check(all_still(&in, 40), "V33 rebound, the default input does nothing");
+    host_input_key(&in, "L", true);
+    mouse_to(&in, 800, 500);
+    check(whole_motion(&in, HOST_GESTURE_LEFT), "V33 and the new one works");
+    start_mouse(&in, "[profile keyboard]\ngesture.flick = none\n");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 1000, 500);
+    s = period(&in);
+    check(still(&s) && near(s.pos[0], 0.25f), "V33 with none there is no flick");
+    start_mouse(&in, "[profile keyboard]\ngesture.flick = none\n[profile gamepad]\npointer = mouse\n"
+                     "gesture.flick = key:L, pad:south\n");
+    host_input_pad_added(&in, PAD_ID);
+    host_input_key(&in, "L", true);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
+    mouse_to(&in, 1000, 500);
+    s = period(&in);
+    check(still(&s) && near(s.pos[0], 0.25f), "V33 a gamepad profile's flick never acts");
+
+    start_mouse(&in, "");
+    tap(&in, "R");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 1000, 500);
+    check(rest_of_interval(&in, HOST_GESTURE_PULL, 1) && whole_motion(&in, HOST_GESTURE_RIGHT),
+          "V32 a flick too early is remembered like a press");
+
+    start_mouse(&in, "[profile keyboard]\ngesture.flick = key:L\n");
+    host_input_key(&in, "L", true);
+    mouse_to(&in, 10, 500);
+    host_input_mouse_button(&in, HOST_MOUSE_LEFT, true);
+    for (int i = 0; i < 100; i++)
+        period(&in);
+    const uint64_t fired = in.ch[0].gestures_fired;
+    host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
+    mouse_to(&in, 1590, 500);
+    check(all_still(&in, 80) && in.ch[0].gestures_fired == fired,
+          "V33 leaving the window at one edge and coming back at another is no movement");
+    mouse_to(&in, 1490, 500);
+    check(whole_motion(&in, HOST_GESTURE_LEFT), "V33 the movement after it counts");
+}
+
+/** V34: the default bindings, a file from before, and the report line. */
+static void test_push_defaults(void) {
+    HostConfig c;
+    host_config_defaults(&c);
+    check(binds(&c, 0, "gesture.shove", "key:F") && binds(&c, 0, "gesture.flick", "mouse:middle") &&
+              binds(&c, 0, "gesture.push", "") && binds(&c, 0, "gesture.pull", "key:R") &&
+              binds(&c, 0, "gesture.left", "key:Z") && binds(&c, 0, "gesture.right", "key:X"),
+          "V34 the keyboard's gestures");
+    check(binds(&c, 1, "gesture.shove", "pad:east") && binds(&c, 1, "b", "pad:rtrigger") &&
+              binds(&c, 1, "gesture.flick", "") && binds(&c, 1, "layer.gesture.right", "pad:east") &&
+              binds(&c, 1, "layer.gesture.push", "pad:north"),
+          "V34 the gamepad's gestures");
+    FILE* report = tmpfile();
+    char text[4096];
+    check(host_config_parse(&c, "[profile keyboard]\ngesture.push = key:F\n", report) == 0 &&
+              *slurp(report, text, sizeof(text)) == 0,
+          "V34 a file that sets gesture.push = key:F loads without a report");
+    fclose(report);
+    check(binds(&c, 0, "gesture.push", "key:F") && binds(&c, 0, "gesture.shove", "key:F"), "V34 F then gives both");
+    HostInput in;
+    host_input_init(&in, &c);
+    host_input_set_live(&in, true);
+    period(&in);
+    tap(&in, "F");
+    check(in.ch[0].gestures_fired == 1, "V34 which is one push");
+    check(host_config_parse(&c, "[gestures]\nshove.peak = 2\nflick.samples = 9\n", NULL) == 2,
+          "shove and flick have no settings");
+    for (int i = 0; i < 30; i++)
+        period(&in);
+    tap(&in, "V");
+    report = tmpfile();
+    host_input_report(&in, report);
+    check(strstr(slurp(report, text, sizeof(text)), " 2 gestures fired (push 1, down 1), 0 inputs ignored (bound"),
+          "the report counts a shove as the gesture it became");
+    fclose(report);
+    host_input_init(&in, NULL);
+    host_input_set_live(&in, true);
+    period(&in);
+    report = tmpfile();
+    host_input_report(&in, report);
+    check(strcmp(slurp(report, text, sizeof(text)),
+                 "input ch0     : 1 host samples, 0 pointer-on, 0 gestures fired, 0 inputs ignored (bound to an "
+                 "extension not presented)\n") == 0,
+          "the report line without gestures is as before");
+    fclose(report);
+}
+
 int main(void) {
     test_script_compat();
     test_script_items();
@@ -1340,5 +1930,12 @@ int main(void) {
     test_pointer();
     test_gestures();
     test_roll_max();
+    test_both_hands();
+    test_other_gestures();
+    test_shove();
+    test_motion_interval();
+    test_motion_queue();
+    test_flick();
+    test_push_defaults();
     return test_finish("host input test passed");
 }
