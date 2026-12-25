@@ -135,6 +135,24 @@ void test_file(const Scratch& scratch) {
     check(!Settings(scratch / "file/settings.ini").save(), "a file that cannot be written is reported");
 }
 
+/** A saved language that is not offered gives Automatic and passes nothing on; the offered ones are passed on. */
+void test_language(const Scratch& scratch) {
+    const std::filesystem::path file = scratch / "language.ini";
+    const Option& language = option("system.language");
+    for (const char* gone :
+         {"german", "italian", "dutch", "japanese", "korean", "simplified-chinese", "traditional-chinese"}) {
+        put(file, std::string("[system]\nlanguage = ") + gone + "\n");
+        Settings settings(file);
+        check(settings.value(language).empty() && settings.label(language) == "Automatic", "it shows Automatic");
+        check(passed(settings, "THAWMERE_LANGUAGE") == "-", "it is not passed on");
+        check(settings.step(language, 1) && settings.value(language) == "english", "the next value is English");
+    }
+    for (const char* offered : {"english", "french", "spanish"}) {
+        put(file, std::string("[system]\nlanguage = ") + offered + "\n");
+        check(passed(Settings(file), "THAWMERE_LANGUAGE") == offered, "an offered language is passed on");
+    }
+}
+
 /** The console's storage: the variable, without a slash at its end, else the user's data folder. */
 void test_storage() {
     setenv("THAWMERE_NAND", "/some/where/nand/", 1);
@@ -162,6 +180,7 @@ int main() {
     test_locked(scratch);
     test_presets(scratch);
     test_file(scratch);
+    test_language(scratch);
     test_storage();
     return test_finish("launcher settings: ok");
 }
