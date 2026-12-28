@@ -4,10 +4,11 @@
 
 - Tools: CMake 3.25 or newer, Ninja, clang, lld, pkg-config, curl, Git and Python 3; for a profile build also
   `llvm-profdata`.
-- Libraries: SDL3, libxxhash, GoogleTest, abseil, zlib, zlib-ng 2.1 or newer, libpng, FreeType, SQLite 3 and zstd.
+- Libraries: SDL3, fmt, libxxhash, GoogleTest, abseil, zlib, zlib-ng 2.1 or newer, libpng, FreeType, SQLite 3 and zstd.
 - To play: a Vulkan driver for your graphics card, for example `vulkan-radeon`, `vulkan-intel` or `nvidia-utils` on Arch
   Linux, or else OpenGL ES 3.1 with X11 or Xwayland. Every build contains both; the game chooses when it starts.
-- Downloaded into `build/` by the first configure: Aurora's prebuilt Dawn package, imgui, RmlUi and Tracy.
+- Downloaded into `build/` by the first configure: Aurora's prebuilt Dawn package, imgui, RmlUi and Tracy; also fmt
+  when the system has none.
 - Downloaded into `build/` when a disc is extracted: `nodtool`.
 - For some scripts in `tools/`: the Python packages capstone and Pillow.
 
@@ -15,7 +16,7 @@ On Arch Linux these packages cover the tools and libraries of a build:
 
 ```sh
 sudo pacman -S --needed cmake ninja clang lld llvm pkgconf curl git python \
-  sdl3 xxhash gtest abseil-cpp zlib zlib-ng libpng freetype2 sqlite zstd
+  sdl3 fmt xxhash gtest abseil-cpp zlib zlib-ng libpng freetype2 sqlite zstd
 ```
 
 ## Building from the command line
@@ -25,11 +26,10 @@ Everything runs from the repository's folder. `<disc ID>` is the ID the game's d
 1. Get the source with its submodules:
 
    ```sh
-   git clone --recursive <repository> thawmere
+   git clone <repository> thawmere
    cd thawmere
+   git submodule update --init --depth 1
    ```
-
-   In a clone made without `--recursive`, run `git submodule update --init --recursive`.
 
 2. Put your disc image in `private/` and extract it:
 
@@ -75,7 +75,7 @@ Everything runs from the repository's folder. `<disc ID>` is the ID the game's d
 | `TOOLCHAIN` | `clang` | Compiler of the game module: `clang` or `gcc`. `gcc` builds without link-time optimisation and without a profile |
 | `PGO` | `1` | `1` uses the recorded profile when it matches, `0` ignores it |
 | `KEEP_MODULES` | `2` | Builds of the game module kept for each level, 1 or more; older ones are deleted. One takes about 1.2 GB |
-| `TARGETS` | `moderngekko-port thawmere-native thawmere-launcher` | CMake targets to build before the game module, which needs `moderngekko-port` |
+| `TARGETS` | `dolrecomp thawmere-native thawmere-launcher` | CMake targets to build before the game module, which needs `dolrecomp` |
 | `CC`, `CXX` | `clang`, `clang++` | Compilers of the runner and the launcher; they count for a new build directory |
 
 ```sh

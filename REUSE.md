@@ -8,24 +8,25 @@ project licence or that of the code they patch. This file records only licence a
 
 | Path | Origin | Licence |
 |---|---|---|
-| `lib/ModernGekko` (submodule, pinned by the superproject commit) | ModernGekko, with the DolRecomp and Dolphin runtime pieces it vendors | GPL-3.0-or-later (nested projects keep their own notices) |
+| `extern/RecompCore` (submodule, pinned by the superproject commit) | RecompCore with GXRuntime, a fork of Dolphin; the build uses `GXRuntime/src/core`, `GXRuntime/include`, `module-template` and the `StaticRecomp` headers | GXRuntime GPL-3.0-or-later; Dolphin mostly GPL-2.0-or-later, compatible with GPL-3.0 in aggregate as its `COPYING` states |
+| `extern/DolRecomp` (submodule, pinned by the superproject commit) | DolRecomp | GPL-3.0-or-later |
+| `scripts/module-build.sh` | Its steps, compiler flags and output layout follow the port tool of ModernGekko (`tools/moderngekko_port.cpp` at [`edd460a`](https://github.com/ExpansionPak/ModernGekko/commit/edd460adad0e82b56909af1d793642c83b6d31c8)), which it replaces; written anew as a shell script, as the file header states | GPL-3.0-or-later |
 | `extern/aurora` (submodule, pinned by the superproject commit) | Aurora, Copyright Luke Street | MIT |
 | `patches/aurora/0000-recompcore-fork.patch` | The changes RecompCore made to its copy of Aurora (`GXRuntime/graphics/aurora` at the version below), taken as they are; its `UPSTREAM.md` describes most of them. RecompCore states the MIT licence for the directory; some comments name Dolphin (GPL-2.0-or-later) as the model, which was not checked further | MIT (`patches/aurora/LICENSE`) |
 | `native/ios_info.[ch]` | Table of IOS versions derived from Dolphin's IOS version-info source; the file header keeps the Dolphin copyright and states the derivation | GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
 | `native/dvd.c` (the three `DRIVE_*` values) | Follows the drive information answer in Dolphin's `Source/Core/Core/HW/DVD/DVDInterface.cpp`, as the file header states | GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
-| `native/boot.c` (low-memory fields) | Follows `src/boot.c` of GXRuntime in `lib/ModernGekko` in names and order, as the file header states | GPL-3.0-or-later |
-| `patches/` | Changes against ModernGekko, RecompCore, DolRecomp and Aurora, applied to the local checkout by `scripts/apply-patches.sh` | Same licence as the code they patch |
+| `native/boot.c` (low-memory fields) | Follows `src/boot.c` of GXRuntime in `extern/RecompCore` in names and order, as the file header states | GPL-3.0-or-later |
+| `patches/` | Changes against RecompCore, DolRecomp and Aurora, applied to the local checkout by `scripts/apply-patches.sh` | Same licence as the code they patch |
 | `patches/aurora/0044-finish-the-picture.patch` (the shader in `finish.cpp`) | Written for this project after two published methods: edge smoothing after NVIDIA's FXAA by Timothy Lottes (thresholds and search as its 3.11 quality variant is known for; the licence of NVIDIA's own source was not checked), and contrast adaptive sharpening after AMD's FidelityFX CAS (square-root weight and its limit). Written without either vendor's code at hand; to the author's knowledge no line is copied. AMD's MIT notice is kept in the file all the same | Same licence as Aurora, with AMD's MIT notice |
 | `launcher/ui/fonts/NotoSans-Regular.ttf`, `NotoSans-Bold.ttf` | Noto Sans 2.015, Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic), unchanged from the Arch Linux package noto-fonts 1:2026.12.01-1. The licence is the one named in the fonts' own name table; the package's licence file names Apache-2.0 instead | OFL-1.1 (`launcher/ui/fonts/OFL.txt`); bundled with, not part of, the GPL code |
-| `tests/fpu/madd_test.c` (the `ref_*` functions) | Copies, changed only by formatting, of `ni_madd_msub`, `ppc_fmadd_op`, `ppc_ps_madd_op`, `ppc_ps_madds0` and `ppc_ps_madds1` from `GXRuntime/src/core/cpu_interpreter_float.c` in `lib/ModernGekko` (GXRuntime's `THIRD_PARTY.md` says its PPC core follows Dolphin's interpreter, GPL-2.0-or-later), kept as the reference the live code is compared with; the file header states the derivation | GPL-3.0-or-later |
+| `tests/fpu/madd_test.c` (the `ref_*` functions) | Copies, changed only by formatting, of `ni_madd_msub`, `ppc_fmadd_op`, `ppc_ps_madd_op`, `ppc_ps_madds0` and `ppc_ps_madds1` from `GXRuntime/src/core/cpu_interpreter_float.c` in `extern/RecompCore` (GXRuntime's `THIRD_PARTY.md` says its PPC core follows Dolphin's interpreter, GPL-2.0-or-later), kept as the reference the live code is compared with; the file header states the derivation | GPL-3.0-or-later |
 
 ## Versions of the main parts
 
 | Part | Version | How it gets here |
 |---|---|---|
-| ModernGekko | [`edd460a`](https://github.com/ExpansionPak/ModernGekko/commit/edd460adad0e82b56909af1d793642c83b6d31c8) | Submodule `lib/ModernGekko` |
-| RecompCore, with GXRuntime | [`10f7ac4`](https://github.com/ExpansionPak/RecompCore/commit/10f7ac4fe48f74485fbc161ebf4d67242e11e671) | Submodule `vendor/dolphin` of ModernGekko |
-| DolRecomp | [`1bec355`](https://github.com/ExpansionPak/DolRecomp/commit/1bec3554ecc4817cf78319ca3d8a0669477f29fa) | Submodule `DolRecomp` of RecompCore |
+| RecompCore, with GXRuntime | [`10f7ac4`](https://github.com/ExpansionPak/RecompCore/commit/10f7ac4fe48f74485fbc161ebf4d67242e11e671) | Submodule `extern/RecompCore` |
+| DolRecomp | [`1bec355`](https://github.com/ExpansionPak/DolRecomp/commit/1bec3554ecc4817cf78319ca3d8a0669477f29fa) | Submodule `extern/DolRecomp` |
 | Aurora | [`0549581`](https://github.com/encounter/aurora/commit/05495810ba4bc906f4f9a131cb5792011b3f35c4) | Submodule `extern/aurora`; `patches/aurora/` changes it |
 
 ## Code from the author's earlier project

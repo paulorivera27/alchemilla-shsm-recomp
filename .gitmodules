@@ -1,8 +1,14 @@
-[submodule "lib/ModernGekko"]
-	path = lib/ModernGekko
-	url = https://github.com/ExpansionPak/ModernGekko.git
-	ignore = dirty
 [submodule "extern/aurora"]
 	path = extern/aurora
 	url = https://github.com/encounter/aurora.git
 	ignore = dirty
+[submodule "extern/RecompCore"]
+	path = extern/RecompCore
+	url = https://github.com/ExpansionPak/RecompCore.git
+	ignore = dirty
+	shallow = true
+[submodule "extern/DolRecomp"]
+	path = extern/DolRecomp
+	url = https://github.com/ExpansionPak/DolRecomp.git
+	ignore = dirty
+	shallow = true

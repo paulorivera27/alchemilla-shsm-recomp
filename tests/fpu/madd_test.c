@@ -2,7 +2,7 @@
 /*
  * Bit-exactness test for the interpreter's fused multiply-add. The ref_* functions are copies, changed only by
  * formatting, of ni_madd_msub, ppc_fmadd_op, ppc_ps_madd_op, ppc_ps_madds0 and ppc_ps_madds1 from GXRuntime's
- * src/core/cpu_interpreter_float.c in lib/ModernGekko (GPL-3.0-or-later; GXRuntime's THIRD_PARTY.md says its PPC core
+ * src/core/cpu_interpreter_float.c in extern/RecompCore (GPL-3.0-or-later; GXRuntime's THIRD_PARTY.md says its PPC core
  * follows Dolphin's interpreter, GPL-2.0-or-later), taken before recompcore patch 0028 changed the file. The live
  * functions must give the same result bits, exception and FPSCR for every input, rounding mode and NI/VE setting.
  */

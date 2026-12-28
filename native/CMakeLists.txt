@@ -1,6 +1,6 @@
-set(GXR "${CMAKE_SOURCE_DIR}/lib/ModernGekko/vendor/dolphin/GXRuntime")
+set(GXR "${CMAKE_SOURCE_DIR}/extern/RecompCore/GXRuntime")
 set(AURORA "${CMAKE_SOURCE_DIR}/extern/aurora")
-set(STATICRECOMP_ABI_DIR "${CMAKE_SOURCE_DIR}/lib/ModernGekko/vendor/dolphin/Source/Core/Core/PowerPC/StaticRecomp")
+set(STATICRECOMP_ABI_DIR "${CMAKE_SOURCE_DIR}/extern/RecompCore/Source/Core/Core/PowerPC/StaticRecomp")
 
 set_source_files_properties(rvlax.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 

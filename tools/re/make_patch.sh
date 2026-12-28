@@ -9,9 +9,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 FOLDER=$(basename "$(dirname "$1")")
 case "$FOLDER" in
   aurora) REPO=$ROOT/extern/aurora ;;
-  moderngekko) REPO=$ROOT/lib/ModernGekko ;;
-  recompcore) REPO=$ROOT/lib/ModernGekko/vendor/dolphin ;;
-  dolrecomp) REPO=$ROOT/lib/ModernGekko/vendor/dolphin/DolRecomp ;;
+  recompcore) REPO=$ROOT/extern/RecompCore ;;
+  dolrecomp) REPO=$ROOT/extern/DolRecomp ;;
   *) echo "no source tree for patches/$FOLDER" >&2; exit 1 ;;
 esac
 OUT=$ROOT/patches/$FOLDER/$(basename "$1"); shift

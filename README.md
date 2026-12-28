@@ -148,7 +148,7 @@ original. The Original preset goes back to 480 lines and the game's own filterin
 | Game | Your own dump of the USA release (`.rvz`, `.wia`, `.iso`, `.wbfs`, `.ciso`, `.gcz` or `.nfs`) |
 | System | Linux on x86-64 |
 | Graphics | A graphics card with a Vulkan driver (preferred), or with OpenGL ES 3.1 and X11 or Xwayland |
-| Free space | 4.8 GB to import the disc image (the extracted game takes 3.7 GB), and about 3 GB for the source and the first build, 4 GB after the game module is rebuilt |
+| Free space | 4.8 GB to import the disc image (the extracted game takes 3.7 GB), and about 2 GB for the source and the first build, 3 GB after the game module is rebuilt |
 | Tools | CMake 3.25 or newer, Ninja, clang, lld, pkg-config, curl, Git and Python 3 |
 | Libraries | SDL3, zlib-ng and others: see [Building](docs/building.md#dependencies) |
 | Map files | Function names and data layouts of your copy of the game, in `private/maps/` |
@@ -161,8 +161,9 @@ original. The Original preset goes back to 480 lines and the game's own filterin
 ## Quick start
 
 ```sh
-git clone --recursive <repository> thawmere
+git clone <repository> thawmere
 cd thawmere
+git submodule update --init --depth 1
 mkdir -p private/maps                   # put your disc image in private/
 scripts/extract-disc.sh                 # extracts the disc image
 scripts/build-linux.sh                  # translates and compiles the game, then builds the runner and the launcher
@@ -257,7 +258,8 @@ tested. OpenGL draws through X11, which on Wayland means Xwayland.
 |---|---|
 | `native/` | The runner: memory, threads, timing and the native system libraries |
 | `launcher/` | The menu, the settings and the disc import |
-| `lib/ModernGekko` | Submodule with the recompiler and the runtime |
+| `extern/DolRecomp` | Submodule with the recompiler |
+| `extern/RecompCore` | Submodule with the processor runtime |
 | `extern/aurora` | Submodule with the graphics library |
 | `patches/` | Changes to third-party code, applied when building |
 | `tools/` | Disc and executable readers, symbol map builder, analysis scripts |
@@ -289,11 +291,13 @@ owners.
 
 ## Credits
 
-Thawmere builds on [ModernGekko](https://github.com/ExpansionPak/ModernGekko) and
-[DolRecomp](https://github.com/ExpansionPak/DolRecomp), which translate the game and provide the runtime, and on
-[Aurora](https://github.com/encounter/aurora) for graphics. It uses SDL, Dawn, RmlUi, zlib-ng and the Noto Sans fonts.
+Thawmere builds on [DolRecomp](https://github.com/ExpansionPak/DolRecomp), which translates the game,
+[RecompCore](https://github.com/ExpansionPak/RecompCore), which provides the processor runtime, and
+[Aurora](https://github.com/encounter/aurora) for graphics. It began on
+[ModernGekko](https://github.com/ExpansionPak/ModernGekko) by ExpansionPak, which brought the first two together.
+It uses SDL, Dawn, RmlUi, zlib-ng and the Noto Sans fonts.
 [REUSE.md](REUSE.md) lists the origin and licence of each part, and
-[the exact versions](REUSE.md#versions-of-the-main-parts) of the first three.
+[the exact versions](REUSE.md#versions-of-the-main-parts) of DolRecomp, RecompCore and Aurora.
 
 ## License
 

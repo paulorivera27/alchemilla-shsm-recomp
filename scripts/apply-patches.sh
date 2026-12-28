@@ -1,8 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Applies this project's fixes for the ModernGekko submodule (patches/moderngekko/), its RecompCore tree
-# (patches/recompcore/), DolRecomp (patches/dolrecomp/) and the Aurora submodule (patches/aurora/) to the local
-# checkout.
+# Applies this project's changes to the submodules in extern/ to the local checkout: RecompCore
+# (patches/recompcore/), DolRecomp (patches/dolrecomp/) and Aurora (patches/aurora/).
 # Safe to re-run: the files a series touches are compared with HEAD plus each leading part of the series (built in a
 # scratch index), and only the patches after the longest matching part are applied. Files that match no part of the
 # series stop the build with their names.
@@ -10,10 +9,6 @@
 # Drop a patch once the fix is merged upstream and the submodule is bumped past it.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-MODERNGEKKO="$ROOT/lib/ModernGekko"
-REPO="$MODERNGEKKO/vendor/dolphin"
-DOLRECOMP="$REPO/DolRecomp"
-AURORA="$ROOT/extern/aurora"
 
 # series_matches repo count files patch...: true when the files equal HEAD with the first count patches applied.
 series_matches() {
@@ -54,7 +49,7 @@ apply_set() {
   set -- "$ROOT"/patches/"$dir"/*.patch
   [ -f "$1" ] || return 0
   if [ ! -e "$repo/.git" ]; then
-    echo "$repo is not downloaded yet; run: git submodule update --init --recursive" >&2
+    echo "$repo is not downloaded yet; run: git submodule update --init --depth 1" >&2
     exit 1
   fi
   total=$#
@@ -86,7 +81,6 @@ apply_set() {
   done
 }
 
-apply_set "$MODERNGEKKO" moderngekko
-apply_set "$REPO" recompcore
-apply_set "$DOLRECOMP" dolrecomp
-apply_set "$AURORA" aurora
+apply_set "$ROOT/extern/RecompCore" recompcore
+apply_set "$ROOT/extern/DolRecomp" dolrecomp
+apply_set "$ROOT/extern/aurora" aurora

@@ -22,7 +22,7 @@ cd "$ROOT"
 OUT=${OUT:-build/linux-$(uname -m)}
 MARCH=${MARCH:-native}
 TRAIN=${TRAIN:-private/pgo/train.sh}
-PORT=$OUT/lib/ModernGekko/moderngekko-port
+RECOMPILER=$OUT/extern/DolRecomp/dolrecomp
 DISC_ID=$(sed -n 's/^GAME_DISC_ID:[A-Z]*=//p' "$OUT/CMakeCache.txt" 2>/dev/null || true)
 [ -n "$DISC_ID" ] || { echo "no configured build in $OUT (run scripts/build-linux.sh)"; exit 1; }
 GAME=private/extracted/$DISC_ID
@@ -36,7 +36,7 @@ sha256() {
 # identity: prints what a profile depends on, one name=value line each.
 identity() {
   echo "game=$(sha256 "$GAME/sys/main.dol")"
-  echo "recompiler=$(sha256 "$OUT/lib/ModernGekko/dolrecomp")"
+  echo "recompiler=$(sha256 "$RECOMPILER")"
   echo "compiler=$(clang --version 2>/dev/null | head -n 1)"
   echo "march=$MARCH"
   echo "settings=$(scripts/module-build.sh settings)"
@@ -65,13 +65,13 @@ print_flags() {
 
 # make_profile: builds the instrumented module, trains it and records the merged profile.
 make_profile() {
-  [ -x "$PORT" ] || { echo "error: no $PORT (run scripts/build-linux.sh)" >&2; exit 1; }
+  [ -x "$RECOMPILER" ] || { echo "error: no $RECOMPILER (run scripts/build-linux.sh)" >&2; exit 1; }
   [ -f "$TRAIN" ] || { echo "error: no training script $TRAIN (see docs/building.md)" >&2; exit 1; }
   profdata=$(clang --print-prog-name=llvm-profdata)
   "$profdata" --version >/dev/null || { echo "error: llvm-profdata does not run" >&2; exit 1; }
 
   work=$OUT/modules-profile
-  scripts/module-build.sh build "$PORT" "$GAME" 3 "$work" clang "$MARCH" \
+  scripts/module-build.sh build "$RECOMPILER" "$GAME" 3 "$work" clang "$MARCH" \
     "-fprofile-generate -mllvm -vp-counters-per-site=8"
 
   raw=$work/raw
