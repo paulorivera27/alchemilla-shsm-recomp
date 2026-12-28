@@ -32,6 +32,9 @@ struct GameFiles {
     std::vector<Missing> missing;
     /** True when the game's own files are missing or incomplete, which a disc image mends. */
     bool needs_disc = false;
+
+    /** True when the game can start as soon as its files are there. */
+    bool only_disc_missing() const { return needs_disc && missing.size() == 1; }
 };
 
 /**

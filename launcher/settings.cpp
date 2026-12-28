@@ -21,6 +21,7 @@ constexpr std::string_view kMenuVariable = "THAWMERE_MENU";
 constexpr std::string_view kFromSettingsVariable = "THAWMERE_MENU_OPTIONS";
 constexpr std::array<std::string_view, 6> kAtOnce = {"display.mode",     "display.vsync",       "display.fps",
                                                      "graphics.scaling", "graphics.resolution", "audio.volume"};
+constexpr std::array<std::string_view, 3> kNewWindow = {"display.window", "display.backend", "graphics.filtering"};
 
 /** Reads text as a whole decimal number. */
 std::optional<int> read_number(std::string_view text) {
@@ -201,6 +202,10 @@ const std::vector<Option>& options() {
 
 bool applies_at_once(const Option& option) {
     return std::find(kAtOnce.begin(), kAtOnce.end(), option.key) != kAtOnce.end();
+}
+
+bool needs_new_window(const Option& option) {
+    return std::find(kNewWindow.begin(), kNewWindow.end(), option.key) != kNewWindow.end();
 }
 
 const Option* find_option(std::string_view key) {
@@ -442,6 +447,19 @@ Environment Settings::session_environment(std::string_view menu) const {
     if (variable_value(kMenuVariable).empty())
         result.emplace_back(kMenuVariable, menu);
     return result;
+}
+
+void Settings::export_environment() const {
+    const Environment current = environment();
+    std::string names;
+    for (const Option& option : options())
+        if (!option.variable.empty() && !is_locked(option))
+            unsetenv(std::string(option.variable).c_str());
+    for (const auto& [name, value] : current) {
+        setenv(name.c_str(), value.c_str(), 1);
+        names += (names.empty() ? "" : ",") + name;
+    }
+    setenv(std::string(kFromSettingsVariable).c_str(), names.c_str(), 1);
 }
 
 } // namespace launcher

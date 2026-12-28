@@ -570,10 +570,11 @@ static const char* layout_path_or_default(const char* given, char* buffer, size_
 }
 
 /**
- * Stops the start-up after cpu_init succeeded: closes any capture, releases the disc files, the symbol map, the
- * module (when handle is set), MEM2 and the CPU, whichever exist so far, and returns code.
+ * Stops the start-up after cpu_init succeeded: closes any window and capture, releases the disc files, the symbol map,
+ * the module (when handle is set), MEM2 and the CPU, whichever exist so far, and returns code.
  */
 static int stop_before_run(CPUState* cpu, void* handle, int code) {
+    gx_aurora_shutdown();
     audio_sink_finish();
     dvd_shutdown();
     nand_shutdown();
@@ -630,17 +631,33 @@ int main(int argc, char** argv) {
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
 
+    signal(SIGINT, on_signal);
+    signal(SIGTERM, on_signal);
+    signal(SIGHUP, on_signal);
+    const char* gx_mode = getenv("THAWMERE_GX");
+    const bool gx_aurora = gx_mode && strcmp(gx_mode, "aurora") == 0;
+    if (gx_aurora && !game_arg) {
+        const GxFirstRun first = gx_aurora_first_run(is_interrupted);
+        if (first != GX_FIRST_RUN_GO_ON) {
+            gx_aurora_shutdown();
+            return first == GX_FIRST_RUN_ENDED ? 0 : 1;
+        }
+    }
+
     char game_dir[4096];
     if (game_arg) {
         snprintf(game_dir, sizeof(game_dir), "%s", game_arg);
     } else if (!default_game(game_dir, sizeof(game_dir))) {
         fprintf(stderr, "error: pass --game <extracted dir> (the folder with sys/ and files/)\n");
+        gx_aurora_shutdown();
         return 2;
     }
 
     CPUState cpu;
-    if (!cpu_init(&cpu))
+    if (!cpu_init(&cpu)) {
+        gx_aurora_shutdown();
         return 1;
+    }
     cpu.exram = (u8*)calloc(1, BOOT_MEM2_SIZE);
     if (!cpu.exram) {
         fprintf(stderr, "error: cannot allocate MEM2\n");
@@ -734,8 +751,6 @@ int main(int argc, char** argv) {
     const char* capture = getenv("THAWMERE_AUDIO_SINK_FILE");
     if (capture)
         audio_sink_to_wav(THAWMERE_SOURCE_DIR "/private", capture);
-    const char* gx_mode = getenv("THAWMERE_GX");
-    const bool gx_aurora = gx_mode && strcmp(gx_mode, "aurora") == 0;
     const bool gx_byname = gx_aurora && gx_byname_requested(true);
     const bool play_session = nand_play_session(gx_aurora, limit_given || retraces_given);
     nand_setup(boot.disc_id, play_session);
@@ -782,15 +797,10 @@ int main(int argc, char** argv) {
     axprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
     if (wpad_stage1)
         kpadprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private", verified_arg, kpad_layout_arg);
-    signal(SIGINT, on_signal);
-    signal(SIGTERM, on_signal);
-    signal(SIGHUP, on_signal);
     if (gx_aurora) {
         if ((gx_byname && !gx_byname_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) ||
-            !gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots", is_interrupted)) {
-            gx_aurora_shutdown();
+            !gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots", is_interrupted))
             return stop_before_run(&cpu, handle, 1);
-        }
         realtime_start();
         host_sdl_start();
         timers_set_retrace_observer(window_retrace);

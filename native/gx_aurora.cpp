@@ -47,6 +47,7 @@ extern "C" {
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -61,7 +62,18 @@ constexpr int kMenuShortestWait = 8;
 constexpr int kMenuLongestWait = 100;
 
 CPUState* g_cpu;
+/** Whether the game draws in the window. */
 bool g_open;
+/** The window, what it was opened with, and whether it is fullscreen now. */
+struct Window {
+    bool open = false;
+    bool menu = false;
+    AuroraBackend backend = BACKEND_AUTO;
+    PlayerWindowSize size{};
+    bool fullscreen = false;
+    u16 anisotropy = 0;
+};
+Window g_window;
 bool g_frame_open;
 bool g_closed;
 bool (*g_stopped)(void);
@@ -752,6 +764,19 @@ bool refused_by_menu() {
     return true;
 }
 
+/** Shows the picture fullscreen or in the window. */
+void set_fullscreen(bool fullscreen) {
+    VISetWindowFullscreen(fullscreen);
+    g_window.fullscreen = fullscreen;
+}
+
+/** Switches between the window and fullscreen, and tells the menu. */
+void switch_fullscreen() {
+    const bool fullscreen = !VIGetWindowFullscreen();
+    set_fullscreen(fullscreen);
+    game_menu_set_mode(fullscreen);
+}
+
 /**
  * Handles the runner's own keys: the press of F9 asks for a capture of the next frame (and of the frames of a burst),
  * the press of F11 switches between the window and fullscreen, and F5, F6 and F8 save a state, change its slot and load
@@ -784,11 +809,8 @@ bool handle_runner_key(const SDL_Event& event) {
             state_request_load();
         return true;
     case SDL_SCANCODE_F11:
-        if (pressed) {
-            const bool fullscreen = !VIGetWindowFullscreen();
-            VISetWindowFullscreen(fullscreen);
-            game_menu_set_mode(fullscreen);
-        }
+        if (pressed)
+            switch_fullscreen();
         return true;
     default:
         return false;
@@ -801,21 +823,36 @@ void stop_run() {
     std::raise(SIGINT);
 }
 
+/** Notes the size of the window; closing it stops the run the way an interrupt does. */
+void follow_window(const AuroraEvent& event) {
+    if (event.type == AURORA_WINDOW_RESIZED && !VIGetWindowFullscreen())
+        g_window_size = {event.windowSize.width, event.windowSize.height};
+    if (event.type == AURORA_EXIT && !g_closed) {
+        std::printf("[gx] window closed; stopping\n");
+        stop_run();
+    }
+}
+
 /**
  * Handles pending window events: keyboard, mouse and gamepad events go to the host input layer, except the runner's own
- * keys (handle_runner_key); the size of the window is noted; closing it stops the run the way an interrupt does.
+ * keys (handle_runner_key) and what follow_window() does.
  */
 void pump_events() {
     g_last_pump = std::chrono::steady_clock::now();
     for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++) {
         if (event->type == AURORA_SDL_EVENT && !game_menu_event(event->sdl) && !handle_runner_key(event->sdl))
             host_sdl_event(&event->sdl);
-        if (event->type == AURORA_WINDOW_RESIZED && !VIGetWindowFullscreen())
-            g_window_size = {event->windowSize.width, event->windowSize.height};
-        if (event->type == AURORA_EXIT && !g_closed) {
-            std::printf("[gx] window closed; stopping\n");
-            stop_run();
-        }
+        follow_window(*event);
+    }
+}
+
+/** Handles pending window events while there is no game: those of the menu, F11 and what follow_window() does. */
+void pump_menu_events() {
+    for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++) {
+        if (event->type == AURORA_SDL_EVENT && !game_menu_event(event->sdl) && event->sdl.type == SDL_EVENT_KEY_DOWN &&
+            event->sdl.key.scancode == SDL_SCANCODE_F11 && !event->sdl.key.repeat)
+            switch_fullscreen();
+        follow_window(*event);
     }
 }
 
@@ -926,7 +963,7 @@ void draw_notice() {
 void apply_option(std::string_view key, const std::string& value) {
     std::printf("[menu] %.*s = %s\n", static_cast<int>(key.size()), key.data(), value.c_str());
     if (key == "display.mode")
-        VISetWindowFullscreen(value == "fullscreen");
+        set_fullscreen(value == "fullscreen");
     else if (key == "display.vsync")
         aurora_enable_vsync(value == "1");
     else if (key == "display.fps")
@@ -1131,6 +1168,45 @@ const char* present_mode_name() {
     }
 }
 
+/** Starts Aurora with its window and, when start names a beginning, the menu; false when there is no window. */
+bool open_window(std::optional<GameMenuStart> start) {
+    AuroraConfig config{};
+    config.appName = "Thawmere";
+    config.desiredBackend = backend_from_env();
+    config.allowCpuAdapter = true;
+    const PlayerWindowSize size = player_window_size();
+    config.windowWidth = size.width;
+    config.windowHeight = size.height;
+    config.startFullscreen = player_fullscreen();
+    config.vsync = player_vsync();
+    config.maxTextureAnisotropy = player_anisotropy();
+    config.logCallback = on_log;
+    config.logLevel = LOG_WARNING;
+    config.mem1Size = 0;
+    config.mem2Size = 0;
+    if (start) {
+        config.enableRmlUi = true;
+        config.resourcesPath = game_menu_resources();
+    }
+    char arg0[] = "thawmere-native";
+    char* argv[] = {arg0, nullptr};
+    const AuroraInfo info = aurora_initialize(1, argv, &config);
+    if (!info.window) {
+        std::fprintf(stderr, "error: Aurora could not start\n");
+        return false;
+    }
+    g_window = {true, false, info.backend, size, config.startFullscreen, config.maxTextureAnisotropy};
+    g_window_size = config.startFullscreen ? size : PlayerWindowSize{info.windowSize.width, info.windowSize.height};
+    g_window.menu = start && game_menu_load(aurora::rmlui::get_context(), info.window,
+                                            {apply_option, host_sdl_reload, stop_run}, *start);
+    return true;
+}
+
+/** The launcher reads the window's size from this line. */
+void report_window_size() {
+    std::printf("window size at the end: %ux%u\n", g_window_size.width, g_window_size.height);
+}
+
 /** Lets GXCopyDisp run and presents the frame when it returns. */
 bool copy_display(CPUState* cpu) {
     if (!hooks_after(cpu, display_copied, nullptr))
@@ -1139,6 +1215,28 @@ bool copy_display(CPUState* cpu) {
 }
 
 } // namespace
+
+GxFirstRun gx_aurora_first_run(bool (*stopped)(void)) {
+    if (player_menu() != PLAYER_MENU_START || !game_menu_only_disc_missing())
+        return GX_FIRST_RUN_GO_ON;
+    g_stopped = stopped;
+    if (!open_window(GameMenuStart::Import) || !g_window.menu)
+        return GX_FIRST_RUN_FAILED;
+    std::printf("[menu] the game's files are missing; the menu asks for the disc image\n");
+    while (game_menu_importing() && !g_closed && !g_stopped()) {
+        if (aurora_begin_frame())
+            aurora_end_frame();
+        wait_for_menu();
+        pump_menu_events();
+    }
+    if (g_closed || g_stopped()) {
+        report_window_size();
+        return GX_FIRST_RUN_ENDED;
+    }
+    game_menu_end_import();
+    std::printf("[menu] the game's files are there; starting the game\n");
+    return GX_FIRST_RUN_GO_ON;
+}
 
 bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool (*stopped)(void)) {
     g_cpu = cpu;
@@ -1153,41 +1251,19 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
         std::fprintf(stderr, "[gx] THAWMERE_HITCH %" PRIu64 " is over 60000 ms; ignored\n", g_hitch.threshold_ms);
         g_hitch.threshold_ms = 0;
     }
-    AuroraConfig config{};
-    config.appName = "Thawmere";
-    config.desiredBackend = backend_from_env();
-    config.allowCpuAdapter = true;
-    const PlayerWindowSize window = player_window_size();
-    config.windowWidth = window.width;
-    config.windowHeight = window.height;
-    config.startFullscreen = player_fullscreen();
-    config.vsync = player_vsync();
-    config.maxTextureAnisotropy = player_anisotropy();
-    config.logCallback = on_log;
-    config.logLevel = LOG_WARNING;
-    config.mem1Size = 0;
-    config.mem2Size = 0;
     const PlayerMenu menu = player_menu();
-    if (menu != PLAYER_MENU_OFF) {
-        config.enableRmlUi = true;
-        config.resourcesPath = game_menu_resources();
-    }
-    char arg0[] = "thawmere-native";
-    char* argv[] = {arg0, nullptr};
-    const AuroraInfo info = aurora_initialize(1, argv, &config);
-    if (!info.window) {
-        std::fprintf(stderr, "error: Aurora could not start\n");
-        return false;
+    if (!g_window.open) {
+        std::optional<GameMenuStart> start;
+        if (menu != PLAYER_MENU_OFF)
+            start = menu == PLAYER_MENU_START ? GameMenuStart::Waiting : GameMenuStart::Closed;
+        if (!open_window(start))
+            return false;
     }
     g_open = true;
-    const bool loaded =
-        menu != PLAYER_MENU_OFF && game_menu_load(aurora::rmlui::get_context(),
-                                                  {apply_option, host_sdl_reload, stop_run}, menu == PLAYER_MENU_START);
-    if (!(loaded && menu == PLAYER_MENU_ON) && g_menu_test.pictures > 0) {
+    if (!(g_window.menu && menu == PLAYER_MENU_ON) && g_menu_test.pictures > 0) {
         std::fprintf(stderr, "[gx] THAWMERE_MENU_TEST needs the menu (THAWMERE_MENU=1); ignored\n");
         g_menu_test = {};
     }
-    g_window_size = config.startFullscreen ? window : PlayerWindowSize{info.windowSize.width, info.windowSize.height};
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     const bool area_scaling = player_area_scaling();
     aurora_set_resampler(area_scaling ? SAMPLER_AREA : SAMPLER_BILINEAR);
@@ -1236,14 +1312,15 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
     begin_frame(0);
     if (scale > 0.f)
         std::printf("gx: Aurora started (backend %d, picture %s, %d of %d samples wide, render scale %.3g)\n",
-                    static_cast<int>(info.backend), wide ? "16:9" : "4:3", picture_line_width(), PICTURE_LINE_SAMPLES,
-                    static_cast<double>(scale));
+                    static_cast<int>(g_window.backend), wide ? "16:9" : "4:3", picture_line_width(),
+                    PICTURE_LINE_SAMPLES, static_cast<double>(scale));
     else
         std::printf("gx: Aurora started (backend %d, picture %s, %d of %d samples wide, render size of the window)\n",
-                    static_cast<int>(info.backend), wide ? "16:9" : "4:3", picture_line_width(), PICTURE_LINE_SAMPLES);
-    std::printf("gx: window %ux%u, %s, presents with %s, texture filtering %ux, %s output scaling\n", window.width,
-                window.height, config.startFullscreen ? "fullscreen" : "windowed", present_mode_name(),
-                config.maxTextureAnisotropy, area_scaling ? "area" : "smooth");
+                    static_cast<int>(g_window.backend), wide ? "16:9" : "4:3", picture_line_width(),
+                    PICTURE_LINE_SAMPLES);
+    std::printf("gx: window %ux%u, %s, presents with %s, texture filtering %ux, %s output scaling\n",
+                g_window.size.width, g_window.size.height, g_window.fullscreen ? "fullscreen" : "windowed",
+                present_mode_name(), g_window.anisotropy, area_scaling ? "area" : "smooth");
     return true;
 }
 
@@ -1324,7 +1401,7 @@ void gx_aurora_report(void) {
     std::printf("\nGX (Aurora)   : %" PRIu64 " pipe bytes, %" PRIu64 " frames presented, %" PRIu64
                 " not begun, %" PRIu64 " display copies\n",
                 g_bytes, g_frames, g_frames_skipped, g_copies);
-    std::printf("window size at the end: %ux%u\n", g_window_size.width, g_window_size.height);
+    report_window_size();
     const aurora::gx::fifo::StateOnlyCounts state_only = aurora::gx::fifo::state_only_counts();
     std::printf(
         "Without frame : %" PRIu64 " not begun by THAWMERE_GX_SKIP; skipped %" PRIu64 " draws, %" PRIu64
@@ -1392,9 +1469,10 @@ void gx_aurora_report(void) {
 }
 
 void gx_aurora_shutdown(void) {
-    if (!g_open)
+    if (!g_window.open)
         return;
-    aurora::gx::fifo::clear_buffer();
+    if (g_open)
+        aurora::gx::fifo::clear_buffer();
     if (g_thread)
         aurora::gx::fifo::stop_worker();
     if (g_frame_open) {
@@ -1404,4 +1482,5 @@ void gx_aurora_shutdown(void) {
     game_menu_unload();
     aurora_shutdown();
     g_open = false;
+    g_window = {};
 }

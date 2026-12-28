@@ -36,6 +36,8 @@ class PageHost {
     virtual ~PageHost() = default;
     /** True for the menu over a running game: play() goes on with it, and what needs a closed game is left out. */
     virtual bool in_game() const { return false; }
+    /** True when the game runs, or will start, in the window of the pages. */
+    virtual bool in_game_window() const { return in_game(); }
     /** True while the game runs behind the pages and waits for play(); only in the game. */
     virtual bool waiting() const { return false; }
     /** True when restart() and restore() work in the game, because the launcher waits for its end. */
@@ -83,6 +85,15 @@ class Pages : private Rml::EventListener, private ControlsHost {
      * when one is already in use.
      */
     bool use_font(std::vector<std::byte> font, bool freeze);
+
+    /** True while the frost of use_font() is on the page. */
+    bool freezing() const;
+
+    /**
+     * Turns the pages into the menu of a game that has just started: PageHost::in_game() has become true. On the Play
+     * page the focus goes to its button.
+     */
+    void enter_game();
 
     /** Shows the pages again, from the Play page and without an open question. */
     void show();

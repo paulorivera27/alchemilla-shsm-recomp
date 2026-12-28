@@ -88,10 +88,16 @@ save state (it drops `THAWMERE_STATE_LOAD`). The pages work with the mouse, the 
 Page Up and Page Down) and a gamepad (directional pad or left stick, lower button, right button, shoulder buttons).
 "Quit the game" ends the launcher too.
 
-The launcher opens a window of its own, with the same pages, when the game cannot start or ended with a problem: the
-Play page then lists all that is missing instead of the Play button, or shows the last error lines. `--window` opens it
-at once. It hides while a game started from there runs, and closes with it when nothing went wrong. `--runner FILE`
-starts another build of the runner.
+Without the game's files the same window shows the pages alone, with the import of the disc image on the Play page. Once
+the files are there, the game starts behind the pages in that window. Settings changed meanwhile count for it, except
+window size, graphics API and texture filtering, whose rows say that they count from the next start. "Quit", or closing
+the window, stops a running import.
+
+The launcher opens a window of its own, with the same pages, when more than the disc is missing, when the disc is
+missing and this computer has maps or compiled games of several, or when the game ended with a problem: the Play page
+then lists all that is missing instead of the Play button, or shows the last error lines. `--window` opens it at once.
+It hides while a game started from there runs, and closes with it when nothing went wrong. `--runner FILE` starts
+another build of the runner.
 
 - **Disc image:** without the game's files, the Play page offers the first disc image in `private/` and "Select disc
   image" for any other (`.rvz`, `.wia`, `.iso`, `.wbfs`, `.ciso`, `.gcz`, `.nfs`). It checks that the disc is the game and
@@ -331,7 +337,7 @@ picture width.
 
 | Variable | Values | Effect |
 |---|---|---|
-| `THAWMERE_MENU` | `0\|1\|start` | With `THAWMERE_GX=aurora`: `1` lets Escape and a gamepad's Guide button pause the game: the last picture stays with the launcher's pages over it, and no game time passes until they are closed. A key, button or stick held at that moment reaches the game after it was let go once. F5 and F8 do nothing while the menu is open. The Guide button is no longer HOME then; bind HOME to another input if you need it on a gamepad. The pages show and change the launcher's settings file; a run started without the launcher does not take its options from that file, so the pages can then show values that are not in force. `start` does the same and also opens the pages at the start: the game boots and runs behind them with picture and sound but without input, until Play closes them; Escape and Guide do not (default `0`; the launcher sets `start`, or `1` from its own window) |
+| `THAWMERE_MENU` | `0\|1\|start` | With `THAWMERE_GX=aurora`: `1` lets Escape and a gamepad's Guide button pause the game: the last picture stays with the launcher's pages over it, and no game time passes until they are closed. A key, button or stick held at that moment reaches the game after it was let go once. F5 and F8 do nothing while the menu is open. The Guide button is no longer HOME then; bind HOME to another input if you need it on a gamepad. The pages show and change the launcher's settings file; a run started without the launcher does not take its options from that file, so the pages can then show values that are not in force. `start` does the same and also opens the pages at the start: the game boots and runs behind them with picture and sound but without input, until Play closes them; Escape and Guide do not. When only the game's extracted files are missing and `--game` is not given, `start` first shows the pages alone, to import them, and the game that then starts does take its options from the settings file (default `0`; the launcher sets `start`, or `1` from its own window) |
 | `THAWMERE_MENU_OPTIONS` | `<name>,...` | Set by the launcher: the variables that come from its settings, which the menu may therefore change |
 | `THAWMERE_MENU_REQUEST` | `<file>` | Set by the launcher: where the menu writes that the game is to start again, or a copy of the save to be restored, before it ends the game; without it the menu offers neither |
 | `THAWMERE_VOLUME` | `0` to `100` | With `THAWMERE_GX=aurora`: the volume of everything played, the Remote speaker included, in percent of the full level (default `100`). The file of `THAWMERE_AUDIO_SINK_FILE` keeps the full level |

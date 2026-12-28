@@ -2,6 +2,7 @@
 #include "game_menu.hpp"
 
 #include "disc_font.hpp"
+#include "importer.hpp"
 #include "menu_keys.hpp"
 #include "pad_keys.hpp"
 #include "pages.hpp"
@@ -17,18 +18,27 @@
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace {
 
 using namespace launcher;
 
+/** Where the runner finds the game when no other folder is given; the runner itself is this program. */
+GamePaths game_paths() {
+    return {THAWMERE_SOURCE_DIR, THAWMERE_BUILD_DIR, "/proc/self/exe"};
+}
+
 /** The pages over the game, and what they ask for. */
 class GameMenu : private PageHost {
   public:
-    GameMenu(GameMenuActions actions, bool waiting)
+    GameMenu(SDL_Window* window, GameMenuActions actions, GameMenuStart start)
         : m_actions(std::move(actions)), m_settings(settings_file()), m_pages(m_settings, *this),
-          m_copies({}, launcher::copies_folder()), m_waiting(waiting) {
+          m_copies({}, launcher::copies_folder()), m_window(window), m_importing(start == GameMenuStart::Import),
+          m_waiting(start != GameMenuStart::Closed) {
+        if (m_importing)
+            m_importer.emplace(game_paths(), m_settings, m_pages, static_cast<PageHost&>(*this));
         if (const char* file = std::getenv(kRequestVariable))
             m_request_file = file;
         for (const Option& option : options())
@@ -40,8 +50,7 @@ class GameMenu : private PageHost {
     bool load(Rml::Context& context) {
         if (!m_pages.open(context))
             return false;
-        const GamePaths paths{THAWMERE_SOURCE_DIR, THAWMERE_BUILD_DIR, {}};
-        m_pages.use_font(read_disc_font(paths, find_game(paths)), false);
+        m_pages.use_font(read_disc_font(game_paths(), find_game(game_paths())), false);
         m_open = m_waiting;
         if (!m_open)
             m_pages.hide();
@@ -53,27 +62,30 @@ class GameMenu : private PageHost {
     void set_open(bool open);
     void set_mode(bool fullscreen);
     bool is_open() const { return m_open; }
-    bool waiting() const override { return m_waiting; }
+    bool waiting() const override { return m_waiting && !m_importing; }
+    bool importing() const;
+    void end_import();
 
   private:
-    bool in_game() const override { return true; }
+    bool in_game() const override { return !m_importing; }
+    bool in_game_window() const override { return true; }
     void leave() override { m_keys.leave(m_gamepad); }
     void play() override;
     void quit() override;
     void settings_changed() override;
     void controls_changed() override { m_actions.reload_controls(); }
-    const GameFiles& game_files() override { return m_files; }
-    std::string found_image() override { return {}; }
-    void select_disc() override {}
-    void import_disc(const std::string&) override {}
-    void cancel_import() override {}
-    ImportState import_state() override { return {}; }
+    const GameFiles& game_files() override;
+    std::string found_image() override { return find_image(game_paths()).string(); }
+    void select_disc() override;
+    void import_disc(const std::string& image) override;
+    void cancel_import() override;
+    ImportState import_state() override { return m_importer ? m_importer->state() : ImportState{}; }
     std::vector<SaveCopy> save_copies() override { return m_copies.list(); }
     std::string copies_folder() override { return m_copies.folder().string(); }
     void back_up() override {}
-    bool can_restart() const override { return !m_request_file.empty(); }
+    bool can_restart() const override { return !m_importing && !m_request_file.empty(); }
     void restart() override { end_with({RequestKind::Restart, {}}); }
-    void restore(const std::string& name) override { end_with({RequestKind::Restore, name}); }
+    void restore(const std::string& name) override;
 
     void take(MenuStep step);
     void end_with(const Request& request);
@@ -90,7 +102,12 @@ class GameMenu : private PageHost {
     std::filesystem::path m_request_file;
     /** The last value, by key, of each option that applies at once: from the settings at first, then as applied. */
     std::map<std::string_view, std::string> m_applied;
+    SDL_Window* m_window;
+    /** Only in a menu that began with the import, also afterwards: its sound may still play. */
+    std::optional<Importer> m_importer;
     bool m_open = false;
+    /** True until the game that was imported starts. */
+    bool m_importing;
     /** True until the first Play of a menu that was open from the start. */
     bool m_waiting;
     /** True while the pages handle a key of the gamepad. */
@@ -106,7 +123,53 @@ void GameMenu::take(MenuStep step) {
         set_open(step == MenuStep::Open);
 }
 
+const GameFiles& GameMenu::game_files() {
+    if (m_importing)
+        m_files = find_game(game_paths());
+    return m_files;
+}
+
+void GameMenu::select_disc() {
+    if (m_importer)
+        m_importer->select_disc(m_window);
+}
+
+void GameMenu::import_disc(const std::string& image) {
+    if (m_importing)
+        m_importer->start(image);
+}
+
+void GameMenu::cancel_import() {
+    if (m_importer)
+        m_importer->cancel();
+}
+
+/** The frost at the end of an import melts before the game starts, unless the player has already chosen Play. */
+bool GameMenu::importing() const {
+    if (!m_importing)
+        return false;
+    return m_importer->state().running() || !m_files.missing.empty() || (m_waiting && m_pages.freezing());
+}
+
+void GameMenu::end_import() {
+    m_settings.export_environment();
+    m_importing = false;
+    m_pages.use_font(read_disc_font(game_paths(), m_files), false);
+    m_pages.enter_game();
+    if (!m_waiting)
+        set_open(false);
+}
+
+void GameMenu::restore(const std::string& name) {
+    if (m_importing)
+        m_pages.notify("A copy can be restored once the game's files are there.");
+    else
+        end_with({RequestKind::Restore, name});
+}
+
 bool GameMenu::event(const SDL_Event& event) {
+    if (m_importer && m_importer->event(event))
+        return true;
     if (m_open && m_pages.event(event)) {
         m_pad.clear();
         return true;
@@ -152,8 +215,13 @@ void GameMenu::set_mode(bool fullscreen) {
 }
 
 void GameMenu::play() {
+    if (m_importing && !game_files().missing.empty()) {
+        m_pages.refresh();
+        return;
+    }
     m_waiting = false;
-    set_open(false);
+    if (!m_importing)
+        set_open(false);
 }
 
 void GameMenu::quit() {
@@ -195,9 +263,13 @@ const char* game_menu_resources() {
     return THAWMERE_SOURCE_DIR "/launcher/ui/";
 }
 
-bool game_menu_load(Rml::Context* context, GameMenuActions actions, bool waiting) {
+bool game_menu_only_disc_missing() {
+    return find_game(game_paths()).only_disc_missing();
+}
+
+bool game_menu_load(Rml::Context* context, SDL_Window* window, GameMenuActions actions, GameMenuStart start) {
     if (context) {
-        auto menu = std::make_unique<GameMenu>(std::move(actions), waiting);
+        auto menu = std::make_unique<GameMenu>(window, std::move(actions), start);
         if (menu->load(*context)) {
             g_menu = menu.release();
             return true;
@@ -205,6 +277,15 @@ bool game_menu_load(Rml::Context* context, GameMenuActions actions, bool waiting
     }
     std::fprintf(stderr, "[menu] the pages in %s could not be loaded; no menu\n", game_menu_resources());
     return false;
+}
+
+bool game_menu_importing() {
+    return g_menu && g_menu->importing();
+}
+
+void game_menu_end_import() {
+    if (g_menu)
+        g_menu->end_import();
 }
 
 void game_menu_unload() {

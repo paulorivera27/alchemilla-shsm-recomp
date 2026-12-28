@@ -231,9 +231,30 @@ void test_session(const Scratch& scratch) {
     check(Settings::is_locked(option("display.vsync")), "a variable of the player locks its option");
     for (const char* name : {"THAWMERE_MENU", "THAWMERE_MENU_OPTIONS", "THAWMERE_VOLUME", "THAWMERE_VSYNC"})
         unsetenv(name);
+    setenv("THAWMERE_MENU_OPTIONS", "THAWMERE_VOLUME,THAWMERE_FPS", 1);
+    setenv("THAWMERE_VOLUME", "40", 1);
+    setenv("THAWMERE_FPS", "1", 1);
+    setenv("THAWMERE_VSYNC", "1", 1);
+    settings.choose(option("display.vsync"), "0");
+    settings.choose(option("system.language"), "french");
+    settings.reset(Page::Audio);
+    settings.export_environment();
+    const auto variable = [](const char* name) { return std::string(getenv(name) ? getenv(name) : "(none)"); };
+    check(variable("THAWMERE_LANGUAGE") == "french" && !Settings::is_locked(option("system.language")),
+          "a setting changed before the game starts reaches it and stays free");
+    check(variable("THAWMERE_VOLUME") == "(none)", "a setting back at its default leaves the environment");
+    check(variable("THAWMERE_FPS") == "1", "an unchanged setting stays");
+    check(variable("THAWMERE_VSYNC") == "1" && Settings::is_locked(option("display.vsync")),
+          "a variable of the player stays as it is");
+    for (const char* name : {"THAWMERE_MENU_OPTIONS", "THAWMERE_LANGUAGE", "THAWMERE_FPS", "THAWMERE_VSYNC"})
+        unsetenv(name);
     int at_once = 0;
-    for (const Option& entry : options())
+    int new_window = 0;
+    for (const Option& entry : options()) {
         at_once += applies_at_once(entry);
+        new_window += needs_new_window(entry);
+    }
+    check(new_window == 3, "each option that needs a new window exists");
     check(at_once == 6, "each option that applies at once exists");
 }
 

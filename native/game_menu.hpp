@@ -7,6 +7,7 @@
 #pragma once
 
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_video.h>
 
 #include <functional>
 #include <string>
@@ -29,11 +30,31 @@ struct GameMenuActions {
 /** Returns the folder with the pages and their fonts, for Aurora's resourcesPath. */
 const char* game_menu_resources();
 
+/** Returns whether the game could start if its files were imported from a disc image. */
+bool game_menu_only_disc_missing();
+
+/** How the menu begins. */
+enum class GameMenuStart {
+    Closed,
+    /** Open in front of the running game until the player chooses Play. */
+    Waiting,
+    /** Open before there is a game: it imports the game's files, and then waits like Waiting. */
+    Import,
+};
+
 /**
- * Loads the menu into the context: closed, or with waiting open in front of the running game until the player chooses
- * Play. Returns false, with the reason on stderr, when it cannot.
+ * Loads the menu into the context of the window. Returns false, with the reason on stderr, when it cannot.
  */
-bool game_menu_load(Rml::Context* context, GameMenuActions actions, bool waiting);
+bool game_menu_load(Rml::Context* context, SDL_Window* window, GameMenuActions actions, GameMenuStart start);
+
+/** Returns whether a menu that began with Import still needs the player, or still shows the end of the import. */
+bool game_menu_importing();
+
+/**
+ * Ends the import: puts the settings into the environment, for the game that starts now, and turns the pages into its
+ * menu. Closes the menu when the player has already chosen Play.
+ */
+void game_menu_end_import();
 
 /** Removes the menu; call it before Aurora ends. */
 void game_menu_unload();

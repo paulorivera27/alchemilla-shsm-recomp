@@ -26,6 +26,9 @@ class Frost : public Rml::Element {
      */
     void start(std::function<void()> done);
 
+    /** True from start() until the frost has melted. */
+    bool active() const { return m_start >= 0; }
+
   protected:
     void OnUpdate() override;
     void OnRender() override;

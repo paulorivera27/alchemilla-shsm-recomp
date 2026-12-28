@@ -6,9 +6,8 @@
  */
 #include "backups.hpp"
 #include "disc_font.hpp"
-#include "disc_import.hpp"
-#include "disc_sound.hpp"
 #include "game.hpp"
+#include "importer.hpp"
 #include "pad_keys.hpp"
 #include "pages.hpp"
 #include "paths.hpp"
@@ -21,11 +20,7 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
-#include <SDL3/SDL_audio.h>
-#include <SDL3/SDL_dialog.h>
-#include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
-#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 
@@ -69,13 +64,12 @@ class Launcher : public PageHost {
         : m_paths(std::move(paths)), m_settings(settings_file()), m_pages(m_settings, *this),
           m_session(user_folder("XDG_STATE_HOME", ".local/state") / "game.log"),
           m_request_file(user_folder("XDG_STATE_HOME", ".local/state") / "menu-request"),
-          m_import(m_paths, user_folder("XDG_STATE_HOME", ".local/state") / "disc.log",
-                   [this] { push(m_import_event); }) {}
-    ~Launcher() override { stop_sound(); }
+          m_importer(m_paths, m_settings, m_pages, *this) {}
 
     /**
      * Runs the game without a window of the launcher until the player quits it. Returns false when there is something
-     * to show in the window: the game cannot start, it ended with a problem, or its save could not be copied.
+     * to show in the window: the game cannot start, it ended with a problem, or its save could not be copied. When only
+     * the disc is missing, the game's own window asks for it, unless it is not known which disc's save to copy.
      */
     bool run_sessions();
 
@@ -86,10 +80,10 @@ class Launcher : public PageHost {
     const GameFiles& game_files() override;
     void play() override;
     std::string found_image() override { return find_image(m_paths).string(); }
-    void select_disc() override;
+    void select_disc() override { m_importer.select_disc(m_window); }
     void import_disc(const std::string& image) override;
-    void cancel_import() override { m_import.cancel(); }
-    ImportState import_state() override { return m_import.state(); }
+    void cancel_import() override { m_importer.cancel(); }
+    ImportState import_state() override { return m_importer.state(); }
     void quit() override { m_quit = true; }
     void settings_changed() override;
     std::vector<SaveCopy> save_copies() override;
@@ -97,6 +91,7 @@ class Launcher : public PageHost {
     void back_up() override;
     void restore(const std::string& name) override;
 
+    std::string save_disc() const;
     Backups copies();
     std::size_t copies_to_keep() const;
     bool storage_busy();
@@ -105,13 +100,8 @@ class Launcher : public PageHost {
     bool start_session(std::string_view menu);
     bool finish_session();
     void show_problems();
-    void show_import();
-    void play_sound(const DiscSound& sound);
-    void stop_sound();
     void start_game();
     void game_ended();
-    void image_chosen(const SDL_Event& event);
-    static void push(Uint32 type, Sint32 code = 0, std::string* text = nullptr);
     void handle(const AuroraEvent& event);
     void wait_for_event() const;
 
@@ -125,65 +115,17 @@ class Launcher : public PageHost {
     GameFiles m_files;
     PadKeys m_pad;
     SDL_Window* m_window = nullptr;
-    SDL_AudioStream* m_sound = nullptr;
     std::thread m_waiter;
     SessionEnd m_end;
     Uint32 m_end_event = 0;
-    /** Not a member of the object: the file window may answer from its own thread after the launcher is gone. */
-    static inline Uint32 s_image_event = 0;
-    Uint32 m_import_event = 0;
     bool m_quit = false;
     bool m_playing = false;
-    bool m_choosing = false;
-    DiscImport m_import;
+    Importer m_importer;
 };
-
-/** Puts an event of the launcher in the queue, from any thread; text goes over to the one who handles it. */
-void Launcher::push(Uint32 type, Sint32 code, std::string* text) {
-    SDL_Event event{};
-    event.type = type;
-    event.user.code = code;
-    event.user.data1 = text;
-    if (!SDL_PushEvent(&event))
-        delete text;
-}
-
-/** Opens the system's file window; its answer arrives as an s_image_event with the file, or the error and code 1. */
-void Launcher::select_disc() {
-    if (m_choosing)
-        return;
-    m_choosing = true;
-    static const std::string pattern = [] {
-        std::string text;
-        for (const std::string_view kind : kImageKinds)
-            text += (text.empty() ? "" : ";") + std::string(kind);
-        return text;
-    }();
-    static const SDL_DialogFileFilter filters[] = {{"Disc images", pattern.c_str()}};
-    const auto answer = [](void*, const char* const* files, int) {
-        if (!files)
-            push(s_image_event, 1, new std::string(SDL_GetError()));
-        else
-            push(s_image_event, 0, new std::string(files[0] ? files[0] : ""));
-    };
-    SDL_ShowOpenFileDialog(answer, nullptr, m_window, filters, 1, nullptr, false);
-}
-
-void Launcher::image_chosen(const SDL_Event& event) {
-    const std::unique_ptr<std::string> text(static_cast<std::string*>(event.user.data1));
-    m_choosing = false;
-    if (event.user.code != 0)
-        m_pages.ask("The file window could not be opened",
-                    "Put your disc image in " + (m_paths.source / "private").string() + " and check again. (" + *text +
-                        ")",
-                    {{"Close", {}}});
-    else if (!text->empty())
-        import_disc(*text);
-}
 
 void Launcher::import_disc(const std::string& image) {
     if (!refuse_while_running())
-        m_import.start(image);
+        m_importer.start(image);
 }
 
 const GameFiles& Launcher::game_files() {
@@ -191,9 +133,17 @@ const GameFiles& Launcher::game_files() {
     return m_files;
 }
 
+/** The disc ID the save belongs to: the game's, or without its files the only one known here; else empty. */
+std::string Launcher::save_disc() const {
+    if (!m_files.disc_id.empty())
+        return m_files.disc_id;
+    const std::vector<std::string> known = known_discs(m_paths);
+    return known.size() == 1 ? known.front() : std::string{};
+}
+
 Backups Launcher::copies() {
     const std::filesystem::path storage = storage_folder();
-    return Backups(storage.empty() ? storage : save_folder(storage, m_files.disc_id), launcher::copies_folder());
+    return Backups(storage.empty() ? storage : save_folder(storage, save_disc()), launcher::copies_folder());
 }
 
 std::size_t Launcher::copies_to_keep() const {
@@ -219,7 +169,7 @@ bool Launcher::refuse_while_running() {
 void Launcher::back_up() {
     if (refuse_while_running())
         return;
-    if (m_files.disc_id.empty()) {
+    if (save_disc().empty()) {
         m_pages.notify("The game's files are missing, so its save is not known.");
         return;
     }
@@ -245,7 +195,7 @@ void Launcher::back_up() {
 void Launcher::restore(const std::string& name) {
     if (refuse_while_running())
         return;
-    if (m_files.disc_id.empty()) {
+    if (save_disc().empty()) {
         m_pages.notify("The game's files are missing, so its save is not known.");
         return;
     }
@@ -300,11 +250,11 @@ bool Launcher::storage_busy() {
 /**
  * Takes over what the ended session left: the settings, its save and the menu's request. A restore copies the present
  * save itself, as an automatic copy before it could push the chosen one out of the list; the restored save is copied
- * after it. Returns whether the game is to
- * start again.
+ * after it. The session may have imported the game's files. Returns whether the game is to start again.
  */
 bool Launcher::finish_session() {
     m_settings.reload();
+    game_files();
     if (!m_end.window_size.empty()) {
         m_settings.remember_window(m_end.window_size);
         m_settings.save();
@@ -335,7 +285,9 @@ bool Launcher::finish_session() {
 }
 
 bool Launcher::run_sessions() {
-    if (!game_files().missing.empty() || storage_busy())
+    const GameFiles& files = game_files();
+    const bool can_start = files.missing.empty() || (files.only_disc_missing() && !save_disc().empty());
+    if (!can_start || storage_busy())
         return false;
     if (!back_up_session()) {
         m_problems.emplace_back("The save could not be copied", "You can play without a copy of the present save.");
@@ -366,7 +318,7 @@ void Launcher::start_game() {
         show_problems();
         return;
     }
-    stop_sound();
+    m_importer.stop_sound();
     m_playing = true;
     m_pad.clear();
     SDL_HideWindow(m_window);
@@ -400,49 +352,13 @@ void Launcher::handle(const AuroraEvent& event) {
     } else if (event.type == AURORA_SDL_EVENT) {
         if (event.sdl.type == m_end_event)
             game_ended();
-        else if (event.sdl.type == s_image_event)
-            image_chosen(event.sdl);
-        else if (event.sdl.type == m_import_event)
-            show_import();
+        else if (m_importer.event(event.sdl))
+            return;
         else if (!m_playing && m_pages.event(event.sdl))
             m_pad.clear();
         else if (!m_playing)
             m_pages.press(m_pad.event(event.sdl, SDL_GetTicks()));
     }
-}
-
-/** Shows how far the import is; the letters of a game that has just arrived freeze over the present ones. */
-void Launcher::show_import() {
-    m_pages.show_import();
-    if (m_import.state().step == ImportStep::Done && m_pages.use_font(read_disc_font(m_paths, game_files()), true))
-        play_sound(read_disc_sound(m_paths, m_files));
-}
-
-void Launcher::stop_sound() {
-    if (!m_sound)
-        return;
-    SDL_DestroyAudioStream(m_sound);
-    m_sound = nullptr;
-    SDL_QuitSubSystem(SDL_INIT_AUDIO);
-}
-
-/** Plays a sound once at the master volume; without a sound device nothing is heard. */
-void Launcher::play_sound(const DiscSound& sound) {
-    stop_sound();
-    if (sound.samples.empty() || !SDL_InitSubSystem(SDL_INIT_AUDIO))
-        return;
-    const SDL_AudioSpec spec{SDL_AUDIO_S16, 1, sound.rate};
-    m_sound = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-    if (!m_sound) {
-        SDL_QuitSubSystem(SDL_INIT_AUDIO);
-        return;
-    }
-    const double volume = std::atof(m_settings.value(*find_option("audio.volume")).c_str()) / 100;
-    SDL_SetAudioStreamGain(m_sound, static_cast<float>(std::clamp(volume, 0.0, 1.0)));
-    SDL_PutAudioStreamData(m_sound, sound.samples.data(),
-                           static_cast<int>(sound.samples.size() * sizeof(sound.samples[0])));
-    SDL_FlushAudioStream(m_sound);
-    SDL_ResumeAudioStreamDevice(m_sound);
 }
 
 /** Sleeps until there is an event, an animation needs the next picture or a held direction may repeat. */
@@ -476,9 +392,7 @@ int Launcher::run(const std::filesystem::path& cache) {
         return 1;
     }
     m_window = info.window;
-    m_end_event = SDL_RegisterEvents(3);
-    s_image_event = m_end_event + 1;
-    m_import_event = m_end_event + 2;
+    m_end_event = SDL_RegisterEvents(1);
     if (!m_pages.open(*context)) {
         std::fprintf(stderr, "error: the pages in %s could not be loaded\n", config.resourcesPath);
         return 1;

@@ -20,7 +20,7 @@ add_library(thawmere-launcher-logic STATIC
 find_package(zlib-ng 2.1 CONFIG REQUIRED)
 target_link_libraries(thawmere-launcher-logic PUBLIC ${AURORA_SDL3_TARGET} PRIVATE zlib-ng::zlib)
 
-add_library(thawmere-pages STATIC controls_page.cpp frost.cpp pages.cpp rml.cpp)
+add_library(thawmere-pages STATIC controls_page.cpp frost.cpp importer.cpp pages.cpp rml.cpp)
 target_link_libraries(thawmere-pages PUBLIC thawmere-launcher-logic aurora::core)
 
 add_executable(thawmere-launcher main.cpp)

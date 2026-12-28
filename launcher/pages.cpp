@@ -113,12 +113,25 @@ bool Pages::open(Rml::Context& context) {
         tabs += "<div class=\"item tab\" action=\"page\" argument=\"" + std::to_string(i) + "\">" + kPages[i].title +
                 "</div>";
     m_document->GetElementById("tabs")->SetInnerRML(tabs);
-    if (m_host.in_game()) {
-        m_document->SetClass("game", true);
-        m_document->GetElementById("leave")->SetInnerRML("Quit the game");
-    }
+    if (m_host.in_game())
+        enter_game();
     show();
     return true;
+}
+
+void Pages::enter_game() {
+    m_document->SetClass("game", true);
+    m_document->GetElementById("leave")->SetInnerRML("Quit the game");
+    if (!m_shown)
+        return;
+    refresh();
+    if (m_page == kPlayPage && m_answers.empty())
+        focus(items(kContent).front());
+}
+
+bool Pages::freezing() const {
+    const auto* frost = rmlui_dynamic_cast<Frost*>(m_document->GetElementById("frost"));
+    return frost && frost->active();
 }
 
 bool Pages::use_font(std::vector<std::byte> font, bool freeze) {
@@ -363,7 +376,7 @@ std::string Pages::saves_page() {
             text += row(std::string(option.key), std::string(option.label), false);
     if (m_host.in_game() && !m_host.can_restart())
         return text + "<p class=\"soft path\">The launcher shows the copies of the save.</p>";
-    if (!m_host.in_game())
+    if (!m_host.in_game_window())
         text += button("backup", "Back up now", "small");
     text += "<div class=\"heading\">Copies</div>";
     const std::vector<SaveCopy> copies = m_host.save_copies();
@@ -381,7 +394,9 @@ std::string Pages::saves_page() {
 
 /** Whether a change of the option counts only from the next start of the running game. */
 bool Pages::needs_restart(const Option& option) const {
-    return m_host.in_game() && !option.variable.empty() && !applies_at_once(option);
+    if (option.variable.empty() || applies_at_once(option))
+        return false;
+    return m_host.in_game() || (m_host.in_game_window() && needs_new_window(option));
 }
 
 /** The short line below the option's label. */

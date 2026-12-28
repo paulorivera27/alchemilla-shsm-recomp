@@ -69,6 +69,9 @@ const std::vector<Option>& options();
 /** True when a running game takes a change of the option at once; the others count from the game's next start. */
 bool applies_at_once(const Option& option);
 
+/** True when the option counts only for a window that is not open yet. */
+bool needs_new_window(const Option& option);
+
 /** The option with this key, or nullptr. */
 const Option* find_option(std::string_view key);
 
@@ -151,6 +154,12 @@ class Settings {
      * decides that, and names the variables that come from these settings, so that the menu can change them.
      */
     Environment session_environment(std::string_view menu) const;
+
+    /**
+     * Puts the settings into this program's own environment, in place of those the launcher passed on: for a game that
+     * starts after the player changed them in the same program.
+     */
+    void export_environment() const;
 
   private:
     bool read(std::map<std::string, std::string, std::less<>>& values) const;

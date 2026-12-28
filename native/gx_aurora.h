@@ -10,21 +10,33 @@
 extern "C" {
 #endif
 
+/** What came of gx_aurora_first_run(). */
+typedef enum { GX_FIRST_RUN_GO_ON, GX_FIRST_RUN_ENDED, GX_FIRST_RUN_FAILED } GxFirstRun;
+
 /**
- * Starts Aurora and routes the write-gather pipe to its command decoder. The backend comes from THAWMERE_GX_BACKEND
- * (auto, vulkan, opengl or null; default auto); an unknown value falls back to auto. Guest memory is resolved for
- * display lists, arrays and textures. THAWMERE_GX_SHOTS lists retrace numbers whose frames are saved as PNG files
- * in shot_dir; THAWMERE_GX_DUMP names a retrace whose frame's command bytes are written there. A frame is presented
- * when GXCopyDisp returns, or when a by-name GXCopyDisp already has the address, through gx_aurora_display_copied;
- * until the first display copy, at each retrace. In by-name mode the pipe bytes reach Aurora through gx_byname_pipe.
- * The picture keeps the aspect ratio the console setting reports to the game (THAWMERE_ASPECT), centred in the window
- * and narrower when THAWMERE_PICTURE_WIDTH asks for it; THAWMERE_RES sets the render size (picture.h has both). A
- * screenshot holds the rendered framebuffer, so with a render size other than auto it is not stretched to the aspect
- * ratio. The window's mode and size, vsync, texture filtering, output scaling and the FPS counter come from
- * player_options.h; F11 switches between the window and fullscreen. In every window run it also stops ImGui from
- * changing the mouse cursor, for any Aurora overlay too. With THAWMERE_MENU, Escape and the Guide button open the menu:
- * the game is held at the end of its present and the last picture shown again under the menu until it is closed, or
- * until stopped returns true. Returns false when Aurora cannot start.
+ * With THAWMERE_MENU=start, when only the game's own files are missing, opens the window with the menu, which imports
+ * them from a disc image, and goes on once they are there; the window stays open for gx_aurora_init. The settings
+ * changed meanwhile are in the environment then, so call it before anything reads them. Does nothing when the files are
+ * there or when more than they are missing. Returns whether to go on, the player or stopped ended the run, or Aurora or
+ * the menu could not start.
+ */
+GxFirstRun gx_aurora_first_run(bool (*stopped)(void));
+
+/**
+ * Starts Aurora, unless gx_aurora_first_run has, and routes the write-gather pipe to its command decoder. The backend
+ * comes from THAWMERE_GX_BACKEND (auto, vulkan, opengl or null; default auto); an unknown value falls back to auto.
+ * Guest memory is resolved for display lists, arrays and textures. THAWMERE_GX_SHOTS lists retrace numbers whose frames
+ * are saved as PNG files in shot_dir; THAWMERE_GX_DUMP names a retrace whose frame's command bytes are written there. A
+ * frame is presented when GXCopyDisp returns, or when a by-name GXCopyDisp already has the address, through
+ * gx_aurora_display_copied; until the first display copy, at each retrace. In by-name mode the pipe bytes reach Aurora
+ * through gx_byname_pipe. The picture keeps the aspect ratio the console setting reports to the game (THAWMERE_ASPECT),
+ * centred in the window and narrower when THAWMERE_PICTURE_WIDTH asks for it; THAWMERE_RES sets the render size
+ * (picture.h has both). A screenshot holds the rendered framebuffer, so with a render size other than auto it is not
+ * stretched to the aspect ratio. The window's mode and size, vsync, texture filtering, output scaling and the FPS
+ * counter come from player_options.h; F11 switches between the window and fullscreen. In every window run it also stops
+ * ImGui from changing the mouse cursor, for any Aurora overlay too. With THAWMERE_MENU, Escape and the Guide button
+ * open the menu: the game is held at the end of its present and the last picture shown again under the menu until it is
+ * closed, or until stopped returns true. Returns false when Aurora cannot start.
  */
 bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool (*stopped)(void));
 
@@ -68,7 +80,7 @@ void gx_aurora_notice(const char* text);
 /** Prints the bytes, frames and Aurora log counts. */
 void gx_aurora_report(void);
 
-/** Closes the open frame and shuts Aurora down. */
+/** Closes the open frame and shuts Aurora down; does nothing without a window. */
 void gx_aurora_shutdown(void);
 
 #ifdef __cplusplus
