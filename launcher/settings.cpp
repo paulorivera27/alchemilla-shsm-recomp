@@ -79,13 +79,13 @@ const std::vector<Option>& options() {
          "THAWMERE_VSYNC",
          Page::Display,
          "VSync",
-         "Prevents torn pictures; the game does not get smoother or faster. While it is on, the game can stand still "
-         "when its window is hidden, for example on another workspace, and goes on when it is shown again. The display "
-         "must refresh at least 59.94 times a second (a 60 Hz display does).",
+         "Prevents torn pictures; the game does not get smoother or faster. On many systems pictures never tear, and "
+         "both choices look the same. On the others the game can stand still while its window is hidden, and the "
+         "display must refresh at least 59.94 times a second (a 60 Hz display does); Off avoids both where it can.",
          "0",
          {{"0", "Off"}, {"1", "On"}},
          {},
-         "While on, the game stands still when its window is hidden"},
+         "While on, the game can stand still when its window is hidden, on some systems"},
         {"display.aspect",
          "THAWMERE_ASPECT",
          Page::Display,

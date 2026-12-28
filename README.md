@@ -317,7 +317,7 @@ picture width.
 |---|---|---|
 | `THAWMERE_DISPLAY` | `windowed\|fullscreen` | How the window starts (default `windowed`); `fullscreen` covers the desktop at its own resolution. F11 switches between the two at any time and is kept for this: like F9 it never reaches the controller bindings |
 | `THAWMERE_WINDOW` | `<width>x<height>`, `640x480` to `7680x4320` | The size the window starts with (default `1920x1080`). It is in the desktop's units: on a desktop scaled to 125% a `1920x1080` window covers 2400x1350 pixels. A tiling desktop can choose another size |
-| `THAWMERE_VSYNC` | `0\|1` | `1` waits for the refresh of the display, `0` (the default) does not where the display system allows it; see Details |
+| `THAWMERE_VSYNC` | `0\|1` | `1` avoids torn pictures, `0` (the default) allows them where the display system would show them; see Details |
 | `THAWMERE_FPS` | `0\|1` | `1` shows the frames per second in the top left corner of the window, renewed twice a second (default `0`). Screenshots do not include it |
 
 ### Video
@@ -731,14 +731,14 @@ picture width.
 
 - The game keeps its own time (see `THAWMERE_PACE`), so `1` does not make it smoother or faster; it only prevents torn
   pictures where the display system would show them.
-- `1` waits for the refresh of the display; where the display system offers it, a frame that comes too late is shown at
-  once and may tear. `0` replaces a waiting frame by a newer one where that is possible, else shows frames at once
-  (they may tear), else waits as `1` does. The start line `gx: window` names the way in use.
-- With `1` the display must refresh at least 59.94 times a second (a normal 60 Hz display is enough): on a slower one
-  the game slows down to it and the sound
-  breaks up.
-- With `1` the game can stand still, Ctrl-C included, while its window is hidden (measured on a wlroots desktop); it
-  goes on when the window is shown again.
+- Where the display system can replace a waiting frame by a newer one (mailbox), `1` and `0` both do that: no torn
+  pictures, no waiting for the refresh, and the game goes on while its window is hidden (measured on a wlroots
+  desktop). The start line `gx: window` names the way in use.
+- Elsewhere `1` waits for the refresh of the display, and a frame that comes too late may be shown at once and tear;
+  `0` shows frames at once (they may tear) where that is possible, else waits for the refresh too.
+- While it waits for the refresh, the display must refresh at least 59.94 times a second (a normal 60 Hz display is
+  enough), else the game slows down to it and the sound breaks up; and the game can stand still, Ctrl-C included,
+  while its window is hidden, until the window is shown again.
 
 **`THAWMERE_PACE`**
 

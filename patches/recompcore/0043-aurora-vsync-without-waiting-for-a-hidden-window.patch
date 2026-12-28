@@ -1,0 +1,39 @@
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+index 0c3dda1cc1..80b1cfb748 100644
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+@@ -189,6 +189,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+ }
+ )"sv;
+ 
++/** Prefers Mailbox with and without vsync: it shows whole pictures, and a new one replaces the waiting one instead of
++ * queueing for a refresh that a hidden window may not get. */
+ wgpu::PresentMode best_present_mode(bool vsync) {
+   const auto supports = [](const wgpu::PresentMode candidate) {
+     for (size_t i = 0; i < g_surfaceCapabilities.presentModeCount; ++i) {
+@@ -198,20 +200,12 @@ wgpu::PresentMode best_present_mode(bool vsync) {
+     }
+     return false;
+   };
+-  if (vsync) {
+-    if (supports(wgpu::PresentMode::FifoRelaxed)) {
+-      return wgpu::PresentMode::FifoRelaxed;
+-    }
+-  } else {
+-    // Dawn only disables CAMetalLayer displaySyncEnabled for Immediate on Metal
+-    if (g_backendType != wgpu::BackendType::Metal && supports(wgpu::PresentMode::Mailbox)) {
+-      return wgpu::PresentMode::Mailbox;
+-    }
+-    if (supports(wgpu::PresentMode::Immediate)) {
+-      return wgpu::PresentMode::Immediate;
+-    }
++  // Dawn only disables CAMetalLayer displaySyncEnabled for Immediate on Metal
++  if (g_backendType != wgpu::BackendType::Metal && supports(wgpu::PresentMode::Mailbox)) {
++    return wgpu::PresentMode::Mailbox;
+   }
+-  return wgpu::PresentMode::Fifo;
++  const auto fallback = vsync ? wgpu::PresentMode::FifoRelaxed : wgpu::PresentMode::Immediate;
++  return supports(fallback) ? fallback : wgpu::PresentMode::Fifo;
+ }
+ 
+ wgpu::TextureFormat to_linear(wgpu::TextureFormat format) {

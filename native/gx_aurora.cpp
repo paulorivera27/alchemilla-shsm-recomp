@@ -1152,17 +1152,17 @@ void display_copied(CPUState*, void*) {
     present(timers_retraces());
 }
 
-/** Names how finished frames reach the screen: whether they wait for its refresh. */
+/** Names how finished frames reach the screen. */
 const char* present_mode_name() {
     switch (aurora::webgpu::g_graphicsConfig.surfaceConfiguration.presentMode) {
     case wgpu::PresentMode::Fifo:
-        return "vsync (fifo)";
+        return "a wait for each refresh (fifo)";
     case wgpu::PresentMode::FifoRelaxed:
-        return "vsync (relaxed fifo)";
+        return "a wait for each refresh, late frames at once (relaxed fifo)";
     case wgpu::PresentMode::Immediate:
-        return "no vsync (immediate)";
+        return "no wait, may tear (immediate)";
     case wgpu::PresentMode::Mailbox:
-        return "no vsync (mailbox)";
+        return "the newest frame at each refresh (mailbox)";
     default:
         return "unknown";
     }
