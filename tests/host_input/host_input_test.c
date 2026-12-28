@@ -16,6 +16,7 @@
 #define PAD_ID 7u
 #define PAD_ID2 9u
 #define FILE_MAX 16384u
+#define HOLD_OFF "[profile keyboard]\nroll_hold = off\n[profile gamepad]\nroll_hold = off\n"
 
 void* __real_malloc(size_t size);
 void* __real_calloc(size_t n, size_t size);
@@ -243,6 +244,7 @@ static bool same_config(const HostConfig* a, const HostConfig* b) {
                                        "gesture.shove",
                                        "gesture.flick",
                                        "roll.left",
+                                       "roll.center",
                                        "pointer.recenter",
                                        "layer",
                                        "layer.gesture.push",
@@ -253,7 +255,8 @@ static bool same_config(const HostConfig* a, const HostConfig* b) {
                                        "layer.gesture.grab",
                                        "layer.gesture.repeat",
                                        "layer.gesture.twist",
-                                       "layer.roll"};
+                                       "layer.roll",
+                                       "layer.roll.center"};
     if (a->profile_count != b->profile_count)
         return false;
     for (uint32_t i = 0; i < a->profile_count; i++) {
@@ -262,7 +265,7 @@ static bool same_config(const HostConfig* a, const HostConfig* b) {
         if (strcmp(p->name, q->name) || p->device != q->device || p->channel != q->channel || p->pad != q->pad ||
             p->extension != q->extension || p->pointer != q->pointer || p->direct != q->direct ||
             p->rumble != q->rumble || p->pointer_speed != q->pointer_speed || p->roll_max_deg != q->roll_max_deg ||
-            p->bind_count != q->bind_count)
+            p->roll_hold != q->roll_hold || p->bind_count != q->bind_count)
             return false;
         for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
             char x[512], y[512];
@@ -382,6 +385,8 @@ static void test_invalid_after_valid(void) {
     } cases[] = {
         {"profile gamepad", "pointer_speed = 3", "pointer_speed = 50", "V28 the pointer speed keeps its earlier value"},
         {"profile gamepad", "roll_max = 120", "roll_max = 0", "V28 the roll maximum keeps its earlier value"},
+        {"profile gamepad", "roll_hold = off", "roll_hold = maybe", "V28 roll hold keeps its earlier value"},
+        {"profile gamepad", "layer.roll.center = pad:west", "layer.roll.center = pad:left", "V28 roll.center is kept"},
         {"profile gamepad", "a = pad:west", "a = pad:nosuch", "V28 a button binding keeps its earlier inputs"},
         {"profile gamepad", "a = pad:west, pad:north", "a = pad:south, pad:nosuch, pad:east",
          "V28 one unknown input among valid ones makes the whole line invalid"},
@@ -517,8 +522,8 @@ static void test_binding_limit(void) {
         n += (size_t)snprintf(text + n, sizeof(text) - n,
                               "%s = key:1, key:2, key:3, key:4, key:5, key:6, key:7, key:8\n", full[i]);
     const uint32_t lines = 2u + (uint32_t)(sizeof(full) / sizeof(full[0]));
-    check(host_config_parse(&before, text, NULL) == 0 && before.profiles[0].bind_count == 93u,
-          "a keyboard profile with 93 bindings");
+    check(host_config_parse(&before, text, NULL) == 0 && before.profiles[0].bind_count == 94u,
+          "a keyboard profile with 94 bindings");
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
         snprintf(longer, sizeof(longer), "%s%s = key:1, key:2, key:3, key:4, key:5, key:6, key:7\n", text, refused[i]);
         check(parse_reported(&after, longer, reported, sizeof(reported)) == 1 &&
@@ -528,9 +533,9 @@ static void test_binding_limit(void) {
                   same_config(&before, &after),
               "V28 a binding line past the limit leaves every target's bindings as they were");
     }
-    snprintf(longer, sizeof(longer), "%sleft = key:1, key:2, key:3, key:4\n", text);
+    snprintf(longer, sizeof(longer), "%sleft = key:1, key:2, key:3\n", text);
     check(host_config_parse(&after, longer, NULL) == 0 && after.profiles[0].bind_count == HOST_BINDS_MAX &&
-              binds(&after, 0, "left", "key:1, key:2, key:3, key:4"),
+              binds(&after, 0, "left", "key:1, key:2, key:3"),
           "a binding line that just reaches the limit is taken, its target's old bindings not counted");
 }
 
@@ -600,6 +605,9 @@ static void test_written_file(void) {
     }
     uncommented[n] = 0;
     check(inactive, "V28 the written file has no active setting");
+    check(count_of(written, "\n#roll_hold = on\n") == 2 && count_of(written, "\n#roll.center = key:\\\n") == 1 &&
+              count_of(written, "\n#layer.roll.center = pad:dpleft\n") == 1,
+          "V22b the written file names roll hold and both default bindings of roll.center");
     check(strstr(written, "An invalid line is reported and ignored") && !strstr(written, "keeps the default"),
           "V28 the note in the written file does not promise the default");
 
@@ -792,6 +800,42 @@ static void test_default_pad(void) {
     check(near(s.stick[0], -0.5f) && near(s.stick[1], 0.25f), "V21 the left stick is the Nunchuk stick");
 }
 
+/** V22: the roll and the pointer under the layer, with config text whose profiles hold the roll or not. */
+static void check_layer_roll(const char* config_text, bool holds) {
+    HostConfig c;
+    HostInput in;
+    host_config_parse(&c, config_text, NULL);
+    start_pad(&in, &c);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
+    KpadHostSample s = samples(&in, 200);
+    check(!s.pointer && near(s.roll, HALF_PI), "V22 the right stick turns the roll; an unused pointer stays off");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.4f);
+    s = samples(&in, 10);
+    const float x = s.pos[0];
+    check(s.pointer && x > 0, "without the layer the right stick moves the pointer");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, -1.0f);
+    s = samples(&in, 200);
+    check(s.pointer && s.pos[0] == x && near(s.roll, -HALF_PI),
+          "V22 under the layer the pointer keeps its position and on state while the roll turns");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
+    s = samples(&in, 1);
+    check(s.pointer && s.pos[0] == x, "V22 the right stick click under the layer does not recenter");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, false);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
+    s = samples(&in, 40);
+    check(s.roll == (holds ? -HALF_PI : 0), "V22 after release the roll stays with roll hold and returns to 0 without");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_DPLEFT, true);
+    s = samples(&in, 1);
+    check(s.buttons == 0, "V22 D-pad left under the layer gives no D-pad button");
+    s = samples(&in, 40);
+    check(s.buttons == 0 && s.roll == 0, "V22 and levels the roll");
+}
+
 /** V22: the gesture layer of the default gamepad profile. */
 static void test_layer(void) {
     static const struct {
@@ -842,29 +886,8 @@ static void test_layer(void) {
     host_input_pad_button(&in, PAD_ID, HOST_PAD_LSTICK, false);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
 
-    start_pad(&in, NULL);
-    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
-    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
-    s = samples(&in, 20);
-    check(!s.pointer && near(s.roll, HALF_PI), "V22 the right stick turns the roll; an unused pointer stays off");
-    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
-    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.4f);
-    s = samples(&in, 10);
-    const float x = s.pos[0];
-    check(s.pointer && x > 0, "without the layer the right stick moves the pointer");
-    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
-    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, -1.0f);
-    s = samples(&in, 20);
-    check(s.pointer && s.pos[0] == x && near(s.roll, -HALF_PI),
-          "V22 under the layer the pointer keeps its position and on state while the roll turns");
-    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
-    s = samples(&in, 1);
-    check(s.pointer && s.pos[0] == x, "V22 the right stick click under the layer does not recenter");
-    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, false);
-    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
-    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
-    s = samples(&in, 40);
-    check(s.roll == 0, "V22 after release the roll returns to 0");
+    check_layer_roll("", true);
+    check_layer_roll(HOLD_OFF, false);
 
     start_pad(&in, NULL);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
@@ -1071,8 +1094,10 @@ static void test_pointer(void) {
 
 /** Gestures and roll. */
 static void test_gestures(void) {
+    HostConfig c;
     HostInput in;
-    host_input_init(&in, NULL);
+    host_config_parse(&c, HOLD_OFF, NULL);
+    host_input_init(&in, &c);
     host_input_set_live(&in, true);
     host_input_advance(&in, DT);
     KpadHostSample s;
@@ -1127,13 +1152,23 @@ static void test_gestures(void) {
         host_input_sample(&in, 0, &s);
         back++;
     }
-    check(back <= 7, "released, the roll returns to 0 within a short time");
+    check(back <= 7, "released without roll hold, the roll returns to 0 within a short time");
 }
 
-/** Parses config text, starts the keyboard alone in the window mode, holds key for n samples and returns the roll. */
-static float key_roll(const char* config_text, const char* key, int n) {
+/** Parses config text into c and sets the roll hold of every profile to holds. */
+static void parse_roll_config(HostConfig* c, const char* config_text, bool holds) {
+    host_config_parse(c, config_text, NULL);
+    for (uint32_t i = 0; i < c->profile_count; i++)
+        c->profiles[i].roll_hold = holds;
+}
+
+/**
+ * Starts the keyboard alone in the window mode with config text and roll hold as given, holds key for n samples and
+ * returns the roll.
+ */
+static float key_roll(const char* config_text, bool holds, const char* key, int n) {
     HostConfig c;
-    host_config_parse(&c, config_text, NULL);
+    parse_roll_config(&c, config_text, holds);
     HostInput in;
     host_input_init(&in, &c);
     host_input_set_live(&in, true);
@@ -1142,26 +1177,31 @@ static float key_roll(const char* config_text, const char* key, int n) {
     return samples(&in, n).roll;
 }
 
-/** Parses config text, starts one gamepad with the layer held, deflects the right stick by axis and returns the roll.
+/**
+ * Starts one gamepad with config text, roll hold as given and the layer held, deflects the right stick by axis for n
+ * samples and returns the roll.
  */
-static float layered_stick_roll(const char* config_text, float axis) {
+static float layered_stick_roll(const char* config_text, bool holds, float axis, int n) {
     HostConfig c;
-    host_config_parse(&c, config_text, NULL);
+    parse_roll_config(&c, config_text, holds);
     HostInput in;
     start_pad(&in, &c);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, axis);
-    return samples(&in, 5).roll;
+    return samples(&in, n).roll;
 }
 
-/** Parses config text, starts one gamepad, deflects the left stick axis bound directly to roll and returns the roll. */
-static float direct_stick_roll(const char* config_text, float axis) {
+/**
+ * Starts one gamepad with config text and roll hold as given, deflects the left stick axis bound directly to roll for n
+ * samples and returns the roll.
+ */
+static float direct_stick_roll(const char* config_text, bool holds, float axis, int n) {
     HostConfig c;
-    host_config_parse(&c, config_text, NULL);
+    parse_roll_config(&c, config_text, holds);
     HostInput in;
     start_pad(&in, &c);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, axis);
-    return samples(&in, 5).roll;
+    return samples(&in, n).roll;
 }
 
 /** V29: the roll maximum of 6.3 and 6.4. */
@@ -1173,9 +1213,10 @@ static void test_roll_max(void) {
     host_config_defaults(&c);
     check(c.profiles[0].roll_max_deg == 90.0f && c.profiles[1].roll_max_deg == 90.0f,
           "V29 the default roll maximum of both profiles is 90 degrees");
-    check(near_tight(key_roll("", "]", 300), HALF_PI) && near_tight(key_roll("", "[", 300), -HALF_PI),
+    check(near_tight(key_roll("", true, "]", 300), HALF_PI) && near_tight(key_roll("", true, "[", 300), -HALF_PI),
           "V29 with no setting a held roll binding stops at 90 degrees on either side");
-    host_input_init(&in, NULL);
+    host_config_parse(&c, HOLD_OFF, NULL);
+    host_input_init(&in, &c);
     host_input_set_live(&in, true);
     host_input_advance(&in, DT);
     host_input_key(&in, "]", true);
@@ -1194,29 +1235,44 @@ static void test_roll_max(void) {
     }
     check(s.roll == 0 && back <= 60, "V29 release returns the angle from the maximum to 0");
 
-    check(near_tight(layered_stick_roll("", 1.0f), HALF_PI) && near_tight(layered_stick_roll("", -1.0f), -HALF_PI),
+    check(near_tight(key_roll("", false, "]", 300), HALF_PI) &&
+              near_tight(key_roll("[profile keyboard]\nroll_max = 180\n", false, "[", 400), -DEG(180)) &&
+              near_tight(key_roll("[profile keyboard]\nroll_max = 45.5\n", false, "]", 400), DEG(45.5)),
+          "V29 with roll hold off a held binding stops at the same maximum");
+    check(near_tight(layered_stick_roll("", true, 1.0f, 300), HALF_PI) &&
+              near_tight(layered_stick_roll("", true, -1.0f, 300), -HALF_PI) &&
+              near_tight(direct_stick_roll("[profile gamepad]\nroll = pad:leftx\n", true, 1.0f, 300), HALF_PI),
+          "V29 with roll hold on a stick at full deflection stops at 90 degrees");
+    check(near_tight(layered_stick_roll("[profile gamepad]\nroll_max = 180\n", true, 1.0f, 400), DEG(180)) &&
+              near_tight(layered_stick_roll("[profile keyboard]\nroll_max = 45.5\n[profile gamepad]\nroll_max = 45.5\n",
+                                            true, 1.0f, 400),
+                         DEG(45.5)),
+          "V29 and at 180 and 45.5 degrees when set so");
+    check(near_tight(layered_stick_roll("", false, 1.0f, 5), HALF_PI) &&
+              near_tight(layered_stick_roll("", false, -1.0f, 5), -HALF_PI),
           "V29 the default gamepad's right stick under the layer gives 90 degrees at full deflection");
-    check(near_tight(layered_stick_roll("", 0.5f), HALF_PI / 2.0f), "V29 and 45 degrees at half deflection");
-    check(near_tight(layered_stick_roll("", 0.06f), 0.06f * HALF_PI),
+    check(near_tight(layered_stick_roll("", false, 0.5f, 5), HALF_PI / 2.0f), "V29 and 45 degrees at half deflection");
+    check(near_tight(layered_stick_roll("", false, 0.06f, 5), 0.06f * HALF_PI),
           "V29 a deflection just beyond the dead zone gives its share of the maximum, the dead zone not rescaled");
-    check(layered_stick_roll("", 0.04f) == 0, "V29 inside the dead zone the angle stays 0");
-    check(near_tight(direct_stick_roll("[profile gamepad]\nroll = pad:leftx\n", 1.0f), HALF_PI) &&
-              near_tight(direct_stick_roll("[profile gamepad]\nroll = pad:leftx\n", 0.5f), HALF_PI / 2.0f),
+    check(layered_stick_roll("", false, 0.04f, 5) == 0, "V29 inside the dead zone the angle stays 0");
+    check(near_tight(direct_stick_roll("[profile gamepad]\nroll = pad:leftx\n", false, 1.0f, 5), HALF_PI) &&
+              near_tight(direct_stick_roll("[profile gamepad]\nroll = pad:leftx\n", false, 0.5f, 5), HALF_PI / 2.0f),
           "V29 a profile binding the roll axis directly gives 90 degrees and 45");
 
-    check(near_tight(key_roll("[profile keyboard]\nroll_max = 180\n", "]", 400), DEG(180)) &&
-              near_tight(key_roll("[profile keyboard]\nroll_max = 180\n", "[", 400), -DEG(180)),
+    check(near_tight(key_roll("[profile keyboard]\nroll_max = 180\n", true, "]", 400), DEG(180)) &&
+              near_tight(key_roll("[profile keyboard]\nroll_max = 180\n", true, "[", 400), -DEG(180)),
           "V29 with roll_max = 180 a held binding reaches 180 degrees on either side");
-    check(near_tight(layered_stick_roll("[profile gamepad]\nroll_max = 180\n", 1.0f), DEG(180)) &&
-              near_tight(layered_stick_roll("[profile gamepad]\nroll_max = 180\n", 0.5f), DEG(90)) &&
-              near_tight(direct_stick_roll("[profile gamepad]\nroll_max = 180\nroll = pad:leftx\n", 1.0f), DEG(180)),
+    check(near_tight(layered_stick_roll("[profile gamepad]\nroll_max = 180\n", false, 1.0f, 5), DEG(180)) &&
+              near_tight(layered_stick_roll("[profile gamepad]\nroll_max = 180\n", false, 0.5f, 5), DEG(90)) &&
+              near_tight(direct_stick_roll("[profile gamepad]\nroll_max = 180\nroll = pad:leftx\n", false, 1.0f, 5),
+                         DEG(180)),
           "V29 and a stick axis gives 180 at full deflection");
-    check(near_tight(key_roll("[profile keyboard]\nroll_max = 45.5\n", "]", 400), DEG(45.5)) &&
-              near_tight(
-                  layered_stick_roll("[profile keyboard]\nroll_max = 45.5\n[profile gamepad]\nroll_max = 45.5\n", 1.0f),
-                  DEG(45.5)),
+    check(near_tight(key_roll("[profile keyboard]\nroll_max = 45.5\n", true, "]", 400), DEG(45.5)) &&
+              near_tight(layered_stick_roll("[profile keyboard]\nroll_max = 45.5\n[profile gamepad]\nroll_max = 45.5\n",
+                                            false, 1.0f, 5),
+                         DEG(45.5)),
           "V29 a fractional maximum of 45.5 gives 45.5 degrees");
-    check(near_tight(key_roll("[profile keyboard]\nroll_max = 1\n", "]", 400), DEG(1)),
+    check(near_tight(key_roll("[profile keyboard]\nroll_max = 1\n", true, "]", 400), DEG(1)),
           "V29 the lowest maximum is 1 degree");
 
     host_config_parse(&c, "[profile keyboard]\nroll_max = 180\n", NULL);
@@ -1244,7 +1300,7 @@ static void test_roll_max(void) {
               "V29 an invalid roll maximum alone in the profile is reported once and 90 degrees is used");
         snprintf(text, sizeof(text), "[profile keyboard]\nroll_max = 120\nroll_max = %s\n", bad[i]);
         check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
-                  c.profiles[0].roll_max_deg == 120.0f && near_tight(key_roll(text, "]", 400), DEG(120)),
+                  c.profiles[0].roll_max_deg == 120.0f && near_tight(key_roll(text, true, "]", 400), DEG(120)),
               "V29 after a valid line of 120 an invalid line is reported and 120 kept");
     }
     host_config_parse(&c, "[profile keyboard]\nroll_max = 0\n", NULL);
@@ -1255,7 +1311,7 @@ static void test_roll_max(void) {
     check(near_tight(samples(&in, 300).roll, HALF_PI), "V29 the game still starts and the default applies");
 
     const char* two = "[profile keyboard]\nroll_max = 60\n[profile gamepad]\nroll_max = 120\n";
-    host_config_parse(&c, two, NULL);
+    parse_roll_config(&c, two, false);
     host_input_init(&in, &c);
     host_input_set_live(&in, true);
     host_input_advance(&in, DT);
@@ -1327,6 +1383,276 @@ static KpadHostSample period(HostInput* in) {
     host_input_advance(in, DT);
     host_input_sample(in, 0, &s);
     return s;
+}
+
+/** Runs n periods and returns the last sample. */
+static KpadHostSample periods(HostInput* in, int n) {
+    KpadHostSample s = period(in);
+    for (int i = 1; i < n; i++)
+        s = period(in);
+    return s;
+}
+
+/** Starts input in the window mode with config text and, with pad, one gamepad whose left stick x is the roll axis. */
+static void start_roll(HostInput* in, const char* config_text, bool pad) {
+    char text[512];
+    HostConfig c;
+    snprintf(text, sizeof(text), "[profile gamepad]\nroll = pad:leftx\n%s", config_text);
+    check(host_config_parse(&c, text, NULL) == 0, "the configuration of a roll test is valid");
+    host_input_init(in, &c);
+    host_input_set_live(in, true);
+    if (pad)
+        host_input_pad_added(in, PAD_ID);
+}
+
+/** Holds key for n periods and releases it; returns the angle at the release. */
+static float turn_by_key(HostInput* in, const char* key, int n) {
+    host_input_key(in, key, true);
+    const float roll = periods(in, n).roll;
+    host_input_key(in, key, false);
+    return roll;
+}
+
+/** Deflects the roll stick by axis for n periods and lets it go; returns the angle at the release. */
+static float turn_by_stick(HostInput* in, float axis, int n) {
+    host_input_pad_axis(in, PAD_ID, HOST_PAD_LEFTX, axis);
+    const float roll = periods(in, n).roll;
+    host_input_pad_axis(in, PAD_ID, HOST_PAD_LEFTX, 0);
+    return roll;
+}
+
+/** V22b: with roll hold on the angle stays where it was left. */
+static void test_roll_hold(void) {
+    HostInput in;
+    start_roll(&in, "", true);
+    const float key = turn_by_key(&in, "]", 20);
+    KpadHostSample s = periods(&in, 1000);
+    check(near(key, 0.4f) && s.roll == key, "V22b turned by a key and released, the angle stays");
+    check(near(s.acc[0], sinf(key)) && near(s.acc[1], -cosf(key)) && s.acc[2] == 0,
+          "V22b the gravity direction matches the kept angle");
+    check(
+        near(cosf(s.roll), cosf(0.4f)) && near(-sinf(s.roll), -sinf(0.4f)),
+        "V22b host side: the roll fed to KPAD gives the horizon of the kept angle; KPAD itself is checked in the kpad "
+        "test");
+    const float stick = turn_by_stick(&in, -1.0f, 30);
+    check(near(stick, -0.2f) && periods(&in, 1000).roll == stick,
+          "V22b a fully deflected stick turns at the speed of a key, and the angle stays");
+
+    check(near_tight(turn_by_key(&in, "]", 300), HALF_PI) && near_tight(turn_by_key(&in, "[", 300), -HALF_PI),
+          "V22b a held key reaches the maximum on either side and stops there");
+    check(near_tight(turn_by_stick(&in, 1.0f, 300), HALF_PI) && near_tight(turn_by_stick(&in, -1.0f, 300), -HALF_PI),
+          "V22b and so does a fully deflected stick");
+
+    start_roll(&in, "", true);
+    const float half = turn_by_stick(&in, 0.5f, 20);
+    check(half > 0 && half < 0.4f - EPS, "V22b half deflection turns slower than full");
+    check(turn_by_stick(&in, 0, 1000) == half && turn_by_stick(&in, 0.1f, 1000) == half &&
+              turn_by_stick(&in, -0.15f, 1000) == half,
+          "V22b a centred stick and one inside the dead zone leave the angle alone");
+    float slower = 0;
+    bool grows = true;
+    for (int i = 16; i <= 100; i++) {
+        start_roll(&in, "", true);
+        const float faster = turn_by_stick(&in, (float)i / 100.0f, 1);
+        grows = grows && faster > slower;
+        slower = faster;
+    }
+    check(grows && near(slower, 0.02f), "V22b the speed grows with the deflection up to that of a key");
+
+    start_roll(&in, "", true);
+    const float kept = turn_by_key(&in, "]", 20);
+    host_input_key(&in, "[", true);
+    check(turn_by_key(&in, "]", 100) == kept, "V22b opposite keys leave the angle alone");
+    check(turn_by_stick(&in, 1.0f, 100) == kept, "V22b and so do a key and a stick that cancel out");
+    host_input_key(&in, "[", false);
+    turn_by_key(&in, "Backspace", 5);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
+    s = periods(&in, 100);
+    check(s.pointer && s.roll == kept, "V22b pointer recenter leaves the angle alone");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, false);
+    host_input_key(&in, "Tab", true);
+    check(periods(&in, 15).roll > kept + 0.7f, "a twist gesture adds to the kept angle");
+    host_input_key(&in, "Tab", false);
+    check(periods(&in, 100).roll == kept, "V22b after a twist gesture the angle is what it was");
+}
+
+/** V22b: roll.center brings a kept angle back to 0. */
+static void test_roll_center(void) {
+    HostInput in;
+    start_roll(&in, "", true);
+    turn_by_key(&in, "]", 30);
+    float before = turn_by_key(&in, "\\", 1);
+    check(near(before, 0.54f), "V22b the backslash key starts a return at the speed of the return without hold");
+    int steps = 1;
+    bool falls = true;
+    while (before != 0 && steps < 100) {
+        const float now = period(&in).roll;
+        falls = falls && now < before && now >= 0;
+        before = now;
+        steps++;
+    }
+    check(falls && steps >= 9 && steps <= 11, "V22b a tap returns the angle to 0 over several samples");
+    check(periods(&in, 1000).roll == 0, "V22b and it stays there");
+
+    turn_by_key(&in, "]", 30);
+    host_input_key(&in, "\\", true);
+    check(periods(&in, 30).roll == 0, "V22b a held press returns the angle too");
+    check(near(turn_by_key(&in, "]", 30), 0.6f) && near(periods(&in, 100).roll, 0.6f),
+          "V22b a press still held does not act again");
+    host_input_key(&in, "\\", false);
+
+    before = turn_by_key(&in, "\\", 3);
+    const float after = turn_by_key(&in, "]", 5);
+    check(near(after, before + 0.1f) && periods(&in, 100).roll == after,
+          "V22b a key pressed during the return takes over from the angle reached");
+    before = turn_by_key(&in, "\\", 3);
+    const float stick = turn_by_stick(&in, 1.0f, 5);
+    check(near(stick, before + 0.1f) && periods(&in, 100).roll == stick, "V22b and so does a stick");
+
+    host_input_key(&in, "]", true);
+    before = periods(&in, 5).roll;
+    host_input_key(&in, "\\", true);
+    check(near(periods(&in, 5).roll, before + 0.1f), "V22b with a turning key already held the angle goes on turning");
+    host_input_key(&in, "\\", false);
+    host_input_key(&in, "]", false);
+    check(near(periods(&in, 100).roll, before + 0.1f), "V22b and stays after the release");
+
+    host_input_key(&in, "]", true);
+    host_input_key(&in, "[", true);
+    turn_by_key(&in, "\\", 1);
+    check(periods(&in, 100).roll == 0, "V22b opposite keys held do not stop the return");
+    host_input_key(&in, "]", false);
+    host_input_key(&in, "[", false);
+
+    turn_by_key(&in, "]", 30);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_DPLEFT, true);
+    KpadHostSample s = periods(&in, 50);
+    check(s.buttons == 0x0001u && near(s.roll, 0.6f), "V22b D-pad left alone is still the D-pad");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_DPLEFT, false);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_DPLEFT, true);
+    s = periods(&in, 50);
+    check(s.buttons == 0 && s.roll == 0, "V22b the layer with D-pad left levels the roll");
+
+    start_roll(&in, "[profile keyboard]\nroll.center = none\n", false);
+    before = turn_by_key(&in, "]", 30);
+    check(turn_by_key(&in, "\\", 30) == before, "roll.center = none removes the default key");
+}
+
+/** V22b: what levels the angle at once and what does not. */
+static void test_roll_reset(void) {
+    HostInput in;
+    start_roll(&in, "[profile keyboard]\nchannel = 2\n", true);
+    turn_by_stick(&in, 1.0f, 30);
+    host_input_pad_removed(&in, PAD_ID);
+    host_input_advance(&in, DT);
+    host_input_pad_added(&in, PAD_ID);
+    host_input_advance(&in, DT);
+    KpadHostSample s;
+    host_input_sample(&in, 0, &s);
+    check(s.roll == 0 && periods(&in, 10).roll == 0, "V22b the angle is 0 after the device went away and came back");
+
+    turn_by_stick(&in, 1.0f, 30);
+    host_input_pad_removed(&in, PAD_ID);
+    check(period(&in).roll == 0, "V22b and in a sample taken while the device is away");
+
+    start_roll(&in, "", false);
+    turn_by_key(&in, "]", 30);
+    host_input_advance(&in, DT);
+    check(period(&in).roll == 0, "V22b the angle is 0 after the game disconnected the channel");
+    turn_by_key(&in, "]", 30);
+    turn_by_key(&in, "\\", 2);
+    host_input_advance(&in, DT);
+    host_input_key(&in, "]", true);
+    check(near(period(&in).roll, 0.02f), "V22b and a running return has ended");
+    host_input_key(&in, "]", false);
+
+    turn_by_key(&in, "]", 30);
+    host_input_set_live(&in, false);
+    host_input_set_live(&in, true);
+    check(period(&in).roll == 0, "V22b the angle is 0 after live input started again");
+
+    start_roll(&in, "", true);
+    host_input_key(&in, "]", true);
+    host_input_mouse_button(&in, HOST_MOUSE_LEFT, true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 1.0f);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
+    const float held = periods(&in, 30).roll;
+    host_input_key(&in, "]", false);
+    host_input_mouse_button(&in, HOST_MOUSE_LEFT, false);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
+    host_input_mouse_move(&in, -1.0f, -1.0f, 0, 0, 0, 0);
+    check(near(held, 0.6f) && periods(&in, 100).roll == held, "V22b every input released at once keeps the angle");
+}
+
+/** V22b: several profiles on one channel, the keyboard with roll hold on and the gamepad with it off or on. */
+static void test_roll_profiles(void) {
+    static const char* const pad_off = "roll_hold = off\n";
+    static const char* const keyboard_off = "[profile keyboard]\nroll_hold = off\n";
+    HostInput in;
+    start_roll(&in, pad_off, true);
+    host_input_key(&in, "]", true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, -0.5f);
+    check(near_tight(periods(&in, 10).roll, -HALF_PI / 2.0f),
+          "V22b a stick with hold off sets the angle while a hold-on key is held");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0);
+    host_input_key(&in, "]", false);
+    check(periods(&in, 100).roll == 0, "V22b released together, the angle the stick set returns to 0");
+    const float kept = turn_by_key(&in, "]", 20);
+    check(near(kept, 0.4f) && periods(&in, 100).roll == kept, "V22b after a turn by the hold-on profile it stays");
+    check(near_tight(turn_by_stick(&in, 0.5f, 10), HALF_PI / 2.0f) && periods(&in, 100).roll == 0,
+          "V22b a hold-off stick deflected and released after it returns the angle to 0");
+
+    start_roll(&in, keyboard_off, true);
+    check(near(turn_by_key(&in, "]", 20), 0.4f) && periods(&in, 100).roll == 0,
+          "V22b after a turn by the hold-off profile alone the angle returns");
+    turn_by_stick(&in, 1.0f, 20);
+    check(turn_by_key(&in, "]", 20) > 0.7f && periods(&in, 100).roll == 0,
+          "V22b also when the hold-on profile turned it before");
+    host_input_key(&in, "]", true);
+    const float both = turn_by_stick(&in, 1.0f, 20);
+    host_input_key(&in, "]", false);
+    check(near(both, 0.4f) && periods(&in, 100).roll == both,
+          "V22b both together turn at the speed of one key, and the angle stays");
+    host_input_key(&in, "[", true);
+    check(turn_by_stick(&in, 1.0f, 20) == both, "V22b inputs of two profiles that cancel out do not turn it");
+    host_input_key(&in, "[", false);
+    check(periods(&in, 100).roll == both, "V22b nor change whether it is held");
+    check(turn_by_key(&in, "\\", 1) < both && periods(&in, 100).roll == 0,
+          "V22b roll.center of a hold-off profile levels an angle the other one holds");
+
+    const float left = turn_by_stick(&in, 1.0f, 20);
+    host_input_pad_removed(&in, PAD_ID);
+    check(near(left, 0.4f) && periods(&in, 100).roll == left,
+          "V22b the angle stays when the gamepad that turned it is unplugged beside the keyboard");
+
+    start_roll(&in, "roll_max = 120\n[profile keyboard]\nroll_max = 60\n", true);
+    check(near_tight(turn_by_stick(&in, 1.0f, 300), DEG(120)) && near_tight(periods(&in, 100).roll, DEG(120)),
+          "the larger maximum bounds a kept angle");
+    host_input_pad_removed(&in, PAD_ID);
+    check(near_tight(period(&in).roll, DEG(60)) && near_tight(periods(&in, 100).roll, DEG(60)),
+          "V22b a kept angle of 120 becomes 60 at once when the profile with 120 goes away");
+}
+
+/** V22b: roll_hold and roll.center in the bindings file. */
+static void test_roll_hold_file(void) {
+    HostConfig c;
+    char reported[512];
+    check(host_config_parse(&c, "[profile keyboard]\nroll_max = 90\n[profile second]\ndevice = gamepad\n", NULL) == 0 &&
+              c.profiles[0].roll_hold && c.profiles[1].roll_hold && c.profiles[2].roll_hold &&
+              binds(&c, 0, "roll.center", "key:\\") && binds(&c, 1, "layer.roll.center", "pad:dpleft"),
+          "V22b a file without the line gets roll hold and the default bindings of roll.center");
+    check(host_config_parse(&c, "[profile keyboard]\nroll_hold = off\n", NULL) == 0 && !c.profiles[0].roll_hold &&
+              c.profiles[1].roll_hold,
+          "roll hold is set per profile");
+    check(parse_reported(&c, "[profile keyboard]\nroll_hold = 1\n", reported, sizeof(reported)) == 1 &&
+              ignored_lines(reported, 1, 2) && c.profiles[0].roll_hold,
+          "V22b an invalid roll_hold line is reported and ignored");
+    check(parse_reported(&c, "[profile keyboard]\nroll_hold = off\nroll_hold = yes\n", reported, sizeof(reported)) ==
+                  1 &&
+              ignored_lines(reported, 1, 3) && !c.profiles[0].roll_hold,
+          "V22b after a valid line the valid value stays");
 }
 
 /** Starts input in the window mode with the bindings file text and no gamepad, and takes one sample. */
@@ -1961,6 +2287,11 @@ int main(void) {
     test_pointer();
     test_gestures();
     test_roll_max();
+    test_roll_hold();
+    test_roll_center();
+    test_roll_reset();
+    test_roll_profiles();
+    test_roll_hold_file();
     test_both_hands();
     test_other_gestures();
     test_shove();

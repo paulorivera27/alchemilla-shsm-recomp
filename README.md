@@ -457,18 +457,27 @@ picture width.
   the section header above it, then restart. A section header alone changes nothing.
 - Sections: `[profile <name>]` (up to 8), `[gestures]` and `[active]`; `#` starts a comment. A section for an existing
   profile name changes that profile.
-- Profile settings: `device` (`keyboard` or `gamepad`), `channel` (1-4), `gamepad` (1-4: the gamepad slot), `extension`
-  (`none`, `nunchuk` or `classic`; default `nunchuk`), `pointer` (`mouse`, `rstick`, `lstick` or `none`; default `mouse`
-  for a keyboard profile and a Classic Controller gamepad profile, `rstick` for any other gamepad profile), `filter`
-  (`console`, the console's smoothing, or `direct`), `pointer_speed` (picture widths per second at full deflection, 0.05
-  to 10, default 1), `roll_max` (the largest roll angle in degrees on either side of level, a decimal number from 1 to
-  180, fractions allowed, default 90), `rumble` (`on` or `off`, gamepad profiles only, default `on`).
-- Roll: `roll.left` and `roll.right` turn the roll angle and stop at the profile's `roll_max`; a stick bound to `roll`
-  gives `roll_max` times its deflection (full deflection the maximum, half deflection half of it). When several present
-  profiles feed one controller's roll, the largest `roll_max` among them bounds the combined angle, so to lower it set
-  it in every profile on that controller (the keyboard profile is always present in the window mode). The twist gesture
-  is added on top of the angle and is not limited by `roll_max`; the scripted controller's `roll` item is not either.
-  A `roll_max` that is not a number from 1 to 180 is an invalid line.
+- Profile settings: `device` (`keyboard` or `gamepad`), `channel` (1-4), `gamepad` (1-4: the gamepad slot),
+  `extension` (`none`, `nunchuk` or `classic`; default `nunchuk`), `pointer` (`mouse`, `rstick`, `lstick` or `none`;
+  default `mouse` for a keyboard profile and a Classic Controller gamepad profile, `rstick` for any other gamepad
+  profile), `filter` (`console`, the console's smoothing, or `direct`), `pointer_speed` (picture widths per second at
+  full deflection, 0.05 to 10, default 1), `roll_max` (the largest roll angle in degrees on either side of level, a
+  decimal number from 1 to 180, fractions allowed, default 90), `roll_hold` (`on` or `off`, default `on`: whether the
+  roll angle stays where it was left), `rumble` (`on` or `off`, gamepad profiles only, default `on`).
+- Roll: `roll.left` and `roll.right` turn the roll angle and stop at the profile's `roll_max` on either side. With
+  `roll_hold = on` the angle stays where it is after the release, and a stick bound to `roll` turns it too: not at all
+  up to a deflection of 0.15, then faster the further the stick is pushed, at full deflection as fast as a held key.
+  With `roll_hold = off` the angle returns to 0 on release, and a stick sets the angle itself, `roll_max` times its
+  deflection (full deflection the maximum, half deflection half of it).
+- `roll.center` levels a held roll: one press brings the angle back to 0, unless something turns it meanwhile. It
+  works in every profile of the controller, whatever its `roll_hold`; `roll.center = none` removes it.
+  `pointer.recenter` does not change the roll. The angle is also 0 after the controller disconnected.
+- Several profiles on one controller: a stick of a profile with `roll_hold = off` sets the angle while it is
+  deflected; otherwise the inputs add up, no faster than one held key. The angle stays when a profile that holds the
+  roll took part in the last turn. The largest `roll_max` among the present profiles bounds the angle, so to lower it
+  set it in every profile on that controller (the keyboard profile is always present in the window mode). The twist
+  gesture is added on top of the angle and is not limited by `roll_max`; the scripted controller's `roll` item is not
+  either. A `roll_max` that is not a number from 1 to 180 is an invalid line.
 - Gamepad slots: a gamepad takes the lowest free slot when it is added and keeps it until it is removed. After an unplug
   the others do not move up, so `gamepad = 2` means slot 2, not the second gamepad still connected. stderr says which
   slot each gamepad got.
@@ -479,13 +488,14 @@ picture width.
   `rshoulder`, `dpup`, `dpdown`, `dpleft`, `dpright`), `pad:left|right` (sticks) and
   `pad:leftx|lefty|rightx|righty|ltrigger|rtrigger` (axes; above half way counts as pressed).
 - A `key:` name is a key position, named as on a US keyboard, not what your layout prints on the key. The comma key,
-  whose name is the list separator, is written `key:Comma` (on the keypad `key:Keypad Comma`).
+  whose name is the list separator, is written `key:Comma` (on the keypad `key:Keypad Comma`). The backslash key is
+  written with a single backslash: `key:\`.
 - Targets: Wii Remote `a`, `b`, `one`, `two`, `plus`, `minus`, `home`, `up`, `down`, `left`, `right`; Nunchuk `z`,
   `c`, `stick` (a gamepad stick) and `stick.up|down|left|right`; Classic Controller `classic.a`, `classic.b`,
   `classic.x`, `classic.y`, `classic.l`, `classic.r`, `classic.zl`, `classic.zr`, `classic.plus`, `classic.minus`,
   `classic.home`, `classic.up|down|left|right`, `classic.lstick`, `classic.rstick` (and their `.up|down|left|right`),
   `classic.ltrigger`, `classic.rtrigger`; `gesture.shove|flick|push|pull|left|right|down|repeat|grab|shake|twist`;
-  `roll.left`, `roll.right`, `roll` (an axis); `pointer.recenter`.
+  `roll.left`, `roll.right`, `roll` (an axis), `roll.center`; `pointer.recenter`.
 - Gesture layer: `layer = <input>` names the layer input (`none` removes it), and `layer.<target> = <input>, ...` binds a
   target that applies only while the layer input is held. The layer input has no function of its own. A button (also a
   trigger or stick click used as one) keeps the meaning it had when it was pressed until it is released: pressed with
@@ -497,7 +507,7 @@ picture width.
   button or Space = A, right button or Left Shift = B, `1`, `2`, `=` (+), `-` (-), `H` (HOME), arrow keys = D-pad, `Q` =
   Z, `E` = C, `W` `A` `S` `D` = stick; gestures `F` shove, middle button (held) mouse flick, `R` pull, `Z` left, `X`
   right, `V` down, `G` repeat, `T` grab, `C` Nunchuk shake, `Tab` twist (`gesture.push` has no input: shove without the
-  stick is a push); `[` and `]` roll; Backspace recenters a stick pointer.
+  stick is a push); `[` and `]` roll, the backslash key levels the roll; Backspace recenters a stick pointer.
 - Default gamepad profile (controller 1, Wii Remote with Nunchuk; buttons named by position, south is the lower face
   button). The right shoulder is the gesture layer:
 
@@ -517,7 +527,8 @@ picture width.
   | start, back, guide | +, -, HOME | the same |
   | D-pad up | D-pad up | grab |
   | D-pad down | D-pad down | pull-down |
-  | D-pad left, right | D-pad left, right | the same |
+  | D-pad left | D-pad left | level the roll (`roll.center`) |
+  | D-pad right | D-pad right | the same |
 
   Whether a gesture of the layer needs a button held that the layer replaces is not yet known.
 - Classic Controller: a gamepad profile with `extension = classic` maps one to one by position (east = a, south = b,
@@ -535,8 +546,7 @@ picture width.
 - Pointer: the game picture's rectangle maps to -1..1 on both axes (x to the right, y downwards; the screen edges the
   game uses are not measured yet); outside it the pointer is off. A stick pointer is off until its stick is first pushed
   past the dead zone or recenter is pressed; it then stays on at its last position until another pointer source moves. It
-  moves at `pointer_speed` and stays inside -1..1. Roll bindings turn the roll up to `roll_max` and it returns to 0 on
-  release.
+  moves at `pointer_speed` and stays inside -1..1.
 - The system cursor is hidden while it is over the picture, the mouse is the pointer of a profile whose device is there,
   its controller is connected, not scripted, and the game has its pointer on; otherwise it shows.
 - Gestures add a made-up waveform to the acceleration (pointing axis, sideways axis, gravity axis; Nunchuk for the

@@ -15,6 +15,7 @@
 #define ROLL_RATE 2.0f
 #define ROLL_RETURN_RATE 6.0f
 #define ROLL_AXIS_DEAD 0.05f
+#define ROLL_SPEED_DEAD 0.15f
 #define POINTER_STICK_DEAD 0.15f
 #define POINTER_RANGE 1.0f
 #define SCRIPT_POS_LIMIT 2.0f
@@ -51,6 +52,7 @@ typedef enum TargetKind {
     TK_GESTURE,
     TK_ROLL_DIR,
     TK_ROLL_AXIS,
+    TK_ROLL_CENTER,
     TK_RECENTER
 } TargetKind;
 
@@ -132,6 +134,7 @@ static const Target g_targets[] = {
     {"roll.left", TK_ROLL_DIR, PART_REMOTE, 0, 0},
     {"roll.right", TK_ROLL_DIR, PART_REMOTE, 1, 0},
     {"roll", TK_ROLL_AXIS, PART_REMOTE, 0, 0},
+    {"roll.center", TK_ROLL_CENTER, PART_REMOTE, 0, 0},
     {"pointer.recenter", TK_RECENTER, PART_REMOTE, 0, 0},
 };
 
@@ -330,6 +333,7 @@ static void default_binds(HostProfile* p) {
             {"gesture.flick", "mouse:middle"},
             {"roll.left", "key:["},
             {"roll.right", "key:]"},
+            {"roll.center", "key:\\"},
             {"pointer.recenter", "key:Backspace"},
         };
         ADD_DEFAULTS(p, keyboard, false);
@@ -381,6 +385,7 @@ static void default_binds(HostProfile* p) {
         {"gesture.pull", "pad:south"},       {"gesture.right", "pad:east"},   {"gesture.left", "pad:west"},
         {"gesture.push", "pad:north"},       {"gesture.grab", "pad:dpup"},    {"gesture.down", "pad:dpdown"},
         {"gesture.repeat", "pad:lshoulder"}, {"gesture.twist", "pad:rstick"}, {"roll", "pad:rightx"},
+        {"roll.center", "pad:dpleft"},
     };
     ADD_DEFAULTS(p, base, false);
     ADD_DEFAULTS(p, layered, true);
@@ -405,6 +410,7 @@ static void profile_defaults(HostProfile* p, const char* name, HostDeviceKind de
     p->rumble = true;
     p->pointer_speed = POINTER_SPEED_DEFAULT;
     p->roll_max_deg = ROLL_MAX_DEFAULT_DEG;
+    p->roll_hold = true;
     default_binds(p);
 }
 
@@ -469,6 +475,15 @@ static bool parse_uint(const char* text, uint32_t lo, uint32_t hi, uint32_t* out
     if (!digits || v < lo || v > hi)
         return false;
     *out = v;
+    return true;
+}
+
+/** Parses text as "on" or "off"; false otherwise. */
+static bool parse_switch(const char* text, bool* out) {
+    const bool on = strcmp(text, "on") == 0;
+    if (!on && strcmp(text, "off") != 0)
+        return false;
+    *out = on;
     return true;
 }
 
@@ -559,6 +574,9 @@ static bool apply_profile_setting(HostProfile* p, const ConfigLine* l, FILE* rep
             p->roll_max_deg = f;
         else
             complain(report, problems, l->number, "roll_max is not a number of degrees from 1 to 180", v);
+    } else if (strcmp(k, "roll_hold") == 0) {
+        if (!parse_switch(v, &p->roll_hold))
+            complain(report, problems, l->number, "roll_hold is not on or off", v);
     } else {
         return false;
     }
@@ -569,16 +587,14 @@ static bool apply_profile_setting(HostProfile* p, const ConfigLine* l, FILE* rep
 static void apply_rumble(HostProfile* p, const ConfigLine* l, FILE* report, uint32_t* problems) {
     if (p->device != HOST_DEVICE_GAMEPAD)
         complain(report, problems, l->number, "rumble is a gamepad setting", NULL);
-    else if (strcmp(l->value, "on") == 0 || strcmp(l->value, "off") == 0)
-        p->rumble = strcmp(l->value, "on") == 0;
-    else
+    else if (!parse_switch(l->value, &p->rumble))
         complain(report, problems, l->number, "rumble is not on or off", l->value);
 }
 
 /** Returns whether key names a setting apply_profile_setting takes. */
 static bool is_setting(const char* key) {
-    static const char* const names[] = {"device",  "channel",       "gamepad", "extension",
-                                        "pointer", "pointer_speed", "filter",  "roll_max"};
+    static const char* const names[] = {"device",        "channel", "gamepad",  "extension", "pointer",
+                                        "pointer_speed", "filter",  "roll_max", "roll_hold"};
     return find_name(names, (int)(sizeof(names) / sizeof(names[0])), key) >= 0;
 }
 
@@ -894,9 +910,11 @@ void host_config_write(const HostConfig* config, FILE* out) {
                 p->device == HOST_DEVICE_KEYBOARD ? "keyboard" : "gamepad", p->channel + 1u);
         if (p->device == HOST_DEVICE_GAMEPAD)
             fprintf(out, "#gamepad = %u\n#rumble = %s\n", p->pad + 1u, p->rumble ? "on" : "off");
-        fprintf(out, "#extension = %s\n#pointer = %s\n#filter = %s\n#pointer_speed = %g\n#roll_max = %g\n",
+        fprintf(out,
+                "#extension = %s\n#pointer = %s\n#filter = %s\n#pointer_speed = %g\n#roll_max = %g\n#roll_hold = %s\n",
                 g_extension_names[p->extension < 3u ? p->extension : 0], g_pointer_names[p->pointer],
-                p->direct ? "direct" : "console", (double)p->pointer_speed, (double)p->roll_max_deg);
+                p->direct ? "direct" : "console", (double)p->pointer_speed, (double)p->roll_max_deg,
+                p->roll_hold ? "on" : "off");
         write_binding(p, "layer", out);
         for (size_t t = 0; t < TARGET_COUNT; t++)
             write_binding(p, g_targets[t].name, out);
@@ -1109,8 +1127,18 @@ bool host_input_set_script(HostInput* input, const char* text) {
     return input->script_valid;
 }
 
+/** Levels the roll of a channel, which is not held then. */
+static void clear_roll(HostChannel* c) {
+    c->roll = 0;
+    c->roll_held = false;
+}
+
 void host_input_set_live(HostInput* input, bool live) {
     input->live = live;
+    if (!live)
+        return;
+    for (uint32_t ch = 0; ch < HOST_CHANNELS; ch++)
+        clear_roll(&input->ch[ch]);
 }
 
 /** Returns a binding's value for profile p, and for a stick its pair in xy (y up). */
@@ -1369,13 +1397,19 @@ static void clear_motion(HostChannel* c) {
     c->flicks = 0;
 }
 
+/** Ends what a disconnected channel has under way: its motions and its roll. */
+static void clear_disconnected(HostChannel* c) {
+    clear_motion(c);
+    clear_roll(c);
+}
+
 void host_input_advance(HostInput* input, float dt) {
     input->dt = dt > 0 && isfinite(dt) ? dt : 0;
     input->clock_us += (uint64_t)llround((double)input->dt * 1e6);
     advance_flicks(input);
     for (uint32_t ch = 0; ch < HOST_CHANNELS; ch++) {
         if (!input->ch[ch].sampled)
-            clear_motion(&input->ch[ch]);
+            clear_disconnected(&input->ch[ch]);
         input->ch[ch].sampled = false;
     }
 }
@@ -1667,6 +1701,75 @@ static float unit(float v) {
     return v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v;
 }
 
+/**
+ * What the present profiles of a channel ask of its roll in one sample: the largest maximum in degrees; the sum of the
+ * sticks that set the angle; the sum of the turning speeds, 1 that of a held binding; whether a profile with roll hold
+ * takes part in the turning; and whether roll.center was pressed.
+ */
+typedef struct RollRequest {
+    float max_deg;
+    float set;
+    float turn;
+    bool hold;
+    bool center;
+} RollRequest;
+
+/**
+ * Returns the turning speed of a roll stick deflected by v, 1 that of a held binding: 0 inside the dead zone, then
+ * growing with the square of the way from its edge to full deflection.
+ */
+static float roll_stick_speed(float v) {
+    const float way = (fabsf(v) - ROLL_SPEED_DEAD) / (1.0f - ROLL_SPEED_DEAD);
+    return way > 0 ? copysignf(way * way, v) : 0.0f;
+}
+
+/** Adds what profile p asks of the roll to r. Called before the sample notes which bindings are on. */
+static void add_roll_request(const HostInput* input, const HostProfile* p, RollRequest* r) {
+    float turn = 0;
+    for (uint32_t i = 0; i < p->bind_count; i++) {
+        const HostBind* b = &p->binds[i];
+        const Target* t = &g_targets[b->target];
+        if (!bind_active(input, p, b))
+            continue;
+        float xy[2];
+        const float v = source_value(input, p, b, xy);
+        const bool on = v > BUTTON_ON;
+        if (t->kind == TK_ROLL_DIR && on)
+            turn += t->bit ? 1.0f : -1.0f;
+        else if (t->kind == TK_ROLL_AXIS && p->roll_hold)
+            turn += roll_stick_speed(v);
+        else if (t->kind == TK_ROLL_AXIS)
+            r->set += v;
+        else if (t->kind == TK_ROLL_CENTER)
+            r->center = r->center || (on && !b->was_on);
+    }
+    r->max_deg = fmaxf(r->max_deg, p->roll_max_deg);
+    r->turn += turn;
+    r->hold = r->hold || (p->roll_hold && turn != 0.0f);
+}
+
+/**
+ * Moves the roll of channel c by r for one sample of dt seconds: a stick beyond its dead zone sets it, else the speeds
+ * turn it, else an angle that is not held goes back to 0. roll.center lets go of a held angle, turning with roll hold
+ * holds it again.
+ */
+static void move_roll(HostChannel* c, const RollRequest* r, float dt) {
+    const float max = degrees_to_radians(r->max_deg);
+    if (r->center)
+        c->roll_held = false;
+    if (fabsf(r->set) > ROLL_AXIS_DEAD) {
+        c->roll = unit(r->set) * max;
+        c->roll_held = false;
+    } else if (r->turn != 0.0f) {
+        c->roll += unit(r->turn) * ROLL_RATE * dt;
+        c->roll_held = r->hold;
+    } else if (!c->roll_held) {
+        const float back = ROLL_RETURN_RATE * dt;
+        c->roll = fabsf(c->roll) <= back ? 0.0f : c->roll - copysignf(back, c->roll);
+    }
+    c->roll = fmaxf(-max, fminf(max, c->roll));
+}
+
 /** One pointer candidate: on screen or not, its position, when it last moved and its filter. */
 typedef struct PointerCandidate {
     bool on;
@@ -1713,12 +1816,10 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
     c->sampled = true;
     uint32_t device = 0;
     if (!host_input_presence(input, channel, &device))
-        clear_motion(c);
+        clear_disconnected(c);
     float sticks[STICKS][2] = {{0}};
     float triggers[2] = {0};
-    float roll_dir = 0;
-    float roll_axis = 0;
-    float roll_max_deg = 0;
+    RollRequest roll = {0};
     bool held[HOST_GESTURE_INPUTS] = {false};
     PointerCandidate best = {false, {0, 0}, 0, false};
     bool have_pointer = false;
@@ -1726,7 +1827,7 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
         HostProfile* p = &input->config.profiles[pi];
         if (p->channel != channel || !profile_present(input, p))
             continue;
-        roll_max_deg = fmaxf(roll_max_deg, p->roll_max_deg);
+        add_roll_request(input, p, &roll);
         for (uint32_t i = 0; i < p->bind_count; i++) {
             HostBind* b = &p->binds[i];
             const Target* t = &g_targets[b->target];
@@ -1766,13 +1867,6 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
             }
             case TK_GESTURE:
                 held[t->index] = held[t->index] || on;
-                break;
-            case TK_ROLL_DIR:
-                if (on)
-                    roll_dir += t->bit ? 1.0f : -1.0f;
-                break;
-            case TK_ROLL_AXIS:
-                roll_axis += v;
                 break;
             case TK_RECENTER:
                 if (on && !b->was_on && !pointer_held(input, p)) {
@@ -1818,16 +1912,7 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
         out->pos[1] = best.pos[1];
         out->direct = best.direct;
     }
-    const float roll_max = degrees_to_radians(roll_max_deg);
-    if (fabsf(roll_axis) > ROLL_AXIS_DEAD) {
-        c->roll = unit(roll_axis) * roll_max;
-    } else if (roll_dir != 0.0f) {
-        c->roll += unit(roll_dir) * ROLL_RATE * input->dt;
-        c->roll = c->roll > roll_max ? roll_max : c->roll < -roll_max ? -roll_max : c->roll;
-    } else {
-        const float back = ROLL_RETURN_RATE * input->dt;
-        c->roll = fabsf(c->roll) <= back ? 0.0f : c->roll - (c->roll > 0 ? back : -back);
-    }
+    move_roll(c, &roll, input->dt);
     const float twist = run_gestures(input, channel, held, device == KPAD_DEV_NUNCHUK, out);
     apply_roll(out, c->roll + twist);
     if (out->pointer)

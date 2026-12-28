@@ -133,7 +133,7 @@ typedef struct HostFlick {
     uint64_t since_us;
 } HostFlick;
 
-/** A profile of the bindings file (6.3) and its run-time state. */
+/** A profile of the bindings file (6.3) and its run-time state. roll_hold keeps the roll angle where it was left. */
 typedef struct HostProfile {
     char name[HOST_NAME_MAX];
     HostDeviceKind device;
@@ -145,6 +145,7 @@ typedef struct HostProfile {
     bool rumble;
     float pointer_speed;
     float roll_max_deg;
+    bool roll_hold;
     bool has_layer;
     HostBind layer;
     HostBind binds[HOST_BINDS_MAX];
@@ -214,11 +215,13 @@ typedef struct HostPad {
 } HostPad;
 
 /**
- * The run-time state of one channel. flicks holds a bit per gesture the mouse flick asked for since the last sample;
- * sampled says that the channel was sampled in this period.
+ * The run-time state of one channel. roll is the angle of the bindings and sticks in radians; roll_held says that it
+ * stays when nothing turns it, else it goes back to 0. flicks holds a bit per gesture the mouse flick asked for since
+ * the last sample; sampled says that the channel was sampled in this period.
  */
 typedef struct HostChannel {
     float roll;
+    bool roll_held;
     HostGestureRun gestures[HOST_GESTURE_INPUTS];
     HostMotion motion;
     uint32_t flicks;
@@ -315,7 +318,10 @@ void host_input_init(HostInput* input, const HostConfig* config);
 /** Sets the script that drives channel 1 (index 0); NULL or an invalid text clears it. Returns whether it is valid. */
 bool host_input_set_script(HostInput* input, const char* text);
 
-/** Marks whether live devices exist (the window mode); without, keyboard and mouse profiles are never present. */
+/**
+ * Marks whether live devices exist (the window mode); without, keyboard and mouse profiles are never present. Levels
+ * the roll of every channel when live is set.
+ */
 void host_input_set_live(HostInput* input, bool live);
 
 /** A key went down or up; name is the host's key name (case does not matter). */
@@ -347,7 +353,7 @@ void host_input_pad_axis(HostInput* input, uint32_t id, HostPadAxis axis, float 
 /**
  * Starts a sampling period of dt seconds; call once per period before the channels are sampled. The clock of the mouse
  * flick runs by dt. A channel not sampled in the period before was disconnected: its running and waiting push, pull,
- * left or right end, and the next one may start at once.
+ * left or right end, the next one may start at once, and its roll angle is 0.
  */
 void host_input_advance(HostInput* input, float dt);
 
