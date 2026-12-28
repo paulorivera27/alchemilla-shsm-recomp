@@ -12,13 +12,17 @@
 #define ROLL_MAX_DEFAULT_DEG 90.0f
 #define ROLL_MAX_MIN_DEG 1.0f
 #define ROLL_MAX_MAX_DEG 180.0f
-#define ROLL_RATE 2.0f
-#define ROLL_RETURN_RATE 6.0f
-#define ROLL_AXIS_DEAD 0.05f
-#define ROLL_SPEED_DEAD 0.15f
+#define PITCH_MAX_DEG 90.0f
+#define TURN_RATE 2.0f
+#define TURN_RETURN_RATE 6.0f
+#define TURN_AXIS_DEAD 0.05f
+#define TURN_SPEED_DEAD 0.15f
+#define TILT_DEG_PER_HEIGHT 225.0f
+#define TILT_SETTLE_DISTANCE 0.01f
 #define POINTER_STICK_DEAD 0.15f
 #define POINTER_RANGE 1.0f
 #define SCRIPT_POS_LIMIT 2.0f
+#define SCRIPT_PITCH_LIMIT 1.5708f
 #define TRIGGER_FULL 0.95f
 #define BUTTON_ON 0.5f
 #define POINTER_SPEED_DEFAULT 1.0f
@@ -38,7 +42,7 @@
 #define FLICK_WINDOW_US 250000u
 #define FLICK_REST_US 120000u
 #define TAKE_DISTANCE 0.05f
-#define TAKE_ROUNDING 1e-5f
+#define DISTANCE_ROUNDING 1e-5f
 #define TAKE_WINDOW_US 250000u
 #define CONFIG_LINE_MAX 512u
 #define CONFIG_FILE_MAX 65536u
@@ -56,9 +60,10 @@ typedef enum TargetKind {
     TK_STICK_DIR,
     TK_TRIGGER,
     TK_GESTURE,
-    TK_ROLL_DIR,
-    TK_ROLL_AXIS,
-    TK_ROLL_CENTER,
+    TK_TURN_DIR,
+    TK_TURN_AXIS,
+    TK_TURN_CENTER,
+    TK_TILT,
     TK_RECENTER
 } TargetKind;
 
@@ -137,10 +142,14 @@ static const Target g_targets[] = {
     {"gesture.twist", TK_GESTURE, PART_REMOTE, 0, HOST_GESTURE_TWIST},
     {"gesture.shove", TK_GESTURE, PART_REMOTE, 0, HOST_GESTURE_SHOVE},
     {"gesture.flick", TK_GESTURE, PART_REMOTE, 0, HOST_GESTURE_FLICK},
-    {"roll.left", TK_ROLL_DIR, PART_REMOTE, 0, 0},
-    {"roll.right", TK_ROLL_DIR, PART_REMOTE, 1, 0},
-    {"roll", TK_ROLL_AXIS, PART_REMOTE, 0, 0},
-    {"roll.center", TK_ROLL_CENTER, PART_REMOTE, 0, 0},
+    {"roll.left", TK_TURN_DIR, PART_REMOTE, 0, HOST_ROLL},
+    {"roll.right", TK_TURN_DIR, PART_REMOTE, 1, HOST_ROLL},
+    {"roll", TK_TURN_AXIS, PART_REMOTE, 0, HOST_ROLL},
+    {"pitch.up", TK_TURN_DIR, PART_REMOTE, 1, HOST_PITCH},
+    {"pitch.down", TK_TURN_DIR, PART_REMOTE, 0, HOST_PITCH},
+    {"pitch", TK_TURN_AXIS, PART_REMOTE, 0, HOST_PITCH},
+    {"roll.center", TK_TURN_CENTER, PART_REMOTE, 0, 0},
+    {"tilt", TK_TILT, PART_REMOTE, 0, 0},
     {"pointer.recenter", TK_RECENTER, PART_REMOTE, 0, 0},
 };
 
@@ -163,6 +172,7 @@ enum {
     SI_POINTER,
     SI_POINTER_OFF,
     SI_ROLL,
+    SI_PITCH,
     SI_STICK,
     SI_CLASSIC_BUTTONS,
     SI_LSTICK,
@@ -246,7 +256,7 @@ static bool source_fits(uint8_t target_kind, uint8_t source) {
     switch (target_kind) {
     case TK_STICK:
         return source == SRC_PAD_STICK;
-    case TK_ROLL_AXIS:
+    case TK_TURN_AXIS:
         return source == SRC_PAD_AXIS;
     default:
         return source != SRC_PAD_STICK;
@@ -340,6 +350,7 @@ static void default_binds(HostProfile* p) {
             {"roll.left", "key:["},
             {"roll.right", "key:]"},
             {"roll.center", "key:\\"},
+            {"tilt", "key:Left Ctrl"},
             {"pointer.recenter", "key:Backspace"},
         };
         ADD_DEFAULTS(p, keyboard, false);
@@ -388,9 +399,16 @@ static void default_binds(HostProfile* p) {
         {"pointer.recenter", "pad:rstick"},
     };
     static const char* const layered[][2] = {
-        {"gesture.pull", "pad:south"},       {"gesture.right", "pad:east"},   {"gesture.left", "pad:west"},
-        {"gesture.push", "pad:north"},       {"gesture.grab", "pad:dpup"},    {"gesture.down", "pad:dpdown"},
-        {"gesture.repeat", "pad:lshoulder"}, {"gesture.twist", "pad:rstick"}, {"roll", "pad:rightx"},
+        {"gesture.pull", "pad:south"},
+        {"gesture.right", "pad:east"},
+        {"gesture.left", "pad:west"},
+        {"gesture.push", "pad:north"},
+        {"gesture.grab", "pad:dpup"},
+        {"gesture.down", "pad:dpdown"},
+        {"gesture.repeat", "pad:lshoulder"},
+        {"gesture.twist", "pad:rstick"},
+        {"roll", "pad:rightx"},
+        {"pitch", "pad:righty"},
         {"roll.center", "pad:dpleft"},
     };
     ADD_DEFAULTS(p, base, false);
@@ -909,7 +927,9 @@ void host_config_write(const HostConfig* config, FILE* out) {
             "# comment. To change one, remove its '#' and the '#' of its section header above it, then restart.\n"
             "# A section header alone changes nothing. An invalid line is reported and ignored as a whole.\n"
             "# Host inputs: key:<key name>, mouse:<left|right|middle|x1|x2>, pad:<button|left|right|axis>.\n"
-            "# layer = <input> is the gesture layer input, layer.<target> the target's binding while it is held.\n");
+            "# layer = <input> is the gesture layer input, layer.<target> the target's binding while it is held.\n"
+            "# pitch.up and pitch.down tip the hand up and down like roll.left and roll.right turn it; they have no\n"
+            "# input by default. tilt, held, makes the mouse turn the hand.\n");
     for (uint32_t pi = 0; pi < config->profile_count; pi++) {
         const HostProfile* p = &config->profiles[pi];
         fprintf(out, "\n#[profile %s]\n#device = %s\n#channel = %u\n", p->name,
@@ -1031,6 +1051,10 @@ static bool parse_item(const char* token, HostScriptItem* item) {
         item->kind = SI_ROLL;
         return parse_float(v, -PI_F, PI_F, &item->v[0]);
     }
+    if (strcmp(name, "pitch") == 0) {
+        item->kind = SI_PITCH;
+        return parse_float(v, -SCRIPT_PITCH_LIMIT, SCRIPT_PITCH_LIMIT, &item->v[0]);
+    }
     if (strcmp(name, "stick") == 0 || strcmp(name, "lstick") == 0 || strcmp(name, "rstick") == 0) {
         item->kind = name[0] == 's' ? SI_STICK : name[0] == 'l' ? SI_LSTICK : SI_RSTICK;
         return parse_pair(v, -1.0f, 1.0f, item->v);
@@ -1126,17 +1150,29 @@ void host_input_init(HostInput* input, const HostConfig* config) {
         host_config_defaults(&input->config);
 }
 
-bool host_input_set_script(HostInput* input, const char* text) {
-    input->script_valid = text && host_script_parse(text, &input->script);
-    if (!input->script_valid)
-        memset(&input->script, 0, sizeof(input->script));
-    return input->script_valid;
+/** Drops the mouse tilt's movement that waits for the next sample of a channel. */
+static void clear_tilt(HostChannel* c) {
+    memset(&c->tilt, 0, sizeof(c->tilt));
 }
 
-/** Levels the roll of a channel, which is not held then. */
-static void clear_roll(HostChannel* c) {
-    c->roll = 0;
-    c->roll_held = false;
+/** Levels the roll and the pitch of a channel, which are not held then, and drops the mouse tilt's movement. */
+static void clear_hand(HostChannel* c) {
+    memset(c->angles, 0, sizeof(c->angles));
+    clear_tilt(c);
+}
+
+/** Returns whether the script drives channel. */
+static bool scripted(const HostInput* input, uint32_t channel) {
+    return input->script_valid && channel == 0;
+}
+
+bool host_input_set_script(HostInput* input, const char* text) {
+    input->script_valid = text && host_script_parse(text, &input->script);
+    if (input->script_valid)
+        clear_tilt(&input->ch[0]);
+    else
+        memset(&input->script, 0, sizeof(input->script));
+    return input->script_valid;
 }
 
 void host_input_set_live(HostInput* input, bool live) {
@@ -1144,7 +1180,7 @@ void host_input_set_live(HostInput* input, bool live) {
     if (!live)
         return;
     for (uint32_t ch = 0; ch < HOST_CHANNELS; ch++)
-        clear_roll(&input->ch[ch]);
+        clear_hand(&input->ch[ch]);
 }
 
 /** Returns a binding's value for profile p, and for a stick its pair in xy (y up). */
@@ -1185,9 +1221,9 @@ static bool same_input(const HostBind* a, const HostBind* b) {
     return false;
 }
 
-/** Returns whether a target keeps the meaning of its press; sticks, roll axes and analog triggers do not. */
+/** Returns whether a target keeps the meaning of its press; sticks, turning axes and analog triggers do not. */
 static bool target_latched(uint8_t kind) {
-    return kind != TK_STICK && kind != TK_ROLL_AXIS && kind != TK_TRIGGER;
+    return kind != TK_STICK && kind != TK_TURN_AXIS && kind != TK_TRIGGER;
 }
 
 /** Returns whether the layer input of profile p is held. */
@@ -1223,16 +1259,25 @@ static void restart_flick(const HostInput* input, HostFlick* f) {
     f->since_us = input->clock_us;
 }
 
-/** Takes whether the flick input of a profile is held; a press starts a sum and holds the pointer the profile shows. */
+/** Takes whether the flick input of a profile is held; a press starts a sum. */
 static void hold_flick(const HostInput* input, HostFlick* f, bool held) {
-    if (held && !f->held) {
-        if (!f->holding)
-            f->pointer =
-                (HostMousePointer){input->mouse_on, {input->mouse_pos[0], input->mouse_pos[1]}, input->mouse_stamp};
-        f->holding = true;
+    if (held && !f->held)
         restart_flick(input, f);
-    }
     f->held = held;
+}
+
+/** Returns whether an input holds the mouse pointer of profile p: its own flick or the mouse tilt of its channel. */
+static bool mouse_held(const HostInput* input, const HostProfile* p) {
+    return p->flick.held || input->ch[p->channel].mouse_held;
+}
+
+/** Holds the pointer the mouse has now for profile p, unless one is held already. */
+static void hold_pointer(const HostInput* input, HostProfile* p) {
+    if (p->hold.active)
+        return;
+    p->hold.active = true;
+    p->hold.pointer =
+        (HostMousePointer){input->mouse_on, {input->mouse_pos[0], input->mouse_pos[1]}, input->mouse_stamp};
 }
 
 /** Returns the direction of (x, y), y up, as a gesture: that of the larger axis, the vertical one when equal. */
@@ -1254,7 +1299,7 @@ static void move_flick(HostInput* input, HostProfile* p, float dx, float dy) {
     f->sum[1] += dy;
     if (f->sum[0] * f->sum[0] + f->sum[1] * f->sum[1] < FLICK_DISTANCE * FLICK_DISTANCE)
         return;
-    if (!(input->script_valid && p->channel == 0))
+    if (!scripted(input, p->channel))
         input->ch[p->channel].flicks |= 1u << direction_gesture(f->sum[0], -f->sum[1]);
     f->spent = true;
 }
@@ -1271,28 +1316,67 @@ static void advance_flicks(HostInput* input) {
     }
 }
 
+/** Returns whether the device of a profile is there now. */
+static bool profile_present(const HostInput* input, const HostProfile* p) {
+    return p->device == HOST_DEVICE_KEYBOARD ? input->live : input->pads[p->pad].connected;
+}
+
+/** Notes a press of roll.center for the mouse tilt of a channel: only movement from now on can stop the return. */
+static void settle_tilt(HostTilt* t) {
+    t->settling = true;
+    t->dropped[0] = t->dropped[1] = 0;
+    for (uint32_t a = 0; a < HOST_ANGLES; a++)
+        t->ways[a].fresh = false;
+}
+
+/** Holds the mouse pointers that the flicks and the mouse tilts of the profiles hold now. */
+static void hold_pointers(HostInput* input) {
+    bool flick[HOST_CHANNELS] = {false};
+    bool tilt[HOST_CHANNELS] = {false};
+    for (uint32_t pi = 0; pi < input->config.profile_count; pi++) {
+        const HostProfile* p = &input->config.profiles[pi];
+        flick[p->channel] = flick[p->channel] || p->flick.held;
+        tilt[p->channel] = tilt[p->channel] || p->tilt;
+    }
+    for (uint32_t ch = 0; ch < HOST_CHANNELS; ch++)
+        input->ch[ch].mouse_held = tilt[ch] || (input->ch[ch].mouse_held && flick[ch]);
+    for (uint32_t pi = 0; pi < input->config.profile_count; pi++)
+        if (mouse_held(input, &input->config.profiles[pi]))
+            hold_pointer(input, &input->config.profiles[pi]);
+}
+
 /**
  * Notes every press and release of the bound buttons: at a press, whether it was made with the layer held and the input
- * has a layered binding; and whether the mouse flick of a keyboard and mouse profile is held. Called after every device
- * change, so the order of the layer and a button is kept.
+ * has a layered binding; and whether the mouse flick and the mouse tilt of a keyboard and mouse profile are held.
+ * Called after every device change, so the order of the layer and a button is kept.
  */
 static void latch_presses(HostInput* input) {
     for (uint32_t pi = 0; pi < input->config.profile_count; pi++) {
         HostProfile* p = &input->config.profiles[pi];
         const bool layer = layer_held(input, p);
+        const bool mouse = input->live && p->device == HOST_DEVICE_KEYBOARD;
         bool flick = false;
+        bool tilt = false;
         for (uint32_t i = 0; i < p->bind_count; i++) {
             HostBind* b = &p->binds[i];
             float xy[2];
+            const Target* t = &g_targets[b->target];
             const bool down = source_value(input, p, b, xy) > BUTTON_ON;
-            if (down && !b->down)
+            const bool pressed = down && !b->down;
+            if (pressed)
                 b->under_layer = layer && has_layered(p, b);
             b->down = down;
-            flick = flick || (down && g_targets[b->target].kind == TK_GESTURE &&
-                              g_targets[b->target].index == HOST_GESTURE_FLICK && bind_active(input, p, b));
+            if (!down || !bind_active(input, p, b))
+                continue;
+            flick = flick || (t->kind == TK_GESTURE && t->index == HOST_GESTURE_FLICK);
+            tilt = tilt || t->kind == TK_TILT;
+            if (pressed && t->kind == TK_TURN_CENTER && profile_present(input, p))
+                settle_tilt(&input->ch[p->channel].tilt);
         }
-        hold_flick(input, &p->flick, flick && input->live && p->device == HOST_DEVICE_KEYBOARD);
+        hold_flick(input, &p->flick, mouse && flick);
+        p->tilt = mouse && tilt;
     }
+    hold_pointers(input);
 }
 
 void host_input_key(HostInput* input, const char* name, bool down) {
@@ -1325,6 +1409,11 @@ void host_input_mouse_button(HostInput* input, HostMouseButton button, bool down
     latch_presses(input);
 }
 
+/** Returns whether a summed movement in picture heights is distance long, but for rounding. */
+static bool reaches(const float sum[2], float distance) {
+    return sqrtf(sum[0] * sum[0] + sum[1] * sum[1]) >= distance - DISTANCE_ROUNDING;
+}
+
 /** Forgets the mouse's movement so far. */
 static void clear_mouse_sum(HostInput* input) {
     input->mouse_sum[0] = input->mouse_sum[1] = 0;
@@ -1342,7 +1431,7 @@ static void move_mouse(HostInput* input, float dx, float dy) {
         input->mouse_since_us = input->clock_us;
     sum[0] += dx;
     sum[1] += dy;
-    if (sqrtf(sum[0] * sum[0] + sum[1] * sum[1]) < TAKE_DISTANCE - TAKE_ROUNDING)
+    if (!reaches(sum, TAKE_DISTANCE))
         return;
     input->mouse_stamp = ++input->stamp;
     clear_mouse_sum(input);
@@ -1353,7 +1442,7 @@ void host_input_mouse_move(HostInput* input, float x, float y, float left, float
     const bool moved = sized && input->mouse_known;
     const float dx = moved ? (x - input->mouse_at[0]) / height : 0;
     const float dy = moved ? (y - input->mouse_at[1]) / height : 0;
-    bool flicking = false;
+    bool held = false;
     input->mouse_on = sized && x >= left && x < left + width && y >= top && y < top + height;
     if (input->mouse_on) {
         input->mouse_pos[0] = (x - left) / width * 2.0f * POINTER_RANGE - POINTER_RANGE;
@@ -1361,12 +1450,12 @@ void host_input_mouse_move(HostInput* input, float x, float y, float left, float
     }
     for (uint32_t pi = 0; pi < input->config.profile_count; pi++) {
         HostProfile* p = &input->config.profiles[pi];
-        p->flick.holding = p->flick.held;
-        flicking = flicking || p->flick.held;
+        p->hold.active = mouse_held(input, p);
+        held = held || p->hold.active;
         if (moved)
             move_flick(input, p, dx, dy);
     }
-    if (moved && !flicking)
+    if (moved && !held)
         move_mouse(input, dx, dy);
     input->mouse_known = sized;
     if (!sized) {
@@ -1376,6 +1465,62 @@ void host_input_mouse_move(HostInput* input, float x, float y, float left, float
     input->mouse_at[0] = x;
     input->mouse_at[1] = y;
     input->mouse_moved_us = input->clock_us;
+}
+
+/** Returns whether profile p holds the mouse tilt on a connected channel that no script drives. */
+static bool profile_tilts(const HostInput* input, const HostProfile* p) {
+    return p->tilt && profile_present(input, p) && input->ch[p->channel].sampled && !scripted(input, p->channel);
+}
+
+/**
+ * Adds a mouse movement in picture heights, x to the right and y down, to the mouse tilt of a channel. hold is whether
+ * a profile that tilts has roll hold.
+ */
+static void add_tilt(HostTilt* t, float x, float y, bool hold) {
+    if (t->settling) {
+        t->dropped[0] += x;
+        t->dropped[1] += y;
+        if (!reaches(t->dropped, TILT_SETTLE_DISTANCE))
+            return;
+        t->settling = false;
+    }
+    const float ways[HOST_ANGLES] = {[HOST_ROLL] = x, [HOST_PITCH] = -y};
+    for (uint32_t a = 0; a < HOST_ANGLES; a++) {
+        if (ways[a] == 0)
+            continue;
+        t->ways[a].sum += ways[a];
+        t->ways[a].hold = t->ways[a].hold || hold;
+        t->ways[a].fresh = true;
+    }
+}
+
+void host_input_mouse_way(HostInput* input, float dx, float dy, float picture_height) {
+    if (!(picture_height > 0))
+        return;
+    const float x = dx / picture_height;
+    const float y = dy / picture_height;
+    if (!isfinite(x) || !isfinite(y))
+        return;
+    bool tilts[HOST_CHANNELS] = {false};
+    bool holds[HOST_CHANNELS] = {false};
+    bool flicks[HOST_CHANNELS] = {false};
+    for (uint32_t pi = 0; pi < input->config.profile_count; pi++) {
+        const HostProfile* p = &input->config.profiles[pi];
+        const bool tilting = profile_tilts(input, p);
+        tilts[p->channel] = tilts[p->channel] || tilting;
+        holds[p->channel] = holds[p->channel] || (tilting && p->roll_hold);
+        flicks[p->channel] = flicks[p->channel] || p->flick.held;
+    }
+    for (uint32_t ch = 0; ch < HOST_CHANNELS; ch++)
+        if (tilts[ch] && !flicks[ch])
+            add_tilt(&input->ch[ch].tilt, x, y, holds[ch]);
+}
+
+bool host_input_tilting(const HostInput* input) {
+    for (uint32_t pi = 0; pi < input->config.profile_count; pi++)
+        if (profile_tilts(input, &input->config.profiles[pi]))
+            return true;
+    return false;
 }
 
 /** Returns whether the pointer of a profile comes from a stick. */
@@ -1397,11 +1542,13 @@ static void clear_profile_state(HostProfile* p) {
     p->stick_pointer[0] = p->stick_pointer[1] = 0;
     p->stick_stamp = 0;
     memset(&p->flick, 0, sizeof(p->flick));
+    p->tilt = false;
+    memset(&p->hold, 0, sizeof(p->hold));
 }
 
 /** Forgets which gesture inputs of the live channels are held, so that one still held is a press. */
 static void clear_held_gestures(HostInput* input) {
-    for (uint32_t ch = input->script_valid ? 1u : 0u; ch < HOST_CHANNELS; ch++)
+    for (uint32_t ch = scripted(input, 0) ? 1u : 0u; ch < HOST_CHANNELS; ch++)
         for (uint32_t g = 0; g < HOST_GESTURE_INPUTS; g++)
             input->ch[ch].gestures[g].held = false;
 }
@@ -1431,6 +1578,8 @@ void host_input_set_config(HostInput* input, const HostConfig* config) {
         p->stick_pointer[1] = kept[i].pos[1];
         p->stick_stamp = kept[i].stamp;
     }
+    for (uint32_t ch = 0; ch < HOST_CHANNELS; ch++)
+        input->ch[ch].mouse_held = false;
     clear_held_gestures(input);
     latch_presses(input);
 }
@@ -1491,10 +1640,10 @@ static void clear_motion(HostChannel* c) {
     c->flicks = 0;
 }
 
-/** Ends what a disconnected channel has under way: its motions and its roll. */
+/** Ends what a disconnected channel has under way: its motions, its roll and pitch and the mouse tilt's movement. */
 static void clear_disconnected(HostChannel* c) {
     clear_motion(c);
-    clear_roll(c);
+    clear_hand(c);
 }
 
 void host_input_advance(HostInput* input, float dt) {
@@ -1506,11 +1655,6 @@ void host_input_advance(HostInput* input, float dt) {
             clear_disconnected(&input->ch[ch]);
         input->ch[ch].sampled = false;
     }
-}
-
-/** Returns whether the device of a profile is there now. */
-static bool profile_present(const HostInput* input, const HostProfile* p) {
-    return p->device == HOST_DEVICE_KEYBOARD ? input->live : input->pads[p->pad].connected;
 }
 
 /** Returns the active profile of channel (6.2), or -1 when no profile bound to it is present. */
@@ -1657,9 +1801,10 @@ static void start_motion(HostChannel* c, HostGesture gesture) {
  * Runs push, pull, left and right of channel c for one sample: at most one at a time, their starts at least
  * MOTION_INTERVAL samples apart; the latest press that came too early starts as soon as it may.
  * pressed has a bit per gesture input pressed in this sample; of several the first of shove, push, pull, left, right
- * counts. Adds the waveform to the Remote's acceleration and, with a Nunchuk, to the Nunchuk's.
+ * counts. Adds the waveform to the Remote's acceleration and, with a Nunchuk, to the Nunchuk's; returns whether one
+ * ran.
  */
-static void run_motion(HostChannel* c, const HostGestureSetting* settings, uint32_t pressed, bool nunchuk,
+static bool run_motion(HostChannel* c, const HostGestureSetting* settings, uint32_t pressed, bool nunchuk,
                        KpadHostSample* out) {
     static const HostGesture order[] = {HOST_GESTURE_SHOVE, HOST_GESTURE_PUSH, HOST_GESTURE_PULL, HOST_GESTURE_LEFT,
                                         HOST_GESTURE_RIGHT};
@@ -1685,7 +1830,7 @@ static void run_motion(HostChannel* c, const HostGestureSetting* settings, uint3
         break;
     }
     if (!m->running)
-        return;
+        return false;
     const HostGestureSetting* s = &settings[m->gesture];
     const uint32_t n = s->samples ? s->samples : 1u;
     const float w = push_wave(m->step, n);
@@ -1705,7 +1850,14 @@ static void run_motion(HostChannel* c, const HostGestureSetting* settings, uint3
     }
     if (++m->step >= n)
         m->running = false;
+    return true;
 }
+
+/** What the gestures of a sample do to the hand: the roll of a twist, and whether a push, pull, left or right ran. */
+typedef struct GestureEffect {
+    float twist;
+    bool motion;
+} GestureEffect;
 
 /** Adds the Nunchuk shake at angle a of its turn to acc: strong at every moment, on all three axes. */
 static void add_shake(float acc[3], float peak, float a) {
@@ -1717,13 +1869,14 @@ static void add_shake(float acc[3], float peak, float a) {
 /**
  * Runs the gestures of channel for one sample with the held state of each gesture binding: a one-shot gesture runs its
  * waveform once per press, the repeated motion and the Nunchuk shake run while held. nunchuk is whether the channel
- * presents one. Adds the waveforms to the accelerations of out, whose stick is set, and returns the twist's roll.
+ * presents one. Adds the waveforms to the accelerations of out, whose stick is set, and returns what they do to the
+ * hand.
  */
-static float run_gestures(HostInput* input, uint32_t channel, const bool held[HOST_GESTURE_INPUTS], bool nunchuk,
-                          KpadHostSample* out) {
+static GestureEffect run_gestures(HostInput* input, uint32_t channel, const bool held[HOST_GESTURE_INPUTS],
+                                  bool nunchuk, KpadHostSample* out) {
     HostChannel* c = &input->ch[channel];
     float* acc = out->acc;
-    float twist = 0;
+    GestureEffect effect = {0};
     uint32_t pressed = c->flicks;
     c->flicks = 0;
     for (uint32_t g = 0; g < HOST_GESTURE_INPUTS; g++) {
@@ -1731,7 +1884,7 @@ static float run_gestures(HostInput* input, uint32_t channel, const bool held[HO
             pressed |= 1u << g;
         c->gestures[g].held = held[g];
     }
-    run_motion(c, input->config.gestures, pressed, nunchuk, out);
+    effect.motion = run_motion(c, input->config.gestures, pressed, nunchuk, out);
     for (uint32_t g = HOST_GESTURE_DOWN; g < HOST_GESTURE_COUNT; g++) {
         HostGestureRun* run = &c->gestures[g];
         const HostGestureSetting* s = &input->config.gestures[g];
@@ -1762,7 +1915,7 @@ static float run_gestures(HostInput* input, uint32_t channel, const bool held[HO
                 add_shake(out->ext_acc, s->peak, 2.0f * PI_F * s->hz * t);
             break;
         case HOST_GESTURE_TWIST:
-            twist += s->peak * impulse(run->step, n);
+            effect.twist += s->peak * impulse(run->step, n);
             break;
         default:
             break;
@@ -1771,7 +1924,7 @@ static float run_gestures(HostInput* input, uint32_t channel, const bool held[HO
         if (!continuous && run->step >= n)
             run->running = false;
     }
-    return twist;
+    return effect;
 }
 
 /** Sets out to the controller at rest: pointer off, acceleration (0, -1, 0) on the Remote and the Nunchuk, distance 1.
@@ -1783,13 +1936,19 @@ static void rest_sample(KpadHostSample* out) {
     out->dist = 1.0f;
 }
 
-/** Turns the Remote's resting gravity by roll r: acc (sin r, -cos r, 0) plus what the gestures added. */
-static void apply_roll(KpadHostSample* out, float r) {
+/**
+ * Sets the roll of out to r, that of roll and the twist of the gestures, and turns the Remote's resting gravity by r
+ * and pitch p, positive with the front end raised: acc (sin r cos p, -cos r cos p, -sin p) plus what the gestures
+ * added. While a push, pull, left or right runs the gravity stays that of a level Remote.
+ */
+static void apply_angles(KpadHostSample* out, float roll, float p, GestureEffect gestures) {
+    const float r = roll + gestures.twist;
     out->roll = r;
-    if (r == 0.0f)
+    if (gestures.motion || (r == 0.0f && p == 0.0f))
         return;
-    out->acc[0] += sinf(r);
-    out->acc[1] += 1.0f - cosf(r);
+    out->acc[0] += sinf(r) * cosf(p);
+    out->acc[1] += 1.0f - cosf(r) * cosf(p);
+    out->acc[2] -= sinf(p);
 }
 
 /** Returns degrees converted to radians. */
@@ -1803,30 +1962,62 @@ static float unit(float v) {
 }
 
 /**
- * What the present profiles of a channel ask of its roll in one sample: the largest maximum in degrees; the sum of the
- * sticks that set the angle; the sum of the turning speeds, 1 that of a held binding; whether a profile with roll hold
- * takes part in the turning; and whether roll.center was pressed.
+ * What the present profiles of a channel ask of one angle in one sample: the sum of the sticks that set it; the sum of
+ * the turning speeds, 1 that of a held binding; and whether a profile with roll hold takes part in the turning.
  */
-typedef struct RollRequest {
-    float max_deg;
+typedef struct AngleRequest {
     float set;
     float turn;
     bool hold;
-    bool center;
-} RollRequest;
+} AngleRequest;
 
 /**
- * Returns the turning speed of a roll stick deflected by v, 1 that of a held binding: 0 inside the dead zone, then
- * growing with the square of the way from its edge to full deflection.
+ * What the present profiles of a channel ask of its hand in one sample: the largest maximum in degrees; whether
+ * roll.center was pressed; whether the mouse tilt is held; and what they ask of each angle.
  */
-static float roll_stick_speed(float v) {
-    const float way = (fabsf(v) - ROLL_SPEED_DEAD) / (1.0f - ROLL_SPEED_DEAD);
+typedef struct HandRequest {
+    float max_deg;
+    bool center;
+    bool tilting;
+    AngleRequest angles[HOST_ANGLES];
+} HandRequest;
+
+/**
+ * Returns the turning speed of a stick deflected by v, 1 that of a held binding: 0 inside the dead zone, then growing
+ * with the square of the way from its edge to full deflection.
+ */
+static float turn_stick_speed(float v) {
+    const float way = (fabsf(v) - TURN_SPEED_DEAD) / (1.0f - TURN_SPEED_DEAD);
     return way > 0 ? copysignf(way * way, v) : 0.0f;
 }
 
-/** Adds what profile p asks of the roll to r. Called before the sample notes which bindings are on. */
-static void add_roll_request(const HostInput* input, const HostProfile* p, RollRequest* r) {
-    float turn = 0;
+/**
+ * Returns whether the turning axis b of profile p, deflected by v, is under half of the other axis of its stick, which
+ * turns the other angle now in a present profile of the channel.
+ */
+static bool is_minor_axis(const HostInput* input, const HostProfile* p, const HostBind* b, float v) {
+    if (b->code >= HOST_PAD_LTRIGGER)
+        return false;
+    const float other = input->pads[p->pad].axes[b->code ^ 1u];
+    if (fabsf(v) >= fabsf(other) / 2.0f)
+        return false;
+    for (uint32_t pi = 0; pi < input->config.profile_count; pi++) {
+        const HostProfile* q = &input->config.profiles[pi];
+        if (q->channel != p->channel || q->pad != p->pad || !profile_present(input, q))
+            continue;
+        for (uint32_t i = 0; i < q->bind_count; i++) {
+            const HostBind* o = &q->binds[i];
+            if (g_targets[o->target].kind == TK_TURN_AXIS && o->code == (b->code ^ 1u) &&
+                g_targets[o->target].index != g_targets[b->target].index && bind_active(input, q, o))
+                return true;
+        }
+    }
+    return false;
+}
+
+/** Adds what profile p asks of the hand to r. Called before the sample notes which bindings are on. */
+static void add_hand_request(const HostInput* input, const HostProfile* p, HandRequest* r) {
+    float turn[HOST_ANGLES] = {0};
     for (uint32_t i = 0; i < p->bind_count; i++) {
         const HostBind* b = &p->binds[i];
         const Target* t = &g_targets[b->target];
@@ -1835,40 +2026,68 @@ static void add_roll_request(const HostInput* input, const HostProfile* p, RollR
         float xy[2];
         const float v = source_value(input, p, b, xy);
         const bool on = v > BUTTON_ON;
-        if (t->kind == TK_ROLL_DIR && on)
-            turn += t->bit ? 1.0f : -1.0f;
-        else if (t->kind == TK_ROLL_AXIS && p->roll_hold)
-            turn += roll_stick_speed(v);
-        else if (t->kind == TK_ROLL_AXIS)
-            r->set += v;
-        else if (t->kind == TK_ROLL_CENTER)
+        if (t->kind == TK_TURN_CENTER)
             r->center = r->center || (on && !b->was_on);
+        else if (t->kind == TK_TURN_DIR && on)
+            turn[t->index] += t->bit ? 1.0f : -1.0f;
+        else if (t->kind != TK_TURN_AXIS || is_minor_axis(input, p, b, v))
+            continue;
+        else if (p->roll_hold)
+            turn[t->index] += turn_stick_speed(v);
+        else
+            r->angles[t->index].set += v;
     }
     r->max_deg = fmaxf(r->max_deg, p->roll_max_deg);
-    r->turn += turn;
-    r->hold = r->hold || (p->roll_hold && turn != 0.0f);
+    r->tilting = r->tilting || p->tilt;
+    for (uint32_t a = 0; a < HOST_ANGLES; a++) {
+        r->angles[a].turn += turn[a];
+        r->angles[a].hold = r->angles[a].hold || (p->roll_hold && turn[a] != 0.0f);
+    }
 }
 
 /**
- * Moves the roll of channel c by r for one sample of dt seconds: a stick beyond its dead zone sets it, else the speeds
- * turn it, else an angle that is not held goes back to 0. roll.center lets go of a held angle, turning with roll hold
- * holds it again.
+ * Moves one angle, at most max radians to either side, by what hand asks of it (r) and the mouse tilt's way for one
+ * sample of dt seconds: a stick beyond its dead zone sets it, else the speeds and the way turn it, else it goes back to
+ * 0 unless it is held or, not centering, waits for the mouse tilt to end. A way made before roll.center was pressed
+ * does not stop the return.
  */
-static void move_roll(HostChannel* c, const RollRequest* r, float dt) {
-    const float max = degrees_to_radians(r->max_deg);
-    if (r->center)
-        c->roll_held = false;
-    if (fabsf(r->set) > ROLL_AXIS_DEAD) {
-        c->roll = unit(r->set) * max;
-        c->roll_held = false;
-    } else if (r->turn != 0.0f) {
-        c->roll += unit(r->turn) * ROLL_RATE * dt;
-        c->roll_held = r->hold;
-    } else if (!c->roll_held) {
-        const float back = ROLL_RETURN_RATE * dt;
-        c->roll = fabsf(c->roll) <= back ? 0.0f : c->roll - copysignf(back, c->roll);
+static void move_angle(HostAngle* angle, const HandRequest* hand, const AngleRequest* r, const HostTiltWay* way,
+                       float max, float dt) {
+    const bool tilted = way->sum != 0.0f && (way->fresh || !hand->center);
+    if (hand->center)
+        angle->state = HOST_ANGLE_CENTERING;
+    if (fabsf(r->set) > TURN_AXIS_DEAD) {
+        angle->value = unit(r->set) * max;
+        angle->state = HOST_ANGLE_IDLE;
+    } else {
+        angle->value += degrees_to_radians(way->sum * TILT_DEG_PER_HEIGHT);
+        if (r->turn != 0.0f || tilted) {
+            angle->value += unit(r->turn) * TURN_RATE * dt;
+            angle->state = (r->turn != 0.0f && r->hold) || (tilted && way->hold) ? HOST_ANGLE_HELD : HOST_ANGLE_IDLE;
+        } else if (angle->state == HOST_ANGLE_CENTERING || (angle->state == HOST_ANGLE_IDLE && !hand->tilting)) {
+            const float back = TURN_RETURN_RATE * dt;
+            angle->value = fabsf(angle->value) <= back ? 0.0f : angle->value - copysignf(back, angle->value);
+        }
     }
-    c->roll = fmaxf(-max, fminf(max, c->roll));
+    angle->value = fmaxf(-max, fminf(max, angle->value));
+    if (angle->state == HOST_ANGLE_CENTERING && angle->value == 0.0f)
+        angle->state = HOST_ANGLE_IDLE;
+}
+
+/**
+ * Moves the roll and the pitch of channel c by hand for one sample of dt seconds, each for itself, and takes the mouse
+ * tilt's movement; the wait after roll.center ends with both returns.
+ */
+static void move_hand(HostChannel* c, const HandRequest* hand, float dt) {
+    const float max_deg[HOST_ANGLES] = {[HOST_ROLL] = hand->max_deg,
+                                        [HOST_PITCH] = fminf(hand->max_deg, PITCH_MAX_DEG)};
+    bool centering = false;
+    for (uint32_t a = 0; a < HOST_ANGLES; a++) {
+        move_angle(&c->angles[a], hand, &hand->angles[a], &c->tilt.ways[a], degrees_to_radians(max_deg[a]), dt);
+        centering = centering || c->angles[a].state == HOST_ANGLE_CENTERING;
+    }
+    memset(c->tilt.ways, 0, sizeof(c->tilt.ways));
+    c->tilt.settling = c->tilt.settling && centering;
 }
 
 /** One pointer candidate: on screen or not, its position, when it last took the pointer and its filter. */
@@ -1920,7 +2139,7 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
         clear_disconnected(c);
     float sticks[STICKS][2] = {{0}};
     float triggers[2] = {0};
-    RollRequest roll = {0};
+    HandRequest hand = {0};
     bool held[HOST_GESTURE_INPUTS] = {false};
     PointerCandidate best = {false, {0, 0}, 0, false};
     bool have_pointer = false;
@@ -1928,7 +2147,7 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
         HostProfile* p = &input->config.profiles[pi];
         if (p->channel != channel || !profile_present(input, p))
             continue;
-        add_roll_request(input, p, &roll);
+        add_hand_request(input, p, &hand);
         for (uint32_t i = 0; i < p->bind_count; i++) {
             HostBind* b = &p->binds[i];
             const Target* t = &g_targets[b->target];
@@ -1984,10 +2203,10 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
         PointerCandidate cand = {false, {0, 0}, 0, false};
         bool has = false;
         if (p->pointer == HOST_POINTER_MOUSE) {
-            const HostMousePointer* m = &p->flick.pointer;
+            const HostMousePointer* m = &p->hold.pointer;
             cand = (PointerCandidate){
                 input->mouse_on, {input->mouse_pos[0], input->mouse_pos[1]}, input->mouse_stamp, p->direct};
-            if (p->flick.holding)
+            if (p->hold.active)
                 cand = (PointerCandidate){m->on, {m->pos[0], m->pos[1]}, m->stamp, p->direct};
             has = true;
         } else if (points_by_stick(p)) {
@@ -2013,9 +2232,9 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
         out->pos[1] = best.pos[1];
         out->direct = best.direct;
     }
-    move_roll(c, &roll, input->dt);
-    const float twist = run_gestures(input, channel, held, device == KPAD_DEV_NUNCHUK, out);
-    apply_roll(out, c->roll + twist);
+    move_hand(c, &hand, input->dt);
+    const GestureEffect gestures = run_gestures(input, channel, held, device == KPAD_DEV_NUNCHUK, out);
+    apply_angles(out, c->angles[HOST_ROLL].value, c->angles[HOST_PITCH].value, gestures);
     if (out->pointer)
         c->pointer_samples++;
 }
@@ -2033,6 +2252,7 @@ void host_input_script_sample(HostInput* input, uint64_t retrace, uint16_t butto
         return;
     bool held[HOST_GESTURE_INPUTS] = {false};
     float roll = 0;
+    float pitch = 0;
     for (uint32_t i = 0; i < s->item_count && s->items[i].retrace <= retrace; i++) {
         const HostScriptItem* it = &s->items[i];
         switch (it->kind) {
@@ -2047,6 +2267,9 @@ void host_input_script_sample(HostInput* input, uint64_t retrace, uint16_t butto
             break;
         case SI_ROLL:
             roll = it->v[0];
+            break;
+        case SI_PITCH:
+            pitch = it->v[0];
             break;
         case SI_STICK:
             out->stick[0] = it->v[0];
@@ -2078,8 +2301,8 @@ void host_input_script_sample(HostInput* input, uint64_t retrace, uint16_t butto
         }
     }
     const bool nunchuk = host_script_device(s, retrace, KPAD_DEV_NUNCHUK) == KPAD_DEV_NUNCHUK;
-    const float twist = run_gestures(input, 0, held, nunchuk, out);
-    apply_roll(out, roll + twist);
+    const GestureEffect gestures = run_gestures(input, 0, held, nunchuk, out);
+    apply_angles(out, roll, pitch, gestures);
     if (out->pointer)
         c->pointer_samples++;
 }

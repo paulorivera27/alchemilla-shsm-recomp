@@ -50,7 +50,10 @@ void test_table(const Scratch& scratch) {
         for (const Action& action : actions(device)) {
             check(known.count(std::string(action.target)), "an action is a target");
             check(action_label(action.target) == action.label, "an action has its label");
+            check(action.target != "tilt" || device == Device::Keyboard, "a gamepad has no mouse to turn the hand");
         }
+    check(shown(controls, Device::Keyboard, "tilt") == "key:Left Ctrl", "the key that turns the hand with the mouse");
+    check(action_label("tilt") == "Turn with the mouse", "is on the page");
 }
 
 /** Reading changes nothing on the disk; a change touches its own line and leaves the others as they are. */

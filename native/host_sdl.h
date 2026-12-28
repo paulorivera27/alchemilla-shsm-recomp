@@ -36,8 +36,8 @@ void host_sdl_reload(void);
 void host_sdl_event(const SDL_Event* event);
 
 /**
- * Once per presented frame: hides or shows the system cursor, and starts, refreshes or stops each gamepad's rumble from
- * the motors of its channel.
+ * Once per presented frame: hides or shows the system cursor, takes the mouse free of the borders of the screen while
+ * the mouse tilt is held, and starts, refreshes or stops each gamepad's rumble from the motors of its channel.
  */
 void host_sdl_frame(void);
 

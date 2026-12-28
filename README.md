@@ -365,7 +365,7 @@ picture width.
 
 | Variable | Values | Effect |
 |---|---|---|
-| `THAWMERE_PAD` | `<retrace:mask,...>` | Scripted controller for testing, with optional pointer, roll, stick, extension and gesture items; the controller library is native by default; see Details |
+| `THAWMERE_PAD` | `<retrace:mask,...>` | Scripted controller for testing, with optional pointer, roll, pitch, stick, extension and gesture items; the controller library is native by default; see Details |
 | `THAWMERE_INPUT` | `<file>` | With `THAWMERE_GX=aurora`: the bindings file (default `$XDG_CONFIG_HOME/Thawmere/input.ini`, else `~/.config/Thawmere/input.ini`); set but empty is reported and the default used; see Details |
 | `THAWMERE_INPUT_LOG` | `0\|1` | In the window mode, on stderr with the retrace the event arrived at (the game usually gets it in the same one): each press and release of a key (F5, F6, F8, F9, F11 and, with `THAWMERE_MENU=1`, Escape excepted) or mouse button, and the mouse position in the picture (`x/y`, -1 to 1, x to the right, y downwards, or `off` outside it), the last one of a retrace and the one before each press. Gamepad input is not logged |
 | `THAWMERE_SPEAKER` | `0\|1` | The Remote speaker's sound in the window mode's live output (default `1`); any other value, the empty one included, is reported and `1` used; see Details |
@@ -467,6 +467,7 @@ picture width.
   |---|---|---|
   | `ptr` | `x/y`, each -2 to 2, or `off` | Pointer on screen at (x, y) (-1..1 spans the picture, x to the right, y downwards), or off |
   | `roll` | radians, -3.14159 to 3.14159 | Roll angle; the resting gravity turns with it |
+  | `pitch` | radians, -1.5708 to 1.5708 | Pitch angle, positive with the front end of the Wii Remote raised; the resting gravity turns with it |
   | `stick` | `x/y`, each -1 to 1 | Nunchuk stick (y up) |
   | `lstick`, `rstick` | `x/y`, each -1 to 1 | Classic Controller sticks |
   | `trig` | `l/r`, each 0 to 1 | Classic Controller triggers |
@@ -511,22 +512,37 @@ picture width.
   default `mouse` for a keyboard profile and a Classic Controller gamepad profile, `rstick` for any other gamepad
   profile), `filter` (`console`, the console's smoothing, or `direct`), `pointer_speed` (picture widths per second at
   full deflection, 0.05 to 10, default 1), `roll_max` (the largest roll angle in degrees on either side of level, a
-  decimal number from 1 to 180, fractions allowed, default 90), `roll_hold` (`on` or `off`, default `on`: whether the
-  roll angle stays where it was left), `rumble` (`on` or `off`, gamepad profiles only, default `on`).
+  decimal number from 1 to 180, fractions allowed, default 90; it bounds the pitch too, which never passes 90),
+  `roll_hold` (`on` or `off`, default `on`: whether the roll and pitch angles stay where they were left), `rumble`
+  (`on` or `off`, gamepad profiles only, default `on`).
 - Roll: `roll.left` and `roll.right` turn the roll angle and stop at the profile's `roll_max` on either side. With
   `roll_hold = on` the angle stays where it is after the release, and a stick bound to `roll` turns it too: not at all
   up to a deflection of 0.15, then faster the further the stick is pushed, at full deflection as fast as a held key.
   With `roll_hold = off` the angle returns to 0 on release, and a stick sets the angle itself, `roll_max` times its
   deflection (full deflection the maximum, half deflection half of it).
-- `roll.center` levels a held roll: one press brings the angle back to 0, unless something turns it meanwhile. It
+- Pitch: `pitch.up` raises the front end of the Wii Remote, `pitch.down` lowers it, and a stick axis bound to `pitch`
+  does both (stick up = front end up). Everything said here about the roll holds for the pitch too, each angle for
+  itself; its limit is `roll_max` or 90 degrees, whichever is smaller. When the two axes of one stick turn roll and pitch,
+  the smaller deflection counts only from half of the larger one on, so a push that is not quite level turns the roll
+  only. With the front end pointing almost straight up or down, the roll hardly changes what the game sees, as with a
+  real Wii Remote; it shows again when the pitch comes back. While a push, pull, left or right runs (also from `shove` or
+  a flick), the game sees the gravity of a level Wii Remote, because it ignored shoves made at a pitch; both angles stay.
+- Mouse tilt: while `tilt` is held, the mouse turns the hand and not the pointer: right and left as `roll.right` and
+  `roll.left`, up and down as `pitch.up` and `pitch.down`, 225 degrees for a movement as long as the picture is high.
+  The edge of the screen does not stop the movement. The pointer stays where it is, and after the release the system
+  cursor is back at the place it had. With `roll_hold = off` the angles wait while `tilt` is held and return after the
+  release. While a mouse flick is held too, the movement
+  goes to the flick. It works in keyboard and mouse profiles only; a gamepad profile takes the line, but it never acts.
+- `roll.center` levels a held roll and pitch: one press brings both angles back to 0; turning one of them meanwhile stops
+  the return of that one. With `tilt` held, a mouse movement under 0.01 picture heights does not stop it. It
   works in every profile of the controller, whatever its `roll_hold`; `roll.center = none` removes it.
-  `pointer.recenter` does not change the roll. The angle is also 0 after the controller disconnected.
+  `pointer.recenter` changes neither angle. Both are also 0 after the controller disconnected.
 - Several profiles on one controller: a stick of a profile with `roll_hold = off` sets the angle while it is
   deflected; otherwise the inputs add up, no faster than one held key. The angle stays when a profile that holds the
   roll took part in the last turn. The largest `roll_max` among the present profiles bounds the angle, so to lower it
   set it in every profile on that controller (the keyboard profile is always present in the window mode). The twist
-  gesture is added on top of the angle and is not limited by `roll_max`; the scripted controller's `roll` item is not
-  either. A `roll_max` that is not a number from 1 to 180 is an invalid line.
+  gesture is added on top of the angle and is not limited by `roll_max`; the scripted controller's `roll` and
+  `pitch` items are not either. A `roll_max` that is not a number from 1 to 180 is an invalid line.
 - Gamepad slots: a gamepad takes the lowest free slot when it is added and keeps it until it is removed. After an unplug
   the others do not move up, so `gamepad = 2` means slot 2, not the second gamepad still connected. stderr says which
   slot each gamepad got.
@@ -544,7 +560,8 @@ picture width.
   `classic.x`, `classic.y`, `classic.l`, `classic.r`, `classic.zl`, `classic.zr`, `classic.plus`, `classic.minus`,
   `classic.home`, `classic.up|down|left|right`, `classic.lstick`, `classic.rstick` (and their `.up|down|left|right`),
   `classic.ltrigger`, `classic.rtrigger`; `gesture.shove|flick|push|pull|left|right|down|repeat|grab|shake|twist`;
-  `roll.left`, `roll.right`, `roll` (an axis), `roll.center`; `pointer.recenter`.
+  `roll.left`, `roll.right`, `roll` (an axis), `pitch.up`, `pitch.down`, `pitch` (an axis), `roll.center`, `tilt` (held);
+  `pointer.recenter`.
 - Gesture layer: `layer = <input>` names the layer input (`none` removes it), and `layer.<target> = <input>, ...` binds a
   target that applies only while the layer input is held. The layer input has no function of its own. A button (also a
   trigger or stick click used as one) keeps the meaning it had when it was pressed until it is released: pressed with
@@ -556,14 +573,16 @@ picture width.
   button or Space = A, right button or Left Shift = B, `1`, `2`, `=` (+), `-` (-), `H` (HOME), arrow keys = D-pad, `Q` =
   Z, `E` = C, `W` `A` `S` `D` = stick; gestures `F` shove, middle button (held) mouse flick, `R` pull, `Z` left, `X`
   right, `V` down, `G` repeat, `T` grab, `C` Nunchuk shake, `Tab` twist (`gesture.push` has no input: shove without the
-  stick is a push); `[` and `]` roll, the backslash key levels the roll; Backspace recenters a stick pointer.
+  stick is a push); `[` and `]` roll, the backslash key levels roll and pitch, Left Ctrl (held) turns the hand with the
+  mouse (`tilt`); Backspace recenters a stick pointer. `pitch.up` and `pitch.down` have no input. A bindings file that
+  gives Left Ctrl another function gets both; `tilt = none` removes the tilt.
 - Default gamepad profile (controller 1, Wii Remote with Nunchuk; buttons named by position, south is the lower face
   button). The right shoulder is the gesture layer:
 
   | Gamepad input | Alone | With the right shoulder held |
   |---|---|---|
   | left stick | Nunchuk stick | the same |
-  | right stick | pointer | x axis: roll (twist); the pointer holds |
+  | right stick | pointer | x axis: roll (twist), y axis: pitch (up = front end raised); the pointer holds |
   | right stick click | recenter the pointer | twist |
   | left stick click | Nunchuk shake (held) | the same |
   | left trigger | Z | the same |
@@ -576,10 +595,12 @@ picture width.
   | start, back, guide | +, -, HOME | the same |
   | D-pad up | D-pad up | grab |
   | D-pad down | D-pad down | pull-down |
-  | D-pad left | D-pad left | level the roll (`roll.center`) |
+  | D-pad left | D-pad left | level roll and pitch (`roll.center`) |
   | D-pad right | D-pad right | the same |
 
-  Whether a gesture of the layer needs a button held that the layer replaces is not yet known.
+  Whether a gesture of the layer needs a button held that the layer replaces is not yet known. A bindings file that
+  gives the right stick's y axis another function under the layer gets both; `layer.pitch = none` removes the pitch. With
+  `layer.roll = none` as well, the right stick moves the pointer under the layer too.
 - Classic Controller: a gamepad profile with `extension = classic` maps one to one by position (east = a, south = b,
   north = x, west = y, shoulders = ZL and ZR, triggers = L and R analog with the L and R buttons at full pull, start =
   +, back = -, guide = HOME, D-pad, both sticks; pointer = mouse; rumble drives the Wii Remote's motor). The game has no
@@ -592,14 +613,15 @@ picture width.
   other profiles bound to the controller still drive the Wii Remote's buttons, pointer and gestures; their inputs for an
   extension not presented are ignored and counted in the report. Buttons of all devices combine, the pointer that was taken
   last counts, gestures add. A stick takes the pointer whenever it moves it and with recenter; the mouse takes it from a
-  stick only by a net movement of 0.05 picture heights within 0.25 s, so a touch of the mouse, or the mouse leaving the
-  window and coming back, changes nothing.
+  stick only by a net movement of 0.05 picture heights within 0.25 s (none counts while a flick or `tilt`
+  is held), so a touch of the mouse, or the mouse leaving the window and coming back, changes nothing.
 - Pointer: the game picture's rectangle maps to -1..1 on both axes (x to the right, y downwards; the screen edges the
   game uses are not measured yet); outside it the pointer is off. A stick pointer is off until its stick is first pushed
   past the dead zone or recenter is pressed; it then stays on at its last position until another pointer source takes the
   pointer. It moves at `pointer_speed` and stays inside -1..1.
 - The system cursor is hidden while it is over the picture, the mouse is the pointer of a profile whose device is there,
-  its controller is connected, not scripted, and the game has its pointer on; otherwise it shows.
+  its controller is connected, not scripted, and the game has its pointer on; otherwise it shows. While `tilt` is held it
+  is always hidden.
 - Gestures add a made-up waveform to the acceleration (pointing axis, sideways axis, gravity axis; the shake moves the
   Nunchuk alone, on all three): one-shot gestures run once per press, `repeat` and `shake` run while held, `twist` turns
   the roll. Settings in `[gestures]`: `<gesture>.peak` (g, radians for twist), `.samples` (1-400) and `.hz` (0.5-30);

@@ -120,20 +120,29 @@ typedef struct HostMousePointer {
 } HostMousePointer;
 
 /**
- * The mouse flick of a profile. While holding, pointer replaces the mouse's own; it outlasts held until the next mouse
- * event. sum is the movement in picture heights since since_us; spent marks a gesture made, after which movement is
- * ignored until the mouse has rested.
+ * The pointer a flick or the mouse tilt holds. While active, pointer replaces the mouse's own; it outlasts the inputs
+ * until the next mouse event.
+ */
+typedef struct HostPointerHold {
+    bool active;
+    HostMousePointer pointer;
+} HostPointerHold;
+
+/**
+ * The mouse flick of a profile. sum is the movement in picture heights since since_us; spent marks a gesture made,
+ * after which movement is ignored until the mouse has rested.
  */
 typedef struct HostFlick {
     bool held;
-    bool holding;
     bool spent;
-    HostMousePointer pointer;
     float sum[2];
     uint64_t since_us;
 } HostFlick;
 
-/** A profile of the bindings file (6.3) and its run-time state. roll_hold keeps the roll angle where it was left. */
+/**
+ * A profile of the bindings file (6.3) and its run-time state. roll_max_deg bounds the roll and the pitch, which never
+ * passes 90 degrees; roll_hold keeps both angles where they were left; tilt says that the mouse tilt input is held.
+ */
 typedef struct HostProfile {
     char name[HOST_NAME_MAX];
     HostDeviceKind device;
@@ -154,6 +163,8 @@ typedef struct HostProfile {
     float stick_pointer[2];
     uint64_t stick_stamp;
     HostFlick flick;
+    bool tilt;
+    HostPointerHold hold;
 } HostProfile;
 
 /** The settings of one gesture: peak (g, radians for twist), duration in samples and frequency in Hz. */
@@ -214,14 +225,48 @@ typedef struct HostPad {
     float axes[HOST_PAD_AXIS_COUNT];
 } HostPad;
 
+/** The two angles of the hand: the roll, and the pitch, positive with the front end of the Remote raised. */
+typedef enum HostHandAngle { HOST_ROLL, HOST_PITCH, HOST_ANGLES } HostHandAngle;
+
+/** What an angle does when nothing turns it: go back to 0, stay, or go back to 0 because roll.center was pressed. */
+typedef enum HostAngleState { HOST_ANGLE_IDLE, HOST_ANGLE_HELD, HOST_ANGLE_CENTERING } HostAngleState;
+
+/** An angle of the bindings, sticks and mouse tilt in radians. */
+typedef struct HostAngle {
+    float value;
+    HostAngleState state;
+} HostAngle;
+
 /**
- * The run-time state of one channel. roll is the angle of the bindings and sticks in radians; roll_held says that it
- * stays when nothing turns it, else it goes back to 0. flicks holds a bit per gesture the mouse flick asked for since
- * the last sample; sampled says that the channel was sampled in this period.
+ * The mouse tilt's movement on one angle since the last sample, in picture heights. hold says that a profile with roll
+ * hold took part; fresh, that some of it came after the last press of roll.center.
+ */
+typedef struct HostTiltWay {
+    float sum;
+    bool hold;
+    bool fresh;
+} HostTiltWay;
+
+/**
+ * The mouse tilt of a channel. While settling, after a press of roll.center, movement only adds to dropped, until that
+ * is long enough.
+ */
+typedef struct HostTilt {
+    HostTiltWay ways[HOST_ANGLES];
+    bool settling;
+    float dropped[2];
+} HostTilt;
+
+/**
+ * The run-time state of one channel. angles and tilt turn the hand. mouse_held says that the mouse tilt holds the mouse
+ * pointer of every profile; a flick held with it keeps that up after its release. flicks holds a bit per gesture the
+ * mouse flick asked for since the last sample; sampled says that the channel was sampled in this period, which only a
+ * connected one is.
  */
 typedef struct HostChannel {
-    float roll;
-    bool roll_held;
+    HostAngle angles[HOST_ANGLES];
+    HostTilt tilt;
+    bool mouse_held;
     HostGestureRun gestures[HOST_GESTURE_INPUTS];
     HostMotion motion;
     uint32_t flicks;
@@ -324,7 +369,8 @@ void host_input_init(HostInput* input, const HostConfig* config);
  * Replaces the whole configuration while the game runs, from the next sample on; config must not be NULL, and its
  * run-time state is ignored. The devices, the script, the clock and the channels' state stay, and so does the stick
  * pointer of a profile that has the same name and a stick as its pointer source in both configurations. Everything else
- * of a profile starts anew: a flick ends, and an input held now counts as pressed now. Release every input first.
+ * of a profile starts anew: a flick and the mouse tilt end, and an input held now counts as pressed now. Release every
+ * input first.
  */
 void host_input_set_config(HostInput* input, const HostConfig* config);
 
@@ -333,7 +379,7 @@ bool host_input_set_script(HostInput* input, const char* text);
 
 /**
  * Marks whether live devices exist (the window mode); without, keyboard and mouse profiles are never present. Levels
- * the roll of every channel when live is set.
+ * the roll and pitch of every channel and drops the mouse tilt's waiting movement when live is set.
  */
 void host_input_set_live(HostInput* input, bool live);
 
@@ -348,10 +394,25 @@ void host_input_mouse_button(HostInput* input, HostMouseButton button, bool down
  * Inside it the pointer is on, mapped linearly to -1..1 on both axes (x to the right, y downwards); outside it is off.
  * A picture without a size means that the mouse left the window: the pointer is off, and the way to the position of the
  * next call is no movement. Position and state follow every call, but the mouse takes the pointer from a stick only by
- * a net movement of 0.05 picture heights within 0.25 s, outside the picture too; a movement with a flick held does not
- * count.
+ * a net movement of 0.05 picture heights within 0.25 s, outside the picture too; a movement with a flick or the mouse
+ * tilt held does not count.
  */
 void host_input_mouse_move(HostInput* input, float x, float y, float left, float top, float width, float height);
+
+/**
+ * The mouse moved by (dx, dy), x to the right and y downwards, with the game picture picture_height high in the same
+ * unit. Call it for every mouse movement, after host_input_mouse_move. While the mouse tilt is held on a connected
+ * channel that no script drives, the way turns that channel's roll and pitch with the next sample, 225 degrees per
+ * picture height; a held flick on the channel takes it instead. A height that is not positive or a way that is not
+ * finite is ignored.
+ */
+void host_input_mouse_way(HostInput* input, float dx, float dy, float picture_height);
+
+/**
+ * Returns whether a present keyboard and mouse profile holds the mouse tilt on a connected channel that no script
+ * drives. A channel counts as connected once it is sampled in the present period.
+ */
+bool host_input_tilting(const HostInput* input);
 
 /** A gamepad with the host's id was connected; it takes the lowest free slot. Returns the slot or -1 when full. */
 int32_t host_input_pad_added(HostInput* input, uint32_t id);
@@ -368,7 +429,8 @@ void host_input_pad_axis(HostInput* input, uint32_t id, HostPadAxis axis, float 
 /**
  * Starts a sampling period of dt seconds; call once per period before the channels are sampled. The clock of the
  * mouse's movements runs by dt. A channel not sampled in the period before was disconnected: its running and waiting
- * push, pull, left or right end, the next one may start at once, and its roll angle is 0.
+ * push, pull, left or right end, the next one may start at once, its roll and pitch are 0 and the mouse tilt's waiting
+ * movement is dropped.
  */
 void host_input_advance(HostInput* input, float dt);
 

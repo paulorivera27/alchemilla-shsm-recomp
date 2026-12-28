@@ -245,6 +245,10 @@ static bool same_config(const HostConfig* a, const HostConfig* b) {
                                        "gesture.flick",
                                        "roll.left",
                                        "roll.center",
+                                       "pitch",
+                                       "pitch.up",
+                                       "pitch.down",
+                                       "tilt",
                                        "pointer.recenter",
                                        "layer",
                                        "layer.gesture.push",
@@ -256,6 +260,7 @@ static bool same_config(const HostConfig* a, const HostConfig* b) {
                                        "layer.gesture.repeat",
                                        "layer.gesture.twist",
                                        "layer.roll",
+                                       "layer.pitch",
                                        "layer.roll.center"};
     if (a->profile_count != b->profile_count)
         return false;
@@ -301,7 +306,9 @@ static void test_bindings(void) {
     check(binds(&d, 1, "a", "pad:south") && binds(&d, 1, "b", "pad:rtrigger") && binds(&d, 1, "z", "pad:ltrigger") &&
               binds(&d, 1, "c", "pad:lshoulder") && binds(&d, 1, "layer", "pad:rshoulder") &&
               binds(&d, 1, "layer.gesture.pull", "pad:south") && binds(&d, 1, "layer.roll", "pad:rightx") &&
-              binds(&d, 0, "layer", ""),
+              binds(&d, 1, "layer.pitch", "pad:righty") && binds(&d, 0, "tilt", "key:Left Ctrl") &&
+              binds(&d, 0, "pitch.up", "") && binds(&d, 0, "pitch.down", "") && binds(&d, 1, "tilt", "") &&
+              binds(&d, 1, "layer.pitch.up", "") && binds(&d, 1, "layer.pitch.down", "") && binds(&d, 0, "layer", ""),
           "the default gamepad layout with its gesture layer; the keyboard has none");
 
     const char* lines = "[profile pad2]\ndevice = gamepad\nchannel = 2\ngamepad = 2\nextension = nunchuk\n"
@@ -522,8 +529,8 @@ static void test_binding_limit(void) {
         n += (size_t)snprintf(text + n, sizeof(text) - n,
                               "%s = key:1, key:2, key:3, key:4, key:5, key:6, key:7, key:8\n", full[i]);
     const uint32_t lines = 2u + (uint32_t)(sizeof(full) / sizeof(full[0]));
-    check(host_config_parse(&before, text, NULL) == 0 && before.profiles[0].bind_count == 94u,
-          "a keyboard profile with 94 bindings");
+    check(host_config_parse(&before, text, NULL) == 0 && before.profiles[0].bind_count == 95u,
+          "a keyboard profile with 95 bindings");
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
         snprintf(longer, sizeof(longer), "%s%s = key:1, key:2, key:3, key:4, key:5, key:6, key:7\n", text, refused[i]);
         check(parse_reported(&after, longer, reported, sizeof(reported)) == 1 &&
@@ -533,9 +540,9 @@ static void test_binding_limit(void) {
                   same_config(&before, &after),
               "V28 a binding line past the limit leaves every target's bindings as they were");
     }
-    snprintf(longer, sizeof(longer), "%sleft = key:1, key:2, key:3\n", text);
+    snprintf(longer, sizeof(longer), "%sleft = key:1, key:2\n", text);
     check(host_config_parse(&after, longer, NULL) == 0 && after.profiles[0].bind_count == HOST_BINDS_MAX &&
-              binds(&after, 0, "left", "key:1, key:2, key:3"),
+              binds(&after, 0, "left", "key:1, key:2"),
           "a binding line that just reaches the limit is taken, its target's old bindings not counted");
 }
 
@@ -608,6 +615,10 @@ static void test_written_file(void) {
     check(count_of(written, "\n#roll_hold = on\n") == 2 && count_of(written, "\n#roll.center = key:\\\n") == 1 &&
               count_of(written, "\n#layer.roll.center = pad:dpleft\n") == 1,
           "V22b the written file names roll hold and both default bindings of roll.center");
+    check(count_of(written, "\n#tilt = key:Left Ctrl\n") == 1 &&
+              count_of(written, "\n#layer.pitch = pad:righty\n") == 1 && strstr(written, "pitch.up") &&
+              strstr(written, "pitch.down"),
+          "V39 the written file names the new targets and their default bindings");
     check(strstr(written, "An invalid line is reported and ignored") && !strstr(written, "keeps the default"),
           "V28 the note in the written file does not promise the default");
 
@@ -1350,7 +1361,7 @@ static void test_roll_max(void) {
     for (int i = 0; i < 40; i++) {
         host_input_sample(&in, 0, &s);
         top = fmaxf(top, s.roll);
-        base = in.ch[0].roll;
+        base = in.ch[0].angles[HOST_ROLL].value;
     }
     check(near_tight(base, HALF_PI) && top > HALF_PI + 0.7f && top <= HALF_PI + 0.8f + TIGHT,
           "V29 a twist gesture at the maximum adds its motion on top of the maximum");
@@ -1537,6 +1548,12 @@ static void test_roll_center(void) {
     start_roll(&in, "[profile keyboard]\nroll.center = none\n", false);
     before = turn_by_key(&in, "]", 30);
     check(turn_by_key(&in, "\\", 30) == before, "roll.center = none removes the default key");
+
+    start_roll(&in, "", true);
+    turn_by_key(&in, "]", 30);
+    host_input_key(&in, "\\", true);
+    host_input_key(&in, "\\", false);
+    check(near(periods(&in, 10).roll, 0.6f), "a press released before the next sample does nothing");
 }
 
 /** V22b: what levels the angle at once and what does not. */
@@ -2637,6 +2654,736 @@ static void test_set_config_held(void) {
     check(is_motion(&s, HOST_GESTURE_PUSH, 2.0, 0, 20, 2), "V36 and its presses are forgotten");
 }
 
+/** Returns the pitch of channel 1. */
+static float pitch_of(const HostInput* in) {
+    return in->ch[0].angles[HOST_PITCH].value;
+}
+
+/** Returns whether the channel's roll and pitch are r and p, and the sample's roll and gravity follow them. */
+static bool turned(const HostInput* in, const KpadHostSample* s, float r, float p) {
+    return near_tight(s->roll, r) && near_tight(pitch_of(in), p) && near_tight(s->acc[0], sinf(r) * cosf(p)) &&
+           near_tight(s->acc[1], -cosf(r) * cosf(p)) && near_tight(s->acc[2], -sinf(p));
+}
+
+/** Runs one period and returns whether the hand is at roll r and pitch p, in degrees. */
+static bool at(HostInput* in, float r, float p) {
+    const KpadHostSample s = period(in);
+    return turned(in, &s, DEG(r), DEG(p));
+}
+
+/** Holds key for n periods and releases it; returns the pitch at the release. */
+static float pitch_by_key(HostInput* in, const char* key, int n) {
+    turn_by_key(in, key, n);
+    return pitch_of(in);
+}
+
+/** Deflects the left stick y by axis, up positive, for n periods and lets it go; returns the pitch at the release. */
+static float pitch_by_stick(HostInput* in, float axis, int n) {
+    host_input_pad_axis(in, PAD_ID, HOST_PAD_LEFTY, -axis);
+    periods(in, n);
+    host_input_pad_axis(in, PAD_ID, HOST_PAD_LEFTY, 0);
+    return pitch_of(in);
+}
+
+/**
+ * Starts as start_roll, with the left stick y as the pitch axis, the keys I and K as pitch.up and pitch.down, and more
+ * lines for the gamepad and the keyboard profile.
+ */
+static void start_pitch(HostInput* in, const char* pad_lines, const char* keyboard_lines, bool pad) {
+    char text[512];
+    snprintf(text, sizeof(text), "pitch = pad:lefty\n%s[profile keyboard]\npitch.up = key:I\npitch.down = key:K\n%s",
+             pad_lines, keyboard_lines);
+    start_roll(in, text, pad);
+    period(in);
+}
+
+/** V38: the acceleration at a roll and a pitch, from the script. */
+static void test_pitch_acc(void) {
+    static const float angles[][2] = {{0, 45}, {0, -45}, {30, 60}, {90, 45}, {0, 90}, {180, 45}, {-70, -20}};
+    char text[128];
+    HostInput in;
+    KpadHostSample s, level;
+    host_input_init(&in, NULL);
+    host_input_advance(&in, DT);
+    for (size_t i = 0; i < sizeof(angles) / sizeof(angles[0]); i++) {
+        const float r = DEG(angles[i][0]), p = DEG(angles[i][1]);
+        snprintf(text, sizeof(text), "0:ptr=0.25/-0.5,0:roll=%.9g", (double)r);
+        check(host_input_set_script(&in, text), "V38 a script with a roll");
+        host_input_script_sample(&in, 1, 0, &level);
+        snprintf(text, sizeof(text), "0:ptr=0.25/-0.5,0:roll=%.9g,0:pitch=%.9g", (double)r, (double)p);
+        check(host_input_set_script(&in, text), "V38 a script with a roll and a pitch");
+        for (uint64_t retrace = 1; retrace < 1000; retrace += 333) {
+            host_input_script_sample(&in, retrace, 0, &s);
+            check(near_tight(s.acc[0], sinf(r) * cosf(p)) && near_tight(s.acc[1], -cosf(r) * cosf(p)) &&
+                      near_tight(s.acc[2], -sinf(p)),
+                  "V38 acc follows the roll and the pitch, and stays");
+        }
+        memcpy(s.acc, level.acc, sizeof(s.acc));
+        check(memcmp(&s, &level, sizeof(s)) == 0, "V38 the pitch changes nothing but acc");
+    }
+    check(host_input_set_script(&in, "0:roll=0.5,0:pitch=0"), "V38 a script with a pitch of 0");
+    host_input_script_sample(&in, 1, 0, &s);
+    const float expected[3] = {sinf(0.5f), -1.0f + (1.0f - cosf(0.5f)), 0.0f};
+    check(memcmp(s.acc, expected, sizeof(expected)) == 0, "V38 at pitch 0 acc is as before bit for bit, z +0");
+    check(host_input_set_script(&in, "0:pitch=0"), "V38 a script with a pitch of 0 alone");
+    host_input_script_sample(&in, 1, 0, &s);
+    check(is_rest(&s, 0), "V38 level is the rest sample bit for bit");
+
+    check(host_input_set_script(&in, "5:pitch=0.5,20:pitch=-0.25"), "V38 a script with two pitches");
+    host_input_script_sample(&in, 4, 0, &s);
+    check(is_rest(&s, 0), "V38 the pitch is 0 before its first item");
+    host_input_script_sample(&in, 19, 0, &s);
+    check(near_tight(s.acc[1], -cosf(0.5f)) && near_tight(s.acc[2], -sinf(0.5f)) && s.roll == 0,
+          "V38 pitch=0.5 by the formula");
+    host_input_script_sample(&in, 20, 0, &s);
+    check(near_tight(s.acc[2], sinf(0.25f)), "V38 a later item replaces it");
+    check(host_input_set_script(&in, "0:pitch=1.5708,1:pitch=-1.5708"), "V38 the limits of the item");
+    static const char* const bad[] = {"0:pitch=1.6", "0:pitch=-1.6", "0:pitch=up", "0:pitch=", "0:pitch=nan"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        check(!host_input_set_script(&in, bad[i]), "V38 a pitch out of range or no number makes the script invalid");
+}
+
+/** V38: a twist at a pitch adds as at level. */
+static void test_pitch_gestures(void) {
+    HostInput in;
+    start_pitch(&in, "", "", false);
+    host_input_key(&in, "Left Ctrl", true);
+    host_input_mouse_way(&in, 0, -DEG(60) / DEG(225) * 1000.0f, 1000);
+    host_input_key(&in, "Left Ctrl", false);
+    check(at(&in, 0, 60), "V38 a pitch of 60 degrees");
+    host_input_key(&in, "Tab", true);
+    float top = 0;
+    bool same = true;
+    for (int i = 0; i < 30; i++) {
+        const KpadHostSample s = period(&in);
+        same = turned(&in, &s, s.roll, DEG(60)) && same;
+        top = fmaxf(top, s.roll);
+    }
+    host_input_key(&in, "Tab", false);
+    check(same && top > 0.7f && at(&in, 0, 60), "V38 a twist turns the roll and leaves the pitch");
+}
+
+/** V38: turning the pitch, its limit and its dead zones. */
+static void test_pitch_turn(void) {
+    HostInput in;
+    start_pitch(&in, "", "", true);
+    const float up = pitch_by_key(&in, "I", 20);
+    KpadHostSample s = periods(&in, 1000);
+    check(near(up, 0.4f) && turned(&in, &s, 0, up) && pitch_of(&in) == up,
+          "V38 pitch.up raises the front and it stays");
+    check(near(pitch_by_key(&in, "K", 30), -0.2f), "V38 pitch.down lowers it");
+    check(near(pitch_by_stick(&in, 1.0f, 20), 0.2f), "V38 the stick up raises it at the speed of a key");
+    const float half = pitch_by_stick(&in, 0.5f, 10);
+    check(half > 0.2f && half < 0.4f - EPS && pitch_by_stick(&in, 0.15f, 500) == half,
+          "V38 half deflection turns slower, the dead zone not at all");
+    host_input_key(&in, "I", true);
+    check(pitch_by_key(&in, "K", 100) == half, "V38 opposite keys leave it alone");
+    host_input_key(&in, "I", false);
+
+    static const struct {
+        const char* max;
+        float limit;
+    } limits[] = {{"", 90}, {"roll_max = 180\n", 90}, {"roll_max = 45\n", 45}};
+    for (size_t i = 0; i < sizeof(limits) / sizeof(limits[0]); i++) {
+        char keyboard[64], pad[64];
+        snprintf(keyboard, sizeof(keyboard), "%s", limits[i].max);
+        start_pitch(&in, limits[i].max, keyboard, true);
+        check(near_tight(pitch_by_key(&in, "I", 300), DEG(limits[i].limit)) &&
+                  near_tight(pitch_by_stick(&in, -1.0f, 400), -DEG(limits[i].limit)),
+              "V38 the pitch stops at the roll maximum or 90 degrees");
+        snprintf(pad, sizeof(pad), "%sroll_hold = off\n", limits[i].max);
+        snprintf(keyboard, sizeof(keyboard), "%sroll_hold = off\n", limits[i].max);
+        start_pitch(&in, pad, keyboard, true);
+        check(near_tight(pitch_by_stick(&in, 0.5f, 1), DEG(limits[i].limit / 2)) &&
+                  near_tight(pitch_by_stick(&in, -1.0f, 1), -DEG(limits[i].limit)),
+              "V38 without hold a stick sets the pitch, half deflection half the limit");
+        periods(&in, 60);
+        check(pitch_of(&in) == 0 && pitch_by_stick(&in, 0.05f, 5) == 0,
+              "V38 and it returns; the dead zone sets nothing");
+        check(near(pitch_by_key(&in, "I", 10), 0.2f), "V38 a key turns it");
+        periods(&in, 10);
+        check(pitch_of(&in) == 0, "V38 and released it returns");
+    }
+}
+
+/** V38: one stick for both angles, and the other axis's binding. */
+static void test_pitch_one_stick(void) {
+    static const struct {
+        float x, y;
+        bool roll, pitch;
+    } pushes[] = {{1.0f, 0.3f, true, false},  {0.3f, 1.0f, false, true},  {0.7f, 0.7f, true, true},
+                  {-1.0f, 0.3f, true, false}, {0.3f, -1.0f, false, true}, {1.0f, 0.5f, true, true},
+                  {0.5f, 1.0f, true, true},   {1.0f, 0.49f, true, false}};
+    HostInput in;
+    for (int hold = 0; hold < 2; hold++)
+        for (size_t i = 0; i < sizeof(pushes) / sizeof(pushes[0]); i++) {
+            start_pitch(&in, hold ? "" : "roll_hold = off\n", "", true);
+            host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, pushes[i].x);
+            host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, -pushes[i].y);
+            const float roll = periods(&in, 5).roll;
+            check((roll != 0) == pushes[i].roll && (pitch_of(&in) != 0) == pushes[i].pitch && roll * pushes[i].x >= 0 &&
+                      pitch_of(&in) * pushes[i].y >= 0,
+                  "V38 the smaller deflection of one stick counts from half of the larger one on");
+        }
+    start_roll(&in, "", true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0.4f);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, 1.0f);
+    check(periods(&in, 5).roll > 0 && pitch_of(&in) == 0, "V38 an axis that turns nothing takes nothing away");
+    start_roll(&in, "pitch = pad:righty\n", true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0.4f);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, -1.0f);
+    check(periods(&in, 5).roll > 0 && pitch_of(&in) > 0, "V38 two sticks do not disturb each other");
+    start_roll(&in, "[profile second]\ndevice = gamepad\npitch = pad:lefty\n", true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0.4f);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, -1.0f);
+    check(periods(&in, 5).roll == 0 && pitch_of(&in) > 0, "V38 the rule holds for one stick bound in two profiles");
+}
+
+/** V38: each angle for itself, and roll.center for both. */
+static void test_pitch_independent(void) {
+    HostInput in;
+    start_pitch(&in, "", "", true);
+    const float pitch = pitch_by_key(&in, "I", 30);
+    const float roll = turn_by_key(&in, "]", 30);
+    check(near(roll, 0.6f) && pitch_of(&in) == pitch, "V38 turning the roll leaves a held pitch alone");
+    pitch_by_key(&in, "K", 5);
+    check(period(&in).roll == roll && near(pitch_of(&in), 0.5f), "V38 and the other way round");
+    turn_by_key(&in, "\\", 1);
+    check(near(period(&in).roll, 0.48f) && near(pitch_of(&in), 0.38f), "V38 roll.center starts the return of both");
+    const float kept = pitch_by_key(&in, "I", 2);
+    check(near(kept, 0.42f) && periods(&in, 50).roll == 0 && pitch_of(&in) == kept,
+          "V38 turning the pitch ends its own return only");
+    turn_by_key(&in, "\\", 1);
+    periods(&in, 50);
+    check(pitch_of(&in) == 0, "V38 roll.center levels the pitch alone too");
+    pitch_by_key(&in, "I", 30);
+    turn_by_key(&in, "]", 30);
+    turn_by_key(&in, "\\", 1);
+    const float taken = turn_by_key(&in, "]", 1);
+    periods(&in, 50);
+    check(period(&in).roll == taken && pitch_of(&in) == 0, "V38 turning the roll ends its own return only");
+
+    static const char* const none[] = {"layer.pitch = none\n", "layer.roll = none\n",
+                                       "layer.roll = none\nlayer.pitch = none\n"};
+    for (int i = 0; i < 3; i++) {
+        HostConfig c;
+        char text[128];
+        snprintf(text, sizeof(text), "[profile gamepad]\n%s", none[i]);
+        check(host_config_parse(&c, text, NULL) == 0, "V38 the layered axes can be removed");
+        start_pad(&in, &c);
+        host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
+        host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.8f);
+        host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, -0.8f);
+        const KpadHostSample s = periods(&in, 10);
+        check((s.roll > 0) == (i == 0) && (pitch_of(&in) > 0) == (i == 1) && s.pointer == (i == 2),
+              "V38 only without both layered axes the stick moves its pointer under the layer");
+    }
+}
+
+/** V38: the default layer turns the pitch with the right stick y. */
+static void test_pitch_layer(void) {
+    HostInput in;
+    start_pad(&in, NULL);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, -0.5f);
+    KpadHostSample s = periods(&in, 10);
+    check(s.pointer && near(s.pos[1], -0.1f) && turned(&in, &s, 0, 0), "V38 alone the right stick y moves the pointer");
+    const float y = s.pos[1];
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, -1.0f);
+    s = periods(&in, 20);
+    check(near(pitch_of(&in), 0.4f) && s.roll == 0 && s.pointer && s.pos[1] == y,
+          "V38 under the layer up raises the front end and the pointer stays");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, 1.0f);
+    periods(&in, 40);
+    check(near(pitch_of(&in), -0.4f), "V38 and down lowers it");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, 0);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_DPLEFT, true);
+    periods(&in, 40);
+    check(pitch_of(&in) == 0, "V22 D-pad left under the layer levels the pitch");
+}
+
+/** V38: what levels the pitch at once, what keeps it and what bounds it. */
+static void test_pitch_reset(void) {
+    HostInput in;
+    start_pitch(&in, "", "", false);
+    pitch_by_key(&in, "I", 30);
+    turn_by_key(&in, "]", 30);
+    host_input_advance(&in, DT);
+    check(at(&in, 0, 0), "V38 both angles are 0 after the game disconnected the channel");
+    pitch_by_key(&in, "I", 30);
+    turn_by_key(&in, "]", 30);
+    host_input_set_live(&in, false);
+    host_input_set_live(&in, true);
+    check(at(&in, 0, 0), "V38 and after live input started again");
+
+    start_pitch(&in, "", "channel = 2\n", true);
+    pitch_by_stick(&in, 1.0f, 30);
+    host_input_pad_removed(&in, PAD_ID);
+    KpadHostSample s = period(&in);
+    check(pitch_of(&in) == 0 && s.acc[2] == 0, "V38 and after the device went away");
+
+    start_pitch(&in, "roll_max = 80\n", "", true);
+    host_input_key(&in, "I", true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, -1.0f);
+    periods(&in, 30);
+    host_input_key(&in, "I", false);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, 0);
+    const float held = pitch_of(&in);
+    host_input_mouse_move(&in, -1.0f, -1.0f, 0, 0, 0, 0);
+    periods(&in, 100);
+    check(near(held, 0.6f) && pitch_of(&in) == held, "V38 every input released at once keeps the pitch");
+    set_text(&in, "[profile keyboard]\na = key:J\n");
+    periods(&in, 50);
+    check(pitch_of(&in) == held, "V38 and so does a replaced configuration");
+    set_text(&in, "[profile keyboard]\nroll_max = 20\n[profile gamepad]\nroll_max = 30\n");
+    period(&in);
+    check(near_tight(pitch_of(&in), DEG(30)), "V38 a smaller roll maximum brings the pitch to it");
+    host_input_pad_removed(&in, PAD_ID);
+    period(&in);
+    check(near_tight(pitch_of(&in), DEG(20)), "V38 also when the profile with the larger one goes away");
+}
+
+/** V38: V22b's cases of several profiles for the pitch. */
+static void test_pitch_profiles(void) {
+    HostInput in;
+    start_pitch(&in, "roll_hold = off\n", "", true);
+    host_input_key(&in, "I", true);
+    check(near_tight(pitch_by_stick(&in, -0.5f, 10), DEG(-45)), "V38 a stick with hold off sets the pitch over a key");
+    host_input_key(&in, "I", false);
+    periods(&in, 100);
+    check(pitch_of(&in) == 0, "V38 released, it returns");
+    const float kept = pitch_by_key(&in, "I", 20);
+    periods(&in, 100);
+    check(near(kept, 0.4f) && pitch_of(&in) == kept, "V38 after a turn by the hold-on profile it stays");
+    pitch_by_stick(&in, 0.5f, 10);
+    periods(&in, 100);
+    check(pitch_of(&in) == 0, "V38 a hold-off stick deflected and released after it returns the pitch");
+
+    start_pitch(&in, "", "roll_hold = off\n", true);
+    pitch_by_stick(&in, 1.0f, 20);
+    pitch_by_key(&in, "I", 10);
+    periods(&in, 100);
+    check(pitch_of(&in) == 0, "V38 after a turn by the hold-off profile alone it returns");
+    host_input_key(&in, "I", true);
+    const float both = pitch_by_stick(&in, 1.0f, 20);
+    host_input_key(&in, "I", false);
+    periods(&in, 100);
+    check(near(both, 0.4f) && pitch_of(&in) == both, "V38 both together turn at the speed of one key, and it stays");
+    host_input_key(&in, "K", true);
+    pitch_by_stick(&in, 1.0f, 20);
+    host_input_key(&in, "K", false);
+    periods(&in, 50);
+    check(pitch_of(&in) == both, "V38 inputs that cancel out change nothing");
+    turn_by_key(&in, "\\", 1);
+    periods(&in, 50);
+    check(pitch_of(&in) == 0, "V38 roll.center of a hold-off profile levels a held pitch");
+    const float left = pitch_by_stick(&in, 1.0f, 20);
+    host_input_pad_removed(&in, PAD_ID);
+    periods(&in, 100);
+    check(near(left, 0.4f) && pitch_of(&in) == left, "V38 it stays when the gamepad that turned it is unplugged");
+}
+
+/** Moves the mouse by (x, y) picture heights, y down, as relative movement alone. */
+static void way(HostInput* in, float x, float y) {
+    host_input_mouse_way(in, x * 1000.0f, y * 1000.0f, 1000.0f);
+}
+
+/** Starts the keyboard and mouse with the bindings text, the mouse at rest at (1200, 250), and holds the tilt key. */
+static void start_tilt(HostInput* in, const char* text) {
+    start_mouse(in, text);
+    mouse_to(in, 1200, 250);
+    periods(in, 30);
+    host_input_key(in, "Left Ctrl", true);
+}
+
+/** Returns whether two samples have the same accelerations of the Remote and the Nunchuk, bit for bit. */
+static bool same_acc(const KpadHostSample* a, const KpadHostSample* b) {
+    return memcmp(a->acc, b->acc, sizeof(a->acc)) == 0 && memcmp(a->ext_acc, b->ext_acc, sizeof(a->ext_acc)) == 0;
+}
+
+/** V38: a both-hands motion runs with the gravity of a level Remote, live and by the script. */
+static void test_tilted_motion(void) {
+    static const float angles[][2] = {{0, 60}, {60, 0}, {30, -60}};
+    static const char* const keys[] = {"F", "R", "Z", "X"};
+    static const char* const names[] = {"shove", "pull", "left", "right"};
+    for (size_t i = 0; i < sizeof(angles) / sizeof(angles[0]); i++)
+        for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
+            const float r = DEG(angles[i][0]), p = DEG(angles[i][1]);
+            HostInput level, in;
+            start_pitch(&level, "", "", false);
+            start_pitch(&in, "", "", false);
+            host_input_key(&in, "Left Ctrl", true);
+            host_input_mouse_way(&in, angles[i][0] / 225.0f, -angles[i][1] / 225.0f, 1.0f);
+            host_input_key(&in, "Left Ctrl", false);
+            check(at(&in, angles[i][0], angles[i][1]), "V38 the gravity is tilted before the motion");
+            KpadHostSample a = tap(&level, keys[k]);
+            KpadHostSample b = tap(&in, keys[k]);
+            bool same = !still(&a) && same_acc(&a, &b) && near_tight(b.roll, r);
+            for (int n = 1; n < 20; n++) {
+                a = period(&level);
+                b = period(&in);
+                same = same && !still(&a) && same_acc(&a, &b) && near_tight(b.roll, r) && near_tight(pitch_of(&in), p);
+            }
+            check(same, "V38 a motion on a tilted Remote gives the samples of one on a level Remote, the roll stays");
+            check(at(&in, angles[i][0], angles[i][1]), "V38 and the gravity is tilted again after it");
+
+            char text[128];
+            HostInput plain;
+            host_input_init(&plain, NULL);
+            host_input_init(&in, NULL);
+            snprintf(text, sizeof(text), "5:gesture=%s", names[k]);
+            same = host_input_set_script(&plain, text);
+            snprintf(text, sizeof(text), "0:roll=%.9g,0:pitch=%.9g,5:gesture=%s", (double)r, (double)p, names[k]);
+            same = host_input_set_script(&in, text) && same;
+            for (uint64_t retrace = 4; retrace <= 25; retrace++) {
+                host_input_script_sample(&plain, retrace, 0, &a);
+                host_input_script_sample(&in, retrace, 0, &b);
+                const bool runs = retrace >= 5 && retrace < 25;
+                same = same && near_tight(b.roll, r) && still(&a) == !runs &&
+                       (runs ? same_acc(&a, &b)
+                             : near_tight(b.acc[0], sinf(r) * cosf(p)) && near_tight(b.acc[1], -cosf(r) * cosf(p)) &&
+                                   near_tight(b.acc[2], -sinf(p)));
+            }
+            check(same, "V38 and so by the script");
+        }
+
+    HostInput in;
+    start_tilt(&in, "");
+    way(&in, 0, -0.2f);
+    period(&in);
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 1300, 250);
+    const KpadHostSample s = period(&in);
+    check(is_motion(&s, HOST_GESTURE_RIGHT, 2.6, 0, 20, 2) && near_tight(pitch_of(&in), DEG(45)),
+          "V38 a flick on a tilted Remote runs with level gravity too");
+}
+
+/** V39: how far a movement turns the hand. */
+static void test_tilt_way(void) {
+    static const struct {
+        float x, y, roll, pitch;
+    } moves[] = {{0.2f, 0, 45, 0},  {-0.2f, 0, -45, 0},       {0, -0.2f, 0, 45},
+                 {0, 0.2f, 0, -45}, {0.1f, 0.2f, 22.5f, -45}, {0.004f, 0, 0.9f, 0}};
+    HostInput in;
+    for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); i++)
+        for (int kind = 0; kind < 4; kind++) {
+            const int parts = kind ? 20 : 1;
+            start_tilt(&in, "");
+            for (int k = 0; k < parts; k++) {
+                way(&in, moves[i].x / (float)parts, moves[i].y / (float)parts);
+                if (kind >= 2)
+                    periods(&in, kind == 2 ? 1 : 3);
+            }
+            const KpadHostSample s = period(&in);
+            check(near(s.roll, DEG(moves[i].roll)) && near(pitch_of(&in), DEG(moves[i].pitch)),
+                  "V39 the way turns the hand by 225 degrees per height, however it is split");
+        }
+    start_tilt(&in, "");
+    host_input_mouse_way(&in, 100, -50, 500);
+    check(at(&in, 45, 22.5f), "V39 the same in heights at another picture height");
+
+    start_tilt(&in, "");
+    static const float bad[][3] = {{100, 100, 0},  {100, 100, -1000},   {100, 100, NAN},      {NAN, 0, 1000},
+                                   {0, NAN, 1000}, {INFINITY, 0, 1000}, {0, -INFINITY, 1000}, {1e30f, 0, 1e-30f}};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        host_input_mouse_way(&in, bad[i][0], bad[i][1], bad[i][2]);
+    check(at(&in, 0, 0), "V39 no height and no finite movement turn nothing");
+    way(&in, 0.1f, 0);
+    check(at(&in, 22.5f, 0), "V39 and spoil nothing");
+
+    start_tilt(&in, "");
+    way(&in, 0, -1);
+    check(at(&in, 0, 90), "V39 one height up reaches the limit");
+    way(&in, 0, 0.1f);
+    check(at(&in, 0, 67.5f), "V39 what went beyond is lost");
+    way(&in, 0, -1);
+    way(&in, 0, 0.1f);
+    check(at(&in, 0, 90), "V39 the limit applies once per sample, to the sum");
+    way(&in, 0.1f, 0);
+    way(&in, -0.1f, 0);
+    check(at(&in, 0, 90), "V39 to and fro in one sample is no turn");
+}
+
+/** V39: the mouse pointer while tilt is held and after it. */
+static void test_tilt_pointer(void) {
+    HostInput in;
+    start_tilt(&in, "");
+    mouse_to(&in, 400, 750);
+    KpadHostSample s = period(&in);
+    check(s.pointer && near(s.pos[0], 0.5f) && near(s.pos[1], -0.5f) && turned(&in, &s, 0, 0),
+          "V39 held, the pointer keeps its position; positions alone turn nothing");
+    host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
+    check(points_at(&in, 0.5f, -0.5f), "V39 also when the mouse leaves the window");
+    way(&in, 0.1f, 0);
+    host_input_key(&in, "Left Ctrl", false);
+    check(points_at(&in, 0.5f, -0.5f), "V39 released, it waits for a mouse event");
+    mouse_to(&in, 400, 750);
+    check(points_at(&in, -0.5f, 0.5f), "V39 then it goes to the mouse");
+
+    start_mouse(&in, "");
+    mouse_to(&in, 800, 1100);
+    host_input_key(&in, "Left Ctrl", true);
+    mouse_to(&in, 800, 500);
+    check(!period(&in).pointer, "V39 pressed with the pointer off, it stays off");
+    host_input_key(&in, "Left Ctrl", false);
+    mouse_to(&in, 801, 500);
+    check(period(&in).pointer, "V39 until the release");
+
+    start_both(&in);
+    host_input_key(&in, "Left Ctrl", true);
+    for (int i = 1; i <= 10; i++) {
+        mouse_to(&in, 800 + 40.0f * (float)i, 500);
+        way(&in, 0.04f, 0);
+    }
+    s = period(&in);
+    check(s.pointer && near(s.pos[0], 0.1f) && near_tight(s.roll, HALF_PI),
+          "V39 a stick that has the pointer keeps it, the roll turns");
+    host_input_key(&in, "Left Ctrl", false);
+    mouse_to(&in, 1201, 500);
+    check(points_at(&in, 0.1f, 0), "V39 also after the release");
+
+    start_tilt(&in, "[profile second]\npointer = none\n[profile keyboard]\ntilt = none\n");
+    mouse_to(&in, 400, 750);
+    check(points_at(&in, 0.5f, -0.5f), "V39 the tilt of another profile holds the channel's mouse pointer");
+    start_tilt(&in, "[profile second]\nchannel = 2\n[profile keyboard]\ntilt = none\n");
+    mouse_to(&in, 400, 750);
+    check(points_at(&in, -0.5f, 0.5f), "V39 one of another channel does not");
+}
+
+/** V39: held and idle angles, and the pause of a return. */
+static void test_tilt_hold(void) {
+    HostInput in;
+    start_tilt(&in, "");
+    way(&in, 0.1f, -0.1f);
+    host_input_key(&in, "Left Ctrl", false);
+    check(at(&in, 22.5f, 22.5f), "V39 movement before the release still counts");
+    periods(&in, 200);
+    check(at(&in, 22.5f, 22.5f), "V39 with roll hold the angles stay after the release");
+    way(&in, 0.1f, 0);
+    check(at(&in, 22.5f, 22.5f), "V39 without tilt the mouse turns nothing");
+    host_input_key(&in, "Left Ctrl", true);
+    periods(&in, 5);
+    host_input_key(&in, "Left Ctrl", false);
+    check(at(&in, 22.5f, 22.5f), "V39 nor does a press without movement");
+
+    start_tilt(&in, "[profile keyboard]\nroll_hold = off\n");
+    way(&in, 0.1f, 0.1f);
+    periods(&in, 100);
+    check(at(&in, 22.5f, -22.5f), "V39 without roll hold they stay while tilt is held");
+    host_input_key(&in, "Left Ctrl", false);
+    const float back = period(&in).roll;
+    check(near(back, DEG(22.5) - 0.06f), "V39 and return after the release");
+    host_input_key(&in, "Left Ctrl", true);
+    check(periods(&in, 100).roll == back, "V39 a return under way pauses at the press");
+    host_input_key(&in, "Left Ctrl", false);
+    check(near(period(&in).roll, back - 0.06f) && periods(&in, 20).roll == 0 && pitch_of(&in) == 0,
+          "V39 and goes on after the release");
+
+    start_tilt(&in, "[profile keyboard]\nroll_hold = off\n[profile second]\ntilt = none\nroll.right = key:M\n"
+                    "roll.left = none\nroll.center = none\n");
+    way(&in, 0.1f, -0.1f);
+    host_input_key(&in, "M", true);
+    const float both = period(&in).roll;
+    host_input_key(&in, "M", false);
+    host_input_key(&in, "Left Ctrl", false);
+    check(near(both, DEG(22.5) + 0.02f) && periods(&in, 50).roll == both && pitch_of(&in) == 0,
+          "V39 held when any profile that turned the angle holds it, each angle for itself");
+
+    start_tilt(&in, "[profile keyboard]\nroll_hold = off\n[profile second]\n");
+    way(&in, 0.1f, 0);
+    check(at(&in, 22.5f, 0), "V39 two profiles holding tilt count the movement once");
+    host_input_key(&in, "Left Ctrl", false);
+    periods(&in, 50);
+    check(at(&in, 22.5f, 0), "V39 and one with roll hold keeps the angle");
+}
+
+/** V39: roll.center with the mouse tilt. */
+static void test_tilt_center(void) {
+    HostInput in;
+    start_tilt(&in, "");
+    way(&in, 0.2f, -0.2f);
+    period(&in);
+    host_input_key(&in, "\\", true);
+    float roll = period(&in).roll;
+    check(near(roll, DEG(45) - 0.06f), "V39 roll.center acts while tilt is held");
+    way(&in, 0.005f, 0);
+    check(near(period(&in).roll, roll - 0.06f), "V39 a short way does not stop the return");
+    way(&in, 0, 0.004f);
+    way(&in, -0.005f, 0);
+    check(near(period(&in).roll, roll - 0.12f), "V39 nor do several whose sum is short");
+    host_input_key(&in, "\\", false);
+    way(&in, 0.05f, 0);
+    roll = period(&in).roll;
+    check(roll > DEG(45) - 0.18f + 0.15f, "V39 a longer one ends it");
+    periods(&in, 50);
+    check(period(&in).roll == roll && pitch_of(&in) == 0, "V39 on its axis only");
+    way(&in, 0.001f, 0);
+    check(near_tight(period(&in).roll, roll + DEG(0.225)), "V39 with both returns over every way counts again");
+
+    start_tilt(&in, "");
+    way(&in, 0.2f, 0);
+    period(&in);
+    turn_by_key(&in, "\\", 1);
+    periods(&in, 50);
+    way(&in, 0.001f, 0);
+    check(at(&in, 0.225f, 0), "V39 also when no way was made during them");
+
+    start_tilt(&in, "");
+    way(&in, 0.2f, 0);
+    period(&in);
+    way(&in, 0.02f, 0);
+    turn_by_key(&in, "\\", 1);
+    check(near(periods(&in, 1).roll, DEG(49.5) - 0.12f) && periods(&in, 50).roll == 0,
+          "V39 a way made before the press is applied and does not stop the return");
+    way(&in, 0.2f, 0);
+    period(&in);
+    host_input_key(&in, "\\", true);
+    way(&in, 0.02f, 0);
+    host_input_key(&in, "\\", false);
+    way(&in, 0.02f, 0);
+    period(&in);
+    way(&in, 0.001f, 0);
+    check(period(&in).roll > DEG(45), "V39 the way is counted from the press on, later movement counts in full");
+
+    start_tilt(&in, "");
+    way(&in, 0.2f, 0);
+    period(&in);
+    turn_by_key(&in, "\\", 1);
+    host_input_key(&in, "Left Ctrl", false);
+    host_input_key(&in, "Left Ctrl", true);
+    check(periods(&in, 50).roll == 0, "V39 press and release without movement end no return");
+
+    start_tilt(&in, "[profile keyboard]\nroll_hold = off\n");
+    way(&in, 0.2f, 0);
+    periods(&in, 10);
+    turn_by_key(&in, "\\", 1);
+    check(periods(&in, 50).roll == 0, "V39 roll.center returns an angle that is not held, also while tilt is held");
+}
+
+/** V39: mouse tilt together with keys, sticks and flicks. */
+static void test_tilt_mixed(void) {
+    HostInput in;
+    start_tilt(&in, "");
+    host_input_key(&in, "]", true);
+    way(&in, 0.1f, 0);
+    check(near(period(&in).roll, DEG(22.5) + 0.02f), "V39 a held key and the way add");
+    way(&in, 1.0f, 0);
+    check(at(&in, 90, 0), "V39 and then the limit applies");
+    host_input_key(&in, "]", false);
+
+    start_pitch(&in, "roll_hold = off\n", "", true);
+    host_input_key(&in, "Left Ctrl", true);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0.5f);
+    way(&in, 0.1f, -0.1f);
+    check(at(&in, 45, 22.5f), "V39 a hold-off stick wins on its angle");
+    check(at(&in, 45, 22.5f), "V39 and nothing is left over");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0);
+    check(at(&in, 45, 22.5f), "V39 nor after it");
+
+    for (int channel = 1; channel <= 2; channel++) {
+        char text[128];
+        snprintf(text, sizeof(text), "[profile keyboard]\ngesture.flick = none\n[profile second]\nchannel = %d\n",
+                 channel);
+        start_tilt(&in, text);
+        host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+        way(&in, 0.1f, 0);
+        check(at(&in, channel == 1 ? 0 : 22.5f, 0), "V39 a flick on the same channel takes the movement");
+    }
+
+    start_tilt(&in, "");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 1300, 250);
+    way(&in, 0.1f, 0);
+    KpadHostSample s = period(&in);
+    check(s.roll == 0 && in.ch[0].fired_by[HOST_GESTURE_RIGHT] == 1, "V39 the flick makes its gesture");
+    host_input_key(&in, "Left Ctrl", false);
+    mouse_to(&in, 1301, 250);
+    check(points_at(&in, 0.5f, -0.5f), "V39 the pointer is held with the flick alone");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
+    mouse_to(&in, 400, 750);
+    check(points_at(&in, -0.5f, 0.5f), "V39 until both are released");
+
+    start_tilt(&in, "[profile keyboard]\ngesture.flick = none\n[profile second]\ntilt = none\n");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    host_input_key(&in, "Left Ctrl", false);
+    mouse_to(&in, 400, 750);
+    check(points_at(&in, 0.5f, -0.5f), "V39 also with the flick in another profile");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
+    mouse_to(&in, 401, 750);
+    check(!points_at(&in, 0.5f, -0.5f), "V39 and it goes after that one too");
+
+    static const char* const split = "[profile keyboard]\ngesture.flick = none\n[profile second]\npointer = none\n";
+    start_tilt(&in, split);
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    host_input_key(&in, "Left Ctrl", false);
+    set_text(&in, split);
+    mouse_to(&in, 400, 750);
+    check(points_at(&in, -0.5f, 0.5f), "V39 a new configuration forgets that tilt was held");
+}
+
+/** V39: what drops the waiting movement and what keeps it, and the query. */
+static void test_tilt_channel(void) {
+    HostInput in;
+    KpadHostSample s;
+    start_tilt(&in, "");
+    check(host_input_tilting(&in), "V39 the query is true while tilt is held");
+    way(&in, 0.1f, 0);
+    host_input_advance(&in, DT);
+    host_input_advance(&in, DT);
+    check(!host_input_tilting(&in), "V39 false on a channel that is not connected");
+    way(&in, 0.1f, 0);
+    host_input_sample(&in, 0, &s);
+    check(s.roll == 0 && host_input_tilting(&in), "V39 a disconnect drops the movement");
+    way(&in, 0.1f, 0);
+    host_input_set_live(&in, false);
+    check(!host_input_tilting(&in), "V39 the query is false without live input");
+    host_input_set_live(&in, true);
+    check(at(&in, 0, 0), "V39 a start of live input drops it");
+    way(&in, 0.1f, 0);
+    check(host_input_set_script(&in, "0:ptr=off"), "a script takes the channel");
+    check(!host_input_tilting(&in), "V39 the query is false on a script-driven channel");
+    way(&in, 0.1f, 0);
+    host_input_advance(&in, DT);
+    host_input_script_sample(&in, 1, 0, &s);
+    host_input_set_script(&in, NULL);
+    check(is_rest(&s, 0) && at(&in, 0, 0), "V39 a script drops the movement and takes none");
+
+    host_input_key(&in, "Left Ctrl", false);
+    host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
+    way(&in, 0.1f, 0);
+    check(!host_input_tilting(&in) && at(&in, 0, 0), "V39 with the input taken away nothing turns");
+
+    start_tilt(&in, "");
+    mouse_to(&in, 400, 750);
+    way(&in, 0.1f, 0);
+    set_text(&in, "[profile keyboard]\nroll_hold = off\n");
+    s = period(&in);
+    check(turned(&in, &s, DEG(22.5), 0) && s.pointer && near(s.pos[0], -0.5f) && near(s.pos[1], 0.5f),
+          "V39 a new configuration applies the waiting way and holds the pointer at the mouse's present position");
+    mouse_to(&in, 800, 500);
+    check(points_at(&in, -0.5f, 0.5f) && host_input_tilting(&in), "V39 tilt counts as pressed at the call");
+    host_input_key(&in, "Left Ctrl", false);
+    periods(&in, 50);
+    check(at(&in, 22.5f, 0), "V39 the roll hold counts as it was at the movement");
+    set_text(&in, "[profile keyboard]\ntilt = none\n");
+    host_input_key(&in, "Left Ctrl", true);
+    way(&in, 0.1f, 0);
+    mouse_to(&in, 1200, 500);
+    check(!host_input_tilting(&in) && points_at(&in, 0.5f, 0) && at(&in, 22.5f, 0),
+          "V39 tilt = none: Left Ctrl is idle");
+
+    HostConfig c;
+    check(host_config_parse(&c, "[profile gamepad]\ntilt = pad:south, key:L\n", NULL) == 0 &&
+              binds(&c, 1, "tilt", "pad:south, key:L"),
+          "V39 a gamepad profile accepts a tilt line");
+    start_pad(&in, &c);
+    period(&in);
+    host_input_key(&in, "L", true);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
+    way(&in, 0.1f, 0);
+    check(!host_input_tilting(&in) && at(&in, 0, 0), "V39 and it never acts");
+}
+
 /** Gives in the made-up input of period i: stick pointer, mouse, keys, layer and gestures, all released at times. */
 static void made_up_events(HostInput* in, int i) {
     static const char* const keys[] = {"F", "R", "Z", "W", "]", "[", "Space", "\\", "V", "T"};
@@ -2817,6 +3564,21 @@ int main(void) {
     test_set_config_keeps();
     test_set_config_held();
     test_set_config_equal();
+    test_pitch_acc();
+    test_pitch_gestures();
+    test_tilted_motion();
+    test_pitch_turn();
+    test_pitch_one_stick();
+    test_pitch_independent();
+    test_pitch_layer();
+    test_pitch_reset();
+    test_pitch_profiles();
+    test_tilt_way();
+    test_tilt_pointer();
+    test_tilt_hold();
+    test_tilt_center();
+    test_tilt_mixed();
+    test_tilt_channel();
     test_push_defaults();
     test_script_seek();
     return test_finish("host input test passed");

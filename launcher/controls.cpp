@@ -58,6 +58,10 @@ constexpr auto kTargets = std::to_array<std::string_view>({"a",
                                                            "roll.right",
                                                            "roll",
                                                            "roll.center",
+                                                           "pitch.up",
+                                                           "pitch.down",
+                                                           "pitch",
+                                                           "tilt",
                                                            "pointer.recenter"});
 
 constexpr auto kSettings = std::to_array<std::string_view>({"pointer", "pointer_speed", "rumble", "roll_hold"});
@@ -65,7 +69,7 @@ constexpr auto kSettings = std::to_array<std::string_view>({"pointer", "pointer_
 constexpr auto kActions = std::to_array<Action>({
     {kMotionButton, ActionGroup::Motions, "Motion button",
      "Does nothing alone. Hold it and press the second button of a pair shown below. While it is held, "
-     "moving the right stick sideways tilts the hand."},
+     "moving the right stick turns and tips the hand."},
     {"stick.up", ActionGroup::Buttons, "Walk forward", ""},
     {"stick.down", ActionGroup::Buttons, "Walk back", "With Run: turn around quickly."},
     {"stick.left", ActionGroup::Buttons, "Walk left", ""},
@@ -95,7 +99,12 @@ constexpr auto kActions = std::to_array<Action>({
     {"roll.left", ActionGroup::Motions, "Tilt left",
      "Turns the right hand like a key in a lock, for things that must be turned or tipped. Hold it."},
     {"roll.right", ActionGroup::Motions, "Tilt right", "The same to the other side."},
+    {"tilt", ActionGroup::Motions, "Turn with the mouse",
+     "Hold this and move the mouse: sideways turns the right hand, up and down tips it. For things you hold in "
+     "the hand and want to see from all sides."},
     {"roll.center", ActionGroup::Motions, "Straighten the hand", "Takes a tilt back."},
+    {"pitch.up", ActionGroup::Extra, "Tip up", "Raises the front of the right hand. Hold it."},
+    {"pitch.down", ActionGroup::Extra, "Tip down", "Lowers the front of the right hand. Hold it."},
     {"gesture.push", ActionGroup::Extra, "Shove forward", "The shove in this direction, whatever the stick does."},
     {"gesture.pull", ActionGroup::Extra, "Shove back", "The shove in this direction, whatever the stick does."},
     {"gesture.left", ActionGroup::Extra, "Shove left", "The shove in this direction, whatever the stick does."},
@@ -322,7 +331,8 @@ bool Input::operator==(const Input& other) const {
 std::vector<Action> actions(Device device) {
     std::vector<Action> list;
     for (const Action& action : kActions) {
-        const bool keyboard_only = action.target.starts_with("stick.") || action.target == "gesture.flick";
+        const bool keyboard_only =
+            action.target.starts_with("stick.") || action.target == "gesture.flick" || action.target == "tilt";
         const bool gamepad_only = action.target == kMotionButton;
         if (!(device == Device::Keyboard ? gamepad_only : keyboard_only))
             list.push_back(action);

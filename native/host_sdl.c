@@ -40,6 +40,11 @@ static bool g_pointer_inside;
 static SDL_WindowID g_pointer_window;
 static float g_pointer_at[2];
 
+static SDL_WindowID g_tilt_window;
+static float g_tilt_from[2];
+static float g_tilt_at[2];
+static Uint64 g_tilt_end;
+
 /** Makes the folder at path with mode 0700 when it is missing; false when it cannot be made. */
 static bool make_folder(const char* path) {
     return mkdir(path, 0700) == 0 || errno == EEXIST;
@@ -159,6 +164,8 @@ void host_sdl_start(void) {
     memset(g_blocked, 0, sizeof(g_blocked));
     g_away = false;
     g_pointer_inside = false;
+    g_tilt_window = 0;
+    g_tilt_end = 0;
     int count = 0;
     SDL_JoystickID* ids = SDL_GetGamepads(&count);
     for (int i = 0; ids && i < count; i++)
@@ -287,25 +294,98 @@ static void log_press(const char* device, const char* name, bool down) {
 }
 
 /**
- * The mouse moved inside window: the game picture is the largest rectangle of the picture's aspect ratio centred in
- * the window (as the picture is drawn).
+ * Gives the game picture inside a window: the largest rectangle of the picture's aspect ratio centred in it (as the
+ * picture is drawn). Returns false when there is no such window or it has no size.
  */
-static void mouse_moved(HostInput* input, SDL_WindowID window_id, float x, float y) {
+static bool picture_rect(SDL_WindowID window_id, SDL_FRect* rect) {
     SDL_Window* window = SDL_GetWindowFromID(window_id);
     int w = 0, h = 0;
     if (!window || !SDL_GetWindowSize(window, &w, &h) || w <= 0 || h <= 0)
-        return;
+        return false;
     const PictureAspect shape = picture_aspect();
     const float aspect = (float)shape.width / (float)shape.height;
-    float pw = (float)w, ph = (float)h;
-    if (pw / ph > aspect)
-        pw = ph * aspect;
+    rect->w = (float)w;
+    rect->h = (float)h;
+    if (rect->w / rect->h > aspect)
+        rect->w = rect->h * aspect;
     else
-        ph = pw / aspect;
-    const float left = ((float)w - pw) / 2.0f;
-    const float top = ((float)h - ph) / 2.0f;
-    host_input_mouse_move(input, x, y, left, top, pw, ph);
-    keep_mouse(input->mouse_on, (x - left) / pw * 2.0f - 1.0f, (y - top) / ph * 2.0f - 1.0f);
+        rect->h = rect->w / aspect;
+    rect->x = ((float)w - rect->w) / 2.0f;
+    rect->y = ((float)h - rect->h) / 2.0f;
+    return true;
+}
+
+/** The mouse is at (x, y) of a window. */
+static void mouse_moved(HostInput* input, SDL_WindowID window_id, float x, float y) {
+    SDL_FRect p;
+    if (!picture_rect(window_id, &p))
+        return;
+    host_input_mouse_move(input, x, y, p.x, p.y, p.w, p.h);
+    keep_mouse(input->mouse_on, (x - p.x) / p.w * 2.0f - 1.0f, (y - p.y) / p.h * 2.0f - 1.0f);
+}
+
+/** The mouse moved by (dx, dy) in the units of a window. */
+static void mouse_way(HostInput* input, SDL_WindowID window_id, float dx, float dy) {
+    SDL_FRect p;
+    if (picture_rect(window_id, &p))
+        host_input_mouse_way(input, dx, dy, p.h);
+}
+
+/**
+ * Lets go of a mouse taken for the mouse tilt and puts the cursor back to the place of the window where it was taken.
+ */
+static void end_tilt(HostInput* input) {
+    if (!g_tilt_window)
+        return;
+    SDL_Window* window = SDL_GetWindowFromID(g_tilt_window);
+    int w = 0, h = 0;
+    g_pointer_inside = window && SDL_GetWindowSize(window, &w, &h);
+    g_pointer_window = g_tilt_window;
+    g_pointer_at[0] = g_tilt_from[0] * (float)w;
+    g_pointer_at[1] = g_tilt_from[1] * (float)h;
+    g_tilt_window = 0;
+    g_tilt_end = SDL_GetTicksNS();
+    host_input_mouse_move(input, -1.0f, -1.0f, 0, 0, 0, 0);
+    if (!g_pointer_inside)
+        return;
+    SDL_SetWindowRelativeMouseMode(window, false);
+    SDL_WarpMouseInWindow(window, g_pointer_at[0], g_pointer_at[1]);
+    if (!g_away)
+        mouse_moved(input, g_pointer_window, g_pointer_at[0], g_pointer_at[1]);
+}
+
+/** Takes the mouse, free of the borders of the screen, while the mouse tilt is held. */
+static void update_tilt(HostInput* input) {
+    if (!host_input_tilting(input)) {
+        end_tilt(input);
+        return;
+    }
+    SDL_Window* window = g_tilt_window || !g_pointer_inside ? NULL : SDL_GetWindowFromID(g_pointer_window);
+    int w = 0, h = 0;
+    if (!window || !SDL_GetWindowSize(window, &w, &h) || w <= 0 || h <= 0 ||
+        !SDL_SetWindowRelativeMouseMode(window, true))
+        return;
+    g_tilt_window = g_pointer_window;
+    memcpy(g_tilt_at, g_pointer_at, sizeof(g_tilt_at));
+    g_tilt_from[0] = g_tilt_at[0] / (float)w;
+    g_tilt_from[1] = g_tilt_at[1] / (float)h;
+}
+
+/** Gives the game a mouse movement; while the mouse is taken its place goes on past the borders of the window. */
+static void mouse_motion(HostInput* input, const SDL_MouseMotionEvent* motion) {
+    if (g_tilt_window) {
+        g_tilt_at[0] += motion->xrel;
+        g_tilt_at[1] += motion->yrel;
+        mouse_moved(input, motion->windowID, g_tilt_at[0], g_tilt_at[1]);
+    } else {
+        mouse_moved(input, motion->windowID, motion->x, motion->y);
+    }
+    mouse_way(input, motion->windowID, motion->xrel, motion->yrel);
+}
+
+/** Returns whether the event is a mouse movement made while the mouse was taken, which came after it was let go. */
+static bool is_late_motion(const SDL_Event* event) {
+    return event->type == SDL_EVENT_MOUSE_MOTION && !g_tilt_window && event->motion.timestamp < g_tilt_end;
 }
 
 /** Returns a gamepad axis value as -1..1 (sticks) or 0..1 (triggers). */
@@ -377,6 +457,8 @@ static void keep_pointer(const SDL_Event* event) {
 
 void host_sdl_event(const SDL_Event* event) {
     HostInput* input = wpad_host_input();
+    if (is_late_motion(event))
+        return;
     keep_pointer(event);
     if (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && !axis_allowed(input, &event->gaxis))
         return;
@@ -392,6 +474,7 @@ void host_sdl_event(const SDL_Event* event) {
             host_input_key(input, name, down);
             if (changes)
                 log_press("key", name, down);
+            update_tilt(input);
         }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -402,10 +485,11 @@ void host_sdl_event(const SDL_Event* event) {
         host_input_mouse_button(input, button, down);
         if (changes)
             log_press("button", host_mouse_button_name(button), down);
+        update_tilt(input);
         break;
     }
     case SDL_EVENT_MOUSE_MOTION:
-        mouse_moved(input, event->motion.windowID, event->motion.x, event->motion.y);
+        mouse_motion(input, &event->motion);
         break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
         host_input_mouse_move(input, -1.0f, -1.0f, 0, 0, 0, 0);
@@ -435,7 +519,8 @@ void host_sdl_frame(void) {
     if (!g_started || g_away)
         return;
     log_mouse();
-    const HostInput* input = wpad_host_input();
+    HostInput* input = wpad_host_input();
+    update_tilt(input);
     update_cursor(input);
     for (uint32_t slot = 0; slot < HOST_PADS; slot++) {
         const bool want = host_input_pad_rumble(input, slot);
@@ -502,6 +587,7 @@ void host_sdl_set_away(bool away) {
     g_away = away;
     if (away) {
         release_all(input);
+        end_tilt(input);
         rest_devices(input);
     } else if (g_pointer_inside) {
         mouse_moved(input, g_pointer_window, g_pointer_at[0], g_pointer_at[1]);
@@ -512,6 +598,7 @@ void host_sdl_stop(void) {
     if (!g_started)
         return;
     log_mouse();
+    end_tilt(wpad_host_input());
     rest_devices(wpad_host_input());
     host_input_set_live(wpad_host_input(), false);
     g_away = false;
