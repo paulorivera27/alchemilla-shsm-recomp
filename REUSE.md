@@ -41,7 +41,8 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
   (`native/vi.[ch]`), mesh arithmetic (`native/mesh*.[ch]`), power and reset events (`native/stm.[ch]`) and the
   palette records in `native/gx_hooks.cpp`. A specification author described the behaviour; a separate implementer
   wrote the code from that description, public documentation, this repository's code, the sources of Aurora and
-  GXRuntime and run-time measurements, without disassembly or decompiled code. The later diagnostics and the change
+  GXRuntime and run-time measurements, without disassembly or decompiled code. Both roles were carried out by separate
+  AI sessions directed by the author. The later diagnostics and the change
   map of the audio library came from the specification side. The sources of each part are recorded in the author's
   private notes.
 - New code written to the behaviour of the functions it replaces: `native/gx.c`, `native/gx_sync.[ch]`,

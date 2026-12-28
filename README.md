@@ -4,17 +4,20 @@
 game's PowerPC code is translated to C ahead of time, compiled for your processor, and linked with native replacements
 for the console's system libraries. You build it on your own computer from your own disc.
 
+Thawmere is a **Linux-first project**: it is developed and tested on Linux, and Linux is the only system it supports
+today.
+
 > [!IMPORTANT]
 > **This repository contains no game files.** There is no game code, no recompiled output, no artwork, no sound and no
 > encryption key in it. You need a copy of the game that you dumped from a disc you own.
 
 > [!NOTE]
-> **Status: playable, in development.** The game starts, saves, loads and plays with mouse and keyboard or a gamepad. It
-> has not been played from beginning to end yet. A disc image alone is not enough to build it today: see
-> [What you need](#what-you-need).
+> **Status: playable, in development.** The game starts, saves, loads and plays with mouse and keyboard or a gamepad. A
+> disc image alone is not enough to build it today: see [What you need](#what-you-need).
 
 ## Contents
 
+- [What makes it different](#what-makes-it-different)
 - [Features](#features)
 - [How it works](#how-it-works)
 - [What you need](#what-you-need)
@@ -23,9 +26,39 @@ for the console's system libraries. You build it on your own computer from your 
 - [Known limits](#known-limits)
 - [Documentation](#documentation)
 - [Repository layout](#repository-layout)
+- [Use of AI tools](#use-of-ai-tools)
 - [Legal](#legal)
 - [Credits](#credits)
 - [License](#license)
+
+## What makes it different
+
+Recompiling a game replaces the console's processor. The rest of the console still has to come from somewhere, and a
+common answer is to put an emulator's hardware layer underneath: the game's code is native, but it still talks to
+emulated chips. Thawmere replaces the console's system libraries instead, so the game's calls are answered by ordinary
+native code.
+
+| When the game... | Typically, with emulated hardware | In Thawmere |
+|---|---|---|
+| plays a sound | An emulated sound processor, or a stand-in for its program, mixes the voices | A native mixer produces the sound |
+| reads the controller | An emulated Bluetooth adapter talks to an emulated Wii Remote | Native code turns your mouse, keys or gamepad into the controller's state |
+| draws a frame | An emulated graphics chip reads the commands from the console's memory | Its graphics calls go to a native library, which turns them into Vulkan commands; commands the game writes itself are decoded the same way |
+| saves | The console's storage system is emulated | A native library writes files to a folder |
+| unpacks data or moves a character's mesh | The game's code does it, translated | Native versions of the same routines can do it |
+
+Other highlights:
+
+- **One window.** Disc import, settings, controls and save states are in a menu that also opens over the
+  running game. No separate emulator has to be installed or configured.
+- **Checked against the original.** A headless mode runs the game's own graphics code beside the replacement and
+  compares the graphics registers both produce, which shows differences that the eye would miss.
+- **Tuned to your computer.** The game is compiled for your processor and can be optimised with a profile of your own
+  play. Graphics commands are decoded on a thread of their own.
+- **No game data in the source.** Addresses and data layouts are read at run time from files that stay on your
+  computer, and a guard checks every commit for game data.
+
+Some of the console remains: most of its operating system library is the game's own code, recompiled with the rest, and
+hardware behaviour is modelled where the game's code touches the hardware directly.
 
 ## Features
 
@@ -63,18 +96,7 @@ original. The Original preset goes back to 480 lines and the game's own filterin
    code.
 4. **Present.** Graphics go to Vulkan through Aurora; sound, input and the window go through SDL.
 
-What characterises this approach:
-
-- **Libraries are replaced, not chips.** Audio mixing, controllers, video, saves, console settings and disc reads are
-  native code called in place of the originals. There is no emulated sound processor and no emulated Bluetooth. The
-  console's operating system library mostly stays the game's own code, recompiled with the rest, and hardware behaviour
-  is modelled only where the game's code touches the hardware directly.
-- **Heavy work runs natively.** Decompression, matrix products and vertex skinning have native versions, and graphics
-  commands are decoded on a thread of their own.
-- **The game can be checked against itself.** A headless mode compares the graphics registers written by the game's own code
-  with those written by the replacements, which shows differences that the eye would miss.
-- **No game addresses or data layouts are in the source.** They are read at run time from files that stay on your
-  computer. A guard runs on every commit and refuses game data.
+[Architecture](docs/architecture.md) describes the parts in more detail.
 
 ## What you need
 
@@ -139,6 +161,7 @@ and the format of the bindings file, is in [Controls](docs/controls.md).
 
 | Page | Contents |
 |---|---|
+| [Architecture](docs/architecture.md) | How the parts fit together, for people who want to read or change the code |
 | [Building](docs/building.md) | Dependencies, build options, profile-guided optimisation, tests |
 | [Launcher](docs/launcher.md) | The menu, disc import, save states, backups, texture packs |
 | [Controls](docs/controls.md) | Default layouts and the bindings file |
@@ -158,6 +181,13 @@ and the format of the bindings file, is in [Controls](docs/controls.md).
 | `scripts/` | Build, tests, disc extraction and the commit guard |
 | `tests/` | Unit tests on synthetic data |
 | `docs/` | Documentation |
+
+## Use of AI tools
+
+Thawmere is developed with the help of AI tools. They were used for code, tests, analysis and documentation. The author
+directs the work, tests the game by playing it and decides what goes in. Automated tests, and for some parts
+comparisons with the game's own code, are used to check the results. [Reuse and provenance](REUSE.md) says how the
+clean-room parts were written.
 
 ## Legal
 
