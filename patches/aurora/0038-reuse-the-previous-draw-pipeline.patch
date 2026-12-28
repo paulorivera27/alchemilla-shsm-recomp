@@ -1,0 +1,399 @@
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+index 56599b1..015053e 100644
+--- a/lib/gfx/common.cpp
++++ b/lib/gfx/common.cpp
+@@ -709,7 +709,7 @@ void push_draw_command(clear::DrawData data) {
+ 
+ template <>
+ PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
+-  return find_pipeline(ShaderType::Clear, config, [=] { return create_pipeline(config); });
++  return find_pipeline(ShaderType::Clear, config, clear::create_pipeline);
+ }
+ 
+ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
+@@ -954,20 +954,19 @@ void push_draw_command(gxcore::DrawData data) {
+ 
+ template <>
+ PipelineRef pipeline_ref(const gxcore::PipelineConfig& config) {
+-  return find_pipeline(ShaderType::GXCore, config,
+-                       [=] { return gxcore::create_pipeline(config); });
++  return find_pipeline(ShaderType::GXCore, config, gxcore::create_pipeline);
+ }
+ #endif
+ 
+ template <>
+ PipelineRef pipeline_ref(const gx::PipelineConfig& config) {
+-  return find_pipeline(ShaderType::GX, config, [=] { return create_pipeline(config); });
++  return find_pipeline(ShaderType::GX, config, gx::create_pipeline);
+ }
+ 
+ #ifdef AURORA_ENABLE_RMLUI
+ template <>
+ PipelineRef pipeline_ref(const rmlui::PipelineConfig& config) {
+-  return find_pipeline(ShaderType::Rml, config, [=] { return rmlui::create_pipeline(config); });
++  return find_pipeline(ShaderType::Rml, config, rmlui::create_pipeline);
+ }
+ #endif
+ 
+diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
+index 822a560..e6647cc 100644
+--- a/lib/gfx/pipeline_cache.cpp
++++ b/lib/gfx/pipeline_cache.cpp
+@@ -432,7 +432,8 @@ static void notify_pipeline_ready(bool queued) {
+ static PipelineRef g_lastPipelineRef = std::numeric_limits<PipelineRef>::max();
+ 
+ template <typename PipelineConfig>
+-static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& config, NewPipelineCallback&& cb,
++static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& config,
++                                      CreatePipelineFn<PipelineConfig> create,
+                                       PipelinePriority priority = PipelinePriority::Normal,
+                                       std::optional<uint32_t> firstFrameUsedOverride = std::nullopt) {
+   ZoneScoped;
+@@ -505,7 +506,7 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
+       }
+     } else if (!g_hasPipelineThread && (blocking || g_pipelinesPerFrame < BuildPipelinesPerFrame)) {
+       g_pipelines.try_emplace(hash, CachedPipeline{
+-                                        .pipeline = cb(),
++                                        .pipeline = create(config),
+                                         .firstFrameUsed = firstFrameUsed,
+                                     });
+       pipelineReady = true;
+@@ -518,7 +519,7 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
+       PendingPipeline pending{
+           .hash = hash,
+           .firstFrameUsed = firstFrameUsed,
+-          .create = std::move(cb),
++          .create = [create, config] { return create(config); },
+       };
+       switch (priority) {
+       case PipelinePriority::Background:
+@@ -1031,8 +1032,9 @@ static void pipeline_worker() {
+   }
+ }
+ 
+-template <typename PipelineConfig, typename CreateFn>
+-static size_t load_pipeline_cache_entries(ShaderType type, uint32_t configVersion, CreateFn&& create) {
++template <typename PipelineConfig>
++static size_t load_pipeline_cache_entries(ShaderType type, uint32_t configVersion,
++                                          CreatePipelineFn<PipelineConfig> create) {
+   if (!prepare_pipeline_cache_db()) {
+     return 0;
+   }
+@@ -1065,7 +1067,7 @@ static size_t load_pipeline_cache_entries(ShaderType type, uint32_t configVersio
+       continue;
+     }
+ 
+-    find_pipeline_impl(type, config, [=] { return create(config); }, PipelinePriority::Background, firstFrameUsed);
++    find_pipeline_impl(type, config, create, PipelinePriority::Background, firstFrameUsed);
+     ++acceptedRows;
+   }
+ 
+@@ -1129,26 +1131,30 @@ static void stop_pipeline_cache_writer() {
+ }
+ 
+ template <>
+-PipelineRef find_pipeline(ShaderType type, const clear::PipelineConfig& config, NewPipelineCallback&& cb) {
+-  return find_pipeline_impl(type, config, std::move(cb));
++PipelineRef find_pipeline(ShaderType type, const clear::PipelineConfig& config,
++                          CreatePipelineFn<clear::PipelineConfig> create) {
++  return find_pipeline_impl(type, config, create);
+ }
+ 
+ template <>
+-PipelineRef find_pipeline(ShaderType type, const gx::PipelineConfig& config, NewPipelineCallback&& cb) {
+-  return find_pipeline_impl(type, config, std::move(cb));
++PipelineRef find_pipeline(ShaderType type, const gx::PipelineConfig& config,
++                          CreatePipelineFn<gx::PipelineConfig> create) {
++  return find_pipeline_impl(type, config, create);
+ }
+ 
+ #ifdef AURORA_ENABLE_RMLUI
+ template <>
+-PipelineRef find_pipeline(ShaderType type, const rmlui::PipelineConfig& config, NewPipelineCallback&& cb) {
+-  return find_pipeline_impl(type, config, std::move(cb), PipelinePriority::Blocking, 0);
++PipelineRef find_pipeline(ShaderType type, const rmlui::PipelineConfig& config,
++                          CreatePipelineFn<rmlui::PipelineConfig> create) {
++  return find_pipeline_impl(type, config, create, PipelinePriority::Blocking, 0);
+ }
+ #endif
+ 
+ #ifdef AURORA_ENABLE_GXCORE
+ template <>
+-PipelineRef find_pipeline(ShaderType type, const gxcore::PipelineConfig& config, NewPipelineCallback&& cb) {
+-  return find_pipeline_impl(type, config, std::move(cb));
++PipelineRef find_pipeline(ShaderType type, const gxcore::PipelineConfig& config,
++                          CreatePipelineFn<gxcore::PipelineConfig> create) {
++  return find_pipeline_impl(type, config, create);
+ }
+ #endif
+ 
+@@ -1189,6 +1195,7 @@ void shutdown_pipeline_cache() {
+   g_pipelineCacheBroken = false;
+   g_pipelinesPerFrame = 0;
+   g_gpuCachePrunePending = false;
++  g_lastPipelineRef = std::numeric_limits<PipelineRef>::max();
+   g_pipelines.clear();
+   g_pipelineQueue.clear();
+   g_backgroundPipelineQueue.clear();
+diff --git a/lib/gfx/pipeline_cache.hpp b/lib/gfx/pipeline_cache.hpp
+index 2e87f4c..6745554 100644
+--- a/lib/gfx/pipeline_cache.hpp
++++ b/lib/gfx/pipeline_cache.hpp
+@@ -25,8 +25,13 @@ void shutdown_pipeline_cache();
+ void begin_pipeline_frame();
+ void end_pipeline_frame();
+ 
++/** Creates the pipeline of a configuration. */
+ template <typename Config>
+-PipelineRef find_pipeline(ShaderType type, const Config& config, NewPipelineCallback&& cb);
++using CreatePipelineFn = wgpu::RenderPipeline (*)(const Config&);
++
++/** Returns the pipeline of config, creating or queueing it when it is new. */
++template <typename Config>
++PipelineRef find_pipeline(ShaderType type, const Config& config, CreatePipelineFn<Config> create);
+ 
+ bool get_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline);
+ 
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 97cc6d3..bc5ecee 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -2469,6 +2469,18 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
+   push_gx_draw(prim, fmt, vtxCount, vertRange, idxRange, numIndices, arraySizes);
+ }
+ 
++/** The previous draw's pipeline and what was derived from its configuration, reused while the configuration repeats. */
++struct LastPipeline {
++  PipelineConfig config;
++  ShaderInfo info;
++  gfx::PipelineRef pipeline = 0;
++  uint32_t frame = 0;
++  bool valid = false;
++};
++static LastPipeline s_lastPipeline;
++
++void forget_last_pipeline() noexcept { s_lastPipeline = {}; }
++
+ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange, gfx::Range idxRange,
+                          u32 numIndices, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
+   // Build pipeline, bind groups, and push draw command
+@@ -2500,12 +2512,22 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+ 
+   PipelineConfig config{};
+   populate_pipeline_config(config, prim, fmt);
+-  const auto info = build_shader_info(config.shaderConfig);
++  const bool samePipeline = s_lastPipeline.valid && s_lastPipeline.frame == gfx::current_frame() &&
++                            std::memcmp(&s_lastPipeline.config, &config, sizeof(config)) == 0;
++  if (!samePipeline) {
++    s_lastPipeline = {
++        .config = config,
++        .info = build_shader_info(config.shaderConfig),
++        .pipeline = gfx::pipeline_ref(config),
++        .frame = gfx::current_frame(),
++        .valid = true,
++    };
++  }
++  const auto& info = s_lastPipeline.info;
+   resolve_sampled_textures(info);
+   if (s_drawLog)
+     UNLIKELY { draw_log_draw(prim, fmt, vtxCount, info); }
+   const auto bindGroups = build_bind_groups(info);
+-  const auto pipeline = gfx::pipeline_ref(config);
+ 
+   s_lastDrawIsLineQuad = prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS;
+   uint32_t instanceCount = 1;
+@@ -2517,7 +2539,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+     instanceCount = vtxCount;
+   }
+   gfx::push_draw_command(DrawData{
+-      .pipeline = pipeline,
++      .pipeline = s_lastPipeline.pipeline,
+       .vertRange = vertRange,
+       .idxRange = idxRange,
+       .uniformRange = build_uniform(info, vertRange.offset, ranges),
+diff --git a/lib/gx/command_processor.hpp b/lib/gx/command_processor.hpp
+index 559e190..b917e2c 100644
+--- a/lib/gx/command_processor.hpp
++++ b/lib/gx/command_processor.hpp
+@@ -21,4 +21,7 @@ uint32_t process_stream(const uint8_t* data, uint32_t size, bool bigEndian);
+  */
+ void set_decode_state_only(bool on) noexcept;
+ 
++/** Forgets the previous draw's pipeline, so the next draw looks its own up; call when the pipelines are released. */
++void forget_last_pipeline() noexcept;
++
+ } // namespace aurora::gx::fifo
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index fd7f509..829d7d1 100644
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -1,4 +1,5 @@
+ #include "gx.hpp"
++#include "command_processor.hpp"
+ #include "fifo.hpp"
+ 
+ #include "pipeline.hpp"
+@@ -1009,24 +1010,21 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
+   }
+   const auto cullMode = config.shaderConfig.lineMode == 0 ? g_gxState.cullMode : GX_CULL_NONE;
+   const auto [polygonOffset, polygonOffsetScale] = polygon_offset_for_cull_mode(cullMode);
+-  config = {
+-      .msaaSamples = gfx::get_sample_count(),
+-      .shaderConfig = config.shaderConfig,
+-      .depthFunc = g_gxState.depthFunc,
+-      .cullMode = cullMode,
+-      .blendMode = g_gxState.blendMode,
+-      .blendFacSrc = g_gxState.blendFacSrc,
+-      .blendFacDst = g_gxState.blendFacDst,
+-      .blendOp = g_gxState.blendOp,
+-      .dstAlpha = g_gxState.dstAlpha,
+-      .polygonOffsetBits = std::bit_cast<uint32_t>(polygonOffset),
+-      .polygonOffsetScaleBits = std::bit_cast<uint32_t>(polygonOffsetScale),
+-      .polygonOffsetClampBits = std::bit_cast<uint32_t>(g_gxState.clamp),
+-      .depthCompare = g_gxState.depthCompare,
+-      .depthUpdate = g_gxState.depthUpdate,
+-      .alphaUpdate = g_gxState.alphaUpdate,
+-      .colorUpdate = g_gxState.colorUpdate,
+-  };
++  config.msaaSamples = gfx::get_sample_count();
++  config.depthFunc = g_gxState.depthFunc;
++  config.cullMode = cullMode;
++  config.blendMode = g_gxState.blendMode;
++  config.blendFacSrc = g_gxState.blendFacSrc;
++  config.blendFacDst = g_gxState.blendFacDst;
++  config.blendOp = g_gxState.blendOp;
++  config.dstAlpha = g_gxState.dstAlpha;
++  config.polygonOffsetBits = std::bit_cast<uint32_t>(polygonOffset);
++  config.polygonOffsetScaleBits = std::bit_cast<uint32_t>(polygonOffsetScale);
++  config.polygonOffsetClampBits = std::bit_cast<uint32_t>(g_gxState.clamp);
++  config.depthCompare = g_gxState.depthCompare;
++  config.depthUpdate = g_gxState.depthUpdate;
++  config.alphaUpdate = g_gxState.alphaUpdate;
++  config.colorUpdate = g_gxState.colorUpdate;
+ }
+ 
+ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
+@@ -1141,6 +1139,7 @@ void initialize() noexcept {
+ 
+ void shutdown() noexcept {
+   // TODO we should probably store this all in g_state.gx instead
++  fifo::forget_last_pipeline();
+   sSamplerBindGroupLayout = {};
+   sTextureBindGroupLayout = {};
+   {
+diff --git a/tests/gx_dl_test.cpp b/tests/gx_dl_test.cpp
+index cfa2703..80eb7a7 100644
+--- a/tests/gx_dl_test.cpp
++++ b/tests/gx_dl_test.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "aurora/dl.hpp"
+ #include "dolphin/gx/GXAurora.h"
++#include "gx/command_processor.hpp"
+ #include "gx/pipeline.hpp"
+ 
+ #include <cstring>
+@@ -11,8 +12,15 @@ using namespace aurora::gx::dl;
+ namespace aurora::gfx {
+ extern gx::DrawData g_testLastDraw;
+ extern uint32_t g_testDrawCount;
++extern uint32_t g_testPipelineLookups;
++extern uint32_t g_testFrame;
+ } // namespace aurora::gfx
+ 
++namespace aurora::gx {
++extern uint32_t g_testShaderInfoBuilds;
++extern uint32_t g_testUniformSize;
++} // namespace aurora::gx
++
+ namespace {
+ 
+ const GXVtxDescList kPosClrDesc[] = {
+@@ -285,6 +293,45 @@ TEST_F(GXFifoTest, DrawIndexed_RoundTripThroughProcessor) {
+   EXPECT_EQ(aurora::gfx::g_testLastDraw.instanceCount, 1u);
+ }
+ 
++/**
++ * Each draw is decoded alone, with stateDirty set after it so the next one is not merged into it. A repeated
++ * configuration keeps the pipeline and the shader info; another configuration, another frame or a forgotten pipeline
++ * looks both up again.
++ */
++TEST_F(GXFifoTest, Draw_ReusesThePipelineOnlyWhileTheConfigurationRepeats) {
++  std::vector<u8> dl;
++  draw_cmd(dl, op(GX_TRIANGLES, GX_VTXFMT0), 3, {0, 0, 1, 1, 2, 2});
++  gxState().vtxDesc[GX_VA_POS] = GX_INDEX8;
++  gxState().vtxDesc[GX_VA_CLR0] = GX_INDEX8;
++
++  const struct {
++    u32 dstAlpha;
++    uint32_t frame;
++    bool forget;
++    uint32_t lookups;
++  } draws[] = {{7, 100, true, 1},  {7, 100, false, 1}, {9, 100, false, 2}, {9, 100, false, 2},
++               {7, 100, false, 3}, {7, 101, false, 4}, {7, 101, false, 4}, {7, 101, true, 5}};
++  aurora::gfx::g_testPipelineLookups = 0;
++  aurora::gx::g_testShaderInfoBuilds = 0;
++  for (const auto& draw : draws) {
++    if (draw.forget) {
++      aurora::gx::fifo::forget_last_pipeline();
++    }
++    gxState().dstAlpha = draw.dstAlpha;
++    aurora::gfx::g_testFrame = draw.frame;
++    aurora::gfx::g_testDrawCount = 0;
++    decode_fifo(dl);
++    gxState().stateDirty = true;
++    EXPECT_EQ(aurora::gfx::g_testDrawCount, 1u);
++    EXPECT_EQ(aurora::gfx::g_testLastDraw.pipeline, draw.dstAlpha);
++    EXPECT_EQ(aurora::gfx::g_testPipelineLookups, draw.lookups);
++    EXPECT_EQ(aurora::gx::g_testShaderInfoBuilds, draw.lookups);
++    EXPECT_EQ(aurora::gx::g_testUniformSize, draw.lookups);
++  }
++  aurora::gfx::g_testFrame = 0;
++  aurora::gx::fifo::forget_last_pipeline();
++}
++
+ namespace {
+ 
+ /**
+diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
+index d1adca1..639bfff 100644
+--- a/tests/gx_test_stubs.cpp
++++ b/tests/gx_test_stubs.cpp
+@@ -110,11 +110,15 @@ void set_render_scissor(const gfx::ClipRect& scissor) noexcept { g_gxState.rende
+ // --- Shader/pipeline stubs ---
+ namespace aurora::gx {
+ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept {
+-  // No-op for tests
++  config.dstAlpha = g_gxState.dstAlpha;
+ }
+ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept { return {}; }
+-ShaderInfo build_shader_info(const ShaderConfig& config) noexcept { return {}; }
++uint32_t g_testShaderInfoBuilds = 0;
++uint32_t g_testUniformSize = 0;
++/** Returns an info whose uniformSize is the number of builds so far, so a test can tell which build a draw used. */
++ShaderInfo build_shader_info(const ShaderConfig& config) noexcept { return {.uniformSize = ++g_testShaderInfoBuilds}; }
+ gfx::Range build_uniform(const ShaderInfo& info, uint32_t vtxStart, const BindGroupRanges& ranges) noexcept {
++  g_testUniformSize = info.uniformSize;
+   return {};
+ }
+ void resolve_sampled_textures(const ShaderInfo& info) noexcept {}
+@@ -139,6 +143,9 @@ void set_scissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) noexcept {}
+ 
+ // --- Pipeline/draw command stubs ---
+ namespace aurora::gfx {
++uint32_t g_testPipelineLookups = 0;
++uint32_t g_testFrame = 0;
++uint32_t current_frame() noexcept { return g_testFrame; }
+ template <>
+ PipelineRef pipeline_ref<clear::PipelineConfig>(const clear::PipelineConfig& config) {
+   return 0;
+@@ -149,7 +156,8 @@ void push_draw_command<clear::DrawData>(clear::DrawData data) {
+ }
+ template <>
+ PipelineRef pipeline_ref<gx::PipelineConfig>(const gx::PipelineConfig& config) {
+-  return 0;
++  ++g_testPipelineLookups;
++  return config.dstAlpha;
+ }
+ gx::DrawData g_testLastDraw{};
+ uint32_t g_testDrawCount = 0;

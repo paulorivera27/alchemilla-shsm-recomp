@@ -2,3 +2,7 @@
 	path = lib/ModernGekko
 	url = https://github.com/ExpansionPak/ModernGekko.git
 	ignore = dirty
+[submodule "extern/aurora"]
+	path = extern/aurora
+	url = https://github.com/encounter/aurora.git
+	ignore = dirty

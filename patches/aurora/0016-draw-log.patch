@@ -1,0 +1,465 @@
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include "../gfx/common.hpp"
+ #include "../gfx/depth_peek.hpp"
++#include "../gfx/efb_readback.hpp"
++#include "../gfx/tex_copy_conv.hpp"
+ #include "dolphin/gx/GXAurora.h"
+ #include "gx.hpp"
+ #include "gx_fmt.hpp"
+@@ -382,6 +384,55 @@
+ static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
+ static void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
+ 
++static bool s_drawLog = false;
++static u32 s_drawLogDraws = 0;
++static u32 s_drawLogCopies = 0;
++static u32 s_drawLogReadCopy = UINT32_MAX;
++static char s_drawLogBounds[96];
++
++/**
++ * Writes one line for the texture copy just made from render pass pass: source rectangle, destination address and
++ * size, format, half-size and clear flags, stride, update masks and how the pass end resolves it; when the log was
++ * asked to read this copy, arms the readback of its texture.
++ */
++static void draw_log_copy(u32 trigger, bool clear, u32 pass) {
++  const auto& src = g_gxState.texCopySrc;
++  const char* path = "unresolved";
++  gfx::TextureHandle handle;
++  if (g_gxState.texCopyDest != nullptr) {
++    if (const auto it = g_gxState.copyTextures.find(g_gxState.texCopyDest); it != g_gxState.copyTextures.end()) {
++      handle = it->second.handle;
++    }
++  }
++  if (handle) {
++    const auto rect = map_logical_scissor(src);
++    if (gfx::tex_copy_conv::needs_conversion(g_gxState.texCopyFmt)) {
++      path = "convert";
++    } else if (handle->size.width != static_cast<u32>(rect.width) ||
++               handle->size.height != static_cast<u32>(rect.height)) {
++      path = "scale";
++    } else {
++      path = "copy";
++    }
++  }
++  std::fprintf(stderr,
++               "[drawlog] copy %u pass %u src %d,%d %dx%d dst %08x %ux%u fmt %u half %u clear %u stride %u "
++               "colour/alpha/z update %u%u%u texture %ux%u path %s\n",
++               s_drawLogCopies, pass, src.x, src.y, src.width, src.height, g_gxState.texCopyDestPhysical,
++               g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight, static_cast<u32>(g_gxState.texCopyFmt),
++               bp_get(trigger, 1, 9), clear ? 1u : 0u, bp_get(g_gxState.bpRegCache[0x4D], 10, 0),
++               g_gxState.colorUpdate ? 1u : 0u, g_gxState.alphaUpdate ? 1u : 0u, g_gxState.depthUpdate ? 1u : 0u,
++               handle ? handle->size.width : 0u, handle ? handle->size.height : 0u, path);
++  if (handle && s_drawLogCopies == s_drawLogReadCopy) {
++    if (gfx::efb_readback::can_read(handle->format)) {
++      gfx::efb_readback::read_texture_once(handle->texture, handle->format, handle->size.width, handle->size.height);
++    } else {
++      std::fprintf(stderr, "[drawlog] copy %u is not an RGBA8 texture; it cannot be read back\n", s_drawLogCopies);
++    }
++  }
++  ++s_drawLogCopies;
++}
++
+ static u32 calculate_last_vtx_size(GXVtxFmt fmt);
+ 
+ /** Bytes of the command at data[pos], or 0 while the bytes that give its length have not arrived. */
+@@ -1014,11 +1065,14 @@
+       Log.warn("STUB: display copy is not implemented");
+     } else {
+       resolve_tex_copy_destination_from_bp(value);
++      const u32 pass = gfx::current_render_pass_index();
+       if (g_gxState.texCopyDest != nullptr) {
+         copy_tex(g_gxState.texCopyDest, clear);
+       } else {
+         Log.warn("Skipping GXCopyTex with unresolved destination");
+       }
++      if (s_drawLog)
++        UNLIKELY { draw_log_copy(value, clear, pass); }
+     }
+     break;
+   }
+@@ -1853,53 +1907,45 @@
+   return plan;
+ }
+ 
++/**
++ * Walks the attributes of the vertex at cursor, in descriptor order, and returns the cursor past it. visit(attr, data,
++ * index) is called with the attribute's bytes and UINT32_MAX for a direct attribute, and with nullptr and the index for
++ * each index of an indexed one (three for NBT3 normals).
++ */
++template <typename Visit>
++static const u8* walk_vertex(const VtxFmt& vtxFmt, const u8* cursor, bool bigEndian, Visit&& visit) {
++  for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
++    const auto attr = static_cast<GXAttr>(i);
++    const auto desc = g_gxState.vtxDesc[i];
++    if (desc == GX_DIRECT) {
++      visit(attr, cursor, UINT32_MAX);
++      cursor += comp_type_size(attr, vtxFmt.attrs[i].type) * comp_cnt_count(attr, vtxFmt.attrs[i].cnt);
++    } else if (desc == GX_INDEX8 || desc == GX_INDEX16) {
++      const u32 count = (i == GX_VA_NRM && vtxFmt.attrs[i].cnt == GX_NRM_NBT3) ? 3u : 1u;
++      for (u32 n = 0; n < count; ++n) {
++        const u32 index = desc == GX_INDEX8 ? *cursor : read_u16(cursor, bigEndian);
++        cursor += desc == GX_INDEX8 ? 1 : 2;
++        visit(attr, nullptr, index);
++      }
++    }
++  }
++  return cursor;
++}
++
+ /** Reference form of calculate_indexed_array_sizes: walks every attribute of every vertex. */
+ static void calculate_indexed_array_sizes_reference(GXVtxFmt fmt, u16 vtxCount, const u8* vertices, bool bigEndian,
+                                                     std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
+   arraySizes.fill(0);
+   const auto& vtxFmt = g_gxState.vtxFmts[fmt];
+   const u8* cursor = vertices;
+-
+   for (u16 v = 0; v < vtxCount; ++v) {
+-    for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
+-      const auto attr = static_cast<GXAttr>(i);
+-      switch (g_gxState.vtxDesc[i]) {
+-      case GX_NONE:
+-        break;
+-      case GX_DIRECT:
+-        cursor += comp_type_size(attr, vtxFmt.attrs[i].type) * comp_cnt_count(attr, vtxFmt.attrs[i].cnt);
+-        break;
+-      case GX_INDEX8: {
+-        const u32 count = (i == GX_VA_NRM && vtxFmt.attrs[i].cnt == GX_NRM_NBT3) ? 3u : 1u;
+-        for (u32 n = 0; n < count; ++n) {
+-          const u32 index = *cursor++;
+-          if (i >= GX_VA_POS && i <= GX_VA_TEX7) {
+-            const auto& array = g_gxState.arrays[i];
+-            const u32 required = (index + 1u) * array.stride;
+-            if (required > arraySizes[i]) {
+-              arraySizes[i] = required;
+-            }
+-          }
+-        }
+-        break;
+-      }
+-      case GX_INDEX16: {
+-        const u32 count = (i == GX_VA_NRM && vtxFmt.attrs[i].cnt == GX_NRM_NBT3) ? 3u : 1u;
+-        for (u32 n = 0; n < count; ++n) {
+-          const u32 index = read_u16(cursor, bigEndian);
+-          cursor += 2;
+-          if (i >= GX_VA_POS && i <= GX_VA_TEX7) {
+-            const auto& array = g_gxState.arrays[i];
+-            const u32 required = (index + 1u) * array.stride;
+-            if (required > arraySizes[i]) {
+-              arraySizes[i] = required;
+-            }
+-          }
+-        }
+-        break;
+-      }
+-      }
+-    }
++    cursor = walk_vertex(vtxFmt, cursor, bigEndian, [&](GXAttr attr, const u8* data, u32 index) {
++      if (data != nullptr || attr < GX_VA_POS || attr > GX_VA_TEX7) {
++        return;
++      }
++      const u32 required = (index + 1u) * g_gxState.arrays[attr].stride;
++      arraySizes[attr] = std::max(arraySizes[attr], required);
++    });
+   }
+ }
+ 
+@@ -2004,8 +2050,156 @@
+ // Draw command handler - parses vertices inline and caches results
+ static ByteBuffer handle_draw_idx_buf;
+ 
++/** Reads one position component of type type at ptr, scaled by 2^-frac for the integer types. */
++static float draw_log_component(const u8* ptr, GXCompType type, u8 frac, bool bigEndian) {
++  const float scale = 1.f / static_cast<float>(1u << (frac & 31u));
++  switch (type) {
++  case GX_U8:
++    return static_cast<float>(*ptr) * scale;
++  case GX_S8:
++    return static_cast<float>(static_cast<s8>(*ptr)) * scale;
++  case GX_U16:
++    return static_cast<float>(read_u16(ptr, bigEndian)) * scale;
++  case GX_S16:
++    return static_cast<float>(static_cast<s16>(read_u16(ptr, bigEndian))) * scale;
++  default:
++    return read_f32(ptr, bigEndian);
++  }
++}
++
++/**
++ * Projects every vertex of a draw through its position matrix, the projection and the logical viewport and writes the
++ * bounds in EFB pixels to s_drawLogBounds; vertices behind the eye or with positions that cannot be read are counted.
++ */
++static void draw_log_bounds(GXVtxFmt fmt, u16 vtxCount, const u8* vertices, bool bigEndian) {
++  const auto& vtxFmt = g_gxState.vtxFmts[fmt];
++  const auto& posFmt = vtxFmt.attrs[GX_VA_POS];
++  const u32 posComps = posFmt.cnt == GX_POS_XYZ ? 3u : 2u;
++  const u32 posSize = comp_type_size(GX_VA_POS, posFmt.type) * posComps;
++  float x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
++  u32 skipped = 0;
++  const u8* cursor = vertices;
++  const auto& vp = g_gxState.logicalViewport;
++  const auto& pr = g_gxState.proj;
++  for (u16 v = 0; v < vtxCount; ++v) {
++    u32 mtx = g_gxState.currentPnMtx;
++    const u8* posData = nullptr;
++    bool posLe = !bigEndian;
++    cursor = walk_vertex(vtxFmt, cursor, bigEndian, [&](GXAttr attr, const u8* data, u32 index) {
++      if (attr == GX_VA_PNMTXIDX && data != nullptr) {
++        mtx = *data / 3u;
++      } else if (attr == GX_VA_POS && data != nullptr) {
++        posData = data;
++      } else if (attr == GX_VA_POS) {
++        const auto& array = g_gxState.arrays[GX_VA_POS];
++        if (array.data != nullptr && static_cast<u64>(index) * array.stride + posSize <= array.size) {
++          posData = static_cast<const u8*>(array.data) + static_cast<u64>(index) * array.stride;
++          posLe = array.le;
++        }
++      }
++    });
++    if (posData == nullptr || mtx >= MaxPnMtx) {
++      ++skipped;
++      continue;
++    }
++    const float px = draw_log_component(posData, posFmt.type, posFmt.frac, !posLe);
++    const float py = draw_log_component(posData + posSize / posComps, posFmt.type, posFmt.frac, !posLe);
++    const float pz =
++        posComps == 3 ? draw_log_component(posData + 2 * (posSize / posComps), posFmt.type, posFmt.frac, !posLe) : 0.f;
++    const auto& m = g_gxState.pnMtx[mtx].pos;
++    const float ex = m.m0.x() * px + m.m0.y() * py + m.m0.z() * pz + m.m0.w();
++    const float ey = m.m1.x() * px + m.m1.y() * py + m.m1.z() * pz + m.m1.w();
++    const float ez = m.m2.x() * px + m.m2.y() * py + m.m2.z() * pz + m.m2.w();
++    const float cx = pr.m0[0] * ex + pr.m0[1] * ey + pr.m0[2] * ez + pr.m0[3];
++    const float cy = pr.m1[0] * ex + pr.m1[1] * ey + pr.m1[2] * ez + pr.m1[3];
++    const float cw = pr.m3[0] * ex + pr.m3[1] * ey + pr.m3[2] * ez + pr.m3[3];
++    if (!(cw > 0.f)) {
++      ++skipped;
++      continue;
++    }
++    const float sx = vp.left + (cx / cw + 1.f) * 0.5f * vp.width;
++    const float sy = vp.top + (1.f - cy / cw) * 0.5f * vp.height;
++    x0 = std::min(x0, sx);
++    y0 = std::min(y0, sy);
++    x1 = std::max(x1, sx);
++    y1 = std::max(y1, sy);
++  }
++  std::snprintf(s_drawLogBounds, sizeof(s_drawLogBounds), "bounds %.1f,%.1f..%.1f,%.1f skipped %u", x0, y0, x1, y1,
++                skipped);
++}
++
++/** Writes one line per sampled texture of the draw: its guest address, object size, texel size, format and source. */
++static void draw_log_textures(const ShaderInfo& info) {
++  for (u32 i = 0; i < MaxTextures; ++i) {
++    if (!info.sampledTextures.test(i)) {
++      continue;
++    }
++    const auto& obj = g_gxState.loadedTextures[i];
++    const auto& bind = g_gxState.textures[i];
++    const auto copyIt = g_gxState.copyTextures.find(bind.texObj.data);
++    const bool fromCopy = copyIt != g_gxState.copyTextures.end() && bind.ref && copyIt->second.handle == bind.ref;
++    std::fprintf(stderr, "[drawlog]   map %u addr %08x obj %ux%u texels %ux%u fmt %u wrap %u,%u source %s %ux%u\n", i,
++                 (obj.image3 & 0x00FFFFFFu) << 5, obj.width(), obj.height(),
++                 bind.texelWidth != 0 ? bind.texelWidth : bind.texObj.width(),
++                 bind.texelHeight != 0 ? bind.texelHeight : bind.texObj.height(), obj.raw_format(),
++                 static_cast<u32>(obj.wrap_s()), static_cast<u32>(obj.wrap_t()), fromCopy ? "copy" : (bind.ref ? "ram" : "none"),
++                 bind.ref ? bind.ref->size.width : 0u, bind.ref ? bind.ref->size.height : 0u);
++  }
++}
++
++/** Writes the draw's state: pass, primitive, viewport, scissor, blend, update masks and projected bounds. */
++static void draw_log_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const ShaderInfo& info) {
++  const auto& vp = g_gxState.logicalViewport;
++  const auto& rv = g_gxState.renderViewport;
++  const auto& sc = g_gxState.logicalScissor;
++  const auto& rs = g_gxState.renderScissor;
++  std::fprintf(stderr,
++               "[drawlog] draw %u pass %u prim %02x fmt %u verts %u vp %.1f,%.1f %.1fx%.1f (render %.1f,%.1f "
++               "%.1fx%.1f) sc %d,%d %dx%d (render %d,%d %dx%d) blend %u src %u dst %u upd c%u a%u z%u test %u stages %u "
++               "indirect %u proj %s %s\n",
++               s_drawLogDraws++, gfx::current_render_pass_index(), static_cast<u32>(prim), static_cast<u32>(fmt),
++               vtxCount, vp.left, vp.top, vp.width, vp.height, rv.left, rv.top, rv.width, rv.height, sc.x, sc.y,
++               sc.width, sc.height, rs.x, rs.y, rs.width, rs.height, static_cast<u32>(g_gxState.blendMode),
++               static_cast<u32>(g_gxState.blendFacSrc), static_cast<u32>(g_gxState.blendFacDst),
++               g_gxState.colorUpdate ? 1u : 0u, g_gxState.alphaUpdate ? 1u : 0u, g_gxState.depthUpdate ? 1u : 0u,
++               g_gxState.depthCompare ? 1u : 0u, static_cast<u32>(g_gxState.numTevStages),
++               static_cast<u32>(g_gxState.numIndStages), g_gxState.projType == GX_ORTHOGRAPHIC ? "ortho" : "persp",
++               s_drawLogBounds);
++  for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
++    const auto& st = g_gxState.tevStages[i];
++    std::fprintf(stderr,
++                 "[drawlog]   stage %u coord %d map %d indirect stage %u matrix %u wrap %u,%u add previous %u\n", i,
++                 static_cast<int>(st.texCoordId), static_cast<int>(st.texMapId), static_cast<u32>(st.indTexStage),
++                 static_cast<u32>(st.indTexMtxId), static_cast<u32>(st.indTexWrapS),
++                 static_cast<u32>(st.indTexWrapT), st.indTexAddPrev ? 1u : 0u);
++  }
++  for (u32 i = 0; i < g_gxState.numIndStages && i < MaxIndStages; ++i) {
++    const auto& ind = g_gxState.indStages[i];
++    std::fprintf(stderr, "[drawlog]   indirect %u coord %d map %d\n", i, static_cast<int>(ind.texCoordId),
++                 static_cast<int>(ind.texMapId));
++  }
++  for (u32 i = 0; i < g_gxState.numTexGens && i < MaxTexCoord; ++i) {
++    const auto& t = g_gxState.texCoordScales[i];
++    std::fprintf(stderr, "[drawlog]   coord %u su size %ux%u\n", i, t.scaleS + 1u, t.scaleT + 1u);
++  }
++  draw_log_textures(info);
++}
++
++void set_draw_log(bool on, u32 readCopy) noexcept {
++  if (!on && s_drawLog && s_drawLogReadCopy != UINT32_MAX && s_drawLogCopies <= s_drawLogReadCopy) {
++    std::fprintf(stderr, "[drawlog] the frame has %u copies; copy %u is not read back\n", s_drawLogCopies,
++                 s_drawLogReadCopy);
++  }
++  s_drawLog = on;
++  s_drawLogReadCopy = readCopy;
++  s_drawLogDraws = 0;
++  s_drawLogCopies = 0;
++}
++
+ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* data, u32& pos, u32 size, bool bigEndian) {
+   ZoneScoped;
++  if (s_drawLog)
++    UNLIKELY { draw_log_bounds(fmt, vtxCount, data + pos, bigEndian); }
+   u32 vtxSize;
+   if (g_gxState.lastVtxFmt == fmt)
+     LIKELY { vtxSize = g_gxState.lastVtxSize; }
+@@ -2072,6 +2266,11 @@
+     lastDraw->vtxCount += vtxCount;
+     lastDraw->indexCount += numIndices;
+     ++gfx::g_mergedDrawCallCount;
++    if (s_drawLog)
++      UNLIKELY {
++        std::fprintf(stderr, "[drawlog] draw %u merged into the previous draw, verts %u %s\n", s_drawLogDraws++,
++                     vtxCount, s_drawLogBounds);
++      }
+     return;
+   }
+ 
+@@ -2141,6 +2340,8 @@
+   populate_pipeline_config(config, prim, fmt);
+   const auto info = build_shader_info(config.shaderConfig);
+   resolve_sampled_textures(info);
++  if (s_drawLog)
++    UNLIKELY { draw_log_draw(prim, fmt, vtxCount, info); }
+   const auto bindGroups = build_bind_groups(info);
+   const auto pipeline = gfx::pipeline_ref(config);
+ 
+--- a/lib/gx/fifo.hpp
++++ b/lib/gx/fifo.hpp
+@@ -85,6 +85,14 @@
+ // Drain the internal FIFO buffer through the command processor
+ void drain();
+ 
++/**
++ * Turns the draw log on or off: while on, every copy and draw the command processor decodes is written to stderr. When
++ * readCopy names an RGBA8 copy of the logged frame by its number in the log, the next framebuffer readback reads that
++ * copy's texture, as it is at the end of the frame, instead of the frame. Turning the log off reports a requested copy
++ * the frame never reached. Only while no decode thread runs.
++ */
++void set_draw_log(bool on, uint32_t readCopy = UINT32_MAX) noexcept;
++
+ /** Starts the decode thread. submit() then hands buffers to it; sync() and drain() wait for it. */
+ void start_worker();
+ 
+--- a/lib/gfx/common.cpp
++++ b/lib/gfx/common.cpp
+@@ -775,6 +775,8 @@
+ 
+ bool is_offscreen() noexcept { return g_inOffscreen; }
+ 
++uint32_t current_render_pass_index() noexcept { return g_currentRenderPass; }
++
+ uint32_t get_sample_count() noexcept {
+   CHECK(g_currentRenderPass != UINT32_MAX, "get_sample_count called outside of a frame");
+   return current_render_passes()[g_currentRenderPass].msaaSamples;
+--- a/lib/gfx/common.hpp
++++ b/lib/gfx/common.hpp
+@@ -277,6 +277,8 @@
+ void finish();
+ void end_frame(EndFrameCallback callback);
+ uint32_t current_frame() noexcept;
++/** Returns the index of the render pass that draws are recorded into, or UINT32_MAX outside a frame. */
++uint32_t current_render_pass_index() noexcept;
+ void render_pass(const wgpu::RenderPassEncoder& pass, uint32_t idx);
+ void after_submit() noexcept;
+ void gpu_synchronize();
+--- a/lib/gfx/efb_readback.cpp
++++ b/lib/gfx/efb_readback.cpp
+@@ -26,6 +26,9 @@
+ std::vector<uint8_t> g_pixels;
+ uint32_t g_readyWidth = 0;
+ uint32_t g_readyHeight = 0;
++wgpu::Texture g_onceTexture;
++wgpu::TextureFormat g_onceFormat = wgpu::TextureFormat::Undefined;
++wgpu::Extent3D g_onceSize;
+ 
+ void complete_map(wgpu::MapAsyncStatus status, wgpu::StringView message) {
+   std::lock_guard lock{g_mutex};
+@@ -66,6 +69,18 @@
+ }
+ } // namespace
+ 
++bool can_read(wgpu::TextureFormat format) noexcept {
++  return format == wgpu::TextureFormat::RGBA8Unorm || format == wgpu::TextureFormat::RGBA8UnormSrgb ||
++         format == wgpu::TextureFormat::BGRA8Unorm || format == wgpu::TextureFormat::BGRA8UnormSrgb;
++}
++
++void read_texture_once(wgpu::Texture texture, wgpu::TextureFormat format, uint32_t width, uint32_t height) noexcept {
++  std::lock_guard lock{g_mutex};
++  g_onceTexture = std::move(texture);
++  g_onceFormat = format;
++  g_onceSize = {width, height, 1};
++}
++
+ void request() noexcept { g_requested.store(true, std::memory_order_release); }
+ 
+ void after_submit() noexcept {
+@@ -78,15 +93,21 @@
+       // Previous copy still mapping; keep the request armed for next frame.
+       return;
+     }
+-    const auto& src = webgpu::present_source();
++    const auto& present = webgpu::present_source();
++    struct {
++      wgpu::Texture texture;
++      wgpu::TextureFormat format;
++      wgpu::Extent3D size;
++    } src{present.texture, present.format, present.size};
++    if (g_onceTexture) {
++      src = {std::move(g_onceTexture), g_onceFormat, g_onceSize};
++      g_onceTexture = {};
++    }
+     if (!src.texture) {
+       return;
+     }
+     const wgpu::TextureFormat format = src.format;
+-    if (format != wgpu::TextureFormat::RGBA8Unorm &&
+-        format != wgpu::TextureFormat::RGBA8UnormSrgb &&
+-        format != wgpu::TextureFormat::BGRA8Unorm &&
+-        format != wgpu::TextureFormat::BGRA8UnormSrgb) {
++    if (!can_read(format)) {
+       static bool warned = false;
+       if (!warned) {
+         warned = true;
+--- a/lib/gfx/efb_readback.hpp
++++ b/lib/gfx/efb_readback.hpp
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "../webgpu/gpu.hpp"
+ 
+ #include <cstdint>
+ 
+@@ -10,6 +11,13 @@
+ // Arm a readback of the next submitted frame. Any thread.
+ void request() noexcept;
+ 
++// True when a texture of this format can be read back (RGBA8 or BGRA8, linear or sRGB).
++bool can_read(wgpu::TextureFormat format) noexcept;
++
++// Reads the given texture instead of the present source at the next readback, once. For the draw log's copy dumps.
++// While an earlier readback is still being mapped, the texture is read one frame later, with that frame's content.
++void read_texture_once(wgpu::Texture texture, wgpu::TextureFormat format, uint32_t width, uint32_t height) noexcept;
++
+ // Copy the frame's present source into a readback buffer and start the map.
+ // Render worker only, after the frame's queue submit.
+ void after_submit() noexcept;

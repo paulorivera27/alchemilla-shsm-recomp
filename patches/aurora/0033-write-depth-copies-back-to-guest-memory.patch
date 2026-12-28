@@ -1,0 +1,784 @@
+diff --git a/cmake/aurora_gx.cmake b/cmake/aurora_gx.cmake
+--- a/cmake/aurora_gx.cmake
++++ b/cmake/aurora_gx.cmake
+@@ -1,6 +1,8 @@
+ add_library(aurora_gx STATIC
+         lib/gfx/clear.cpp
+         lib/gfx/common.cpp
++        lib/gfx/copy_writeback.cpp
++        lib/gfx/copy_writeback_tiles.cpp
+         lib/gfx/depth_peek.cpp
+         lib/gfx/efb_readback.cpp
+         lib/gfx/pipeline_cache.cpp
+diff --git a/include/aurora/gfx.h b/include/aurora/gfx.h
+--- a/include/aurora/gfx.h
++++ b/include/aurora/gfx.h
+@@ -65,6 +65,20 @@
+ /* Drive GPU event processing while waiting for take (no frame, no present). */
+ void aurora_pump_framebuffer_readback();
+ 
++/*
++ * Depth copy read-back (GXRuntime recomp patch): a texture copy in a depth format is also read back into the
++ * hardware's tiled layout, for the host to write to the guest memory dest. Each read-back is numbered in request order;
++ * requested returns the last number. pending is true while one numbered up to upTo is not done (drive it with
++ * aurora_pump_framebuffer_readback); take hands every ready one numbered up to upTo to fn, in number order: rows tile
++ * rows of rowBytes, packed, which belong strideBytes apart in guest memory (0 when the copy's registers give no
++ * stride); packedBytes is the tile row of the whole copy, packed.
++ */
++typedef void (*AuroraCopyReadbackFn)(const void* dest, const uint8_t* tiles, uint32_t rowBytes, uint32_t rows,
++                                     uint32_t strideBytes, uint32_t packedBytes, void* user);
++uint64_t aurora_copy_readbacks_requested();
++bool aurora_copy_readbacks_pending(uint64_t upTo);
++void aurora_take_copy_readbacks(uint64_t upTo, AuroraCopyReadbackFn fn, void* user);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
+--- a/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -1,6 +1,7 @@
+ #include "gx.hpp"
+ #include "__gx.h"
+ 
++#include "../../gfx/copy_writeback.hpp"
+ #include "../../gfx/tex_copy_conv.hpp"
+ #include "../../gfx/texture.hpp"
+ #include "../../window.hpp"
+@@ -91,10 +92,11 @@
+ 
+ /**
+  * Resolves the current render pass into texture: the source rect of the EFB, written into dstRect of the texture (the
+- * whole texture when dstRect has no width), after the destination alpha overwrite and with the copy's clears.
++ * whole texture when dstRect has no width), after the destination alpha overwrite and with the copy's clears; the
++ * result is also read back for writeback's guest memory when it names one.
+  */
+ static void resolve_copy(const gfx::TextureHandle& texture, const gfx::ClipRect& rect, GXBool clear, GXTexFmt fmt,
+-                         gfx::ClipRect dstRect) noexcept {
++                         gfx::ClipRect dstRect, gfx::CopyWriteback writeback = {}) noexcept {
+   if (g_gxState.alphaUpdate && g_gxState.dstAlpha != UINT32_MAX) {
+     if (!clear) {
+       // TODO: figure out the right behavior here.
+@@ -114,7 +116,28 @@
+   const auto clearAlpha = clear && g_gxState.alphaUpdate;
+   const auto clearDepth = clear && g_gxState.depthUpdate;
+   gfx::resolve_pass(texture, rect, clearColor, clearAlpha, clearDepth, g_gxState.clearColor, clear_depth_value(), fmt,
+-                    dstRect);
++                    dstRect, writeback);
++}
++
++/**
++ * Returns the read-back of a copy to dest in format fmt, scaled to scaledWidth x scaledHeight, from region of its copy
++ * texture: dest for the depth formats, none for the others or without dest. Numbers the read-back as requested.
++ */
++static gfx::CopyWriteback copy_writeback_target(const void* dest, GXTexFmt fmt, const gfx::ClipRect& region,
++                                                u32 scaledWidth, u32 scaledHeight) noexcept {
++  if (dest == nullptr || !gfx::copy_writeback::supported(fmt)) {
++    return {};
++  }
++  return {
++      .dest = dest,
++      .width = g_gxState.texCopyDstWidth,
++      .height = g_gxState.texCopyDstHeight,
++      .strideBytes = g_gxState.texCopyStride * 32u,
++      .scaledWidth = scaledWidth,
++      .scaledHeight = scaledHeight,
++      .region = region,
++      .sequence = gfx::copy_writeback::requested(),
++  };
+ }
+ 
+ /**
+@@ -122,8 +145,9 @@
+  * force and in the copy cache.
+  */
+ static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const gfx::ClipRect& rect,
+-                         const gfx::ClipRect& dstRect, GXBool clear) noexcept {
+-  resolve_copy(outer.handle, rect, clear, outer.format, dstRect);
++                         const gfx::ClipRect& dstRect, u32 dstWidth, u32 dstHeight, GXBool clear) noexcept {
++  resolve_copy(outer.handle, rect, clear, outer.format, dstRect,
++               copy_writeback_target(dest, outer.format, dstRect, dstWidth, dstHeight));
+   ++outer.revision;
+   const GXState::CopyTextureKey key{
+       .dest = dest,
+@@ -147,7 +171,7 @@
+                  filled.width > 0
+                      ? filled
+                      : gfx::ClipRect{0, 0, static_cast<int32_t>(dstWidth), static_cast<int32_t>(dstHeight)},
+-                 clear);
++                 dstWidth, dstHeight, clear);
+     return;
+   }
+ 
+@@ -177,7 +201,8 @@
+   handle.height = g_gxState.texCopyDstHeight;
+   handle.format = texCopyFmt;
+   handle.stride = g_gxState.texCopyStride;
+-  resolve_copy(handle.handle, rect, clear, texCopyFmt, filled);
++  resolve_copy(handle.handle, rect, clear, texCopyFmt, filled,
++               copy_writeback_target(dest, texCopyFmt, filled, dstWidth, dstHeight));
+   ++handle.revision;
+   g_gxState.copyTextures[dest] = handle;
+ }
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+--- a/lib/gfx/common.cpp
++++ b/lib/gfx/common.cpp
+@@ -1,6 +1,7 @@
+ #include "common.hpp"
+ 
+ #include "clear.hpp"
++#include "copy_writeback.hpp"
+ #include "depth_peek.hpp"
+ #include "efb_readback.hpp"
+ #include "../internal.hpp"
+@@ -207,6 +208,7 @@
+   GXTexFmt resolveFormat = GX_TF_RGBA8;
+   ClipRect resolveRect;
+   ClipRect resolveDstRect{};
++  CopyWriteback resolveWriteback{};
+   Range resolveUniformRange;
+   Vec4<float> clearColorValue{0.f, 0.f, 0.f, 0.f};
+   float clearDepthValue = gx::UseReversedZ ? 0.f : 1.f;
+@@ -710,12 +712,14 @@
+ }
+ 
+ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
+-                  Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat, ClipRect dstRect) {
++                  Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat, ClipRect dstRect,
++                  CopyWriteback writeback) {
+   // Resolve current render pass
+   auto& prevPass = current_render_passes()[g_currentRenderPass];
+   prevPass.resolveTarget = std::move(texture);
+   prevPass.resolveRect = rect;
+   prevPass.resolveDstRect = dstRect;
++  prevPass.resolveWriteback = writeback;
+   prevPass.resolveFormat = resolveFormat;
+   // Push UV transform uniform for tex_copy_conv (crop region in UV space)
+   const auto srcW = static_cast<float>(prevPass.targetSize.width);
+@@ -1739,12 +1743,14 @@
+       };
+       cmd.CopyTextureToTexture(&src, &dst, &size);
+     }
++    copy_writeback::encode(cmd, passInfo.resolveTarget, passInfo.resolveFormat, passInfo.resolveWriteback);
+   }
+ }
+ 
+ void after_submit() noexcept {
+   depth_peek::after_submit();
+   efb_readback::after_submit();
++  copy_writeback::after_submit();
+ }
+ 
+ void gpu_synchronize() { render_worker::synchronize(); }
+@@ -2020,4 +2026,9 @@
+ }
+ 
+ void aurora_pump_framebuffer_readback() { aurora::gfx::enqueue_process_events(); }
++uint64_t aurora_copy_readbacks_requested() { return aurora::gfx::copy_writeback::last_requested(); }
++bool aurora_copy_readbacks_pending(uint64_t upTo) { return aurora::gfx::copy_writeback::pending(upTo); }
++void aurora_take_copy_readbacks(uint64_t upTo, AuroraCopyReadbackFn fn, void* user) {
++  aurora::gfx::copy_writeback::take(upTo, fn, user);
++}
+ float aurora_get_fps() { return aurora::gfx::calculate_fps(); }
+diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
+--- a/lib/gfx/common.hpp
++++ b/lib/gfx/common.hpp
+@@ -285,9 +285,25 @@
+ void gpu_synchronize();
+ void after_present() noexcept;
+ float calculate_fps() noexcept;
++/**
++ * Guest memory that a resolved copy of width x height texels, scaled to scaledWidth x scaledHeight, is read back for,
++ * its tile rows strideBytes apart (0 when unknown), from region of the copy texture (the whole texture when region has
++ * no width), under the read-back number sequence; none without dest. A region smaller than the scaled copy holds its
++ * top-left share of the texels.
++ */
++struct CopyWriteback {
++  const void* dest = nullptr;
++  uint32_t width = 0;
++  uint32_t height = 0;
++  uint32_t strideBytes = 0;
++  uint32_t scaledWidth = 0;
++  uint32_t scaledHeight = 0;
++  ClipRect region{};
++  uint64_t sequence = 0;
++};
+ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
+                   Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat = GX_TF_RGBA8,
+-                  ClipRect dstRect = {});
++                  ClipRect dstRect = {}, CopyWriteback writeback = {});
+ 
+ struct ColorPassDescriptor {
+   const char* label = nullptr;
+diff --git a/lib/gfx/copy_writeback.cpp b/lib/gfx/copy_writeback.cpp
+new file mode 100644
+--- /dev/null
++++ b/lib/gfx/copy_writeback.cpp
+@@ -0,0 +1,191 @@
++#include "copy_writeback.hpp"
++
++#include "texture.hpp"
++#include "../internal.hpp"
++#include "../webgpu/gpu.hpp"
++
++#include <algorithm>
++#include <iterator>
++#include <memory>
++#include <mutex>
++#include <set>
++#include <vector>
++
++namespace aurora::gfx::copy_writeback {
++namespace {
++Module Log("aurora::gfx::copy_writeback");
++
++struct Readback {
++  wgpu::Buffer buffer;
++  uint64_t byteSize;
++  uint32_t bytesPerRow;
++  uint32_t regionWidth;
++  uint32_t regionHeight;
++  uint32_t width;
++  uint32_t height;
++  GXTexFmt fmt;
++  CopyWriteback target;
++};
++
++struct Ready {
++  uint64_t sequence;
++  const void* dest;
++  uint32_t strideBytes;
++  uint32_t packedBytes;
++  Tiles tiles;
++};
++
++std::vector<std::unique_ptr<Readback>> g_recorded;
++std::mutex g_mutex;
++uint64_t g_lastRequested = 0;
++std::set<uint64_t> g_outstanding;
++std::vector<Ready> g_ready;
++
++/** Counts read-back sequence as done, ready or not. */
++void finished(uint64_t sequence) noexcept {
++  std::lock_guard lock{g_mutex};
++  g_outstanding.erase(sequence);
++}
++
++/** Encodes a mapped readback into tiles for take and releases it. */
++void complete(wgpu::MapAsyncStatus status, wgpu::StringView message, Readback* raw) {
++  const std::unique_ptr<Readback> readback{raw};
++  if (status == wgpu::MapAsyncStatus::Success) {
++    const auto* mapped = static_cast<const uint8_t*>(readback->buffer.GetConstMappedRange(0, readback->byteSize));
++    if (mapped != nullptr) {
++      Ready ready{
++          .sequence = readback->target.sequence,
++          .dest = readback->target.dest,
++          .strideBytes = readback->target.strideBytes,
++          .packedBytes = tile_row_bytes(readback->fmt, readback->target.width),
++          .tiles = encode_tiles(mapped, readback->bytesPerRow, readback->regionWidth, readback->regionHeight,
++                                readback->fmt, readback->width, readback->height),
++      };
++      std::lock_guard lock{g_mutex};
++      g_ready.push_back(std::move(ready));
++    }
++    readback->buffer.Unmap();
++  } else if (status != wgpu::MapAsyncStatus::CallbackCancelled && status != wgpu::MapAsyncStatus::Aborted) {
++    Log.warn("copy read-back mapping failed: {}", message);
++  }
++  finished(readback->target.sequence);
++}
++} // namespace
++
++uint64_t requested() noexcept {
++  std::lock_guard lock{g_mutex};
++  const uint64_t sequence = ++g_lastRequested;
++  g_outstanding.insert(sequence);
++  return sequence;
++}
++
++uint64_t last_requested() noexcept {
++  std::lock_guard lock{g_mutex};
++  return g_lastRequested;
++}
++
++void encode(const wgpu::CommandEncoder& cmd, const TextureHandle& texture, GXTexFmt fmt,
++            const CopyWriteback& target) noexcept {
++  if (target.dest == nullptr) {
++    return;
++  }
++  if (!texture || target.width == 0 || target.height == 0 || !supported(fmt) ||
++      texture->format != wgpu::TextureFormat::RGBA8Unorm) {
++    static bool warned = false;
++    if (!warned) {
++      warned = true;
++      Log.warn("copy read-back skipped: no RGBA8 converted copy");
++    }
++    finished(target.sequence);
++    return;
++  }
++  const uint32_t x = std::min<uint32_t>(target.region.x, texture->size.width);
++  const uint32_t y = std::min<uint32_t>(target.region.y, texture->size.height);
++  const uint32_t regionWidth =
++      target.region.width > 0 ? std::min<uint32_t>(target.region.width, texture->size.width - x) : texture->size.width;
++  const uint32_t regionHeight = target.region.height > 0
++                                    ? std::min<uint32_t>(target.region.height, texture->size.height - y)
++                                    : texture->size.height;
++  if (regionWidth == 0 || regionHeight == 0) {
++    finished(target.sequence);
++    return;
++  }
++  const uint32_t bytesPerRow = (regionWidth * 4u + 255u) & ~255u;
++  const uint64_t byteSize = static_cast<uint64_t>(bytesPerRow) * regionHeight;
++  const wgpu::BufferDescriptor bufferDescriptor{
++      .label = "Copy read-back buffer",
++      .usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst,
++      .size = byteSize,
++  };
++  auto buffer = webgpu::g_device.CreateBuffer(&bufferDescriptor);
++  if (!buffer) {
++    finished(target.sequence);
++    return;
++  }
++  const wgpu::TexelCopyTextureInfo src{
++      .texture = texture->texture,
++      .origin = {.x = x, .y = y},
++  };
++  const wgpu::TexelCopyBufferInfo dst{
++      .layout =
++          {
++              .offset = 0,
++              .bytesPerRow = bytesPerRow,
++              .rowsPerImage = regionHeight,
++          },
++      .buffer = buffer,
++  };
++  const wgpu::Extent3D extent{
++      .width = regionWidth,
++      .height = regionHeight,
++      .depthOrArrayLayers = 1,
++  };
++  cmd.CopyTextureToBuffer(&src, &dst, &extent);
++  g_recorded.push_back(std::make_unique<Readback>(Readback{
++      .buffer = std::move(buffer),
++      .byteSize = byteSize,
++      .bytesPerRow = bytesPerRow,
++      .regionWidth = regionWidth,
++      .regionHeight = regionHeight,
++      .width = region_share(target.width, regionWidth, target.scaledWidth),
++      .height = region_share(target.height, regionHeight, target.scaledHeight),
++      .fmt = fmt,
++      .target = target,
++  }));
++}
++
++void after_submit() noexcept {
++  for (auto& readback : g_recorded) {
++    const wgpu::Buffer buffer = readback->buffer;
++    const uint64_t byteSize = readback->byteSize;
++    buffer.MapAsync(wgpu::MapMode::Read, 0, byteSize, wgpu::CallbackMode::AllowSpontaneous, complete,
++                    readback.release());
++  }
++  g_recorded.clear();
++}
++
++bool pending(uint64_t upTo) noexcept {
++  std::lock_guard lock{g_mutex};
++  return !g_outstanding.empty() && *g_outstanding.begin() <= upTo;
++}
++
++void take(uint64_t upTo,
++          void (*fn)(const void* dest, const uint8_t* tiles, uint32_t rowBytes, uint32_t rows, uint32_t strideBytes,
++                     uint32_t packedBytes, void* user),
++          void* user) {
++  std::vector<Ready> ready;
++  {
++    std::lock_guard lock{g_mutex};
++    const auto later = std::stable_partition(g_ready.begin(), g_ready.end(),
++                                             [upTo](const Ready& item) { return item.sequence <= upTo; });
++    ready.assign(std::make_move_iterator(g_ready.begin()), std::make_move_iterator(later));
++    g_ready.erase(g_ready.begin(), later);
++  }
++  std::sort(ready.begin(), ready.end(), [](const Ready& a, const Ready& b) { return a.sequence < b.sequence; });
++  for (const Ready& item : ready) {
++    fn(item.dest, item.tiles.bytes.data(), item.tiles.rowBytes, item.tiles.rows, item.strideBytes, item.packedBytes,
++       user);
++  }
++}
++
++} // namespace aurora::gfx::copy_writeback
+diff --git a/lib/gfx/copy_writeback.hpp b/lib/gfx/copy_writeback.hpp
+new file mode 100644
+--- /dev/null
++++ b/lib/gfx/copy_writeback.hpp
+@@ -0,0 +1,72 @@
++#pragma once
++
++#include "common.hpp"
++
++#include <dolphin/gx/GXEnum.h>
++
++#include <cstdint>
++#include <vector>
++
++/** Depth texture copies read back into the hardware's tiled texture layout, handed to the host to write to guest
++ * memory. */
++namespace aurora::gfx::copy_writeback {
++
++/** A copy in the hardware's tiled layout: rows rows of tiles, each rowBytes long, packed one after another. */
++struct Tiles {
++  uint32_t rowBytes = 0;
++  uint32_t rows = 0;
++  std::vector<uint8_t> bytes;
++};
++
++/** True when a copy in format fmt is read back: the depth copy formats of 8, 16 and 32 bits. */
++bool supported(GXTexFmt fmt) noexcept;
++
++/**
++ * Returns a copy of width x height texels in format fmt laid out in tiles, from rgba, the converted copy's RGBA8
++ * pixels: a region of regionWidth x regionHeight pixels, rows bytesPerRow apart. Each texel takes the region's pixel
++ * nearest its centre; texels of partial tiles past the copy repeat its last row or column.
++ */
++Tiles encode_tiles(const uint8_t* rgba, uint32_t bytesPerRow, uint32_t regionWidth, uint32_t regionHeight, GXTexFmt fmt,
++                   uint32_t width, uint32_t height);
++
++/** Returns the bytes of one tile row of a copy width texels wide in format fmt, 0 for a format not read back. */
++uint32_t tile_row_bytes(GXTexFmt fmt, uint32_t width) noexcept;
++
++/**
++ * Returns the texels of a copy extent texels long that the top-left part pixels of it hold, the whole copy being whole
++ * pixels long when scaled: all of them when whole is 0 or part covers it, else the share rounded up, at least 1.
++ */
++uint32_t region_share(uint32_t extent, uint32_t part, uint32_t whole) noexcept;
++
++/**
++ * Returns the number of a read-back about to be resolved, one more than the last; pending until it is done. Any thread.
++ */
++uint64_t requested() noexcept;
++
++/** Returns the number of the last read-back requested. Any thread. */
++uint64_t last_requested() noexcept;
++
++/**
++ * Records into cmd a copy of the target's region of texture, the converted result of a copy in format fmt, into a
++ * readback buffer, mapped once the frame's commands are submitted; the texels the region holds are read back. Render
++ * worker only, while encoding the frame.
++ */
++void encode(const wgpu::CommandEncoder& cmd, const TextureHandle& texture, GXTexFmt fmt,
++            const CopyWriteback& target) noexcept;
++
++/** Maps the readback buffers recorded for the submitted frame. Render worker only, after the frame's submit. */
++void after_submit() noexcept;
++
++/** True while a read-back numbered up to upTo is not done. Any thread. */
++bool pending(uint64_t upTo) noexcept;
++
++/**
++ * Hands every ready read-back numbered up to upTo to fn with user, in number order, and forgets them: its tiles, the
++ * stride its registers give (0 for none) and the whole copy's packed tile row. Any thread.
++ */
++void take(uint64_t upTo,
++          void (*fn)(const void* dest, const uint8_t* tiles, uint32_t rowBytes, uint32_t rows, uint32_t strideBytes,
++                     uint32_t packedBytes, void* user),
++          void* user);
++
++} // namespace aurora::gfx::copy_writeback
+diff --git a/lib/gfx/copy_writeback_tiles.cpp b/lib/gfx/copy_writeback_tiles.cpp
+new file mode 100644
+--- /dev/null
++++ b/lib/gfx/copy_writeback_tiles.cpp
+@@ -0,0 +1,115 @@
++#include "copy_writeback.hpp"
++
++#include <algorithm>
++
++namespace aurora::gfx::copy_writeback {
++namespace {
++struct TileLayout {
++  uint32_t width;
++  uint32_t height;
++  uint32_t bytes;
++};
++
++/** Returns the tile of format fmt: 8x4 texels of one byte, 4x4 of two, or 4x4 of four in two 32-byte planes. */
++TileLayout tile_layout(GXTexFmt fmt) noexcept {
++  switch (fmt) {
++  case GX_TF_Z8:
++  case GX_CTF_Z8M:
++  case GX_CTF_Z8L:
++    return {8, 4, 32};
++  case GX_TF_Z24X8:
++    return {4, 4, 64};
++  default:
++    return {4, 4, 32};
++  }
++}
++
++/**
++ * Writes texel index of a tile from rgba, the converted copy's pixel: red for 8-bit formats; alpha then red, the
++ * converter's low and high depth bytes, for 16-bit ones; alpha and red, then green and blue in the second plane, for
++ * 32-bit ones.
++ */
++void write_texel(GXTexFmt fmt, const uint8_t* rgba, uint8_t* tile, uint32_t index) noexcept {
++  switch (fmt) {
++  case GX_TF_Z8:
++  case GX_CTF_Z8M:
++  case GX_CTF_Z8L:
++    tile[index] = rgba[0];
++    break;
++  case GX_TF_Z24X8:
++    tile[index * 2] = rgba[3];
++    tile[index * 2 + 1] = rgba[0];
++    tile[32 + index * 2] = rgba[1];
++    tile[32 + index * 2 + 1] = rgba[2];
++    break;
++  default:
++    tile[index * 2] = rgba[3];
++    tile[index * 2 + 1] = rgba[0];
++    break;
++  }
++}
++
++/** Returns the pixel of a region extent nearest to the centre of texel index of a copy extent. */
++uint32_t nearest(uint32_t index, uint32_t copyExtent, uint32_t regionExtent) noexcept {
++  return std::min<uint32_t>(static_cast<uint32_t>((2ull * index + 1) * regionExtent / (2ull * copyExtent)),
++                            regionExtent - 1);
++}
++} // namespace
++
++bool supported(GXTexFmt fmt) noexcept {
++  switch (fmt) {
++  case GX_TF_Z8:
++  case GX_CTF_Z8M:
++  case GX_CTF_Z8L:
++  case GX_TF_Z16:
++  case GX_CTF_Z16L:
++  case GX_TF_Z24X8:
++    return true;
++  default:
++    return false;
++  }
++}
++
++uint32_t tile_row_bytes(GXTexFmt fmt, uint32_t width) noexcept {
++  if (!supported(fmt)) {
++    return 0;
++  }
++  const auto [tileWidth, tileHeight, tileBytes] = tile_layout(fmt);
++  return (width + tileWidth - 1) / tileWidth * tileBytes;
++}
++
++Tiles encode_tiles(const uint8_t* rgba, uint32_t bytesPerRow, uint32_t regionWidth, uint32_t regionHeight, GXTexFmt fmt,
++                   uint32_t width, uint32_t height) {
++  Tiles tiles;
++  if (rgba == nullptr || regionWidth == 0 || regionHeight == 0 || width == 0 || height == 0 || !supported(fmt)) {
++    return tiles;
++  }
++  const auto [tileWidth, tileHeight, tileBytes] = tile_layout(fmt);
++  const uint32_t tilesX = (width + tileWidth - 1) / tileWidth;
++  tiles.rows = (height + tileHeight - 1) / tileHeight;
++  tiles.rowBytes = tilesX * tileBytes;
++  tiles.bytes.resize(static_cast<size_t>(tiles.rowBytes) * tiles.rows);
++  for (uint32_t ty = 0; ty < tiles.rows; ++ty) {
++    for (uint32_t tx = 0; tx < tilesX; ++tx) {
++      uint8_t* tile = tiles.bytes.data() + static_cast<size_t>(ty) * tiles.rowBytes + tx * tileBytes;
++      for (uint32_t y = 0; y < tileHeight; ++y) {
++        const uint32_t sy = nearest(std::min(ty * tileHeight + y, height - 1), height, regionHeight);
++        for (uint32_t x = 0; x < tileWidth; ++x) {
++          const uint32_t sx = nearest(std::min(tx * tileWidth + x, width - 1), width, regionWidth);
++          write_texel(fmt, rgba + static_cast<size_t>(sy) * bytesPerRow + sx * 4u, tile, y * tileWidth + x);
++        }
++      }
++    }
++  }
++  return tiles;
++}
++
++uint32_t region_share(uint32_t extent, uint32_t part, uint32_t whole) noexcept {
++  if (whole == 0 || part >= whole) {
++    return extent;
++  }
++  const uint64_t texels = (static_cast<uint64_t>(extent) * part + whole - 1) / whole;
++  return static_cast<uint32_t>(std::clamp<uint64_t>(texels, 1, extent));
++}
++
++} // namespace aurora::gfx::copy_writeback
+diff --git a/lib/gfx/texture.cpp b/lib/gfx/texture.cpp
+--- a/lib/gfx/texture.cpp
++++ b/lib/gfx/texture.cpp
+@@ -191,7 +191,7 @@
+   };
+   const wgpu::TextureDescriptor textureDescriptor{
+       .label = label,
+-      .usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::RenderAttachment,
++      .usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc,
+       .dimension = wgpu::TextureDimension::e2D,
+       .size = size,
+       .format = wgpuFormat,
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -760,6 +760,7 @@
+ 
+   const void* destData = nullptr;
+   u32 available = 0;
++  g_gxState.texCopyDest = nullptr;
+   if (recomp::resolve_guest_address(g_gxState.texCopyDestPhysical, byteSize, recomp::AddressSpace::Physical,
+                                      recomp::ResourceKind::CopyDestination, &destData, &available)) {
+     g_gxState.texCopyDest = destData;
+@@ -2692,6 +2693,7 @@
+   } else if (subCmd == GX_AURORA_LOAD_COPY_DEST) {
+     CHECK(pos + 8 <= size, "GX_AURORA_LOAD_COPY_DEST read overrun");
+     g_gxState.texCopyDest = reinterpret_cast<const void*>(read_u64(data + pos, bigEndian));
++    g_gxState.texCopyDestPhysical = UINT32_MAX;
+     pos += 8;
+   } else if (subCmd == GX_AURORA_REQUEST_DEPTH_SNAPSHOT) {
+     if (s_stateOnly) {
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -45,6 +45,9 @@
+     ../lib/gx/attr_fmt.cpp
+     ../lib/gx/dl.cpp
+     gx_dl_test.cpp
++    # Copy read-back tile layout
++    ../lib/gfx/copy_writeback_tiles.cpp
++    copy_writeback_test.cpp
+   )
+ 
+   if (AURORA_RECOMP_TEST_SOURCES)
+diff --git a/tests/copy_writeback_test.cpp b/tests/copy_writeback_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/copy_writeback_test.cpp
+@@ -0,0 +1,97 @@
++#include "gfx/copy_writeback.hpp"
++
++#include <gtest/gtest.h>
++
++#include <vector>
++
++using aurora::gfx::copy_writeback::encode_tiles;
++using aurora::gfx::copy_writeback::region_share;
++using aurora::gfx::copy_writeback::tile_row_bytes;
++
++namespace {
++/** Returns width x height RGBA8 pixels, rows packed, whose channels encode the pixel position. */
++std::vector<uint8_t> pixels(uint32_t width, uint32_t height) {
++  std::vector<uint8_t> out(width * height * 4u);
++  for (uint32_t y = 0; y < height; ++y) {
++    for (uint32_t x = 0; x < width; ++x) {
++      uint8_t* p = out.data() + (y * width + x) * 4u;
++      p[0] = static_cast<uint8_t>(0x10 * y + x);
++      p[1] = static_cast<uint8_t>(0x40 + x);
++      p[2] = static_cast<uint8_t>(0x80 + y);
++      p[3] = static_cast<uint8_t>(0xC0 + x + y);
++    }
++  }
++  return out;
++}
++} // namespace
++
++TEST(CopyWriteback, Z16TilesAreFourByFourAlphaThenRed) {
++  const auto rgba = pixels(8, 4);
++  const auto tiles = encode_tiles(rgba.data(), 8 * 4, 8, 4, GX_TF_Z16, 8, 4);
++  ASSERT_EQ(tiles.rowBytes, 64u);
++  ASSERT_EQ(tiles.rows, 1u);
++  ASSERT_EQ(tiles.bytes.size(), 64u);
++  const uint32_t index = 2 * 4 + 1;
++  EXPECT_EQ(tiles.bytes[32 + index * 2], 0xC0 + 5 + 2);
++  EXPECT_EQ(tiles.bytes[32 + index * 2 + 1], 0x10 * 2 + 5);
++  EXPECT_EQ(tiles.bytes[0], 0xC0);
++  EXPECT_EQ(tiles.bytes[1], 0x00);
++}
++
++TEST(CopyWriteback, Z8TilesAreEightByFourRed) {
++  const auto rgba = pixels(8, 4);
++  const auto tiles = encode_tiles(rgba.data(), 8 * 4, 8, 4, GX_TF_Z8, 8, 4);
++  ASSERT_EQ(tiles.rowBytes, 32u);
++  ASSERT_EQ(tiles.rows, 1u);
++  EXPECT_EQ(tiles.bytes[3 * 8 + 6], 0x10 * 3 + 6);
++}
++
++TEST(CopyWriteback, Z24X8TilesHaveAlphaRedThenGreenBluePlanes) {
++  const auto rgba = pixels(4, 4);
++  const auto tiles = encode_tiles(rgba.data(), 4 * 4, 4, 4, GX_TF_Z24X8, 4, 4);
++  ASSERT_EQ(tiles.rowBytes, 64u);
++  const uint32_t index = 1 * 4 + 2;
++  EXPECT_EQ(tiles.bytes[index * 2], 0xC0 + 2 + 1);
++  EXPECT_EQ(tiles.bytes[index * 2 + 1], 0x10 * 1 + 2);
++  EXPECT_EQ(tiles.bytes[32 + index * 2], 0x40 + 2);
++  EXPECT_EQ(tiles.bytes[32 + index * 2 + 1], 0x80 + 1);
++}
++
++TEST(CopyWriteback, ScaledRegionTakesThePixelNearestEachTexelCentre) {
++  const auto rgba = pixels(8, 8);
++  const auto tiles = encode_tiles(rgba.data(), 8 * 4, 8, 8, GX_TF_Z8, 4, 4);
++  ASSERT_EQ(tiles.rowBytes, 32u);
++  EXPECT_EQ(tiles.bytes[1 * 8 + 1], 0x10 * 3 + 3);
++  EXPECT_EQ(tiles.bytes[3 * 8 + 3], 0x10 * 7 + 7);
++}
++
++TEST(CopyWriteback, PartialTilesRepeatTheLastColumnAndRow) {
++  const auto rgba = pixels(5, 3);
++  const auto tiles = encode_tiles(rgba.data(), 5 * 4, 5, 3, GX_TF_Z8, 5, 3);
++  ASSERT_EQ(tiles.rowBytes, 32u);
++  ASSERT_EQ(tiles.rows, 1u);
++  EXPECT_EQ(tiles.bytes[0 * 8 + 7], 0x10 * 0 + 4);
++  EXPECT_EQ(tiles.bytes[3 * 8 + 2], 0x10 * 2 + 2);
++}
++
++TEST(CopyWriteback, OtherFormatsAreNotEncoded) {
++  const auto rgba = pixels(4, 4);
++  EXPECT_TRUE(encode_tiles(rgba.data(), 4 * 4, 4, 4, GX_TF_RGBA8, 4, 4).bytes.empty());
++  EXPECT_TRUE(encode_tiles(rgba.data(), 4 * 4, 4, 4, GX_CTF_Z4, 4, 4).bytes.empty());
++}
++
++TEST(CopyWriteback, RegionShareCoversTheFilledPartOnly) {
++  EXPECT_EQ(region_share(256, 576, 576), 256u);
++  EXPECT_EQ(region_share(256, 0, 0), 256u);
++  EXPECT_EQ(region_share(256, 288, 576), 128u);
++  EXPECT_EQ(region_share(256, 289, 576), 129u);
++  EXPECT_EQ(region_share(256, 1, 576), 1u);
++  EXPECT_EQ(region_share(4, 900, 576), 4u);
++}
++
++TEST(CopyWriteback, TileRowBytesFollowTheFormatsTiles) {
++  EXPECT_EQ(tile_row_bytes(GX_TF_Z16, 256), 64u * 32u);
++  EXPECT_EQ(tile_row_bytes(GX_TF_Z8, 10), 2u * 32u);
++  EXPECT_EQ(tile_row_bytes(GX_TF_Z24X8, 4), 64u);
++  EXPECT_EQ(tile_row_bytes(GX_TF_RGBA8, 64), 0u);
++}
+diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
+--- a/tests/gx_test_stubs.cpp
++++ b/tests/gx_test_stubs.cpp
+@@ -5,6 +5,7 @@
+ #include "gx/gx.hpp"
+ #include "gfx/clear.hpp"
+ #include "gfx/common.hpp"
++#include "gfx/copy_writeback.hpp"
+ #include "gfx/depth_peek.hpp"
+ #include "gfx/efb_readback.hpp"
+ #include "gfx/tex_copy_conv.hpp"
+@@ -162,6 +163,11 @@
+ }
+ } // namespace aurora::gfx
+ 
++// --- Copy read-back stub ---
++namespace aurora::gfx::copy_writeback {
++uint64_t requested() noexcept { return 0; }
++} // namespace aurora::gfx::copy_writeback
++
+ // --- TextureBind::get_descriptor ---
+ namespace aurora::gfx {
+ wgpu::SamplerDescriptor TextureBind::get_descriptor() const noexcept { return wgpu::SamplerDescriptor{}; }
+@@ -186,7 +192,8 @@
+ void queue_texture_upload_data(const uint8_t* data, size_t length, uint32_t bytesPerRow, uint32_t rowsPerImage,
+                                wgpu::TexelCopyTextureInfo tex, wgpu::Extent3D size) {}
+ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
+-                  Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat, ClipRect dstRect) {}
++                  Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat, ClipRect dstRect,
++                  CopyWriteback writeback) {}
+ void queue_palette_conv(tex_palette_conv::ConvRequest req) {}
+ void begin_offscreen(uint32_t width, uint32_t height) {}
+ void end_offscreen() {}

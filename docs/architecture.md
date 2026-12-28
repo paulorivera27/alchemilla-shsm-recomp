@@ -126,9 +126,10 @@ game's own saves. They contain the game's memory and must not be shared.
 
 ## Third-party code
 
-`lib/ModernGekko` is a submodule pinned to one commit. It brings DolRecomp, the processor runtime and Aurora. Changes to
-them are kept as patch files in `patches/` and applied by the build, so that the difference from the original stays
-visible. [patches/README.md](../patches/README.md) describes them.
+Two submodules, each pinned to one commit, bring the third-party code: `lib/ModernGekko` has DolRecomp and the
+processor runtime, `extern/aurora` is Aurora. Changes to them are kept as patch files in `patches/` and applied by the
+build, so that the difference from the original stays visible. [patches/README.md](../patches/README.md) describes
+them.
 
 ## Checks
 

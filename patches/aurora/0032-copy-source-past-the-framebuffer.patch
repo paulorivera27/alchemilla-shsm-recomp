@@ -1,0 +1,89 @@
+diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
+--- a/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -29,6 +29,41 @@
+   const auto scaledHeight = std::max<u32>(static_cast<u32>(std::lround(static_cast<float>(logicalHeight) * scaleY)), 1);
+   return {scaledWidth, scaledHeight};
+ }
++
++/**
++ * Returns the part of a copy's scaled destination dstWidth x dstHeight that the copy's source fills when the source
++ * rectangle reaches past the framebuffer: the rows and columns inside it land one to one in the top-left part, as on
++ * hardware. A copy without box filter fills exactly the clamped source rect mapped, so no scaling is needed; a box
++ * filtered one fills its share, at least one texel each way. Returns an empty rect when the source lies inside the
++ * framebuffer or nothing of it does.
++ */
++aurora::gfx::ClipRect filled_copy_dst(const aurora::gfx::ClipRect& mapped, u32 dstWidth, u32 dstHeight) {
++  const auto& src = g_gxState.texCopySrc;
++  const auto [fbWidth, fbHeight] = aurora::gx::logical_fb_size();
++  if (g_gxState.viewportPolicy == AURORA_VIEWPORT_NATIVE || src.width <= 0 || src.height <= 0 || fbWidth == 0 ||
++      fbHeight == 0) {
++    return {};
++  }
++  const auto inside = [](int32_t start, int32_t size, u32 limit) {
++    return std::clamp<int64_t>(static_cast<int64_t>(limit) - start, 0, size);
++  };
++  const int64_t width = inside(src.x, src.width, fbWidth);
++  const int64_t height = inside(src.y, src.height, fbHeight);
++  if (width == 0 || height == 0 || (width == src.width && height == src.height) || mapped.width <= 0 ||
++      mapped.height <= 0) {
++    return {};
++  }
++  const bool oneToOne = g_gxState.texCopyDstWidth == static_cast<u32>(src.width) &&
++                        g_gxState.texCopyDstHeight == static_cast<u32>(src.height);
++  const auto share = [](u32 extent, int64_t part, int32_t whole) {
++    return static_cast<int32_t>(std::clamp<int64_t>(extent * part / whole, 1, extent));
++  };
++  if (oneToOne) {
++    return {0, 0, std::min(mapped.width, static_cast<int32_t>(dstWidth)),
++            std::min(mapped.height, static_cast<int32_t>(dstHeight))};
++  }
++  return {0, 0, share(dstWidth, width, src.width), share(dstHeight, height, src.height)};
++}
+ } // namespace
+ 
+ namespace aurora::gx {
+@@ -83,13 +118,12 @@
+ }
+ 
+ /**
+- * Writes a copy of scaled size dstWidth x dstHeight into the top-left corner of the copy in force at dest and counts a
+- * new revision of it, both in force and in the copy cache.
++ * Writes a copy into dstRect, the top-left part of the copy in force at dest, and counts a new revision of it, both in
++ * force and in the copy cache.
+  */
+-static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const gfx::ClipRect& rect, u32 dstWidth,
+-                         u32 dstHeight, GXBool clear) noexcept {
+-  resolve_copy(outer.handle, rect, clear, outer.format,
+-               gfx::ClipRect{0, 0, static_cast<int32_t>(dstWidth), static_cast<int32_t>(dstHeight)});
++static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const gfx::ClipRect& rect,
++                         const gfx::ClipRect& dstRect, GXBool clear) noexcept {
++  resolve_copy(outer.handle, rect, clear, outer.format, dstRect);
+   ++outer.revision;
+   const GXState::CopyTextureKey key{
+       .dest = dest,
+@@ -106,9 +140,14 @@
+   const auto rect = map_logical_scissor(g_gxState.texCopySrc);
+   const auto [dstWidth, dstHeight] = scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
+   const auto texCopyFmt = g_gxState.texCopyFmt;
++  const auto filled = filled_copy_dst(rect, dstWidth, dstHeight);
+   if (auto* outer = copy_to_compose_into(dest, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight, dstWidth,
+                                          dstHeight, texCopyFmt)) {
+-    compose_copy(dest, *outer, rect, dstWidth, dstHeight, clear);
++    compose_copy(dest, *outer, rect,
++                 filled.width > 0
++                     ? filled
++                     : gfx::ClipRect{0, 0, static_cast<int32_t>(dstWidth), static_cast<int32_t>(dstHeight)},
++                 clear);
+     return;
+   }
+ 
+@@ -138,7 +177,7 @@
+   handle.height = g_gxState.texCopyDstHeight;
+   handle.format = texCopyFmt;
+   handle.stride = g_gxState.texCopyStride;
+-  resolve_copy(handle.handle, rect, clear, texCopyFmt, {});
++  resolve_copy(handle.handle, rect, clear, texCopyFmt, filled);
+   ++handle.revision;
+   g_gxState.copyTextures[dest] = handle;
+ }

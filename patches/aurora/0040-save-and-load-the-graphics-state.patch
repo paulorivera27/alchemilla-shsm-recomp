@@ -1,0 +1,334 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -380,6 +380,11 @@ static void apply_logical_viewport(const gfx::Viewport& viewport) {
+   set_logical_viewport(viewport);
+ }
+ 
++void apply_logical_state() noexcept {
++  apply_logical_viewport(g_gxState.logicalViewport);
++  apply_logical_scissor(g_gxState.logicalScissor);
++}
++
+ static bool s_drawLog = false;
+ static u32 s_drawLogDraws = 0;
+ static u32 s_drawLogCopies = 0;
+diff --git a/lib/gx/command_processor.hpp b/lib/gx/command_processor.hpp
+--- a/lib/gx/command_processor.hpp
++++ b/lib/gx/command_processor.hpp
+@@ -21,6 +21,12 @@ uint32_t process_stream(const uint8_t* data, uint32_t size, bool bigEndian);
+  */
+ void set_decode_state_only(bool on) noexcept;
+ 
++/**
++ * Applies the logical viewport and scissor of the state to the frame, or, in state-only mode, when decoding with a
++ * frame resumes.
++ */
++void apply_logical_state() noexcept;
++
+ /** Forgets the previous draw's pipeline, so the next draw looks its own up; call when the pipelines are released. */
+ void forget_last_pipeline() noexcept;
+ 
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+--- a/lib/gx/fifo.cpp
++++ b/lib/gx/fifo.cpp
+@@ -271,6 +271,8 @@ uint64_t texture_invalidations() { return sTextureInvalidations.load(std::memory
+ 
+ bool worker_running() { return sWorkerRunning; }
+ 
++bool command_open() { return !sTail.empty() || detail::sInDisplayList; }
++
+ void set_state_only(bool on) noexcept { sStateOnly = on; }
+ 
+ const uint8_t* get_buffer_data() { return detail::sBufferData; }
+diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
+--- a/lib/gx/fifo.hpp
++++ b/lib/gx/fifo.hpp
+@@ -189,6 +189,12 @@ uint64_t texture_invalidations();
+ /** Whether the decode thread is running. */
+ bool worker_running();
+ 
++/**
++ * Whether the decoder holds the start of a command whose rest has not been written, or a display list is being
++ * recorded. Call after sync().
++ */
++bool command_open();
++
+ // Internal buffer inspection
+ const uint8_t* get_buffer_data();
+ uint32_t get_buffer_size();
+diff --git a/lib/gx/recomp.cpp b/lib/gx/recomp.cpp
+--- a/lib/gx/recomp.cpp
++++ b/lib/gx/recomp.cpp
+@@ -1,9 +1,13 @@
+ #include "recomp.hpp"
+ 
++#include "command_processor.hpp"
++#include "fifo.hpp"
+ #include "gx.hpp"
++#include "../dolphin/gx/__gx.h"
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <type_traits>
+ 
+ namespace aurora::gx::recomp {
+ namespace {
+@@ -33,8 +37,126 @@ std::uint32_t max_lod_for_buffer_size(const GXTexObj_& obj) noexcept {
+   }
+   return std::min<std::uint32_t>(static_cast<std::uint32_t>(lod) + 1u, 255u);
+ }
++
++/** Moves values that hold no pointer. */
++template <typename... T>
++void move_values(const StateTransfer& io, T&... values) {
++  static_assert(((std::is_standard_layout_v<T> && std::is_trivially_destructible_v<T>) && ...));
++  static_assert((!std::is_pointer_v<T> && ...));
++  (io.value(io.user, &values, sizeof(values)), ...);
++}
++
++/** Moves a host pointer into guest memory as its guest address. */
++void move_pointer(const StateTransfer& io, const void*& pointer) {
++  std::uint32_t address = io.loading || pointer == nullptr ? UINT32_MAX : io.to_guest(io.user, pointer);
++  move_values(io, address);
++  if (io.loading) {
++    pointer = address == UINT32_MAX ? nullptr : io.to_host(io.user, address);
++  }
++}
++
++/** Moves a loaded texture object; a loaded one is no longer tied to a cached texture and is hashed at its next use. */
++void move_texture_object(const StateTransfer& io, GXTexObj_& obj) {
++  move_values(io, obj.mode0, obj.mode1, obj.image0, obj.image3, obj.mWidth, obj.mHeight, obj.mFormat, obj.tlut,
++              obj.flags);
++  move_pointer(io, obj.data);
++  if (io.loading) {
++    obj.userData = nullptr;
++    obj.texObjId = 0;
++    obj.texDataVersion = 0;
++    obj.set_no_cache(true);
++  }
++}
++
++/** Moves a loaded palette object; a loaded one is no longer tied to a cached palette. */
++void move_tlut_object(const StateTransfer& io, GXTlutObj_& obj) {
++  move_values(io, obj.tlut, obj.loadTlut0, obj.numEntries, obj.format, obj.flags);
++  move_pointer(io, obj.data);
++  if (io.loading) {
++    obj.tlutObjId = 0;
++    obj.tlutDataVersion = 0;
++    obj.set_no_cache(true);
++  }
++}
++
++/** Moves the registers the decoder keeps, except textures, palettes, vertex arrays and what follows from others. */
++void move_registers(const StateTransfer& io, GXState& gx) {
++  move_values(io, gx.pnMtx, gx.currentPnMtx, gx.proj, gx.projType, gx.fog, gx.cullMode, gx.lineWidth, gx.pointSize,
++              gx.lineTexOffset, gx.pointTexOffset, gx.lineHalfAspect, gx.blendMode, gx.blendFacSrc, gx.blendFacDst,
++              gx.blendOp, gx.depthFunc, gx.clearColor, gx.clearDepth, gx.pixelFmt, gx.zFmt, gx.zCompLocBeforeTex,
++              gx.dstAlpha, gx.alphaCompare, gx.colorRegs, gx.kcolors, gx.colorChannelConfig, gx.colorChannelState,
++              gx.lights, gx.tevStages, gx.logicalViewport, gx.logicalScissor, gx.texMtxs, gx.ptTexMtxs, gx.tcgs,
++              gx.texCoordScales, gx.vtxDesc, gx.vtxFmts, gx.tevSwapTable, gx.indStages, gx.indTexMtxs, gx.texCopySrc,
++              gx.texCopyFmt, gx.texCopyDstWidth, gx.texCopyDstHeight, gx.texCopyStride, gx.texCopyDstWide,
++              gx.texCopyPart, gx.texCopyDestPhysical, gx.depthCompare, gx.depthUpdate, gx.colorUpdate, gx.alphaUpdate,
++              gx.numChans, gx.numIndStages, gx.numTevStages, gx.numTexGens, gx.bpRegCache, gx.xfRegCache);
++  move_pointer(io, gx.texCopyDest);
++}
++
++/** Whether id names one of count things or is the "none" value. */
++bool id_valid(std::uint32_t id, std::uint32_t count, std::uint32_t none) { return id < count || id == none; }
++
++/** Whether the counts and indexes the decoder uses without a check of their own are in range. */
++bool registers_valid(const GXState& gx) {
++  bool valid = gx.numTevStages <= MaxTevStages && gx.numTexGens <= MaxTexCoord && gx.numIndStages <= MaxIndStages &&
++               gx.numChans <= MaxColorChannels && gx.currentPnMtx < MaxPnMtx;
++  for (const auto& stage : gx.tevStages) {
++    valid = valid && id_valid(stage.texCoordId, MaxTexCoord, GX_TEXCOORD_NULL) &&
++            id_valid(stage.texMapId, MaxTextures, GX_TEXMAP_NULL);
++  }
++  for (const auto type : gx.vtxDesc) {
++    valid = valid && static_cast<std::uint32_t>(type) <= GX_INDEX16;
++  }
++  return valid;
++}
+ } // namespace
+ 
++bool transfer_state(const StateTransfer& io) {
++  auto& gx = g_gxState;
++  if (!io.loading && !registers_valid(gx)) {
++    return false;
++  }
++  move_values(io, *__gx);
++  move_registers(io, gx);
++  move_values(io, gx.loadedTextureTlutValid, gx.loadedTextureTlutTmemOffsets, gx.loadedTextureTlutFormats);
++  for (auto& obj : gx.loadedTextures) {
++    move_texture_object(io, obj);
++  }
++  for (auto& obj : gx.loadedTluts) {
++    move_tlut_object(io, obj);
++  }
++  for (auto& obj : gx.loadedTmemTluts) {
++    move_tlut_object(io, obj);
++  }
++  for (auto& array : gx.arrays) {
++    move_pointer(io, array.data);
++    move_values(io, array.size, array.stride, array.le);
++  }
++  std::uint32_t token = fifo::reached_token();
++  move_values(io, token);
++  if (!io.loading) {
++    return true;
++  }
++  if (!registers_valid(gx)) {
++    return false;
++  }
++  fifo::set_reached_token(token);
++  for (auto& array : gx.arrays) {
++    array.cachedRange = {};
++  }
++  for (auto& bind : gx.textures) {
++    bind = {};
++  }
++  clear_copy_texture_cache();
++  clear_static_texture_cache();
++  clear_texel_hashes();
++  fifo::forget_last_pipeline();
++  gx.clearVtxSizeCache();
++  gx.stateDirty = true;
++  fifo::apply_logical_state();
++  return true;
++}
++
+ void set_guest_address_resolver(ResolveGuestAddressFn resolve, void* user) {
+   g_resolve_guest_address = resolve;
+   g_resolve_guest_user = user;
+diff --git a/lib/gx/recomp.hpp b/lib/gx/recomp.hpp
+--- a/lib/gx/recomp.hpp
++++ b/lib/gx/recomp.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <cstddef>
+ #include <cstdint>
+ 
+ struct GXTexObj_;
+@@ -36,4 +37,30 @@ std::uint32_t texture_byte_size(const GXTexObj_& obj) noexcept;
+ bool resolve_texture_data(GXTexObj_& obj) noexcept;
+ bool resolve_texture_tlut(std::uint32_t textureSlot, GXTlutObj_* out) noexcept;
+ 
++/**
++ * How transfer_state reads or writes the state of the graphics processor. value moves size bytes: out of data when
++ * saving, into it when loading. to_guest gives the guest address of a host pointer into guest memory and to_host turns
++ * it back; both keep "no pointer" as UINT32_MAX and nullptr.
++ */
++struct StateTransfer {
++  bool loading = false;
++  void* user = nullptr;
++  void (*value)(void* user, void* data, std::size_t size) = nullptr;
++  std::uint32_t (*to_guest)(void* user, const void* host) = nullptr;
++  const void* (*to_host)(void* user, std::uint32_t address) = nullptr;
++};
++
++/** Changes with the values transfer_state moves or their order; a state of another version cannot be loaded. */
++inline constexpr std::uint32_t StateVersion = 1;
++
++/**
++ * Moves the state the game gave the graphics processor: the shadow registers of the GX functions, the decoder's
++ * registers and the last draw sync token reached. Textures and copies held by the host are not part of it: a load
++ * forgets the copies, and the textures loaded are uploaded again from guest memory. Only after fifo::sync() with
++ * fifo::command_open() false, and for a load with a frame open or state-only decoding on. Returns false when a count or
++ * index is out of range: a save then moves nothing, and after a load another state must be loaded before anything is
++ * decoded.
++ */
++bool transfer_state(const StateTransfer& io);
++
+ } // namespace aurora::gx::recomp
+diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
+--- a/tests/gx_fifo_test.cpp
++++ b/tests/gx_fifo_test.cpp
+@@ -7,6 +7,7 @@
+ #include "gx_test_common.hpp"
+ 
+ #include "../lib/dolphin/vi/vi_internal.hpp"
++#include "gx/recomp.hpp"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -3427,3 +3428,67 @@ TEST(FramebufferRows, FullCopyKeepsItsRowsAtEveryHeight) {
+     }
+   }
+ }
++
++// ============================================================================
++// Saving and loading the state
++// ============================================================================
++
++// Bytes of a saved state and how far a load has read them
++struct StateTransferBytes {
++  std::vector<u8> bytes;
++  size_t at = 0;
++};
++
++// Saves the state to bytes, or loads it from them
++static bool move_state(StateTransferBytes& state, bool loading) {
++  state.at = 0;
++  const auto value = [](void* user, void* data, size_t size) {
++    auto& moved = *static_cast<StateTransferBytes*>(user);
++    auto* first = static_cast<u8*>(data);
++    moved.bytes.insert(moved.bytes.end(), first, first + size);
++  };
++  const auto read = [](void* user, void* data, size_t size) {
++    auto& moved = *static_cast<StateTransferBytes*>(user);
++    ASSERT_LE(moved.at + size, moved.bytes.size());
++    std::memcpy(data, moved.bytes.data() + moved.at, size);
++    moved.at += size;
++  };
++  aurora::gx::recomp::StateTransfer io;
++  io.loading = loading;
++  io.user = &state;
++  io.value = loading ? +read : +value;
++  io.to_guest = [](void*, const void*) { return UINT32_MAX; };
++  io.to_host = [](void*, u32) -> const void* { return nullptr; };
++  return aurora::gx::recomp::transfer_state(io);
++}
++
++TEST_F(GXFifoTest, StateTransfer_RoundTrip) {
++  g_gxState.numTevStages = 5;
++  g_gxState.blendMode = GX_BM_SUBTRACT;
++  StateTransferBytes state;
++  ASSERT_TRUE(move_state(state, false));
++  reset_gx_state();
++  ASSERT_TRUE(move_state(state, true));
++  EXPECT_EQ(state.at, state.bytes.size());
++  EXPECT_EQ(g_gxState.numTevStages, 5u);
++  EXPECT_EQ(g_gxState.blendMode, GX_BM_SUBTRACT);
++}
++
++TEST_F(GXFifoTest, StateTransfer_CountOutOfRange) {
++  g_gxState.numTevStages = 5;
++  StateTransferBytes good;
++  ASSERT_TRUE(move_state(good, false));
++  StateTransferBytes bad;
++  g_gxState.numTevStages = 6;
++  ASSERT_TRUE(move_state(bad, false));
++  ASSERT_EQ(good.bytes.size(), bad.bytes.size());
++  const auto differ = std::mismatch(good.bytes.begin(), good.bytes.end(), bad.bytes.begin());
++  ASSERT_NE(differ.second, bad.bytes.end());
++  *differ.second = 0xFF;
++  EXPECT_FALSE(move_state(bad, true));
++  StateTransferBytes none;
++  EXPECT_FALSE(move_state(none, false));
++  EXPECT_TRUE(none.bytes.empty());
++  EXPECT_TRUE(move_state(good, true));
++  EXPECT_EQ(g_gxState.numTevStages, 5u);
++}
+diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
+--- a/tests/gx_test_stubs.cpp
++++ b/tests/gx_test_stubs.cpp
+@@ -323,5 +323,7 @@ void read_texture_once(wgpu::Texture texture, wgpu::TextureFormat format, uint32
+ 
+ namespace aurora::gx {
+ void clear_texel_hashes() noexcept {}
++void clear_copy_texture_cache() noexcept {}
++void clear_static_texture_cache() noexcept {}
+ void clear_texel_hashes_at_invalidation() noexcept {}
+ } // namespace aurora::gx

@@ -258,6 +258,7 @@ tested. OpenGL draws through X11, which on Wayland means Xwayland.
 | `native/` | The runner: memory, threads, timing and the native system libraries |
 | `launcher/` | The menu, the settings and the disc import |
 | `lib/ModernGekko` | Submodule with the recompiler and the runtime |
+| `extern/aurora` | Submodule with the graphics library |
 | `patches/` | Changes to third-party code, applied when building |
 | `tools/` | Disc and executable readers, symbol map builder, analysis scripts |
 | `scripts/` | Build, tests, disc extraction and the commit guard |

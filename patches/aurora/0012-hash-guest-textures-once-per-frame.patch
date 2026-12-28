@@ -1,0 +1,150 @@
+--- a/lib/gfx/common.cpp
++++ b/lib/gfx/common.cpp
+@@ -166,6 +166,13 @@
+ uint32_t g_cleanIndexedDrawCount = 0;
+ uint64_t g_storageRegrowBytes = 0;
+ uint32_t g_createdTextureCount = 0;
++uint32_t g_texelHashLookups = 0;
++uint32_t g_texelHashCount = 0;
++uint64_t g_texelHashBytes = 0;
++uint64_t g_staleTexelHashes = 0;
++static uint64_t g_totalTexelHashLookups = 0;
++static uint64_t g_totalTexelHashCount = 0;
++static uint64_t g_totalTexelHashBytes = 0;
+ static size_t g_peakStorageSize = 0;
+ static size_t g_peakUniformSize = 0;
+ static uint64_t g_stagingSplits = 0;
+@@ -1142,6 +1149,9 @@
+   g_uniformBindGroup = {};
+   g_uniformBindGroupLayout = {};
+   g_inOffscreen = false;
++  Log.warn("texel hashes in all: {} of {} lookups, {} bytes, {} stale", g_totalTexelHashCount + g_texelHashCount,
++           g_totalTexelHashLookups + g_texelHashLookups, g_totalTexelHashBytes + g_texelHashBytes,
++           g_staleTexelHashes);
+   g_frameIndex = UINT32_MAX;
+   g_frameSlots.reset();
+   g_stagingSlots.reset();
+@@ -1233,6 +1243,12 @@
+   g_cleanIndexedDrawCount = 0;
+   g_storageRegrowBytes = 0;
+   g_createdTextureCount = 0;
++  g_totalTexelHashLookups += g_texelHashLookups;
++  g_totalTexelHashCount += g_texelHashCount;
++  g_totalTexelHashBytes += g_texelHashBytes;
++  g_texelHashLookups = 0;
++  g_texelHashCount = 0;
++  g_texelHashBytes = 0;
+   render_worker::enqueue_begin_frame(frame.frameId, [frameSlot] {
+     static constexpr wgpu::CommandEncoderDescriptor EncoderDescriptor{.label = "Redraw encoder"};
+     g_framePackets[frameSlot].encoder = g_device.CreateCommandEncoder(&EncoderDescriptor);
+@@ -1310,11 +1326,11 @@
+     g_peakUniformSize = std::max(g_peakUniformSize, frame.uniforms.size());
+     g_peakTextureCount = std::max(g_peakTextureCount, g_createdTextureCount);
+     Log.warn("packet peak: draws {} merged {} indexed {} clean {}, storage {}/{} regrow {}, uniforms {}/{}, verts {}/{}, "
+-             "indices {}/{}, textures {} new, texture uploads {}/{}",
++             "indices {}/{}, textures {} new, texture uploads {}/{}, texel hashes {} of {} lookups, {} bytes",
+              g_drawCallCount, g_mergedDrawCallCount, g_indexedDrawCount, g_cleanIndexedDrawCount, frame.storage.size(),
+              StorageBufferSize, g_storageRegrowBytes, frame.uniforms.size(), UniformBufferSize, frame.verts.size(),
+              VertexBufferSize, frame.indices.size(), IndexBufferSize, g_createdTextureCount, frame.textureUpload.size(),
+-             TextureUploadSize);
++             TextureUploadSize, g_texelHashCount, g_texelHashLookups, g_texelHashBytes);
+   }
+ 
+   const size_t frameSlot = g_recordingFrameSlot;
+--- a/lib/gfx/common.hpp
++++ b/lib/gfx/common.hpp
+@@ -188,6 +188,10 @@
+ extern uint32_t g_cleanIndexedDrawCount;
+ extern uint64_t g_storageRegrowBytes;
+ extern uint32_t g_createdTextureCount;
++extern uint32_t g_texelHashLookups;
++extern uint32_t g_texelHashCount;
++extern uint64_t g_texelHashBytes;
++extern uint64_t g_staleTexelHashes;
+ extern wgpu::Buffer g_vertexBuffer;
+ extern wgpu::Buffer g_uniformBuffer;
+ extern wgpu::Buffer g_indexBuffer;
+--- a/lib/gx/fifo.cpp
++++ b/lib/gx/fifo.cpp
+@@ -1,5 +1,6 @@
+ #include "fifo.hpp"
+ #include "command_processor.hpp"
++#include "gx.hpp"
+ #include "../internal.hpp"
+ 
+ #include <cstdlib>
+@@ -72,6 +73,7 @@
+   if (detail::sBufferSize == 0) {
+     return;
+   }
++  clear_texel_hashes();
+   process(detail::sBufferData, detail::sBufferSize, true);
+   detail::sBufferSize = 0;
+ }
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -20,6 +20,7 @@
+ #include <bit>
+ #include <cfloat>
+ #include <cmath>
++#include <cstdlib>
+ #include <mutex>
+ #include <optional>
+ #include <utility>
+@@ -117,10 +118,35 @@
+ /** True for a texture object resolved from guest memory, which has no identity of its own to cache by. */
+ bool is_guest_texture(const GXTexObj_& obj) noexcept { return obj.texObjId == 0 && obj.no_cache(); }
+ 
++absl::flat_hash_map<std::pair<const void*, size_t>, u64> s_texelHashes;
++
++/**
++ * Hash of the `size` bytes of guest texels at `data`, computed once per command drain: the game does not run while
++ * queued commands are decoded, so the bytes cannot change during one drain, and clear_texel_hashes() starts the next
++ * one afresh. With AURORA_TEXTURE_HASH_CHECK set every lookup hashes again, and a reused hash that no longer matches
++ * is replaced and reported.
++ */
++u64 guest_texel_hash(const void* data, size_t size) {
++  static const bool check = std::getenv("AURORA_TEXTURE_HASH_CHECK") != nullptr;
++  const auto [it, inserted] = s_texelHashes.try_emplace({data, size}, 0);
++  ++gfx::g_texelHashLookups;
++  if (!inserted && !check) {
++    return it->second;
++  }
++  const u64 hash = xxh3_hash_s(data, size);
++  ++gfx::g_texelHashCount;
++  gfx::g_texelHashBytes += size;
++  if (!inserted && hash != it->second && std::has_single_bit(++gfx::g_staleTexelHashes)) {
++    Log.warn("texture hash check: {} reused hashes were stale", gfx::g_staleTexelHashes);
++  }
++  it->second = hash;
++  return hash;
++}
++
+ /** Key of a guest texture: its texels, and its palette when `tlut` is given. */
+ GuestTextureKey guest_texture_key(const GXTexObj_& obj, const GXTlutObj_* tlut) noexcept {
+   GuestTextureKey key{
+-      .texels = xxh3_hash_s(obj.data, recomp::texture_byte_size(obj)),
++      .texels = guest_texel_hash(obj.data, recomp::texture_byte_size(obj)),
+       .width = obj.width(),
+       .height = obj.height(),
+       .mips = obj.mip_count(),
+@@ -494,6 +520,8 @@
+ 
+ void clear_static_texture_cache() noexcept { s_staticTextureCacheClearPending.store(true, std::memory_order_release); }
+ 
++void clear_texel_hashes() noexcept { s_texelHashes.clear(); }
++
+ void evict_copy_texture(const void* dest) noexcept {
+   absl::flat_hash_set<const void*> sourceIdentities;
+   if (const auto it = g_gxState.copyTextures.find(dest); it != g_gxState.copyTextures.end()) {
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -403,6 +403,8 @@
+ void initialize() noexcept;
+ void shutdown() noexcept;
+ void clear_static_texture_cache() noexcept;
++/** Forgets the guest texel hashes; call before decoding commands the game queued since the last decode. */
++void clear_texel_hashes() noexcept;
+ void clear_copy_texture_cache() noexcept;
+ void evict_copy_texture(const void* dest) noexcept;
+ void evict_texture_object(u32 texObjId) noexcept;

@@ -9,11 +9,13 @@ project licence or that of the code they patch. This file records only licence a
 | Path | Origin | Licence |
 |---|---|---|
 | `lib/ModernGekko` (submodule, pinned by the superproject commit) | ModernGekko, with the DolRecomp and Dolphin runtime pieces it vendors | GPL-3.0-or-later (nested projects keep their own notices) |
+| `extern/aurora` (submodule, pinned by the superproject commit) | Aurora, Copyright Luke Street | MIT |
+| `patches/aurora/0000-recompcore-fork.patch` | The changes RecompCore made to its copy of Aurora (`GXRuntime/graphics/aurora` at the version below), taken as they are; its `UPSTREAM.md` describes most of them. RecompCore states the MIT licence for the directory; some comments name Dolphin (GPL-2.0-or-later) as the model, which was not checked further | MIT (`patches/aurora/LICENSE`) |
 | `native/ios_info.[ch]` | Table of IOS versions derived from Dolphin's IOS version-info source; the file header keeps the Dolphin copyright and states the derivation | GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
 | `native/dvd.c` (the three `DRIVE_*` values) | Follows the drive information answer in Dolphin's `Source/Core/Core/HW/DVD/DVDInterface.cpp`, as the file header states | GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
 | `native/boot.c` (low-memory fields) | Follows `src/boot.c` of GXRuntime in `lib/ModernGekko` in names and order, as the file header states | GPL-3.0-or-later |
-| `patches/` | Changes against ModernGekko, DolRecomp and the Aurora copy in the vendored runtime, applied to the local checkout by `scripts/apply-patches.sh` | Same licence as the code they patch |
-| `patches/recompcore/0044-aurora-finish-the-picture.patch` (the shader in `finish.cpp`) | Written for this project after two published methods: edge smoothing after NVIDIA's FXAA by Timothy Lottes (thresholds and search as its 3.11 quality variant is known for; the licence of NVIDIA's own source was not checked), and contrast adaptive sharpening after AMD's FidelityFX CAS (square-root weight and its limit). Written without either vendor's code at hand; to the author's knowledge no line is copied. AMD's MIT notice is kept in the file all the same | Same licence as Aurora, with AMD's MIT notice |
+| `patches/` | Changes against ModernGekko, RecompCore, DolRecomp and Aurora, applied to the local checkout by `scripts/apply-patches.sh` | Same licence as the code they patch |
+| `patches/aurora/0044-finish-the-picture.patch` (the shader in `finish.cpp`) | Written for this project after two published methods: edge smoothing after NVIDIA's FXAA by Timothy Lottes (thresholds and search as its 3.11 quality variant is known for; the licence of NVIDIA's own source was not checked), and contrast adaptive sharpening after AMD's FidelityFX CAS (square-root weight and its limit). Written without either vendor's code at hand; to the author's knowledge no line is copied. AMD's MIT notice is kept in the file all the same | Same licence as Aurora, with AMD's MIT notice |
 | `launcher/ui/fonts/NotoSans-Regular.ttf`, `NotoSans-Bold.ttf` | Noto Sans 2.015, Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic), unchanged from the Arch Linux package noto-fonts 1:2026.12.01-1. The licence is the one named in the fonts' own name table; the package's licence file names Apache-2.0 instead | OFL-1.1 (`launcher/ui/fonts/OFL.txt`); bundled with, not part of, the GPL code |
 | `tests/fpu/madd_test.c` (the `ref_*` functions) | Copies, changed only by formatting, of `ni_madd_msub`, `ppc_fmadd_op`, `ppc_ps_madd_op`, `ppc_ps_madds0` and `ppc_ps_madds1` from `GXRuntime/src/core/cpu_interpreter_float.c` in `lib/ModernGekko` (GXRuntime's `THIRD_PARTY.md` says its PPC core follows Dolphin's interpreter, GPL-2.0-or-later), kept as the reference the live code is compared with; the file header states the derivation | GPL-3.0-or-later |
 
@@ -24,7 +26,7 @@ project licence or that of the code they patch. This file records only licence a
 | ModernGekko | [`edd460a`](https://github.com/ExpansionPak/ModernGekko/commit/edd460adad0e82b56909af1d793642c83b6d31c8) | Submodule `lib/ModernGekko` |
 | RecompCore, with GXRuntime | [`10f7ac4`](https://github.com/ExpansionPak/RecompCore/commit/10f7ac4fe48f74485fbc161ebf4d67242e11e671) | Submodule `vendor/dolphin` of ModernGekko |
 | DolRecomp | [`1bec355`](https://github.com/ExpansionPak/DolRecomp/commit/1bec3554ecc4817cf78319ca3d8a0669477f29fa) | Submodule `DolRecomp` of RecompCore |
-| Aurora | Fork of [`0549581`](https://github.com/encounter/aurora/commit/05495810ba4bc906f4f9a131cb5792011b3f35c4), see its [UPSTREAM.md](https://github.com/ExpansionPak/RecompCore/blob/10f7ac4fe48f74485fbc161ebf4d67242e11e671/GXRuntime/graphics/aurora/UPSTREAM.md) | A copy inside RecompCore, `GXRuntime/graphics/aurora`; this project's changes to it are the `*-aurora-*` files in `patches/recompcore/` |
+| Aurora | [`0549581`](https://github.com/encounter/aurora/commit/05495810ba4bc906f4f9a131cb5792011b3f35c4) | Submodule `extern/aurora`; `patches/aurora/` changes it |
 
 ## Code from the author's earlier project
 
@@ -34,7 +36,7 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
   `native/timers.c` (retrace part), `native/locked_cache.[ch]`, `native/gxfifo.[ch]`, `native/interp.[ch]`,
   `native/gx_shadow.[ch]pp`, `native/gx_hooks.{cpp,h}` (the call handlers of the shadow mode and the texture content
   hashing), and parts of `native/runner.c` and `native/system.c`.
-- `patches/recompcore/0046-aurora-texture-packs.patch`: the value of a missing texture coordinate in `shader.cpp`.
+- `patches/aurora/0046-texture-packs.patch`: the value of a missing texture coordinate in `shader.cpp`.
 - `scripts/extract-disc.sh`, `scripts/build-linux.sh`, `scripts/module-build.sh`, `scripts/apply-patches.sh`,
   `.clang-format`, `LICENSE`.
 - `tools/` top level, `tools/sdk_symbols` and most of `tools/re`. `tools/re/fsum.py`, `tools/re/game_refs.py`,
@@ -74,10 +76,10 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
 
 - `scripts/extract-disc.sh` downloads a pinned release of the third-party tool nodtool to `build/`; it is not part
   of the tree and not redistributed. Its licence is MIT OR Apache-2.0 (`license` field of its `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release; the licence files themselves were not read).
-- The runner links Aurora, which sits inside the `lib/ModernGekko` submodule under its own
-  MIT licence (`GXRuntime/graphics/aurora/LICENSE`, Luke Street). Its configure step downloads four pinned packages to
+- The runner links Aurora, the submodule `extern/aurora`, under its own MIT licence
+  (`LICENSE` there, Luke Street). Its configure step downloads four pinned packages to
   `build/`, not tracked and not redistributed: the prebuilt Dawn package at tag v20260618.032059 (BSD-3-Clause
-  upstream; the package ships no licence file; Aurora pins no hash, so `patches/recompcore/` pins the x86-64 Linux one),
+  upstream; the package ships no licence file; Aurora pins no hash, so `patches/aurora/` pins the x86-64 Linux one),
   imgui v1.91.9b-docking (MIT, hash pinned), RmlUi at commit f9b8c9e (MIT, as are the container headers it bundles; hash
   pinned; Aurora changes one of its files while configuring; its debugger library, built with it but linked into no
   program here, embeds the font Courier Prime Code, OFL-1.1) and Tracy at commit 6789e7d (BSD-3-Clause). It links installed system

@@ -6,8 +6,9 @@ Changes to third-party code that this project needs. Nothing is committed inside
 | Folder | Applied to |
 |---|---|
 | `moderngekko/` | `lib/ModernGekko` |
-| `recompcore/` | `lib/ModernGekko/vendor/dolphin` (its RecompCore tree, including the Aurora copy) |
+| `recompcore/` | `lib/ModernGekko/vendor/dolphin` (its RecompCore tree) |
 | `dolrecomp/` | `lib/ModernGekko/vendor/dolphin/DolRecomp` |
+| `aurora/` | `extern/aurora`; `0000-recompcore-fork.patch` holds the changes RecompCore had made to its copy of Aurora |
 
 Rules:
 

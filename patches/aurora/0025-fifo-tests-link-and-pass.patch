@@ -1,0 +1,57 @@
+--- a/tests/gx_test_stubs.cpp
++++ b/tests/gx_test_stubs.cpp
+@@ -6,6 +6,7 @@
+ #include "gfx/clear.hpp"
+ #include "gfx/common.hpp"
+ #include "gfx/depth_peek.hpp"
++#include "gfx/efb_readback.hpp"
+ #include "gfx/tex_copy_conv.hpp"
+ #include "gfx/tex_palette_conv.hpp"
+ #include "gfx/texture.hpp"
+@@ -284,3 +285,26 @@
+ void push_debug_group(const char*) {}
+ void pop_debug_group() {}
+ void aurora::gfx::insert_debug_marker(std::string) {}
++
++namespace aurora::gfx {
++uint32_t g_indexedDrawCount = 0;
++uint32_t g_cleanIndexedDrawCount = 0;
++uint64_t g_storageRegrowBytes = 0;
++bool staging_has_room(const StagingDemand& demand) { return true; }
++bool split_staging_frame() { return false; }
++bool storage_has_room(uint64_t bytes) { return true; }
++void note_dropped_draw() {}
++uint32_t storage_alignment() { return 256; }
++uint32_t uniform_alignment() { return 256; }
++uint32_t current_render_pass_index() noexcept { return 0; }
++} // namespace aurora::gfx
++
++namespace aurora::gfx::efb_readback {
++bool can_read(wgpu::TextureFormat format) noexcept { return false; }
++void read_texture_once(wgpu::Texture texture, wgpu::TextureFormat format, uint32_t width, uint32_t height) noexcept {}
++} // namespace aurora::gfx::efb_readback
++
++namespace aurora::gx {
++void clear_texel_hashes() noexcept {}
++void clear_texel_hashes_at_invalidation() noexcept {}
++} // namespace aurora::gx
+--- a/tests/gx_fifo_test.cpp
++++ b/tests/gx_fifo_test.cpp
+@@ -1322,14 +1322,14 @@
+   EXPECT_EQ(slot.format(), GX_TF_RGBA8);
+ }
+ 
+-TEST_F(GXFifoTest, TexObjRawDimensions_WrapAtTenBitBoundary) {
++TEST_F(GXFifoTest, TexObjRawDimensions_FullTenBitFieldIs1024) {
+   auto& slot = gxState().loadedTextures[GX_TEXMAP0];
+   slot.image0 = (0x3FFu << 0) | (0x3FFu << 10);
+   slot.mWidth = 0;
+   slot.mHeight = 0;
+ 
+-  EXPECT_EQ(slot.width(), 0u);
+-  EXPECT_EQ(slot.height(), 0u);
++  EXPECT_EQ(slot.width(), 1024u);
++  EXPECT_EQ(slot.height(), 1024u);
+ }
+ 
+ TEST_F(GXFifoTest, TexObjExplicitDimensions_DoNotWrapAtTenBitBoundary) {

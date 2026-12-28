@@ -99,7 +99,7 @@ Everything the build makes is in `build/`; without that folder the next build st
 | `scripts/module-profile.sh make` | Records a profile of the game for the next build. Variables: `MARCH`, `TRAIN` (the training script, by default `private/pgo/train.sh`) and `OUT` (the build directory) |
 | `scripts/module-profile.sh flags` | Prints the compiler flags of the recorded profile, or why there is none that matches |
 | `scripts/run-tests.sh` | Builds and runs all tests; `BUILD` names another build directory |
-| `scripts/apply-patches.sh` | Applies `patches/` to the submodule; part of every build |
+| `scripts/apply-patches.sh` | Applies `patches/` to the submodules; part of every build |
 | `scripts/install-hooks.sh` | Installs the commit guard; part of every build |
 | `scripts/legal-check.sh [--staged \| --all \| --history \| --message FILE]` | Runs the commit guard on the staged files (default), the tracked files, the whole history or a commit message |
 
