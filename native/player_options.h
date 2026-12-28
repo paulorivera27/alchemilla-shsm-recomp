@@ -60,6 +60,9 @@ bool player_area_scaling(void);
 /** THAWMERE_MSAA: true for 4x, false for off (the default). */
 bool player_multisampling(void);
 
+/** THAWMERE_SHADOWS: the side of the shadow map in texels, or 0 for auto (the default), the scale of the picture. */
+uint32_t player_shadow_size(void);
+
 /** THAWMERE_TEXTURES: true for on, false for off (the default). */
 bool player_texture_pack(void);
 

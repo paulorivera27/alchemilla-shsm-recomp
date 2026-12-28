@@ -110,6 +110,7 @@ void test_presets(const Scratch& scratch) {
     settings.choose(option("graphics.scaling"), "smooth");
     check(settings.current_preset() == nullptr, "any other combination is custom");
     settings.choose(option("graphics.msaa"), "4x");
+    settings.choose(option("graphics.shadows"), "2048");
     settings.choose(option("graphics.pack"), "on");
     settings.choose(option("graphics.antialiasing"), "fxaa");
     settings.choose(option("graphics.sharpening"), "50");
@@ -121,8 +122,10 @@ void test_presets(const Scratch& scratch) {
     check(settings.value(option("graphics.fov")) == "125", "High leaves the field of view alone");
     check(settings.value(option("graphics.msaa")) == "4x", "High leaves multisampling alone");
     check(settings.value(option("graphics.pack")) == "on", "High leaves the texture pack alone");
+    check(settings.value(option("graphics.shadows")) == "2048", "High leaves the shadows alone");
     settings.apply(presets().front());
-    check(settings.value(option("graphics.msaa")) == "off" && settings.value(option("graphics.pack")) == "off" &&
+    check(settings.value(option("graphics.shadows")) == "auto" && settings.value(option("graphics.msaa")) == "off" &&
+              settings.value(option("graphics.pack")) == "off" &&
               settings.value(option("graphics.antialiasing")) == "off" &&
               settings.value(option("graphics.sharpening")) == "0" &&
               settings.value(option("graphics.grain")) == "100" && settings.value(option("graphics.fov")) == "100",
@@ -288,7 +291,7 @@ void test_session(const Scratch& scratch) {
         new_window += needs_new_window(entry);
     }
     check(new_window == 3, "each option that needs a new window exists");
-    check(at_once == 13, "each option that applies at once exists");
+    check(at_once == 14, "each option that applies at once exists");
 }
 
 } // namespace

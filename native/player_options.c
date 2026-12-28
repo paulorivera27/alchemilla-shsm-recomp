@@ -100,6 +100,21 @@ bool player_multisampling(void) {
     return read_choice("THAWMERE_MSAA", "off", "4x");
 }
 
+uint32_t player_shadow_size(void) {
+    static const uint32_t sizes[] = {512, 1024, 2048, 4096};
+    const char* text = value_of("THAWMERE_SHADOWS");
+    if (!text || strcmp(text, "auto") == 0)
+        return 0;
+    const char* rest = text;
+    uint32_t size = 0;
+    if (read_number(&rest, sizes[3], &size) && !*rest)
+        for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
+            if (size == sizes[i])
+                return size;
+    fprintf(stderr, "THAWMERE_SHADOWS \"%s\" is not auto, 512, 1024, 2048 or 4096; using auto\n", text);
+    return 0;
+}
+
 bool player_texture_pack(void) {
     return read_choice("THAWMERE_TEXTURES", "off", "on");
 }

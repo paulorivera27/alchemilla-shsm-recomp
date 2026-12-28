@@ -19,10 +19,10 @@ namespace {
 constexpr std::string_view kLastWindowKey = "display.last_window";
 constexpr std::string_view kMenuVariable = "THAWMERE_MENU";
 constexpr std::string_view kFromSettingsVariable = "THAWMERE_MENU_OPTIONS";
-constexpr std::array<std::string_view, 13> kAtOnce = {
-    "display.mode",        "display.vsync",  "display.fps",    "graphics.scaling", "graphics.resolution",
-    "graphics.msaa",       "graphics.gamma", "graphics.grain", "graphics.fov",     "graphics.antialiasing",
-    "graphics.sharpening", "graphics.pack",  "audio.volume"};
+constexpr std::array<std::string_view, 14> kAtOnce = {
+    "display.mode",        "display.vsync",  "display.fps",      "graphics.scaling", "graphics.resolution",
+    "graphics.msaa",       "graphics.gamma", "graphics.grain",   "graphics.fov",     "graphics.antialiasing",
+    "graphics.sharpening", "graphics.pack",  "graphics.shadows", "audio.volume"};
 constexpr std::array<std::string_view, 3> kNewWindow = {"display.window", "display.backend", "graphics.filtering"};
 
 /** Reads text as a whole decimal number. */
@@ -155,6 +155,14 @@ const std::vector<Option>& options() {
          "100",
          {},
          {80, 150, 5}},
+        {"graphics.shadows",
+         "THAWMERE_SHADOWS",
+         Page::Graphics,
+         "Shadow resolution",
+         "How finely shadows are drawn. Automatic follows the render size: 1152 at 1080p, 2304 at 2160p. More gives "
+         "sharper edges and needs more of the graphics card and its memory, above all with multisampling.",
+         "auto",
+         {{"auto", "Automatic"}, {"512", "512 (original)"}, {"1024", "1024"}, {"2048", "2048"}, {"4096", "4096"}}},
         {"graphics.msaa",
          "THAWMERE_MSAA",
          Page::Graphics,
@@ -285,6 +293,7 @@ const std::vector<Preset>& presets() {
           {"graphics.scaling", "smooth"},
           {"graphics.filtering", "4"},
           {"graphics.fov", "100"},
+          {"graphics.shadows", "auto"},
           {"graphics.msaa", "off"},
           {"graphics.antialiasing", "off"},
           {"graphics.sharpening", "0"},

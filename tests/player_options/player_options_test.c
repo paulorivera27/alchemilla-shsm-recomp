@@ -46,6 +46,12 @@ static bool window_is(const char* value, uint32_t width, uint32_t height) {
     return size.width == width && size.height == height;
 }
 
+/** Returns the shadow map size for a value of its variable. */
+static uint32_t shadow_size_of(const char* value) {
+    set("THAWMERE_SHADOWS", value);
+    return player_shadow_size();
+}
+
 /** Returns the anisotropy for a value of its variable. */
 static int anisotropy_of(const char* value) {
     set("THAWMERE_ANISOTROPY", value);
@@ -109,6 +115,7 @@ static void read_all(void) {
     (void)player_edge_smoothing();
     (void)player_multisampling();
     (void)player_texture_pack();
+    (void)player_shadow_size();
     (void)player_texture_dumps();
     (void)player_sharpening();
     (void)player_gamma();
@@ -135,6 +142,7 @@ int main(void) {
         {"THAWMERE_ANTIALIASING", "fxaa"},
         {"THAWMERE_MSAA", "4x"},
         {"THAWMERE_TEXTURES", "on"},
+        {"THAWMERE_SHADOWS", "2048"},
         {"THAWMERE_TEXTURE_DUMPS", "1"},
         {"THAWMERE_SHARPENING", "50"},
         {"THAWMERE_GAMMA", "120"},
@@ -173,6 +181,13 @@ int main(void) {
     for (size_t i = 0; i < COUNT(bad_sizes); i++)
         check(window_is(bad_sizes[i], 1920, 1080), "W4 any other size is the default");
 
+    check(shadow_size_of(NULL) == 0 && shadow_size_of("") == 0 && shadow_size_of("auto") == 0, "SH1 auto by default");
+    check(shadow_size_of("512") == 512 && shadow_size_of("1024") == 1024 && shadow_size_of("2048") == 2048 &&
+              shadow_size_of("4096") == 4096,
+          "SH2 the listed sizes");
+    const char* const bad_shadows[] = {"0", "256", "1000", "8192", "2048x", "Auto", "-512", " 512", "4294967808"};
+    for (size_t i = 0; i < COUNT(bad_shadows); i++)
+        check(shadow_size_of(bad_shadows[i]) == 0, "SH3 any other value is auto");
     check(anisotropy_of(NULL) == 16 && anisotropy_of("") == 16 && anisotropy_of("16") == 16, "A1 16 by default");
     check(anisotropy_of("8") == 8 && anisotropy_of("4") == 4, "A2 8 and 4");
     const char* const bad_anisotropy[] = {"0", "1", "2", "3", "32", "16x", "x", "-4", " 8"};

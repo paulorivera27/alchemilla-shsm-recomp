@@ -997,6 +997,8 @@ void apply_option(std::string_view key, const std::string& value) {
         VISetFrameBufferScale(picture_scale_of(value.c_str()));
     else if (key == "graphics.msaa")
         aurora_set_msaa(value == "4x" ? 4 : 1);
+    else if (key == "graphics.shadows")
+        aurora_set_shadow_map_size(static_cast<uint32_t>(std::atoi(value.c_str())));
     else if (key == "graphics.pack")
         set_texture_pack(value == "on");
     else if (key == "graphics.antialiasing")
@@ -1219,6 +1221,7 @@ bool open_window(std::optional<GameMenuStart> start) {
     config.maxTextureAnisotropy = player_anisotropy();
     config.msaa = player_multisampling() ? 4 : 1;
     config.allowTextureDumps = player_texture_dumps();
+    aurora_set_shadow_map_size(player_shadow_size());
     config.logCallback = on_log;
     config.logLevel = LOG_WARNING;
     config.mem1Size = 0;
