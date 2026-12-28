@@ -18,5 +18,6 @@
         <div id="help"></div>
     </div>
     <div id="shade"><div id="question"></div></div>
+    <frost id="frost"/>
 </body>
 </rml>

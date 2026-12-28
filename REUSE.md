@@ -52,7 +52,8 @@ files, which were then changed here:
   read the disassembly of the functions to identify them; no code was transcribed from it, but this was not a clean-room
   process.
 - The launcher (`launcher/`) was written here. Another project's launcher was looked at for its appearance only; no code,
-  art, logo or font was taken from it.
+  art, logo or font was taken from it. Its readers of the disc's letters and sound (`launcher/disc_*.[ch]pp`) were
+  written here from the look of the data and the public description of the console's ADPCM format.
 - New host-side code that replaces no library function: `native/gx_aurora.{cpp,h}`, `native/gx_layout.[ch]pp`,
   `native/gx_copies.[ch]pp`, `native/audio.[ch]`, `native/audio_sink.[ch]`, `native/host_sdl.[ch]`, `native/pace.[ch]`,
   `native/realtime.[ch]`, `native/picture.[ch]`, `native/player_options.[ch]`, `native/pad_script.[ch]`, `native/speaker.[ch]`, `native/module_path.[ch]`,
@@ -76,6 +77,7 @@ files, which were then changed here:
   console library's private state and initialisation order; how it was written is not documented there and has not been
   checked here.
 - The runner itself also links the installed zlib-ng (Zlib licence) for its native replacement of the game's zlib
-  decompression (`native/inflate_hooks.c`); no zlib or zlib-ng code is copied into the tree.
+  decompression (`native/inflate_hooks.c`), and the launcher to read the disc's files; no zlib or zlib-ng code is copied
+  into the tree.
 - `tools/sdk_symbols` reads symbol maps from public decompilation projects checked out by the user, outside the
   repository, as references for names and layout. No code or data from them is copied into the tree.

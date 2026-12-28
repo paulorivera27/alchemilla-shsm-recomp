@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pages.hpp"
 
+#include "frost.hpp"
+
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -114,6 +116,9 @@ Pages::~Pages() {
 }
 
 bool Pages::open(Rml::Context& context) {
+    if (!Rml::LoadFontFace("fonts/NotoSans-Regular.ttf", true) || !Rml::LoadFontFace("fonts/NotoSans-Bold.ttf"))
+        return false;
+    Frost::add_tag();
     m_document = context.LoadDocument("launcher.rml");
     if (!m_document)
         return false;
@@ -129,6 +134,24 @@ bool Pages::open(Rml::Context& context) {
         m_document->GetElementById("leave")->SetInnerRML("Quit the game");
     }
     show();
+    return true;
+}
+
+bool Pages::use_font(std::vector<std::byte> font, bool freeze) {
+    static std::vector<std::byte> s_font;
+    if (font.empty() || !s_font.empty())
+        return false;
+    s_font = std::move(font);
+    const Rml::Span<const Rml::byte> data(reinterpret_cast<const Rml::byte*>(s_font.data()), s_font.size());
+    if (!Rml::LoadFontFace(data, "Disc", Rml::Style::FontStyle::Normal)) {
+        s_font.clear();
+        return false;
+    }
+    const auto change = [this] { m_document->SetClass("disc-font", true); };
+    if (auto* frost = rmlui_dynamic_cast<Frost*>(m_document->GetElementById("frost")); freeze && frost)
+        frost->start(change);
+    else
+        change();
     return true;
 }
 

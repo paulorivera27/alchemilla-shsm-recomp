@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game_menu.hpp"
 
+#include "disc_font.hpp"
 #include "menu_keys.hpp"
 #include "pad_keys.hpp"
 #include "pages.hpp"
@@ -39,6 +40,8 @@ class GameMenu : private PageHost {
     bool load(Rml::Context& context) {
         if (!m_pages.open(context))
             return false;
+        const GamePaths paths{THAWMERE_SOURCE_DIR, THAWMERE_BUILD_DIR, {}};
+        m_pages.use_font(read_disc_font(paths, find_game(paths)), false);
         m_open = m_waiting;
         if (!m_open)
             m_pages.hide();
@@ -187,7 +190,7 @@ const char* game_menu_resources() {
 }
 
 bool game_menu_load(Rml::Context* context, GameMenuActions actions, bool waiting) {
-    if (context && Rml::LoadFontFace("fonts/NotoSans-Regular.ttf") && Rml::LoadFontFace("fonts/NotoSans-Bold.ttf")) {
+    if (context) {
         auto menu = std::make_unique<GameMenu>(std::move(actions), waiting);
         if (menu->load(*context)) {
             g_menu = menu.release();

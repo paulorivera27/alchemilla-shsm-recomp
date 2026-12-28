@@ -73,8 +73,18 @@ class Pages : private Rml::EventListener {
     Pages(const Pages&) = delete;
     Pages& operator=(const Pages&) = delete;
 
-    /** Loads the document from the context's file interface and shows the first page. Returns false on failure. */
+    /**
+     * Loads the document and its fonts from the context's file interface and shows the first page. Returns false on
+     * failure.
+     */
     bool open(Rml::Context& context);
+
+    /**
+     * Changes the texts to this TrueType font; a letter it lacks stays in the usual one. With freeze the change is
+     * shown as frost that grows over the page. Returns false and changes nothing when the font is empty or unusable or
+     * when one is already in use.
+     */
+    bool use_font(std::vector<std::byte> font, bool freeze);
 
     /** Shows the pages again, from the Play page and without an open question. */
     void show();

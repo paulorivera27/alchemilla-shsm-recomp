@@ -101,7 +101,12 @@ starts another build of the runner.
   revision of the disc; and on a computer without any maps or compiled game, any disc is taken. A disc image alone is not
   enough on another computer: the compiled game is built from it with `scripts/build-linux.sh`, and the maps in
   `private/maps` are not part of the disc or of this repository.
-
+- **Letters and sound of your own game:** when `private/maps` has the files `<disc ID>.font-layout` and
+  `<disc ID>.sound-layout`, the pages show the letters of your extracted game, and the end of an import plays one of its
+  sounds while frost grows over the window and the texts change to those letters. Both are read into memory at each
+  start; nothing of them is written to disk or part of this repository. The two layout files are not part of it either;
+  without them the pages keep their usual font and stay silent. `launcher/disc_data.hpp`,
+  `launcher/disc_font.hpp` and `launcher/disc_sound.hpp` describe them.
 - **Menu in the game:** Escape or a gamepad's Guide button pauses the game and shows the same pages over it; Resume,
   Escape, Guide or the gamepad's right button go on with the game. Display mode, VSync, the FPS counter, render size,
   output scaling and the volume change at once. The other settings of the game are saved and count from its next

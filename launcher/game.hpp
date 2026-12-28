@@ -27,6 +27,8 @@ struct Missing {
 /** What was found of the game. disc_id is empty when there is no extracted game. */
 struct GameFiles {
     std::string disc_id;
+    /** The folder of the extracted game; empty when there is none or more than one. */
+    std::filesystem::path folder;
     std::vector<Missing> missing;
     /** True when the game's own files are missing or incomplete, which a disc image mends. */
     bool needs_disc = false;

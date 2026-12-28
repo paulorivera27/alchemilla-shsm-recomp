@@ -144,7 +144,8 @@ GameFiles find_game(const GamePaths& paths) {
             names += (names.empty() ? "" : ", ") + game.filename().string();
         files.missing.push_back({"There are several games in private/extracted.", "Keep one of them: " + names + "."});
     } else {
-        files.disc_id = read_disc_id(games.front());
+        files.folder = games.front();
+        files.disc_id = read_disc_id(files.folder);
         const std::string name = games.front().filename().string();
         std::error_code ignored;
         const bool complete = !files.disc_id.empty() && fs::is_directory(games.front() / "files", ignored);

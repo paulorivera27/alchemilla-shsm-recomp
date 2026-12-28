@@ -5,7 +5,9 @@
  * own window with the pages opens when the game cannot start, when it ended with a problem and with --window.
  */
 #include "backups.hpp"
+#include "disc_font.hpp"
 #include "disc_import.hpp"
+#include "disc_sound.hpp"
 #include "game.hpp"
 #include "pad_keys.hpp"
 #include "pages.hpp"
@@ -19,9 +21,11 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
+#include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 
@@ -67,6 +71,7 @@ class Launcher : public PageHost {
           m_request_file(user_folder("XDG_STATE_HOME", ".local/state") / "menu-request"),
           m_import(m_paths, user_folder("XDG_STATE_HOME", ".local/state") / "disc.log",
                    [this] { push(m_import_event); }) {}
+    ~Launcher() override { stop_sound(); }
 
     /**
      * Runs the game without a window of the launcher until the player quits it. Returns false when there is something
@@ -100,6 +105,9 @@ class Launcher : public PageHost {
     bool start_session(std::string_view menu);
     bool finish_session();
     void show_problems();
+    void show_import();
+    void play_sound(const DiscSound& sound);
+    void stop_sound();
     void start_game();
     void game_ended();
     void image_chosen(const SDL_Event& event);
@@ -117,6 +125,7 @@ class Launcher : public PageHost {
     GameFiles m_files;
     PadKeys m_pad;
     SDL_Window* m_window = nullptr;
+    SDL_AudioStream* m_sound = nullptr;
     std::thread m_waiter;
     SessionEnd m_end;
     Uint32 m_end_event = 0;
@@ -357,6 +366,7 @@ void Launcher::start_game() {
         show_problems();
         return;
     }
+    stop_sound();
     m_playing = true;
     m_pad.clear();
     SDL_HideWindow(m_window);
@@ -393,10 +403,44 @@ void Launcher::handle(const AuroraEvent& event) {
         else if (event.sdl.type == s_image_event)
             image_chosen(event.sdl);
         else if (event.sdl.type == m_import_event)
-            m_pages.show_import();
+            show_import();
         else if (!m_playing)
             m_pages.press(m_pad.event(event.sdl, SDL_GetTicks()));
     }
+}
+
+/** Shows how far the import is; the letters of a game that has just arrived freeze over the present ones. */
+void Launcher::show_import() {
+    m_pages.show_import();
+    if (m_import.state().step == ImportStep::Done && m_pages.use_font(read_disc_font(m_paths, game_files()), true))
+        play_sound(read_disc_sound(m_paths, m_files));
+}
+
+void Launcher::stop_sound() {
+    if (!m_sound)
+        return;
+    SDL_DestroyAudioStream(m_sound);
+    m_sound = nullptr;
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+}
+
+/** Plays a sound once at the master volume; without a sound device nothing is heard. */
+void Launcher::play_sound(const DiscSound& sound) {
+    stop_sound();
+    if (sound.samples.empty() || !SDL_InitSubSystem(SDL_INIT_AUDIO))
+        return;
+    const SDL_AudioSpec spec{SDL_AUDIO_S16, 1, sound.rate};
+    m_sound = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    if (!m_sound) {
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        return;
+    }
+    const double volume = std::atof(m_settings.value(*find_option("audio.volume")).c_str()) / 100;
+    SDL_SetAudioStreamGain(m_sound, static_cast<float>(std::clamp(volume, 0.0, 1.0)));
+    SDL_PutAudioStreamData(m_sound, sound.samples.data(),
+                           static_cast<int>(sound.samples.size() * sizeof(sound.samples[0])));
+    SDL_FlushAudioStream(m_sound);
+    SDL_ResumeAudioStreamDevice(m_sound);
 }
 
 /** Sleeps until there is an event, an animation needs the next picture or a held direction may repeat. */
@@ -433,11 +477,11 @@ int Launcher::run(const std::filesystem::path& cache) {
     m_end_event = SDL_RegisterEvents(3);
     s_image_event = m_end_event + 1;
     m_import_event = m_end_event + 2;
-    if (!Rml::LoadFontFace("fonts/NotoSans-Regular.ttf") || !Rml::LoadFontFace("fonts/NotoSans-Bold.ttf") ||
-        !m_pages.open(*context)) {
+    if (!m_pages.open(*context)) {
         std::fprintf(stderr, "error: the pages in %s could not be loaded\n", config.resourcesPath);
         return 1;
     }
+    m_pages.use_font(read_disc_font(m_paths, game_files()), false);
     const bool problems = !m_problems.empty();
     show_problems();
     if (!problems && game_files().missing.empty())
