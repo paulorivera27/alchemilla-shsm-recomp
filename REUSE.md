@@ -17,6 +17,15 @@ project licence or that of the code they patch. This file records only licence a
 | `launcher/ui/fonts/NotoSans-Regular.ttf`, `NotoSans-Bold.ttf` | Noto Sans 2.015, Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic), unchanged from the Arch Linux package noto-fonts 1:2026.12.01-1. The licence is the one named in the fonts' own name table; the package's licence file names Apache-2.0 instead | OFL-1.1 (`launcher/ui/fonts/OFL.txt`); bundled with, not part of, the GPL code |
 | `tests/fpu/madd_test.c` (the `ref_*` functions) | Copies, changed only by formatting, of `ni_madd_msub`, `ppc_fmadd_op`, `ppc_ps_madd_op`, `ppc_ps_madds0` and `ppc_ps_madds1` from `GXRuntime/src/core/cpu_interpreter_float.c` in `lib/ModernGekko` (GXRuntime's `THIRD_PARTY.md` says its PPC core follows Dolphin's interpreter, GPL-2.0-or-later), kept as the reference the live code is compared with; the file header states the derivation | GPL-3.0-or-later |
 
+## Versions of the main parts
+
+| Part | Version | How it gets here |
+|---|---|---|
+| ModernGekko | [`edd460a`](https://github.com/ExpansionPak/ModernGekko/commit/edd460adad0e82b56909af1d793642c83b6d31c8) | Submodule `lib/ModernGekko` |
+| RecompCore, with GXRuntime | [`10f7ac4`](https://github.com/ExpansionPak/RecompCore/commit/10f7ac4fe48f74485fbc161ebf4d67242e11e671) | Submodule `vendor/dolphin` of ModernGekko |
+| DolRecomp | [`1bec355`](https://github.com/ExpansionPak/DolRecomp/commit/1bec3554ecc4817cf78319ca3d8a0669477f29fa) | Submodule `DolRecomp` of RecompCore |
+| Aurora | Fork of [`0549581`](https://github.com/encounter/aurora/commit/05495810ba4bc906f4f9a131cb5792011b3f35c4), see its [UPSTREAM.md](https://github.com/ExpansionPak/RecompCore/blob/10f7ac4fe48f74485fbc161ebf4d67242e11e671/GXRuntime/graphics/aurora/UPSTREAM.md) | A copy inside RecompCore, `GXRuntime/graphics/aurora`; this project's changes to it are the `*-aurora-*` files in `patches/recompcore/` |
+
 ## Code from the author's earlier project
 
 These files started from an earlier project of the same author (GPL-3.0-or-later) and were changed here:

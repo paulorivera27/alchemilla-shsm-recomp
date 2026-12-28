@@ -288,9 +288,11 @@ owners.
 
 ## Credits
 
-Thawmere builds on ModernGekko and DolRecomp, which translate the game and provide the runtime, and on Aurora for
-graphics. It uses SDL, Dawn, RmlUi, zlib-ng and the Noto Sans fonts. [REUSE.md](REUSE.md) lists the origin and licence
-of each part.
+Thawmere builds on [ModernGekko](https://github.com/ExpansionPak/ModernGekko) and
+[DolRecomp](https://github.com/ExpansionPak/DolRecomp), which translate the game and provide the runtime, and on
+[Aurora](https://github.com/encounter/aurora) for graphics. It uses SDL, Dawn, RmlUi, zlib-ng and the Noto Sans fonts.
+[REUSE.md](REUSE.md) lists the origin and licence of each part, and
+[the exact versions](REUSE.md#versions-of-the-main-parts) of the first three.
 
 ## License
 
