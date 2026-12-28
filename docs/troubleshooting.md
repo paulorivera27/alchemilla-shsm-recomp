@@ -35,7 +35,9 @@ The launcher lists what is missing instead of the Play button.
 | "There is more than one game" | Keep one of the folders it names |
 | "The game is already running" | Close the other game, or the program that has the save folder open |
 
-If the window does not open at all, check that your graphics driver supports Vulkan.
+If the window does not open at all, or opens and stays blank, check that your graphics driver supports Vulkan:
+`vulkaninfo --summary` (package `vulkan-tools` on Arch Linux) must list your graphics card. Without a Vulkan driver
+Thawmere has no picture; OpenGL is not supported.
 
 ## The game runs badly
 

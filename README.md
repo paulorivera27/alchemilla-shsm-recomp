@@ -147,8 +147,8 @@ original. The Original preset goes back to 480 lines and the game's own filterin
 |---|---|
 | Game | Your own dump of the USA release (`.rvz`, `.wia`, `.iso`, `.wbfs`, `.ciso`, `.gcz` or `.nfs`) |
 | System | Linux on x86-64 |
-| Graphics | A card and driver with Vulkan |
-| Free space | 4.8 GB for the extracted game, and room for the build |
+| Graphics | A graphics card with a working Vulkan driver; OpenGL is not supported |
+| Free space | 4.8 GB to import the disc image (the extracted game takes 3.7 GB), and about 3 GB for the source and the first build, 4 GB after the game module is rebuilt |
 | Tools | CMake 3.25 or newer, Ninja, clang, lld, pkg-config, curl, Git and Python 3 |
 | Libraries | SDL3, zlib-ng and others: see [Building](docs/building.md#dependencies) |
 | Map files | Function names and data layouts of your copy of the game, in `private/maps/` |
@@ -229,6 +229,10 @@ Yes, PNG and DDS packs with the file names Dolphin uses. [Launcher](docs/launche
 
 **Will it run on Windows, macOS or a handheld?**
 Only Linux on x86-64 is supported.
+
+**Does it run without Vulkan?**
+No. The graphics library can be built for other systems, but on Linux only its Vulkan output shows a picture with
+Thawmere; its OpenGL output was tried and does not work.
 
 **It does not start, or runs slowly. What now?**
 [Troubleshooting](docs/troubleshooting.md) lists common problems, where the logs are and what a report needs.

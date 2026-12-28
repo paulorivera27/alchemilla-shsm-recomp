@@ -5,6 +5,8 @@
 - Tools: CMake 3.25 or newer, Ninja, clang, lld, pkg-config, curl, Git and Python 3; for a profile build also
   `llvm-profdata`.
 - Libraries: SDL3, libxxhash, GoogleTest, abseil, zlib, zlib-ng 2.1 or newer, libpng, FreeType, SQLite 3 and zstd.
+- To play: a Vulkan driver for your graphics card, for example `vulkan-radeon`, `vulkan-intel` or `nvidia-utils` on Arch
+  Linux. The build has no choice of graphics system.
 - Downloaded into `build/` by the first configure: Aurora's prebuilt Dawn package, imgui, RmlUi and Tracy.
 - Downloaded into `build/` when a disc is extracted: `nodtool`.
 - For some scripts in `tools/`: the Python packages capstone and Pillow.
