@@ -16,6 +16,7 @@ add_executable(thawmere-native
   audio_sink.c
   axprobe.c
   boot.c
+  camera.c
   dvd.c
   events.c
   gx.c

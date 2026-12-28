@@ -108,6 +108,10 @@ uint32_t player_gamma(void) {
     return read_range("THAWMERE_GAMMA", PLAYER_GAMMA_MIN, PLAYER_GAMMA_MAX, 100);
 }
 
+uint32_t player_field_of_view(void) {
+    return read_range("THAWMERE_FOV", PLAYER_FIELD_OF_VIEW_MIN, PLAYER_FIELD_OF_VIEW_MAX, 100);
+}
+
 uint32_t player_film_grain(void) {
     return read_range("THAWMERE_FILM_GRAIN", 0, 100, 100);
 }

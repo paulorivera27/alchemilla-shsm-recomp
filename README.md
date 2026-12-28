@@ -115,12 +115,12 @@ another build of the runner.
   `launcher/disc_font.hpp` and `launcher/disc_sound.hpp` describe them.
 - **Menu in the game:** Escape or a gamepad's Guide button pauses the game and shows the same pages over it; Resume,
   Escape, Guide or the gamepad's right button go on with the game. Display mode, VSync, the FPS counter, render size,
-  output scaling, anti-aliasing, sharpening, gamma, film grain and the volume change at once. The other settings of the
-  game are saved and count from its next start, which their rows say; "Restart the game" on their page does that. Those
-  of the Saves page count when the game ends. F11 also changes the display mode shown there, which is saved with the
-  next change. "Restore" on the Saves page closes the game, puts the copy back and starts the game again; "Back up now"
-  is only in the launcher's own window (`--window`). The launcher switches the menu on with `THAWMERE_MENU=start` (`1`
-  from its own window), unless that variable is already set.
+  output scaling, field of view, anti-aliasing, sharpening, gamma, film grain and the volume change at once. The other
+  settings of the game are saved and count from its next start, which their rows say; "Restart the game" on their page
+  does that. Those of the Saves page count when the game ends. F11 also changes the display mode shown there, which is
+  saved with the next change. "Restore" on the Saves page closes the game, puts the copy back and starts the game again;
+  "Back up now" is only in the launcher's own window (`--window`). The launcher switches the menu on with
+  `THAWMERE_MENU=start` (`1` from its own window), unless that variable is already set.
 - **Controls:** the page changes the profiles `keyboard` and `gamepad` of the bindings file (`THAWMERE_INPUT`, else
   `input.ini`; see "Bindings file"), and a running game takes a change at once. "Motions on the back" and
   "Tilt on the back" are arrangements for a gamepad whose back buttons act as the stick clicks; the page says what they
@@ -134,7 +134,8 @@ another build of the runner.
 - The settings are in `$XDG_CONFIG_HOME/Thawmere/settings.ini` (else `~/.config/Thawmere/settings.ini`). A value that is
   not valid is reported on stderr and the default used. The controller bindings stay in `input.ini`.
 - The presets of the Graphics page set the render size, the output scaling and the texture filtering, nothing else,
-  except that Original also switches anti-aliasing and sharpening off and shows all of the film grain:
+  except that Original also switches anti-aliasing and sharpening off, shows all of the film grain and sets the field of
+  view back to 100:
   Original 480p, smooth, 4x; Standard (the default) 1080p, smooth, 16x; High 1440p, area, 16x; Ultra 2160p, area, 16x.
 - The runner's output goes to `$XDG_STATE_HOME/Thawmere/game.log` (else `~/.local/state/Thawmere/game.log`); the log of
   the run before is kept as `game.log.previous`.
@@ -254,9 +255,9 @@ Environment variables. Rows are grouped by area; the Details section after the t
   unset or `0` is off (for `THAWMERE_WPAD_STAGE1` also empty); any other value is reported and off is used.
   `THAWMERE_GX_BYNAME` is a switch whose default depends on the mode (see Details).
 - `THAWMERE_GX`, `THAWMERE_ASPECT`, `THAWMERE_PICTURE_WIDTH`, `THAWMERE_PACE`, `THAWMERE_RES` and the settings of the
-  Window table, `THAWMERE_ANISOTROPY`, `THAWMERE_SCALING`, `THAWMERE_ANTIALIASING`, `THAWMERE_SHARPENING`,
-  `THAWMERE_GAMMA`, `THAWMERE_FILM_GRAIN` and `THAWMERE_VOLUME` list their values: any other value is reported and the
-  default is used.
+  Window table, `THAWMERE_ANISOTROPY`, `THAWMERE_SCALING`, `THAWMERE_FOV`, `THAWMERE_ANTIALIASING`,
+  `THAWMERE_SHARPENING`, `THAWMERE_GAMMA`, `THAWMERE_FILM_GRAIN` and `THAWMERE_VOLUME` list their values: any
+  other value is reported and the default is used.
 - `THAWMERE_LANGUAGE`, `THAWMERE_SOUND` and `THAWMERE_SCREENSAVER` take one of their listed words exactly, in lower
   case: any other value is reported and ignored, so the stored setting (see Details, `SYSCONF`) is used if it holds a
   valid one, else the default.
@@ -398,6 +399,7 @@ picture width.
 | `THAWMERE_RES` | `auto`, `native`, `2x` to `8x`, `480p` to `3840p` | Render size with `THAWMERE_GX=aurora` (default `1080p`, whatever the window's size; a larger size such as `1440p` or `2160p` (4K) also gives the game's shadows more detail and needs a faster graphics card; `auto` renders at the window's size): `native` is the game's own 640x480, `2x` to `8x` are multiples of native (`1x` is native), `480p` to `3840p` are a line count, such as `1080p`; the picture is then scaled to the window |
 | `THAWMERE_ANISOTROPY` | `16`, `8` or `4` | With `THAWMERE_GX=aurora`: how sharp slanted surfaces stay where the game asks for its highest texture filtering, in samples (default `16`), and half as many where it asks for the middle level; `4` is what the game asks for |
 | `THAWMERE_SCALING` | `smooth\|area` | With `THAWMERE_GX=aurora`: how the picture is scaled to the window: `smooth` (the default) blends the nearest pixels, `area` averages every pixel a window pixel covers, which is cleaner when the render size is larger than the window |
+| `THAWMERE_FOV` | `80` to `150` | With `THAWMERE_GX=aurora`: how wide the game's scene camera sees, in percent of the original (default `100`), at every zoom: the width of the view, not its angle. A wide view makes everything in the scene smaller, the phone in the hand and papers to read too; what the game draws over the picture, such as prompts and subtitles, keeps its size. Screenshots show it too. It needs the function name `camera_set_view` in the verified map; without it the view stays as it is and the start says so |
 | `THAWMERE_ANTIALIASING` | `off\|fxaa` | With `THAWMERE_GX=aurora`: `fxaa` smooths the edges of the finished picture before it is scaled to the window (default `off`). Like the two below it changes the window only, not screenshots |
 | `THAWMERE_SHARPENING` | `0` to `100` | With `THAWMERE_GX=aurora`: contrast adaptive sharpening at the window's size, in percent (default `0`, off); it also makes the film grain stronger |
 | `THAWMERE_GAMMA` | `50` to `200` | With `THAWMERE_GX=aurora`: a gamma exponent times 100 (default `100`, unchanged): each colour from 0 to 1 is raised to 100 divided by this number, so above 100 dark places become brighter, below 100 darker; black and white stay |

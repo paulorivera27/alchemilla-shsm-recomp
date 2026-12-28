@@ -109,6 +109,7 @@ static void read_all(void) {
     (void)player_sharpening();
     (void)player_gamma();
     (void)player_film_grain();
+    (void)player_field_of_view();
     (void)player_fps_counter();
     (void)player_menu();
     (void)player_volume();
@@ -119,10 +120,19 @@ int main(void) {
         const char* name;
         const char* good;
     } options[] = {
-        {"THAWMERE_DISPLAY", "fullscreen"}, {"THAWMERE_WINDOW", "1280x720"}, {"THAWMERE_VSYNC", "1"},
-        {"THAWMERE_ANISOTROPY", "8"},       {"THAWMERE_SCALING", "area"},    {"THAWMERE_FPS", "1"},
-        {"THAWMERE_MENU", "start"},         {"THAWMERE_VOLUME", "50"},       {"THAWMERE_ANTIALIASING", "fxaa"},
-        {"THAWMERE_SHARPENING", "50"},      {"THAWMERE_GAMMA", "120"},       {"THAWMERE_FILM_GRAIN", "50"},
+        {"THAWMERE_DISPLAY", "fullscreen"},
+        {"THAWMERE_WINDOW", "1280x720"},
+        {"THAWMERE_VSYNC", "1"},
+        {"THAWMERE_ANISOTROPY", "8"},
+        {"THAWMERE_SCALING", "area"},
+        {"THAWMERE_FPS", "1"},
+        {"THAWMERE_MENU", "start"},
+        {"THAWMERE_VOLUME", "50"},
+        {"THAWMERE_ANTIALIASING", "fxaa"},
+        {"THAWMERE_SHARPENING", "50"},
+        {"THAWMERE_GAMMA", "120"},
+        {"THAWMERE_FILM_GRAIN", "50"},
+        {"THAWMERE_FOV", "120"},
     };
     for (size_t i = 0; i < COUNT(options); i++) {
         check(reports(read_all, options[i].name, "bad"), "E1 a value not listed is reported with its variable");
@@ -162,6 +172,11 @@ int main(void) {
     check_range(player_sharpening, "THAWMERE_SHARPENING", 0, 100, 0, "R1 sharpening from 0 to 100, else 0");
     check_range(player_gamma, "THAWMERE_GAMMA", PLAYER_GAMMA_MIN, PLAYER_GAMMA_MAX, 100, "R2 gamma, else 100");
     check_range(player_film_grain, "THAWMERE_FILM_GRAIN", 0, 100, 100, "R4 film grain from 0 to 100, else 100");
+    check_range(player_field_of_view, "THAWMERE_FOV", PLAYER_FIELD_OF_VIEW_MIN, PLAYER_FIELD_OF_VIEW_MAX, 100,
+                "R5 field of view, else 100");
+    set("THAWMERE_FOV", "79");
+    check(player_field_of_view() == 100, "R6 a field of view below the lowest is 100");
+    set("THAWMERE_FOV", NULL);
     set("THAWMERE_GAMMA", "49");
     check(player_gamma() == 100, "R3 a gamma below the lowest is 100");
     set("THAWMERE_GAMMA", NULL);

@@ -26,6 +26,10 @@ extern "C" {
 #define PLAYER_GAMMA_MIN 50u
 #define PLAYER_GAMMA_MAX 200u
 
+/** Narrowest and widest field of view in percent of the game's own. */
+#define PLAYER_FIELD_OF_VIEW_MIN 80u
+#define PLAYER_FIELD_OF_VIEW_MAX 150u
+
 /** The dispatch limit of a run that is neither a play session nor given a limit of its own. */
 #define PLAYER_DISPATCH_LIMIT_DEFAULT 200000000ull
 
@@ -61,6 +65,9 @@ uint32_t player_sharpening(void);
 
 /** THAWMERE_GAMMA: 50 to 200 percent, brighter middle tones above 100; default 100. */
 uint32_t player_gamma(void);
+
+/** THAWMERE_FOV: 80 to 150 percent of the width the game's scene camera sees; default 100. */
+uint32_t player_field_of_view(void);
 
 /** THAWMERE_FILM_GRAIN: 0 to 100 percent of the game's own film grain; default 100. */
 uint32_t player_film_grain(void);

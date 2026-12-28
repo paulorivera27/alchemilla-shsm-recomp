@@ -6,6 +6,7 @@
 extern "C" {
 #include "dvd.h"
 #include "pace.h"
+#include "camera.h"
 #include "gx.h"
 #include "gx_hooks.h"
 #include "gx_sync.h"
@@ -992,6 +993,8 @@ void apply_option(std::string_view key, const std::string& value) {
         set_finish({g_finish.smoothEdges, percent_of(value), g_finish.gamma});
     else if (key == "graphics.gamma")
         set_finish({g_finish.smoothEdges, g_finish.sharpness, percent_of(value)});
+    else if (key == "graphics.fov")
+        camera_set_view_scale(percent_of(value));
     else if (key == "graphics.grain")
         gx_hooks_set_film_grain(percent_of(value));
     else if (key == "audio.volume")
@@ -1292,6 +1295,7 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
     set_finish({player_edge_smoothing(), static_cast<float>(player_sharpening()) / 100.f,
                 static_cast<float>(player_gamma()) / 100.f});
     gx_hooks_set_film_grain(static_cast<float>(player_film_grain()) / 100.f);
+    camera_set_view_scale(static_cast<float>(player_field_of_view()) / 100.f);
     g_fps.shown = player_fps_counter();
     const bool wide = sc_aspect_wide();
     picture_init(wide);

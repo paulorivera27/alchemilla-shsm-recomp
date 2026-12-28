@@ -8,6 +8,7 @@
 #include "audio.h"
 #include "axprobe.h"
 #include "boot.h"
+#include "camera.h"
 #include "dvd.h"
 #include "events.h"
 #include "gx.h"
@@ -798,6 +799,7 @@ int main(int argc, char** argv) {
     if (wpad_stage1)
         kpadprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private", verified_arg, kpad_layout_arg);
     if (gx_aurora) {
+        camera_hooks_init(&g_rt.map, verified_arg);
         if ((gx_byname && !gx_byname_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) ||
             !gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots", is_interrupted))
             return stop_before_run(&cpu, handle, 1);
@@ -860,6 +862,7 @@ int main(int argc, char** argv) {
     nand_report();
     inflate_hooks_report();
     mesh_hooks_report();
+    camera_hooks_report();
     threads_report(&cpu, &g_rt.map);
     hooks_report(&g_rt.map);
     hooks_report_tail(&g_rt.map);

@@ -19,9 +19,10 @@ namespace {
 constexpr std::string_view kLastWindowKey = "display.last_window";
 constexpr std::string_view kMenuVariable = "THAWMERE_MENU";
 constexpr std::string_view kFromSettingsVariable = "THAWMERE_MENU_OPTIONS";
-constexpr std::array<std::string_view, 10> kAtOnce = {
-    "display.mode",          "display.vsync",       "display.fps",    "graphics.scaling", "graphics.resolution",
-    "graphics.antialiasing", "graphics.sharpening", "graphics.gamma", "graphics.grain",   "audio.volume"};
+constexpr std::array<std::string_view, 11> kAtOnce = {
+    "display.mode",        "display.vsync",         "display.fps",         "graphics.scaling",
+    "graphics.resolution", "graphics.antialiasing", "graphics.sharpening", "graphics.gamma",
+    "graphics.grain",      "graphics.fov",          "audio.volume"};
 constexpr std::array<std::string_view, 3> kNewWindow = {"display.window", "display.backend", "graphics.filtering"};
 
 /** Reads text as a whole decimal number. */
@@ -144,6 +145,16 @@ const std::vector<Option>& options() {
          "How sharp slanted surfaces such as floors stay. 4x is what the original game asks for.",
          "16",
          {{"4", "4x (original)"}, {"8", "8x"}, {"16", "16x"}}},
+        {"graphics.fov",
+         "THAWMERE_FOV",
+         Page::Graphics,
+         "Field of view",
+         "How wide the camera sees; 100 is the original. More shows more of the scene and makes everything in it "
+         "smaller, the phone in the hand too, and things that were meant to stay out of sight can appear at the "
+         "edges, above all in cutscenes. A change is seen when the game goes on.",
+         "100",
+         {},
+         {80, 150, 5}},
         {"graphics.antialiasing",
          "THAWMERE_ANTIALIASING",
          Page::Graphics,
@@ -257,6 +268,7 @@ const std::vector<Preset>& presets() {
          {{"graphics.resolution", "480p"},
           {"graphics.scaling", "smooth"},
           {"graphics.filtering", "4"},
+          {"graphics.fov", "100"},
           {"graphics.antialiasing", "off"},
           {"graphics.sharpening", "0"},
           {"graphics.grain", "100"}}},
