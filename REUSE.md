@@ -55,7 +55,8 @@ files, which were then changed here:
   art, logo or font was taken from it.
 - New host-side code that replaces no library function: `native/gx_aurora.{cpp,h}`, `native/gx_layout.[ch]pp`,
   `native/gx_copies.[ch]pp`, `native/audio.[ch]`, `native/audio_sink.[ch]`, `native/host_sdl.[ch]`, `native/pace.[ch]`,
-  `native/realtime.[ch]`, `native/picture.[ch]`, `native/player_options.[ch]`, `native/pad_script.[ch]`, `native/speaker.[ch]`, `native/module_path.[ch]`, and the
+  `native/realtime.[ch]`, `native/picture.[ch]`, `native/player_options.[ch]`, `native/pad_script.[ch]`, `native/speaker.[ch]`, `native/module_path.[ch]`,
+  `native/game_menu.[ch]pp`, `native/menu_keys.[ch]pp`, `native/state.[ch]`, `native/state_file.[ch]`, `native/state_io.[ch]`, and the
   measuring tools `native/axprobe.[ch]` and `native/kpadprobe.[ch]`.
 
 ## External tools and references

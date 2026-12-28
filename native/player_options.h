@@ -52,8 +52,11 @@ bool player_area_scaling(void);
 /** THAWMERE_FPS: 0 or 1; default off. */
 bool player_fps_counter(void);
 
-/** THAWMERE_MENU: 1 for the menu over the game; default off. */
-bool player_menu(void);
+/** The menu over the game: none, opened by the player, or open from the start with the game running behind it. */
+typedef enum { PLAYER_MENU_OFF, PLAYER_MENU_ON, PLAYER_MENU_START } PlayerMenu;
+
+/** THAWMERE_MENU: 0, 1 or start; default 0. */
+PlayerMenu player_menu(void);
 
 /** THAWMERE_VOLUME: 0 to 100 percent; default 100. */
 uint32_t player_volume(void);

@@ -16,6 +16,25 @@ body.game {
     decorator: none;
 }
 
+body.front {
+    background-color: #0a0f1330;
+}
+
+body.front #side {
+    background-color: #0a0f13e8;
+}
+
+body.front #title {
+    visibility: hidden;
+}
+
+body.front .facts {
+    width: 520dp;
+    padding: 14dp 20dp;
+    border-radius: 7dp;
+    background-color: #0a0f13d8;
+}
+
 div, p, h1, h3 {
     display: block;
     box-sizing: border-box;
@@ -152,7 +171,7 @@ h1 {
 }
 
 .wide {
-    width: 420dp;
+    width: 520dp;
     height: 9dp;
     margin: 14dp 0;
 }

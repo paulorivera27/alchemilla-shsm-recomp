@@ -77,9 +77,11 @@ void test_clock_set_back(const Scratch& scratch) {
     check(get(backups.folder() / copies[0].name / "file") == "now", "it is the newest");
     check(backups.make(CopyKind::Automatic, 2) == BackupResult::Unchanged, "and is compared with first");
     put(save / "file", "later");
-    check(backups.restore(copies[1].name, 2) == BackupResult::Done && get(save / "file") == "future 2", "restored");
+    const std::string restored = copies[1].name;
+    check(backups.restore(restored, 2) == BackupResult::Done && get(save / "file") == "future 2", "restored");
     copies = backups.list();
-    check(copies.size() == 2 && get(backups.folder() / copies[0].name / "file") == "later", "the save before is kept");
+    check(copies.size() == 3 && get(backups.folder() / copies[0].name / "file") == "later", "the save before is kept");
+    check(copies[2].name == restored, "and so is the restored copy");
 }
 
 /** A save that cannot be read or holds a link makes no copy and removes none. */
@@ -128,7 +130,8 @@ void test_restore(const Scratch& scratch) {
           "the save is exactly the copy");
     check(entries(save.parent_path()) == 1, "nothing is left beside the save");
     const std::vector<SaveCopy> copies = backups.list();
-    check(copies.size() == 1 && get(backups.folder() / copies[0].name / "file") == "new", "the save before is a copy");
+    check(copies.size() == 2 && get(backups.folder() / copies[0].name / "file") == "new", "the save before is a copy");
+    check(copies[1].name == old, "the restored copy stays, although the list was full");
     fs::remove_all(save);
     check(backups.restore(copies[0].name, 1) == BackupResult::Done && get(save / "file") == "new", "without a save");
 }

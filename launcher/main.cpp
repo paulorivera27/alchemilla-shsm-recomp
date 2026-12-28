@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/** @file The launcher's window: shows the pages, starts the game and backs the save up around each session. */
+/**
+ * @file
+ * The launcher: starts the game, whose own menu is all the player sees, and backs the save up around each session. Its
+ * own window with the pages opens when the game cannot start, when it ended with a problem and with --window.
+ */
 #include "backups.hpp"
 #include "disc_import.hpp"
 #include "game.hpp"
 #include "pad_keys.hpp"
 #include "pages.hpp"
 #include "paths.hpp"
+#include "request.hpp"
 #include "settings.hpp"
 
 #include <aurora/aurora.h>
@@ -27,12 +32,17 @@
 #include <fcntl.h>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <sys/file.h>
 #include <system_error>
 #include <thread>
 #include <unistd.h>
+#include <utility>
+#include <vector>
 
 namespace {
+
+constexpr const char* kStorageBusy = "The game runs, or another program has its save folder open. Close it first.";
 
 using namespace launcher;
 
@@ -54,8 +64,15 @@ class Launcher : public PageHost {
     explicit Launcher(GamePaths paths)
         : m_paths(std::move(paths)), m_settings(settings_file()), m_pages(m_settings, *this),
           m_session(user_folder("XDG_STATE_HOME", ".local/state") / "game.log"),
+          m_request_file(user_folder("XDG_STATE_HOME", ".local/state") / "menu-request"),
           m_import(m_paths, user_folder("XDG_STATE_HOME", ".local/state") / "disc.log",
                    [this] { push(m_import_event); }) {}
+
+    /**
+     * Runs the game without a window of the launcher until the player quits it. Returns false when there is something
+     * to show in the window: the game cannot start, it ended with a problem, or its save could not be copied.
+     */
+    bool run_sessions();
 
     /** Shows the window until the player quits; returns the exit code. */
     int run(const std::filesystem::path& cache);
@@ -77,8 +94,12 @@ class Launcher : public PageHost {
 
     Backups copies();
     std::size_t copies_to_keep() const;
+    bool storage_busy();
     bool refuse_while_running();
     bool back_up_session();
+    bool start_session(std::string_view menu);
+    bool finish_session();
+    void show_problems();
     void start_game();
     void game_ended();
     void image_chosen(const SDL_Event& event);
@@ -90,6 +111,9 @@ class Launcher : public PageHost {
     Settings m_settings;
     Pages m_pages;
     Session m_session;
+    std::filesystem::path m_request_file;
+    /** What went wrong around a session, to be shown in the window: a title and a text. */
+    std::vector<std::pair<std::string, std::string>> m_problems;
     GameFiles m_files;
     PadKeys m_pad;
     SDL_Window* m_window = nullptr;
@@ -160,9 +184,7 @@ const GameFiles& Launcher::game_files() {
 
 Backups Launcher::copies() {
     const std::filesystem::path storage = storage_folder();
-    if (storage.empty())
-        return Backups({}, {});
-    return Backups(save_folder(storage, m_files.disc_id), storage.parent_path() / "backups");
+    return Backups(storage.empty() ? storage : save_folder(storage, m_files.disc_id), launcher::copies_folder());
 }
 
 std::size_t Launcher::copies_to_keep() const {
@@ -179,10 +201,9 @@ void Launcher::settings_changed() {
 }
 
 bool Launcher::refuse_while_running() {
-    if (!is_running(m_paths.runner) && !is_in_use(storage_folder()))
+    if (!storage_busy())
         return false;
-    m_pages.ask("The game is already running", "Or another program has its save folder open. Close it first.",
-                {{"Close", {}}});
+    m_pages.ask("The game is already running", kStorageBusy, {{"Close", {}}});
     return true;
 }
 
@@ -253,10 +274,87 @@ void Launcher::play() {
                     {{"Play anyway", [this] { start_game(); }}, {"Cancel", {}}});
 }
 
+/** Starts the game with this kind of menu (THAWMERE_MENU); a failure is kept as the end of the session. */
+bool Launcher::start_session(std::string_view menu) {
+    take_request(m_request_file);
+    Environment variables = m_settings.session_environment(menu);
+    variables.emplace_back(kRequestVariable, m_request_file.string());
+    m_end = {};
+    return m_session.start(m_paths.runner, variables, m_end.message);
+}
+
+/** True while a game runs or another program has the save storage open. */
+bool Launcher::storage_busy() {
+    return is_running(m_paths.runner) || is_in_use(storage_folder());
+}
+
+/**
+ * Takes over what the ended session left: the settings, its save and the menu's request. A restore copies the present
+ * save itself, as an automatic copy before it could push the chosen one out of the list; the restored save is copied
+ * after it. Returns whether the game is to
+ * start again.
+ */
+bool Launcher::finish_session() {
+    m_settings.reload();
+    if (!m_end.window_size.empty()) {
+        m_settings.remember_window(m_end.window_size);
+        m_settings.save();
+    }
+    const Request request = take_request(m_request_file);
+    const bool good_end = m_end.message.empty();
+    if (request.kind == RequestKind::Restore) {
+        Backups backups = copies();
+        std::string reason;
+        if (!good_end)
+            reason = "The game did not close as it should.";
+        else if (storage_busy())
+            reason = kStorageBusy;
+        else if (backups.restore(request.copy, copies_to_keep()) != BackupResult::Done)
+            reason = backups.error();
+        else if (!back_up_session())
+            m_problems.emplace_back("The save could not be copied", "The copy was restored and is your save now.");
+        if (!reason.empty())
+            m_problems.emplace_back("The copy was not restored", "Your save is as it was. " + reason);
+    } else {
+        if (!back_up_session())
+            m_problems.emplace_back("The save was not copied",
+                                    "The game has closed, but its save could not be backed up.");
+        if (request.kind == RequestKind::Restart && good_end && storage_busy())
+            m_problems.emplace_back("The game was not started again", kStorageBusy);
+    }
+    return request.kind != RequestKind::None && good_end && m_problems.empty();
+}
+
+bool Launcher::run_sessions() {
+    if (!game_files().missing.empty() || storage_busy())
+        return false;
+    if (!back_up_session()) {
+        m_problems.emplace_back("The save could not be copied", "You can play without a copy of the present save.");
+        return false;
+    }
+    do {
+        if (!start_session("start"))
+            return false;
+        m_end = m_session.wait();
+    } while (finish_session());
+    return m_end.message.empty() && m_problems.empty();
+}
+
+/** Shows how the last session ended and what went wrong around it. */
+void Launcher::show_problems() {
+    m_pages.show_end(m_end, m_session.log().string());
+    if (m_problems.empty())
+        return;
+    std::string text;
+    for (const auto& [title, detail] : m_problems)
+        text += (text.empty() ? "" : " ") + (m_problems.size() > 1 ? title + ". " + detail : detail);
+    m_pages.ask(m_problems.front().first, text, {{"Close", {}}});
+    m_problems.clear();
+}
+
 void Launcher::start_game() {
-    std::string message;
-    if (!m_session.start(m_paths.runner, m_settings.session_environment(), message)) {
-        m_pages.show_end({message, {}, {}}, m_session.log().string());
+    if (!start_session("1")) {
+        show_problems();
         return;
     }
     m_playing = true;
@@ -273,18 +371,17 @@ void Launcher::start_game() {
 void Launcher::game_ended() {
     m_waiter.join();
     m_playing = false;
-    m_settings.reload();
-    if (!m_end.window_size.empty()) {
-        m_settings.remember_window(m_end.window_size);
-        m_settings.save();
+    if (finish_session()) {
+        start_game();
+        if (m_playing)
+            return;
+    } else if (m_end.message.empty() && m_problems.empty()) {
+        m_quit = true;
+        return;
     }
-    const bool copied = back_up_session();
     SDL_ShowWindow(m_window);
     SDL_RaiseWindow(m_window);
-    m_pages.show_end(m_end, m_session.log().string());
-    if (!copied)
-        m_pages.ask("The save was not copied", "The game has closed, but its save could not be backed up.",
-                    {{"Close", {}}});
+    show_problems();
 }
 
 void Launcher::handle(const AuroraEvent& event) {
@@ -341,6 +438,10 @@ int Launcher::run(const std::filesystem::path& cache) {
         std::fprintf(stderr, "error: the pages in %s could not be loaded\n", config.resourcesPath);
         return 1;
     }
+    const bool problems = !m_problems.empty();
+    show_problems();
+    if (!problems && game_files().missing.empty())
+        refuse_while_running();
     while (!m_quit || m_playing) {
         for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++)
             handle(*event);
@@ -363,14 +464,24 @@ bool take_lock(const std::filesystem::path& file) {
 
 } // namespace
 
+/**
+ * --window opens the launcher's own window at once. Every game starts from its own boot, so an inherited save state is
+ * not passed on.
+ */
 int main(int argc, char** argv) {
     GamePaths paths{THAWMERE_SOURCE_DIR, THAWMERE_BUILD_DIR, THAWMERE_BUILD_DIR "/native/thawmere-native"};
-    if (argc == 3 && std::strcmp(argv[1], "--runner") == 0) {
-        paths.runner = argv[2];
-    } else if (argc != 1) {
-        std::fprintf(stderr, "usage: %s [--runner FILE]\n", argv[0]);
-        return 2;
+    bool window = false;
+    for (int i = 1; i < argc; i++) {
+        if (std::strcmp(argv[i], "--window") == 0) {
+            window = true;
+        } else if (std::strcmp(argv[i], "--runner") == 0 && i + 1 < argc) {
+            paths.runner = argv[++i];
+        } else {
+            std::fprintf(stderr, "usage: %s [--window] [--runner FILE]\n", argv[0]);
+            return 2;
+        }
     }
+    unsetenv("THAWMERE_STATE_LOAD");
     const std::filesystem::path cache = user_folder("XDG_CACHE_HOME", ".cache") / "launcher";
     std::error_code error;
     std::filesystem::create_directories(cache, error);
@@ -385,8 +496,11 @@ int main(int argc, char** argv) {
     int code = 0;
     {
         Launcher launcher(std::move(paths));
-        code = launcher.run(cache);
+        window = window || !launcher.run_sessions();
+        if (window)
+            code = launcher.run(cache);
     }
-    aurora_shutdown();
+    if (window)
+        aurora_shutdown();
     return code;
 }

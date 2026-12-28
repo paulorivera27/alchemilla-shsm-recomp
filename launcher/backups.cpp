@@ -258,7 +258,7 @@ BackupResult Backups::restore(const std::string& name, std::size_t keep) {
         }
         discard(staged);
         if (current == BackupResult::Done)
-            prune(keep);
+            prune(keep, name);
         return BackupResult::Done;
     } catch (const std::exception& reason) {
         discard(staged);
@@ -287,10 +287,11 @@ std::vector<SaveCopy> Backups::list() const {
     return copies;
 }
 
-void Backups::prune(std::size_t keep) const {
+/** Removes the oldest automatic copies beyond keep, except the spared one. */
+void Backups::prune(std::size_t keep, const std::string& spared) const {
     std::size_t automatic = 0;
     for (const SaveCopy& copy : list())
-        if (copy.kind == CopyKind::Automatic && ++automatic > keep)
+        if (copy.kind == CopyKind::Automatic && ++automatic > keep && copy.name != spared)
             discard(m_folder / copy.name);
 }
 

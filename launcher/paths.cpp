@@ -54,6 +54,11 @@ std::filesystem::path storage_folder() {
     return data.empty() ? data : data / "nand";
 }
 
+std::filesystem::path copies_folder() {
+    const std::filesystem::path storage = storage_folder();
+    return storage.empty() ? storage : storage.parent_path() / "backups";
+}
+
 bool write_file(const std::filesystem::path& path, std::string_view text, std::string& reason) {
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);

@@ -87,8 +87,16 @@ bool player_fps_counter(void) {
     return read_choice("THAWMERE_FPS", "0", "1");
 }
 
-bool player_menu(void) {
-    return read_choice("THAWMERE_MENU", "0", "1");
+PlayerMenu player_menu(void) {
+    const char* text = value_of("THAWMERE_MENU");
+    if (!text || strcmp(text, "0") == 0)
+        return PLAYER_MENU_OFF;
+    if (strcmp(text, "1") == 0)
+        return PLAYER_MENU_ON;
+    if (strcmp(text, "start") == 0)
+        return PLAYER_MENU_START;
+    fprintf(stderr, "THAWMERE_MENU \"%s\" is not 0, 1 or start; using 0\n", text);
+    return PLAYER_MENU_OFF;
 }
 
 uint32_t player_volume(void) {

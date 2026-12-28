@@ -146,6 +146,8 @@ struct MenuTest {
 };
 MenuTest g_menu_test;
 u64 g_menu_holds;
+/** Whether the game ran behind a menu that waits for Play at the last present. */
+bool g_behind_menu;
 /** The FPS counter: whether it is shown, and the frames rendered since the start of the current measurement. */
 struct FpsCounter {
     bool shown = false;
@@ -950,10 +952,23 @@ void wait_for_menu() {
     SDL_WaitEventTimeout(nullptr, static_cast<int>(std::clamp<double>(delay, kMenuShortestWait, longest)));
 }
 
+/** Keeps the input from the game while it runs behind a menu that waits for Play, and gives it back afterwards. */
+void follow_waiting_menu(u64 retrace) {
+    const bool waiting = game_menu_waiting();
+    if (waiting) {
+        host_sdl_set_away(true);
+        game_menu_repeat();
+    } else if (g_behind_menu) {
+        host_sdl_set_away(false);
+        std::printf("[menu] play at retrace %" PRIu64 "\n", retrace);
+    }
+    g_behind_menu = waiting;
+}
+
 /**
- * While the menu is open, shows the last picture with the menu over it and handles events. No game code runs and no
- * game time passes, so call it between two frames. Afterwards the pace and the sound start anew and the measurements
- * go on as if the time had not passed; it is added to start.
+ * While the menu is open and does not wait for Play, shows the last picture with the menu over it and handles events.
+ * No game code runs and no game time passes, so call it between two frames. Afterwards the pace and the sound start
+ * anew and the measurements go on as if the time had not passed; it is added to start.
  */
 void hold_for_menu(u64 retrace, std::chrono::steady_clock::time_point& start) {
     const bool test = retrace >= g_menu_test.retrace;
@@ -961,7 +976,7 @@ void hold_for_menu(u64 retrace, std::chrono::steady_clock::time_point& start) {
         g_menu_test.retrace = ~0ull;
         game_menu_set_open(true);
     }
-    if (!game_menu_open())
+    if (!game_menu_open() || game_menu_waiting())
         return;
     const auto opened = std::chrono::steady_clock::now();
     u64 pictures = 0;
@@ -1083,6 +1098,7 @@ void present(u64 retrace) {
     }
     g_presents++;
     pump_events();
+    follow_waiting_menu(retrace);
     hold_for_menu(retrace, present_start);
     host_sdl_frame();
     begin_frame(retrace);
@@ -1151,8 +1167,8 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
     config.logLevel = LOG_WARNING;
     config.mem1Size = 0;
     config.mem2Size = 0;
-    const bool menu = player_menu();
-    if (menu) {
+    const PlayerMenu menu = player_menu();
+    if (menu != PLAYER_MENU_OFF) {
         config.enableRmlUi = true;
         config.resourcesPath = game_menu_resources();
     }
@@ -1164,7 +1180,9 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
         return false;
     }
     g_open = true;
-    if (!(menu && game_menu_load(aurora::rmlui::get_context(), {apply_option, stop_run})) && g_menu_test.pictures > 0) {
+    const bool loaded = menu != PLAYER_MENU_OFF && game_menu_load(aurora::rmlui::get_context(),
+                                                                  {apply_option, stop_run}, menu == PLAYER_MENU_START);
+    if (!(loaded && menu == PLAYER_MENU_ON) && g_menu_test.pictures > 0) {
         std::fprintf(stderr, "[gx] THAWMERE_MENU_TEST needs the menu (THAWMERE_MENU=1); ignored\n");
         g_menu_test = {};
     }

@@ -94,7 +94,8 @@ bool any_process(const std::function<bool(const fs::path&)>& test) {
 
 /** True for the runner's progress lines, which say nothing about why a run ended. */
 bool is_progress(const std::string& line) {
-    return line.starts_with("[hb]") || line.starts_with("[hitch]");
+    return line.starts_with("[hb]") || line.starts_with("[hitch]") ||
+           line.starts_with("[aurora] aurora::gfx: packet peak: ");
 }
 
 } // namespace

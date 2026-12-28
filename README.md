@@ -82,11 +82,15 @@ ignores the profile.
 build/linux-x86_64/launcher/thawmere-launcher
 ```
 
-It shows the pages Play, Display, Graphics, Audio, System and Saves and starts the runner in a window with the variables
-of the settings you changed. It works with the mouse, the keyboard (arrow keys, Enter, Escape, Page Up and Page Down)
-and a gamepad (directional pad or left stick, lower button, right button, shoulder buttons). It hides while the game
-runs and comes back when it ends; when the game stopped because of a problem, the Play page shows the last error lines.
-When something the game needs is missing, the Play page lists all of it instead of the Play button. `--runner FILE`
+It starts the runner with the variables of the settings you changed. The game boots as from the disc and runs behind the
+pages Play, Display, Graphics, Audio, System and Saves, without input, until you choose Play; the launcher never loads a
+save state (it drops `THAWMERE_STATE_LOAD`). The pages work with the mouse, the keyboard (arrow keys, Enter, Escape,
+Page Up and Page Down) and a gamepad (directional pad or left stick, lower button, right button, shoulder buttons).
+"Quit the game" ends the launcher too.
+
+The launcher opens a window of its own, with the same pages, when the game cannot start or ended with a problem: the
+Play page then lists all that is missing instead of the Play button, or shows the last error lines. `--window` opens it
+at once. It hides while a game started from there runs, and closes with it when nothing went wrong. `--runner FILE`
 starts another build of the runner.
 
 - **Disc image:** without the game's files, the Play page offers the first disc image in `private/` and "Select disc
@@ -101,10 +105,11 @@ starts another build of the runner.
 - **Menu in the game:** Escape or a gamepad's Guide button pauses the game and shows the same pages over it; Resume,
   Escape, Guide or the gamepad's right button go on with the game. Display mode, VSync, the FPS counter, render size,
   output scaling and the volume change at once. The other settings of the game are saved and count from its next
-  start, which their rows say; those of the Saves page count when the game ends. F11 also changes the display mode
-  shown there, which is saved with the next change. Copies of the save are made and restored in the launcher only,
-  while the game is closed. The launcher switches the menu on with `THAWMERE_MENU=1`, unless that variable is already
-  set.
+  start, which their rows say; "Restart the game" on their page does that. Those of the Saves page count when the game
+  ends. F11 also changes the display mode shown there, which is saved with the next change. "Restore" on the Saves page
+  closes the game, puts the copy back and starts the game again; "Back up now" is only in the launcher's own window
+  (`--window`). The launcher switches the menu on with `THAWMERE_MENU=start` (`1` from its own window), unless that
+  variable is already set.
 - Each setting stands for one variable of the tables below. A variable that is already set in the environment wins and
   is shown as such. A setting you never changed sets no variable, so the runner's default counts.
 - The settings are in `$XDG_CONFIG_HOME/Thawmere/settings.ini` (else `~/.config/Thawmere/settings.ini`). A value that is
@@ -313,8 +318,9 @@ picture width.
 
 | Variable | Values | Effect |
 |---|---|---|
-| `THAWMERE_MENU` | `0\|1` | With `THAWMERE_GX=aurora`: `1` lets Escape and a gamepad's Guide button pause the game: the last picture stays with the launcher's pages over it, and no game time passes until they are closed. A key, button or stick held at that moment reaches the game after it was let go once. F5 and F8 do nothing while the menu is open. The Guide button is no longer HOME then; bind HOME to another input if you need it on a gamepad. The pages show and change the launcher's settings file; a run started without the launcher does not take its options from that file, so the pages can then show values that are not in force (default `0`; the launcher sets `1`) |
+| `THAWMERE_MENU` | `0\|1\|start` | With `THAWMERE_GX=aurora`: `1` lets Escape and a gamepad's Guide button pause the game: the last picture stays with the launcher's pages over it, and no game time passes until they are closed. A key, button or stick held at that moment reaches the game after it was let go once. F5 and F8 do nothing while the menu is open. The Guide button is no longer HOME then; bind HOME to another input if you need it on a gamepad. The pages show and change the launcher's settings file; a run started without the launcher does not take its options from that file, so the pages can then show values that are not in force. `start` does the same and also opens the pages at the start: the game boots and runs behind them with picture and sound but without input, until Play closes them; Escape and Guide do not (default `0`; the launcher sets `start`, or `1` from its own window) |
 | `THAWMERE_MENU_OPTIONS` | `<name>,...` | Set by the launcher: the variables that come from its settings, which the menu may therefore change |
+| `THAWMERE_MENU_REQUEST` | `<file>` | Set by the launcher: where the menu writes that the game is to start again, or a copy of the save to be restored, before it ends the game; without it the menu offers neither |
 | `THAWMERE_VOLUME` | `0` to `100` | With `THAWMERE_GX=aurora`: the volume of everything played, the Remote speaker included, in percent of the full level (default `100`). The file of `THAWMERE_AUDIO_SINK_FILE` keeps the full level |
 | `THAWMERE_RVLAX_POISON` | `links\|internal\|all` | Fills the library's private words with a marker, to find reads of state it should not need |
 | `THAWMERE_RVLAX_DUMP` | `1` | After the native audio library's report, prints the state it keeps on the host side (depop values and each owned voice's processing record), to compare two runs where guest memory cannot show a difference |

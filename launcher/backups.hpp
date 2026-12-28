@@ -43,8 +43,9 @@ class Backups {
     BackupResult make(CopyKind kind, std::size_t keep);
 
     /**
-     * Replaces the save by the copy with this name in one step, after an automatic copy of the current save. On Failed
-     * the current save is untouched; error() has the reason.
+     * Replaces the save by the copy with this name in one step, after an automatic copy of the current save. The
+     * copy itself is not among those removed for that one. On Failed the current save is untouched; error() has the
+     * reason.
      */
     BackupResult restore(const std::string& name, std::size_t keep);
 
@@ -59,7 +60,7 @@ class Backups {
   private:
     BackupResult fail(std::string reason);
     BackupResult copy_save(CopyKind kind);
-    void prune(std::size_t keep) const;
+    void prune(std::size_t keep, const std::string& spared = {}) const;
 
     std::filesystem::path m_save;
     std::filesystem::path m_folder;

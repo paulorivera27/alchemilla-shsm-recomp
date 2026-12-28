@@ -147,10 +147,10 @@ class Settings {
     Environment environment() const;
 
     /**
-     * environment() for a game with its own menu: also switches the menu on, unless the environment decides that, and
-     * names the variables that come from these settings, so that the menu can change them.
+     * environment() for a game with its own menu: also sets THAWMERE_MENU to the given value, unless the environment
+     * decides that, and names the variables that come from these settings, so that the menu can change them.
      */
-    Environment session_environment() const;
+    Environment session_environment(std::string_view menu) const;
 
   private:
     bool read(std::map<std::string, std::string, std::less<>>& values) const;

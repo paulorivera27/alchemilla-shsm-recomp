@@ -5,6 +5,7 @@
 #include "pad_keys.hpp"
 #include "pages.hpp"
 #include "paths.hpp"
+#include "request.hpp"
 #include "settings.hpp"
 
 #include <RmlUi/Core/Context.h>
@@ -12,6 +13,7 @@
 #include <SDL3/SDL_timer.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <utility>
@@ -23,18 +25,23 @@ using namespace launcher;
 /** The pages over the game, and what they ask for. */
 class GameMenu : private PageHost {
   public:
-    explicit GameMenu(GameMenuActions actions)
-        : m_actions(std::move(actions)), m_settings(settings_file()), m_pages(m_settings, *this) {
+    GameMenu(GameMenuActions actions, bool waiting)
+        : m_actions(std::move(actions)), m_settings(settings_file()), m_pages(m_settings, *this),
+          m_copies({}, launcher::copies_folder()), m_waiting(waiting) {
+        if (const char* file = std::getenv(kRequestVariable))
+            m_request_file = file;
         for (const Option& option : options())
             if (applies_at_once(option))
                 m_applied[option.key] = m_settings.value(option);
     }
 
-    /** Loads the pages, hidden; false when they cannot be loaded. */
+    /** Loads the pages, hidden unless the menu waits for Play; false when they cannot be loaded. */
     bool load(Rml::Context& context) {
         if (!m_pages.open(context))
             return false;
-        m_pages.hide();
+        m_open = m_waiting;
+        if (!m_open)
+            m_pages.hide();
         return true;
     }
 
@@ -43,11 +50,12 @@ class GameMenu : private PageHost {
     void set_open(bool open);
     void set_mode(bool fullscreen);
     bool is_open() const { return m_open; }
+    bool waiting() const override { return m_waiting; }
 
   private:
     bool in_game() const override { return true; }
     void leave() override { m_keys.leave(m_gamepad); }
-    void play() override { set_open(false); }
+    void play() override;
     void quit() override;
     void settings_changed() override;
     const GameFiles& game_files() override { return m_files; }
@@ -56,12 +64,15 @@ class GameMenu : private PageHost {
     void import_disc(const std::string&) override {}
     void cancel_import() override {}
     ImportState import_state() override { return {}; }
-    std::vector<SaveCopy> save_copies() override { return {}; }
-    std::string copies_folder() override { return {}; }
+    std::vector<SaveCopy> save_copies() override { return m_copies.list(); }
+    std::string copies_folder() override { return m_copies.folder().string(); }
     void back_up() override {}
-    void restore(const std::string&) override {}
+    bool can_restart() const override { return !m_request_file.empty(); }
+    void restart() override { end_with({RequestKind::Restart, {}}); }
+    void restore(const std::string& name) override { end_with({RequestKind::Restore, name}); }
 
     void take(MenuStep step);
+    void end_with(const Request& request);
 
     GameMenuActions m_actions;
     Settings m_settings;
@@ -69,9 +80,15 @@ class GameMenu : private PageHost {
     MenuKeys m_keys;
     PadKeys m_pad;
     GameFiles m_files;
+    /** The copies of the save; only read here. */
+    Backups m_copies;
+    /** Where a request to the launcher goes; empty when no launcher waits for the end of the game. */
+    std::filesystem::path m_request_file;
     /** The last value, by key, of each option that applies at once: from the settings at first, then as applied. */
     std::map<std::string_view, std::string> m_applied;
     bool m_open = false;
+    /** True until the first Play of a menu that was open from the start. */
+    bool m_waiting;
     /** True while the pages handle a key of the gamepad. */
     bool m_gamepad = false;
 };
@@ -79,9 +96,9 @@ class GameMenu : private PageHost {
 /** Only game_menu_unload() deletes it: a run that ends through exit() must not touch the pages any more. */
 GameMenu* g_menu;
 
-/** Opens or closes the menu as a key asked. */
+/** Opens or closes the menu as a key asked; only Play closes a menu that waits for it. */
 void GameMenu::take(MenuStep step) {
-    if (step != MenuStep::None)
+    if (step != MenuStep::None && !m_waiting)
         set_open(step == MenuStep::Open);
 }
 
@@ -125,9 +142,28 @@ void GameMenu::set_mode(bool fullscreen) {
         m_pages.refresh();
 }
 
+void GameMenu::play() {
+    m_waiting = false;
+    set_open(false);
+}
+
 void GameMenu::quit() {
+    if (m_waiting) {
+        m_actions.quit();
+        return;
+    }
     m_pages.ask("Quit the game?", "Everything since the last save in the game is lost.",
                 {{"Quit", m_actions.quit}, {"Cancel", {}}});
+}
+
+/** Ends the game with a request to the launcher. */
+void GameMenu::end_with(const Request& request) {
+    std::string reason;
+    if (write_request(m_request_file, request, reason))
+        m_actions.quit();
+    else
+        m_pages.ask("The game cannot be restarted", m_request_file.string() + " cannot be written: " + reason,
+                    {{"Close", {}}});
 }
 
 /** Saves the settings and puts those that changed and apply at once into force. */
@@ -150,9 +186,9 @@ const char* game_menu_resources() {
     return THAWMERE_SOURCE_DIR "/launcher/ui/";
 }
 
-bool game_menu_load(Rml::Context* context, GameMenuActions actions) {
+bool game_menu_load(Rml::Context* context, GameMenuActions actions, bool waiting) {
     if (context && Rml::LoadFontFace("fonts/NotoSans-Regular.ttf") && Rml::LoadFontFace("fonts/NotoSans-Bold.ttf")) {
-        auto menu = std::make_unique<GameMenu>(std::move(actions));
+        auto menu = std::make_unique<GameMenu>(std::move(actions), waiting);
         if (menu->load(*context)) {
             g_menu = menu.release();
             return true;
@@ -186,4 +222,8 @@ void game_menu_set_mode(bool fullscreen) {
 
 bool game_menu_open() {
     return g_menu && g_menu->is_open();
+}
+
+bool game_menu_waiting() {
+    return g_menu && g_menu->waiting();
 }

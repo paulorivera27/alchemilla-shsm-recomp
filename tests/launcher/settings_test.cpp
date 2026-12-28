@@ -210,17 +210,17 @@ void test_session(const Scratch& scratch) {
     settings.choose(option("audio.volume"), "40");
     settings.choose(option("display.fps"), "1");
     std::map<std::string, std::string> session;
-    for (const auto& [name, value] : settings.session_environment())
+    for (const auto& [name, value] : settings.session_environment("start"))
         session[name] = value;
-    check(session["THAWMERE_VOLUME"] == "40" && session["THAWMERE_MENU"] == "1", "a session has the menu");
-    for (const auto& [name, value] : Settings(scratch / "none.ini").session_environment())
+    check(session["THAWMERE_VOLUME"] == "40" && session["THAWMERE_MENU"] == "start", "a session has the menu");
+    for (const auto& [name, value] : Settings(scratch / "none.ini").session_environment("start"))
         check(name != "THAWMERE_MENU_OPTIONS" || value.empty(), "without choices the list is empty");
     setenv("THAWMERE_MENU_OPTIONS", "", 1);
     setenv("THAWMERE_VSYNC", "1", 1);
     check(Settings::is_locked(option("display.vsync")), "an empty list frees nothing");
     unsetenv("THAWMERE_VSYNC");
     setenv("THAWMERE_MENU", "0", 1);
-    for (const auto& [name, value] : settings.session_environment())
+    for (const auto& [name, value] : settings.session_environment("start"))
         check(name != "THAWMERE_MENU", "the environment decides about the menu");
     setenv("THAWMERE_MENU_OPTIONS", session["THAWMERE_MENU_OPTIONS"].c_str(), 1);
     setenv("THAWMERE_VOLUME", "40", 1);

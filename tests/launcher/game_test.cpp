@@ -83,7 +83,8 @@ void test_session(const Scratch& scratch) {
     check(!bad.message.empty() && bad.log_lines == std::vector<std::string>{"error: no map"}, "the error line");
     check(get(scratch / "state/game.log.previous").starts_with("aurora 720p"), "the log before is kept");
 
-    const SessionEnd plain = run(scratch, "for i in 1 2 3 4 5 6 7 8; do echo line $i; done\necho '[hb] x'\nexit 1\n");
+    const SessionEnd plain = run(scratch, "for i in 1 2 3 4 5 6 7 8; do echo line $i; done\necho '[hb] x'\n"
+                                          "echo '[aurora] aurora::gfx: packet peak: 1' >&2\nexit 1\n");
     check(plain.log_lines.size() == 6 && plain.log_lines.back() == "line 8", "else the last lines");
 
     const SessionEnd crash = run(scratch, "echo last words\nkill -SEGV $$\n");

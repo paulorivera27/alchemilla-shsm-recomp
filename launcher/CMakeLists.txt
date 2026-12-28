@@ -6,6 +6,7 @@ add_library(thawmere-launcher-logic STATIC
   game.cpp
   pad_keys.cpp
   paths.cpp
+  request.cpp
   settings.cpp
   "${CMAKE_SOURCE_DIR}/native/module_path.c")
 target_link_libraries(thawmere-launcher-logic PUBLIC ${AURORA_SDL3_TARGET})
@@ -25,7 +26,7 @@ foreach(target thawmere-launcher-logic thawmere-pages thawmere-launcher)
   target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/native")
 endforeach()
 
-foreach(name settings backups game disc_import pad_keys)
+foreach(name settings backups game disc_import pad_keys request)
   string(REPLACE "_" "-" suffix ${name})
   set(target thawmere-launcher-${suffix}-test)
   add_executable(${target} EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/tests/launcher/${name}_test.cpp")

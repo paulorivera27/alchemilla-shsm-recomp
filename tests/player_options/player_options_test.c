@@ -32,6 +32,12 @@ static void check_switch(bool (*option)(void), const char* name, const char* sta
     set(name, NULL);
 }
 
+/** Returns whether THAWMERE_MENU with this value (NULL for unset) gives the expected menu. */
+static bool menu_is(const char* value, PlayerMenu expected) {
+    set("THAWMERE_MENU", value);
+    return player_menu() == expected;
+}
+
 /** Returns whether THAWMERE_WINDOW set to value gives width x height. */
 static bool window_is(const char* value, uint32_t width, uint32_t height) {
     set("THAWMERE_WINDOW", value);
@@ -81,6 +87,7 @@ static void read_all(void) {
     (void)player_anisotropy();
     (void)player_area_scaling();
     (void)player_fps_counter();
+    (void)player_menu();
     (void)player_volume();
 }
 
@@ -91,7 +98,7 @@ int main(void) {
     } options[] = {
         {"THAWMERE_DISPLAY", "fullscreen"}, {"THAWMERE_WINDOW", "1280x720"}, {"THAWMERE_VSYNC", "1"},
         {"THAWMERE_ANISOTROPY", "8"},       {"THAWMERE_SCALING", "area"},    {"THAWMERE_FPS", "1"},
-        {"THAWMERE_VOLUME", "50"},
+        {"THAWMERE_MENU", "start"},         {"THAWMERE_VOLUME", "50"},
     };
     for (size_t i = 0; i < COUNT(options); i++) {
         check(reports(read_all, options[i].name, "bad"), "E1 a value not listed is reported with its variable");
@@ -104,6 +111,12 @@ int main(void) {
     check_switch(player_vsync, "THAWMERE_VSYNC", "0", "1", "D2 vsync off unless 1");
     check_switch(player_area_scaling, "THAWMERE_SCALING", "smooth", "area", "D3 smooth scaling unless area");
     check_switch(player_fps_counter, "THAWMERE_FPS", "0", "1", "D4 no counter unless 1");
+
+    check(menu_is(NULL, PLAYER_MENU_OFF) && menu_is("", PLAYER_MENU_OFF) && menu_is("0", PLAYER_MENU_OFF),
+          "M1 no menu");
+    check(menu_is("1", PLAYER_MENU_ON) && menu_is("start", PLAYER_MENU_START), "M2 a menu, open from the start or not");
+    check(menu_is("2", PLAYER_MENU_OFF) && menu_is("Start", PLAYER_MENU_OFF) && menu_is("start ", PLAYER_MENU_OFF),
+          "M3 any other value is no menu");
 
     check(window_is(NULL, 1920, 1080) && window_is("", 1920, 1080), "W1 1920x1080 by default");
     check(window_is("1280x720", 1280, 720), "W2 a size is taken");

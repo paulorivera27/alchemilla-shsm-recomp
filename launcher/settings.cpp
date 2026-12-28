@@ -433,14 +433,14 @@ Environment Settings::environment() const {
     return result;
 }
 
-Environment Settings::session_environment() const {
+Environment Settings::session_environment(std::string_view menu) const {
     Environment result = environment();
     std::string names;
     for (const auto& [name, value] : result)
         names += (names.empty() ? "" : ",") + name;
     result.emplace_back(kFromSettingsVariable, names);
     if (variable_value(kMenuVariable).empty())
-        result.emplace_back(kMenuVariable, "1");
+        result.emplace_back(kMenuVariable, menu);
     return result;
 }
 

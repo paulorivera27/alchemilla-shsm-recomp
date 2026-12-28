@@ -30,6 +30,7 @@ constexpr std::array<PageEntry, 6> kPages = {{
     {"System", "What the game is told about the console."},
     {"Saves", "Copies of your save."},
 }};
+constexpr std::size_t kPlayPage = 0;
 constexpr const char* kPresetKey = "preset";
 constexpr const char* kTabs = "#tabs";
 constexpr const char* kContent = "#content";
@@ -136,7 +137,7 @@ void Pages::show() {
         answer(m_answers.size() - 1);
     m_shown = true;
     m_document->Show();
-    show_page(0);
+    show_page(kPlayPage);
     const Rml::ElementList content = items(kContent);
     focus(content.empty() ? items(kTabs).front() : content.front());
 }
@@ -188,6 +189,7 @@ void Pages::notify(const std::string& text) {
 
 void Pages::show_page(std::size_t index) {
     m_page = index;
+    m_document->SetClass("front", m_host.waiting() && index == kPlayPage);
     const Rml::ElementList tabs = items(kTabs);
     for (std::size_t i = 0; i < tabs.size(); i++)
         tabs[i]->SetClass("open", i == index);
@@ -308,7 +310,7 @@ std::string Pages::summary() const {
 
 std::string Pages::play_page() {
     if (m_host.in_game())
-        return button("play", "Resume", "primary") + summary();
+        return button("play", m_host.waiting() ? "Play" : "Resume", "primary") + summary();
     if (m_import.running())
         return import_page();
     const GameFiles& files = m_host.game_files();
@@ -329,7 +331,11 @@ std::string Pages::options_page(Page page) {
     for (const Option& option : options())
         if (option.page == page)
             text += row(std::string(option.key), std::string(option.label), option.choices.empty());
-    return text + button("reset", "Back to the defaults", "small", std::to_string(static_cast<int>(page)));
+    text += button("reset", "Back to the defaults", "small", std::to_string(static_cast<int>(page)));
+    const bool restart_helps = std::any_of(options().begin(), options().end(), [this, page](const Option& option) {
+        return option.page == page && needs_restart(option);
+    });
+    return restart_helps && m_host.can_restart() ? text + button("restart", "Restart the game", "small") : text;
 }
 
 std::string Pages::saves_page() {
@@ -337,10 +343,10 @@ std::string Pages::saves_page() {
     for (const Option& option : options())
         if (option.page == Page::Saves)
             text += row(std::string(option.key), std::string(option.label), false);
-    if (m_host.in_game())
-        return text +
-               "<p class=\"soft path\">Copies are made and restored in the launcher, while the game is closed.</p>";
-    text += button("backup", "Back up now", "small");
+    if (m_host.in_game() && !m_host.can_restart())
+        return text + "<p class=\"soft path\">The launcher shows the copies of the save.</p>";
+    if (!m_host.in_game())
+        text += button("backup", "Back up now", "small");
     text += "<div class=\"heading\">Copies</div>";
     const std::vector<SaveCopy> copies = m_host.save_copies();
     if (copies.empty())
@@ -355,11 +361,16 @@ std::string Pages::saves_page() {
            "</p>";
 }
 
+/** Whether a change of the option counts only from the next start of the running game. */
+bool Pages::needs_restart(const Option& option) const {
+    return m_host.in_game() && !option.variable.empty() && !applies_at_once(option);
+}
+
 /** The short line below the option's label. */
 std::string Pages::option_note(const Option& option) const {
     if (Settings::is_locked(option))
         return "Set by the variable " + std::string(option.variable);
-    if (m_host.in_game() && !option.variable.empty() && !applies_at_once(option))
+    if (needs_restart(option))
         return "A change counts from the next start of the game";
     return std::string(option.note);
 }
@@ -448,6 +459,9 @@ void Pages::activate(Rml::Element* item) {
         m_host.settings_changed();
         update_values();
         notify("This page is back to the defaults.");
+    } else if (action == "restart") {
+        ask("Restart the game?", "Everything since the last save in the game is lost.",
+            {{"Restart", [this] { m_host.restart(); }}, {"Cancel", {}}});
     } else if (action == "backup") {
         m_host.back_up();
     } else if (action == "restore") {
@@ -456,7 +470,8 @@ void Pages::activate(Rml::Element* item) {
             if (copy.name == argument)
                 chosen = copy;
         ask("Restore this copy?",
-            "Your save becomes the one of " + chosen.time + ". A copy of the present save is made first.",
+            "Your save becomes the one of " + chosen.time + ". A copy of the present save is made first." +
+                (m_host.in_game() ? " The game starts again, and everything since its last save is lost." : ""),
             {{"Restore", [this, argument] { m_host.restore(argument); }}, {"Cancel", {}}});
     }
 }

@@ -27,17 +27,20 @@ struct GameMenuActions {
 /** Returns the folder with the pages and their fonts, for Aurora's resourcesPath. */
 const char* game_menu_resources();
 
-/** Loads the menu, closed, into the context. Returns false, with the reason on stderr, when it cannot. */
-bool game_menu_load(Rml::Context* context, GameMenuActions actions);
+/**
+ * Loads the menu into the context: closed, or with waiting open in front of the running game until the player chooses
+ * Play. Returns false, with the reason on stderr, when it cannot.
+ */
+bool game_menu_load(Rml::Context* context, GameMenuActions actions, bool waiting);
 
 /** Removes the menu; call it before Aurora ends. */
 void game_menu_unload();
 
 /**
  * Handles an event: the press of Escape or of a gamepad's Guide button opens the menu, Guide closes it, and Escape goes
- * back in it. While it is open a gamepad's other keys work the pages. The keyboard and the mouse reach the pages
- * through Aurora. Returns whether the event belongs to Escape or Guide, repeats and releases included. Does nothing
- * without a loaded menu.
+ * back in it; neither closes a menu that waits for Play. While it is open a gamepad's other keys work the pages. The
+ * keyboard and the mouse reach the pages through Aurora. Returns whether the event belongs to Escape or Guide, repeats
+ * and releases included. Does nothing without a loaded menu.
  */
 bool game_menu_event(const SDL_Event& event);
 
@@ -55,3 +58,6 @@ void game_menu_set_mode(bool fullscreen);
 
 /** Returns whether the menu is open. */
 bool game_menu_open();
+
+/** Returns whether the menu is open in front of the running game, which goes on without input until Play. */
+bool game_menu_waiting();

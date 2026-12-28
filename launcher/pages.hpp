@@ -34,6 +34,12 @@ class PageHost {
     virtual ~PageHost() = default;
     /** True for the menu over a running game: play() goes on with it, and what needs a closed game is left out. */
     virtual bool in_game() const { return false; }
+    /** True while the game runs behind the pages and waits for play(); only in the game. */
+    virtual bool waiting() const { return false; }
+    /** True when restart() and restore() work in the game, because the launcher waits for its end. */
+    virtual bool can_restart() const { return false; }
+    /** Ends the game and starts it again; only in the game. */
+    virtual void restart() {}
     /** The player goes back from the pages; only in the game. */
     virtual void leave() {}
     virtual const GameFiles& game_files() = 0;
@@ -115,6 +121,7 @@ class Pages : private Rml::EventListener {
 
     std::string play_page();
     std::string summary() const;
+    bool needs_restart(const Option& option) const;
     std::string option_note(const Option& option) const;
     std::string missing_page(const GameFiles& files);
     std::string import_page() const;

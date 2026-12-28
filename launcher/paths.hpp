@@ -23,6 +23,9 @@ std::filesystem::path settings_file();
  */
 std::filesystem::path storage_folder();
 
+/** The folder with the copies of the save, beside the save storage; empty when there is no storage. */
+std::filesystem::path copies_folder();
+
 /**
  * Writes text to a temporary file beside path and renames it, so that path always holds the old or the new text; the
  * folder is made when it is missing. Returns false with the reason when that fails.
