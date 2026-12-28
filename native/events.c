@@ -257,10 +257,6 @@ bool events_call_value(CPUState* cpu, u32 fn, const u32* args, u32 argc, u32* va
     return returned;
 }
 
-bool events_call(CPUState* cpu, u32 fn, const u32* args, u32 argc) {
-    return events_call_value(cpu, fn, args, argc, NULL);
-}
-
 void events_state(StateIo* io) {
     state_begin(io, "events", 1);
     STATE_VALUE(io, g_count);

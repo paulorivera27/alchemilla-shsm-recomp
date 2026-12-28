@@ -6,7 +6,6 @@
 
 #include "ai.h"
 #include "audio.h"
-#include "axprobe.h"
 #include "boot.h"
 #include "camera.h"
 #include "dvd.h"
@@ -20,7 +19,6 @@
 #include "inflate_hooks.h"
 #include "interp.h"
 #include "kpad_hooks.h"
-#include "kpadprobe.h"
 #include "locked_cache.h"
 #include "mesh.h"
 #include "module_path.h"
@@ -793,15 +791,15 @@ int main(int argc, char** argv) {
     char kpad_layout_path[4400];
     kpad_layout_arg = layout_path_or_default(kpad_layout_arg, kpad_layout_path, sizeof(kpad_layout_path), boot.disc_id,
                                              "kpad-layout");
-    const bool wpad_stage1 = wpad_stage1_requested();
-    if (!wpad_stage1) {
-        wpad_report_ignored_settings(WPAD_MODE_NATIVE_KPAD);
-        if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"), WPAD_MODE_NATIVE_KPAD) ||
-            !kpad_hooks_init(&cpu, &g_rt.map, verified_arg, kpad_layout_arg))
+    const WpadMode wpad_mode = wpad_game_kpad_requested() ? WPAD_MODE_GAME_KPAD : WPAD_MODE_NATIVE_KPAD;
+    wpad_report_ignored_settings(wpad_mode);
+    if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"), wpad_mode))
+        return stop_before_run(&cpu, handle, 2);
+    if (wpad_mode == WPAD_MODE_NATIVE_KPAD) {
+        if (!kpad_hooks_init(&cpu, &g_rt.map, verified_arg, kpad_layout_arg))
             return stop_before_run(&cpu, handle, 2);
         wpad_speaker_tap_init(&g_rt.map, verified_arg);
-    } else if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"), WPAD_MODE_STAGE1))
-        return stop_before_run(&cpu, handle, 2);
+    }
     timers_hooks_init(&g_rt.map);
     if (gx_aurora) {
         if (!start_native_vi(&cpu, gx_layout_path, verified_arg))
@@ -809,9 +807,6 @@ int main(int argc, char** argv) {
     } else {
         timers_watch_vi_init(&g_rt.map);
     }
-    axprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private");
-    if (wpad_stage1)
-        kpadprobe_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private", verified_arg, kpad_layout_arg);
     if (gx_aurora) {
         camera_hooks_init(&g_rt.map, verified_arg);
         if ((gx_byname && !gx_byname_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) ||
@@ -867,7 +862,6 @@ int main(int argc, char** argv) {
     sc_report();
     wpad_report();
     kpad_hooks_report();
-    kpadprobe_report();
     audio_sink_finish();
     rvlax_hooks_report();
     ai_report();

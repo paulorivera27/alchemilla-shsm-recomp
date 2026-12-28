@@ -203,7 +203,7 @@ static void start(const char* script) {
     hooks_init(&g_map);
     timers_hooks_init(&g_map);
     events_set_runner(record_call);
-    check(wpad_hooks_init(&g_map, script, WPAD_MODE_STAGE1), "native WPAD starts with every name in the map");
+    check(wpad_hooks_init(&g_map, script, WPAD_MODE_GAME_KPAD), "native WPAD starts with every name in the map");
 }
 
 static void test_refusal(void) {
@@ -211,7 +211,7 @@ static void test_refusal(void) {
     for (u32 i = 0; i < 3u; i++) {
         fill_map(missing[i]);
         hooks_init(&g_map);
-        check(!wpad_hooks_init(&g_map, NULL, WPAD_MODE_STAGE1), "a name missing from the map refuses native WPAD");
+        check(!wpad_hooks_init(&g_map, NULL, WPAD_MODE_GAME_KPAD), "a name missing from the map refuses native WPAD");
         check(!wpad_active(), "a refused start is not active");
         bool none = true;
         for (u32 n = 0; n < NAME_COUNT; n++)
@@ -221,7 +221,7 @@ static void test_refusal(void) {
     fill_map(NULL);
     hooks_init(&g_map);
     hooks_observe(&g_map, "WPADProbe", NULL);
-    check(!wpad_hooks_init(&g_map, NULL, WPAD_MODE_STAGE1), "a name that already has a handler refuses native WPAD");
+    check(!wpad_hooks_init(&g_map, NULL, WPAD_MODE_GAME_KPAD), "a name that already has a handler refuses native WPAD");
     check(!hooks_has_handler(addr("WPADRead")), "nothing else is hooked then");
 }
 
@@ -351,14 +351,6 @@ static void test_placeholders_reads(CPUState* cpu) {
         check(filled(cpu, FAKE_BUFFER + WPAD_CORE_SIZE, 0x80 - WPAD_CORE_SIZE),
               "an error sample is copied with the core size, the rest of the buffer unchanged");
     }
-    wpad_set_copy_sizes(0x40, 0x40);
-    call(cpu, "WPADSetDataFormat", 0, 1, 0);
-    wpad_store_sample(0);
-    fill(cpu, FAKE_BUFFER, 0x80);
-    call(cpu, "WPADRead", 0, FAKE_BUFFER, 0);
-    check(filled(cpu, FAKE_BUFFER + WPAD_CORE_SIZE, 0x80 - WPAD_CORE_SIZE),
-          "a measuring copy size never passes the public size");
-    wpad_set_copy_sizes(0, 0);
     wpad_set_raw(0, NULL);
 }
 
@@ -553,7 +545,7 @@ static void test_disconnect_cancels(CPUState* cpu) {
     check(m == 1 && calls_to(m, FAKE_SAMPLING_CB1, 1) == 1, "a disconnected channel is not sampled");
 }
 
-/** Measuring-build settings: strict numbers, and a report of each one set while the build is off. */
+/** Controller settings: strict numbers, and a report of each one set that has no effect in the mode. */
 static void test_settings(CPUState* cpu) {
     u32 v = 7;
     const char* bad[] = {"", " 100", "+100", "-0", "100 ", "1e2", "0x64", "1000000000", "59", "401"};
@@ -595,14 +587,12 @@ static void test_settings(CPUState* cpu) {
     check(wpad_report_ignored_settings(WPAD_MODE_NATIVE_KPAD) == 0, "unset or empty settings are not reported");
     unsetenv("THAWMERE_WPAD_REST");
     const char* all[] = {"THAWMERE_WPAD_LOG",    "THAWMERE_WPAD_RATE", "THAWMERE_WPAD_STATUS",
-                         "THAWMERE_WPAD_DEVICE", "THAWMERE_WPAD_REST", "THAWMERE_KPAD_LOG",
-                         "THAWMERE_KPAD_DUMP",   "THAWMERE_KPADPROBE", "THAWMERE_KPADPROBE_CASES"};
-    for (u32 i = 0; i < 9u; i++)
+                         "THAWMERE_WPAD_DEVICE", "THAWMERE_WPAD_REST", "THAWMERE_KPAD_LOG"};
+    for (u32 i = 0; i < sizeof(all) / sizeof(all[0]); i++)
         setenv(all[i], "1", 1);
-    check(wpad_report_ignored_settings(WPAD_MODE_STAGE1) == 0, "the measuring build ignores none");
-    check(wpad_report_ignored_settings(WPAD_MODE_NATIVE_KPAD) == 4,
-          "native KPAD ignores the rest, the record dump and the probe settings");
-    for (u32 i = 0; i < 9u; i++)
+    check(wpad_report_ignored_settings(WPAD_MODE_GAME_KPAD) == 1, "game-KPAD mode ignores the KPAD log");
+    check(wpad_report_ignored_settings(WPAD_MODE_NATIVE_KPAD) == 1, "native KPAD ignores the rest");
+    for (u32 i = 0; i < sizeof(all) / sizeof(all[0]); i++)
         unsetenv(all[i]);
 }
 
@@ -659,8 +649,8 @@ static void capture_sample(u32 channel, const KpadHostSample* host, bool pointer
 static const WpadKpadSink g_capture_sink = {NULL, capture_sample, NULL};
 
 /**
- * The measuring build's controller holds what each existing script holds per retrace, and the host sample of each
- * sample is the one of the script path before the host input layer.
+ * The script controller in game-KPAD mode holds what each existing script holds per retrace, and the host sample of
+ * each sample is the one of the script path before the host input layer.
  */
 static void test_script(CPUState* cpu, const char* text) {
     PadScript script;

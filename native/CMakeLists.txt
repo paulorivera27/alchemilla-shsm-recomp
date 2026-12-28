@@ -14,7 +14,6 @@ add_executable(thawmere-native
   ai.c
   audio.c
   audio_sink.c
-  axprobe.c
   boot.c
   camera.c
   dvd.c
@@ -41,7 +40,6 @@ add_executable(thawmere-native
   state_io.c
   stm.c
   wpad.c
-  kpadprobe.c
   kpad.c
   kpad_hooks.c
   kpad_tuning.c

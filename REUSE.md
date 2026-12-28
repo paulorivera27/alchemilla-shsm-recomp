@@ -57,8 +57,7 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
   `native/gx_copies.[ch]pp`, `native/audio.[ch]`, `native/audio_sink.[ch]`, `native/host_sdl.[ch]`, `native/pace.[ch]`,
   `native/realtime.[ch]`, `native/picture.[ch]`, `native/player_options.[ch]`, `native/pad_script.[ch]`, `native/speaker.[ch]`, `native/module_path.[ch]`,
   `native/game_menu.[ch]pp`, `native/menu_keys.[ch]pp`, `native/state.[ch]`, `native/state_file.[ch]`, `native/state_io.[ch]`,
-  `native/camera.[ch]`, `native/skip_intro.[ch]`, `native/texture_pack.[ch]pp`, and the
-  measuring tools `native/axprobe.[ch]` and `native/kpadprobe.[ch]`.
+  `native/camera.[ch]`, `native/skip_intro.[ch]` and `native/texture_pack.[ch]pp`.
 
 ## External tools and references
 

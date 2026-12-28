@@ -117,7 +117,7 @@ static uint32_t push_read(KpadCore* core, uint32_t buttons, KpadStatus* out) {
     return k;
 }
 
-static void test_v1_edges(void) {
+static void test_edges(void) {
     KpadCore core;
     fresh(&core, KPAD_DEV_NUNCHUK);
     const uint32_t holds[] = {0, BUTTON_A, BUTTON_A | BUTTON_B, BUTTON_B, 0, 0};
@@ -176,7 +176,7 @@ static float mark_of(const KpadStatus* r) {
     return r->acc[0] * 100.0f;
 }
 
-static void test_v2_queue(void) {
+static void test_queue(void) {
     KpadCore core;
     KpadStatus rec[KPAD_RING];
     fresh(&core, KPAD_DEV_NUNCHUK);
@@ -244,7 +244,7 @@ static void test_v2_queue(void) {
           "discarded samples do not advance the position");
 }
 
-static void test_v3_disconnect(void) {
+static void test_disconnect(void) {
     KpadCore core;
     fresh(&core, KPAD_DEV_NUNCHUK);
     KpadStatus rec[KPAD_RING];
@@ -280,7 +280,7 @@ static void test_v3_disconnect(void) {
     check(near(rec[0].pos[0], 0.2) && near(rec[0].dist, 1.2), "position and distance are kept");
 }
 
-static void test_v4_fold(void) {
+static void test_fold(void) {
     KpadCore core;
     KpadStatus r;
     fresh(&core, KPAD_DEV_CORE);
@@ -316,7 +316,7 @@ static KpadStatus classic(const KpadHostSample* h) {
     return out[0];
 }
 
-static void test_v5_mapping(void) {
+static void test_mapping(void) {
     KpadStatus r = nunchuk_stick(0.9f, 0.9f);
     check(near(r.stick[0], 0.7071068) && near(r.stick[1], 0.7071068), "beyond the upper bound: unit vector");
     r = nunchuk_stick(0.3f, 0.4f);
@@ -363,7 +363,7 @@ static bool zero_from(const uint8_t* p, uint32_t from) {
     return true;
 }
 
-static void test_v6_bytes(void) {
+static void test_bytes(void) {
     KpadStatus s;
     memset(&s, 0, sizeof(s));
     s.hold = 0x0800u;
@@ -423,7 +423,7 @@ static void test_v6_bytes(void) {
     check(zero_from(b, 0x60), "no extension: the union is 0");
 }
 
-static void test_v13_classic(void) {
+static void test_classic(void) {
     KpadCore core;
     fresh(&core, KPAD_DEV_CLASSIC);
     KpadHostSample h = rest_host(KPAD_DEV_CLASSIC);
@@ -477,7 +477,7 @@ static KpadStatus vertical_after(float x, float y, float z, const float start[2]
     return out[0];
 }
 
-static void test_v16_vertical(void) {
+static void test_vertical(void) {
     const float one[2] = {1.0f, 0.0f};
     KpadStatus r = vertical_after(0, 0, 1, one);
     const double l = sqrt(0.81 + 0.01);
@@ -505,7 +505,7 @@ static KpadHostSample at(float x) {
     return h;
 }
 
-static void test_v17_smoothing(void) {
+static void test_smoothing(void) {
     KpadCore core;
     KpadStatus out[SEQ_MAX];
     KpadHostSample hs[SEQ_MAX];
@@ -578,7 +578,7 @@ static void test_v17_smoothing(void) {
           "the first valid record sits on the host position with vec 0");
 }
 
-static void test_v17a_loss(void) {
+static void test_loss(void) {
     KpadCore core;
     KpadStatus out[SEQ_MAX];
     KpadHostSample hs[SEQ_MAX];
@@ -683,7 +683,7 @@ static void test_first_read(void) {
 }
 
 /** The reads decide which records are errors, from the start of the run on. */
-static void test_v18_start(void) {
+static void test_start(void) {
     KpadCore core;
     unread(&core, KPAD_DEV_NUNCHUK);
     push_type(&core, 0, KPAD_DEV_NUNCHUK, 5);
@@ -731,7 +731,7 @@ static void test_v18_start(void) {
 }
 
 /** Where the change falls between the reads. */
-static void test_v18_change(void) {
+static void test_change(void) {
     KpadCore core;
     fresh(&core, KPAD_DEV_NUNCHUK);
     push_type(&core, 0, KPAD_DEV_NUNCHUK, 2);
@@ -784,7 +784,7 @@ static void test_v18_change(void) {
 }
 
 /** Reconnects, and channels on their own. */
-static void test_v18_reconnect(void) {
+static void test_reconnect(void) {
     KpadCore core;
     fresh(&core, KPAD_DEV_NUNCHUK);
     push_type(&core, 0, KPAD_DEV_NUNCHUK, 3);
@@ -815,7 +815,7 @@ static void test_v18_reconnect(void) {
 }
 
 /** The other fields and the buttons of the error records. */
-static void test_v18_fields(void) {
+static void test_fields(void) {
     KpadCore core;
     KpadStatus rec[KPAD_RING];
     unread(&core, KPAD_DEV_NUNCHUK);
@@ -872,7 +872,7 @@ static void test_v18_fields(void) {
 }
 
 /** The state after the first KPADInit, and a second one. */
-static void test_v18_init(void) {
+static void test_init(void) {
     KpadHostSample hs[SEQ_MAX];
     bool on[SEQ_MAX];
     KpadStatus out[SEQ_MAX];
@@ -914,7 +914,7 @@ static void test_v18_init(void) {
           "the queued samples and the button state stay");
 }
 
-static void test_v20_limit(void) {
+static void test_limit(void) {
     KpadCore core;
     fresh(&core, KPAD_DEV_NUNCHUK);
     KpadHostSample hs[4];
@@ -1335,23 +1335,23 @@ static void test_hooks_state(CPUState* cpu) {
 }
 
 int main(void) {
-    test_v1_edges();
-    test_v2_queue();
-    test_v3_disconnect();
-    test_v4_fold();
-    test_v5_mapping();
-    test_v6_bytes();
-    test_v13_classic();
-    test_v16_vertical();
-    test_v17_smoothing();
-    test_v17a_loss();
+    test_edges();
+    test_queue();
+    test_disconnect();
+    test_fold();
+    test_mapping();
+    test_bytes();
+    test_classic();
+    test_vertical();
+    test_smoothing();
+    test_loss();
     test_first_read();
-    test_v18_start();
-    test_v18_change();
-    test_v18_reconnect();
-    test_v18_fields();
-    test_v18_init();
-    test_v20_limit();
+    test_start();
+    test_change();
+    test_reconnect();
+    test_fields();
+    test_init();
+    test_limit();
     test_core_state();
     CPUState cpu;
     if (!cpu_init(&cpu))

@@ -4,12 +4,12 @@ Every setting is an environment variable; the launcher sets the common ones. The
 
 ## Conventions
 
-- A number in a controller setting (`THAWMERE_WPAD_*`, `THAWMERE_KPAD_DUMP`) is plain decimal digits: a blank, a sign
+- A number in a controller setting (`THAWMERE_WPAD_*`) is plain decimal digits: a blank, a sign
   or anything after the number makes the value invalid, which is reported and the default used.
   `THAWMERE_WPAD_REST` states its own format.
-- `THAWMERE_RVLAX_DUMP`, `THAWMERE_WPAD_STAGE1`, `THAWMERE_SC_LOG`, `THAWMERE_VI_LOG` and
+- `THAWMERE_RVLAX_DUMP`, `THAWMERE_GAME_KPAD`, `THAWMERE_SC_LOG`, `THAWMERE_VI_LOG` and
   `THAWMERE_INPUT_LOG` are switches: `1` is on;
-  unset or `0` is off (for `THAWMERE_WPAD_STAGE1` also empty); any other value is reported and off is used.
+  unset or `0` is off (for `THAWMERE_GAME_KPAD` also empty); any other value is reported and off is used.
   `THAWMERE_GX_BYNAME` is a switch whose default depends on the mode (see Details).
 - `THAWMERE_GX`, `THAWMERE_ASPECT`, `THAWMERE_PICTURE_WIDTH`, `THAWMERE_PACE`, `THAWMERE_RES` and the settings of the
   Window table, `THAWMERE_ANISOTROPY`, `THAWMERE_SCALING`, `THAWMERE_FOV`, `THAWMERE_SHADOWS`, `THAWMERE_MSAA`,
@@ -19,10 +19,8 @@ Every setting is an environment variable; the launcher sets the common ones. The
 - `THAWMERE_LANGUAGE`, `THAWMERE_SOUND` and `THAWMERE_SCREENSAVER` take one of their listed words exactly, in lower
   case: any other value is reported and ignored, so the stored setting (see Details, `SYSCONF`) is used if it holds a
   valid one, else the default.
-- A file named by `THAWMERE_AUDIO_SINK_FILE`, `THAWMERE_AXPROBE` or `THAWMERE_KPADPROBE` must lie inside `private/`.
-  The two probes take arena memory, so they are not for baseline runs.
-- Measuring build means `THAWMERE_WPAD_STAGE1=1`: `THAWMERE_WPAD_REST`, `THAWMERE_KPAD_DUMP`, `THAWMERE_KPADPROBE` and
-  `THAWMERE_KPADPROBE_CASES` are reported as ignored without it.
+- The file named by `THAWMERE_AUDIO_SINK_FILE` must lie inside `private/`.
+- `THAWMERE_WPAD_REST` is reported as ignored without `THAWMERE_GAME_KPAD=1`, and `THAWMERE_KPAD_LOG` with it.
 
 ## Diagnostics
 
@@ -105,7 +103,6 @@ picture width.
 | `THAWMERE_RVLAX_POISON` | `links\|internal\|all` | Fills the library's private words with a marker, to find reads of state it should not need |
 | `THAWMERE_RVLAX_DUMP` | `1` | After the native audio library's report, prints the state it keeps on the host side (depop values and each owned voice's processing record), to compare two runs where guest memory cannot show a difference |
 | `THAWMERE_AUDIO_SINK_FILE` | `<file>` | Writes the library's output as a 32 kHz 16-bit stereo WAV |
-| `THAWMERE_AXPROBE` | `<file>` | Measures the audio voice setters: calls them many times on scratch memory with synthetic arguments and writes what changed (and the coefficient helper over all inputs); the replaced setters run natively, so its output is compared with one saved from the game's own setters |
 
 ## Controller
 
@@ -117,16 +114,13 @@ picture width.
 | `THAWMERE_SPEAKER` | `0\|1` | The Remote speaker's sound in the window mode's live output (default `1`); any other value, the empty one included, is reported and `1` used; see Details |
 | `THAWMERE_SPEAKER_GAIN` | `<n>`, 0 to 200 | The Remote speaker's level in percent (default 100); an invalid value, the empty one included, is reported and 100 used |
 | `THAWMERE_SPEAKER_MUTE` | `honour\|ignore` | Whether muting the Remote speaker silences it on the host (default `honour`); any other value, the empty one included, is reported and `honour` used; see Details |
-| `THAWMERE_WPAD_STAGE1` | `1` | Measuring build of the native controller library; see Details |
+| `THAWMERE_GAME_KPAD` | `1` | Runs the game's own KPAD library on the native WPAD library, to compare it with the native KPAD; see Details |
 | `THAWMERE_WPAD_LOG` | `1` | The first 64 calls of each replaced function, with arguments and result, on stderr, each change of the scripted controller's buttons and of a live controller's buttons (Wii Remote with C and Z, and Classic mask), and the first 64 calls of the observed speaker encoder (PCM address, sample count, output buffer) |
 | `THAWMERE_WPAD_RATE` | `<n>`, 60 to 400 | Samples per second (default 100) |
 | `THAWMERE_WPAD_STATUS` | `<n>`, 0 to 255 | The library status reported after its init (default 3) |
 | `THAWMERE_WPAD_DEVICE` | `0`, `1` or `2` | What the scripted controller reports: 0 Wii Remote alone, 1 with a Nunchuk (default), 2 with a Classic Controller |
-| `THAWMERE_WPAD_REST` | `<x,y,z>` | Measuring build: the scripted controller's acceleration at rest, three raw counts separated by commas, each with an optional leading `-` and below 512 in size, no blanks (default 0,0,100: lying flat) |
-| `THAWMERE_KPAD_LOG` | `1` | One stderr line for each of the game's controller-setup calls (pointer parameters, revise and aiming modes, init); with native KPAD also each read record with a press or release |
-| `THAWMERE_KPAD_DUMP` | `<n>`, up to 100000 | Measuring build: prints every field of the records of the first `n` reads of the game that return records |
-| `THAWMERE_KPADPROBE` | `<file>` | Measuring build: feeds synthetic raw samples to the game's own KPAD once and writes the records it returns; see Details |
-| `THAWMERE_KPADPROBE_CASES` | `stage1\|values\|stage2` | With `THAWMERE_KPADPROBE`: which experiments run (default `stage1`); any other value is reported and `stage1` used; see Details |
+| `THAWMERE_WPAD_REST` | `<x,y,z>` | With `THAWMERE_GAME_KPAD=1`: the scripted controller's acceleration at rest, three raw counts separated by commas, each with an optional leading `-` and below 512 in size, no blanks (default 0,0,100: lying flat) |
+| `THAWMERE_KPAD_LOG` | `1` | With the native KPAD: one stderr line for each of the game's controller-setup calls (pointer parameters, revise and aiming modes, init) and each read record with a press or release |
 
 ## Graphics
 
@@ -261,34 +255,13 @@ See [Controls](controls.md).
   underruns. Behind the muted count: how many of those samples are not zero and their largest absolute value (of
   32768); zeros mean the game muted an idle speaker.
 
-### `THAWMERE_WPAD_STAGE1`
+### `THAWMERE_GAME_KPAD`
 
-- A measuring build of the native controller library, the alternative to the native one: the WPAD and Balance Board
-  entry points are replaced by name with native code while the game's own KPAD still runs on top.
+- The game's own KPAD library runs on top of the native WPAD library, instead of the native KPAD; it helps to tell in
+  which of the two a controller problem lies.
 - The `THAWMERE_PAD` controller connects when the game's KPAD registration of its connect callback returns and is
   sampled 100 times a second of emulated time.
 - Needs every name in the private map, else the run stops with exit 2.
-- Without it the native controller library runs (see `THAWMERE_PAD`).
-
-### `THAWMERE_KPADPROBE`
-
-- Feeds synthetic raw samples to the game's own KPAD once, when the game reads again after its first read that returned a
-  record, calls its read on scratch memory and writes the records it returns.
-- The cases that need the game's own pos parameter pair use the pair (and the revise mode, if any) the game set before,
-  and are skipped when it set no pair.
-- At its end the probe sets the pair and the revise mode again, each only when the game set it, so one the game never
-  set stays at the probe's last value:
-  - with `KPADInit` in the map KPAD is left re-initialised with revise mode 0 and the pair 0 and 1, and in aiming mode
-    when `KPADEnableAimingMode` is in the map;
-  - without `KPADInit` the pair is left at 0 and 1, and the revise mode at 1 when the game set a pair but no mode
-    (otherwise the probe does not change the mode).
-- `THAWMERE_KPADPROBE_CASES`:
-  - `stage1` (default): the experiments above.
-  - `values`: writes only the tuning numbers read (values included: the file must lie inside `private/`).
-  - `stage2`: writes the numbers, runs a pointer-smoothing case on the first channel among 3, 1, 2 and 0 whose reads
-    return records, at the return of the game's first controller-library start (before the game's own set-up calls),
-    and at the probe point stick, trigger, acceleration-limit and acc vertical cases whose inputs follow from the
-    numbers read; every record is written with the raw input of its sample.
 
 ### `THAWMERE_GX`
 

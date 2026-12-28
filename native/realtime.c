@@ -178,10 +178,10 @@ void realtime_retrace(uint64_t retrace) {
     if (g_pace.rebases != rebases) {
         char queued[48] = "no audio";
         if (g_stream)
-            snprintf(queued, sizeof(queued), "%" PRIu64 " ms of audio queued", queued_ns() / 1000000ull);
+            snprintf(queued, sizeof(queued), "%" PRIu64 " ms of audio queued", queued_ns() / (uint64_t)1000000);
         fprintf(stderr,
                 "[pace] r%" PRIu64 " restart, %" PRIu64 " ms behind, %s, %" PRIu64 " waits for a full queue so far\n",
-                retrace, g_pace.last_late_ns / 1000000ull, queued, g_guard_waits);
+                retrace, g_pace.last_late_ns / (uint64_t)1000000, queued, g_guard_waits);
     }
 }
 

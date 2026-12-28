@@ -54,11 +54,9 @@ u32 events_cancel_owned(u32 owner);
 
 /**
  * Runs guest function fn with args until it returns, keeping the current stack pointer and restoring
- * every register afterwards. Usable from callbacks and from hook handlers.
+ * every register afterwards, and stores its integer return value in value (NULL: not wanted). Usable from callbacks and
+ * from hook handlers.
  */
-bool events_call(CPUState* cpu, u32 fn, const u32* args, u32 argc);
-
-/** As events_call, also storing the function's integer return value in value. */
 bool events_call_value(CPUState* cpu, u32 fn, const u32* args, u32 argc, u32* value);
 
 /**

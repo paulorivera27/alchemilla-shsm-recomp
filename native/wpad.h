@@ -53,18 +53,17 @@ typedef struct WpadRaw {
 } WpadRaw;
 
 /**
- * Returns true when the native WPAD measuring build is requested: THAWMERE_WPAD_STAGE1=1. Unset, empty or 0 is off;
- * any other value is reported on stderr at each call and off is used.
+ * Returns true when game-KPAD mode (the game's own KPAD runs on native WPAD) is requested: THAWMERE_GAME_KPAD=1. Unset,
+ * empty or 0 is off; any other value is reported on stderr at each call and off is used.
  */
-bool wpad_stage1_requested(void);
+bool wpad_game_kpad_requested(void);
 
-/** Which controller library runs on top of native WPAD: the game's own KPAD (measuring build) or native KPAD. */
-typedef enum WpadMode { WPAD_MODE_STAGE1, WPAD_MODE_NATIVE_KPAD } WpadMode;
+/** Which controller library runs on top of native WPAD: the game's own KPAD (game-KPAD mode) or native KPAD. */
+typedef enum WpadMode { WPAD_MODE_GAME_KPAD, WPAD_MODE_NATIVE_KPAD } WpadMode;
 
 /**
- * Reports on stderr each measuring-build setting that is set to a non-empty value and has no effect in mode, and
- * returns how many were reported; each is ignored then. With native KPAD: THAWMERE_WPAD_REST, THAWMERE_KPAD_DUMP,
- * THAWMERE_KPADPROBE, _CASES. With the measuring build: none.
+ * Reports on stderr each controller setting that is set to a non-empty value and has no effect in mode, and returns
+ * how many were reported. With native KPAD: THAWMERE_WPAD_REST. In game-KPAD mode: THAWMERE_KPAD_LOG.
  */
 u32 wpad_report_ignored_settings(WpadMode mode);
 
@@ -86,10 +85,10 @@ bool wpad_parse_rest(const char* text, s16 out[3]);
  * input layer with the device type of THAWMERE_WPAD_DEVICE (a Nunchuk attached by default) until an extension item
  * changes it. THAWMERE_SPEAKER (0 or 1, default 1), THAWMERE_SPEAKER_GAIN (0 to 200 percent, default 100) and
  * THAWMERE_SPEAKER_MUTE (honour or ignore, default honour) set the speaker's live output; an invalid value is reported
- * and the default used. With WPAD_MODE_STAGE1 the game's KPAD connect-callback registration is watched, and the script
- * connects channel 0 when the game's first channel-0 registration of a function returns; with WPAD_MODE_NATIVE_KPAD
- * that registration is native KPAD's, which calls wpad_script_connect. Returns false, hooking nothing, when a name is
- * missing from the map or already has a handler.
+ * and the default used. With WPAD_MODE_GAME_KPAD the game's KPAD connect-callback registration is watched, and the
+ * script connects channel 0 when the game's first channel-0 registration of a function returns; with
+ * WPAD_MODE_NATIVE_KPAD that registration is native KPAD's, which calls wpad_script_connect. Returns false, hooking
+ * nothing, when a name is missing from the map or already has a handler.
  */
 bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode);
 
@@ -182,25 +181,8 @@ void wpad_store_sample(u32 channel);
 /** Encodes raw as the big-endian record of the given data format into out; returns the record's public size. */
 u32 wpad_encode(const WpadRaw* raw, u32 device_type, u32 format, u8* out);
 
-/**
- * Sets the number of bytes WPADRead copies: size 0 uses the public size of the channel's data format; error_size 0
- * copies a sample with a non-zero error byte with the core record's size, otherwise with that many bytes. Each is
- * capped at the format's public size. For measurements with the game's KPAD.
- */
-void wpad_set_copy_sizes(u32 size, u32 error_size);
-
-/**
- * Completes the oldest pending request now, without waiting for the retrace, and returns its callback through the
- * three pointers (argc 2); a request whose completion calls nothing back is completed and skipped. Returns false when
- * no request with a callback is pending. For running callbacks synchronously in measurements.
- */
-bool wpad_take_reply(u32* fn, u32* args, u32* argc);
-
 /** Copies the raw state the script controller of channel is built from (rest acceleration, buttons) into out. */
 void wpad_script_raw(u32 channel, WpadRaw* out);
-
-/** Returns channel's data format and the pointer command in effect through the two pointers. */
-void wpad_channel_state(u32 channel, u32* format, u32* dpd_command);
 
 /**
  * Saves or loads the console side of native WPAD: the channels as the game knows them, the callbacks, the pending

@@ -127,8 +127,6 @@ static bool g_script_attach;
 static u64 g_script_connect_retrace;
 static Reply g_replies[WPAD_REPLIES_MAX];
 static u32 g_reply_count;
-static u32 g_copy_size;
-static u32 g_error_copy_size;
 static u64 g_refused_pointers;
 static u64 g_blc_calls;
 static u64 g_wbc_calls[6];
@@ -306,22 +304,6 @@ void wpad_retrace(u64 retrace) {
             post_reply(&g_replies[i]);
 }
 
-bool wpad_take_reply(u32* fn, u32* args, u32* argc) {
-    while (g_reply_count) {
-        const Reply r = g_replies[0];
-        memmove(&g_replies[0], &g_replies[1], sizeof(g_replies[0]) * (g_reply_count - 1u));
-        g_reply_count--;
-        if (complete(&r) && r.fn) {
-            *fn = r.fn;
-            args[0] = r.args[0];
-            args[1] = r.args[1];
-            *argc = 2;
-            return true;
-        }
-    }
-    return false;
-}
-
 /** Drops the queued requests of channel without completing them; requests bound to no channel stay. */
 static void drop_replies(u32 channel) {
     u32 kept = 0;
@@ -454,16 +436,6 @@ void wpad_script_raw(u32 channel, WpadRaw* out) {
     memset(out, 0, sizeof(*out));
     if (valid_channel(channel))
         *out = g_ch[channel].script_raw;
-}
-
-void wpad_channel_state(u32 channel, u32* format, u32* dpd_command) {
-    *format = valid_channel(channel) ? g_ch[channel].format : 0;
-    *dpd_command = valid_channel(channel) ? g_ch[channel].dpd_command : 0;
-}
-
-void wpad_set_copy_sizes(u32 size, u32 error_size) {
-    g_copy_size = size;
-    g_error_copy_size = error_size;
 }
 
 void wpad_store_sample(u32 channel) {
@@ -732,18 +704,16 @@ static void get_acc_gravity_unit(CPUState* cpu) {
     hook_return(cpu, 0);
 }
 
-/** WPADRead(channel, out): copies the latest raw sample, as many bytes as the data format's record holds. */
+/**
+ * WPADRead(channel, out): copies the latest raw sample, as many bytes as the data format's record holds; a sample with
+ * an error byte is copied with the core record's size.
+ */
 static void read_sample(CPUState* cpu) {
     const u32 channel = hook_arg(cpu, 0);
     const u32 out = hook_arg(cpu, 1);
     if (valid_channel(channel)) {
         Channel* c = &g_ch[channel];
-        const u32 cap = format_size(c->sample_format);
-        u32 size = g_copy_size ? g_copy_size : cap;
-        if (c->sample_error)
-            size = g_error_copy_size ? g_error_copy_size : WPAD_CORE_SIZE;
-        if (size > cap)
-            size = cap;
+        const u32 size = c->sample_error ? WPAD_CORE_SIZE : format_size(c->sample_format);
         u8* dst = guest_out(cpu, out, size);
         if (dst)
             memcpy(dst, c->sample, size);
@@ -1173,39 +1143,37 @@ static const Binding g_bindings[] = {
 
 #define BINDING_COUNT (sizeof(g_bindings) / sizeof(g_bindings[0]))
 
-bool wpad_stage1_requested(void) {
-    const char* v = getenv("THAWMERE_WPAD_STAGE1");
+bool wpad_game_kpad_requested(void) {
+    const char* v = getenv("THAWMERE_GAME_KPAD");
     if (!v || !*v || strcmp(v, "0") == 0)
         return false;
     if (strcmp(v, "1") == 0)
         return true;
-    fprintf(stderr, "THAWMERE_WPAD_STAGE1=%s is not 0 or 1; off\n", v);
+    fprintf(stderr, "THAWMERE_GAME_KPAD=%s is not 0 or 1; off\n", v);
     return false;
 }
 
-/** A measuring setting and whether it has an effect with native KPAD. */
-typedef struct MeasuringSetting {
+/** A setting that has an effect in one mode only. */
+typedef struct ModeSetting {
     const char* name;
-    bool native_kpad;
-} MeasuringSetting;
+    WpadMode mode;
+} ModeSetting;
 
-static const MeasuringSetting g_measuring_settings[] = {
-    {"THAWMERE_WPAD_LOG", true},    {"THAWMERE_WPAD_RATE", true},  {"THAWMERE_WPAD_STATUS", true},
-    {"THAWMERE_WPAD_DEVICE", true}, {"THAWMERE_WPAD_REST", false}, {"THAWMERE_KPAD_LOG", true},
-    {"THAWMERE_KPAD_DUMP", false},  {"THAWMERE_KPADPROBE", false}, {"THAWMERE_KPADPROBE_CASES", false},
+static const ModeSetting g_mode_settings[] = {
+    {"THAWMERE_WPAD_REST", WPAD_MODE_GAME_KPAD},
+    {"THAWMERE_KPAD_LOG", WPAD_MODE_NATIVE_KPAD},
 };
 
 u32 wpad_report_ignored_settings(WpadMode mode) {
-    if (mode == WPAD_MODE_STAGE1)
-        return 0;
     u32 n = 0;
-    for (size_t i = 0; i < sizeof(g_measuring_settings) / sizeof(g_measuring_settings[0]); i++) {
-        if (mode == WPAD_MODE_NATIVE_KPAD && g_measuring_settings[i].native_kpad)
+    for (size_t i = 0; i < sizeof(g_mode_settings) / sizeof(g_mode_settings[0]); i++) {
+        if (mode == g_mode_settings[i].mode)
             continue;
-        const char* v = getenv(g_measuring_settings[i].name);
+        const char* v = getenv(g_mode_settings[i].name);
         if (!v || !*v)
             continue;
-        fprintf(stderr, "%s=%s has no effect with native KPAD; ignored\n", g_measuring_settings[i].name, v);
+        fprintf(stderr, "%s=%s has no effect with %s; ignored\n", g_mode_settings[i].name, v,
+                mode == WPAD_MODE_NATIVE_KPAD ? "native KPAD" : "the game's KPAD");
         n++;
     }
     return n;
@@ -1285,8 +1253,6 @@ bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) 
     g_volume = WPAD_SPEAKER_VOLUME;
     g_reply_count = 0;
     g_count_n = 0;
-    g_copy_size = 0;
-    g_error_copy_size = 0;
     g_script_connected = false;
     g_script_wanted = false;
     g_script_attach = false;
@@ -1310,7 +1276,7 @@ bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) 
         }
     }
     const u32 kpad_connect = sym_map_address_of(map, "KPADSetConnectCallback");
-    if (mode == WPAD_MODE_STAGE1 && (!kpad_connect || hooks_has_handler(kpad_connect))) {
+    if (mode == WPAD_MODE_GAME_KPAD && (!kpad_connect || hooks_has_handler(kpad_connect))) {
         fprintf(stderr, "[wpad] KPADSetConnectCallback cannot be watched; native WPAD off\n");
         return false;
     }
@@ -1320,7 +1286,7 @@ bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) 
             return false;
         }
     }
-    if (mode == WPAD_MODE_STAGE1)
+    if (mode == WPAD_MODE_GAME_KPAD)
         hooks_filter(map, "KPADSetConnectCallback", kpad_set_connect_callback);
     const char* log = getenv("THAWMERE_WPAD_LOG");
     g_log = log && strcmp(log, "1") == 0;
@@ -1361,7 +1327,7 @@ bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) 
         g_ch[ch].script_raw.acc[2] = (s16)WPAD_GRAVITY_UNIT;
         g_ch[ch].script_raw.ext_acc[2] = (s16)WPAD_GRAVITY_UNIT;
     }
-    const char* rest = mode == WPAD_MODE_STAGE1 ? getenv("THAWMERE_WPAD_REST") : NULL;
+    const char* rest = mode == WPAD_MODE_GAME_KPAD ? getenv("THAWMERE_WPAD_REST") : NULL;
     if (rest && *rest) {
         s16 v[3];
         if (wpad_parse_rest(rest, v)) {
@@ -1513,8 +1479,9 @@ void wpad_report(void) {
     timers_clock_counts(&handled, &skipped);
     printf("wpad          : native (%s), %s, %u samples per second, status %u, motor gate %s, "
            "%" PRIu64 " refused guest pointers, %" PRIu64 " requests lost (queue full)\n",
-           g_mode == WPAD_MODE_NATIVE_KPAD ? "under native KPAD" : "stage 1", g_started ? "started" : "not started",
-           g_rate, g_status_running, g_motor_enabled ? "on" : "off", g_refused_pointers, g_reply_overflow);
+           g_mode == WPAD_MODE_NATIVE_KPAD ? "under native KPAD" : "under the game's KPAD",
+           g_started ? "started" : "not started", g_rate, g_status_running, g_motor_enabled ? "on" : "off",
+           g_refused_pointers, g_reply_overflow);
     printf("wpad lost     : %" PRIu64 " sampling callbacks, %" PRIu64 " channel request callbacks (event queue full)\n",
            g_sampling_lost, g_reply_callbacks_lost);
     printf("wpad clock    : %" PRIu64 " sampling periods handled, %" PRIu64 " skipped (more than %u behind)\n", handled,
