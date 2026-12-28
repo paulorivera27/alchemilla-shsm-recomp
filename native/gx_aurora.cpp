@@ -959,6 +959,20 @@ void draw_notice() {
     draw_text(g_notice.text.c_str(), size / 2.0f, ImGui::GetIO().DisplaySize.y - size * 1.5f, size);
 }
 
+/** Turns a whole percentage of the launcher's settings into a factor. */
+float percent_of(const std::string& value) {
+    return static_cast<float>(std::atoi(value.c_str())) / 100.f;
+}
+
+/** The finish of the picture in force. */
+AuroraPictureFinish g_finish = {false, 0.f, 1.f};
+
+/** Puts a finish into force from the next picture on. */
+void set_finish(const AuroraPictureFinish& finish) {
+    g_finish = finish;
+    aurora_set_picture_finish(&g_finish);
+}
+
 /** Puts an option of the menu that applies at once into force; the values are those of the launcher's settings. */
 void apply_option(std::string_view key, const std::string& value) {
     std::printf("[menu] %.*s = %s\n", static_cast<int>(key.size()), key.data(), value.c_str());
@@ -972,6 +986,14 @@ void apply_option(std::string_view key, const std::string& value) {
         aurora_set_resampler(value == "area" ? SAMPLER_AREA : SAMPLER_BILINEAR);
     else if (key == "graphics.resolution")
         VISetFrameBufferScale(picture_scale_of(value.c_str()));
+    else if (key == "graphics.antialiasing")
+        set_finish({value == "fxaa", g_finish.sharpness, g_finish.gamma});
+    else if (key == "graphics.sharpening")
+        set_finish({g_finish.smoothEdges, percent_of(value), g_finish.gamma});
+    else if (key == "graphics.gamma")
+        set_finish({g_finish.smoothEdges, g_finish.sharpness, percent_of(value)});
+    else if (key == "graphics.grain")
+        gx_hooks_set_film_grain(percent_of(value));
     else if (key == "audio.volume")
         realtime_set_volume(static_cast<uint32_t>(std::atoi(value.c_str())));
 }
@@ -1267,6 +1289,9 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     const bool area_scaling = player_area_scaling();
     aurora_set_resampler(area_scaling ? SAMPLER_AREA : SAMPLER_BILINEAR);
+    set_finish({player_edge_smoothing(), static_cast<float>(player_sharpening()) / 100.f,
+                static_cast<float>(player_gamma()) / 100.f});
+    gx_hooks_set_film_grain(static_cast<float>(player_film_grain()) / 100.f);
     g_fps.shown = player_fps_counter();
     const bool wide = sc_aspect_wide();
     picture_init(wide);
@@ -1321,6 +1346,9 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
     std::printf("gx: window %ux%u, %s, presents with %s, texture filtering %ux, %s output scaling\n",
                 g_window.size.width, g_window.size.height, g_window.fullscreen ? "fullscreen" : "windowed",
                 present_mode_name(), g_window.anisotropy, area_scaling ? "area" : "smooth");
+    std::printf("gx: picture finish: edge smoothing %s, sharpening %.0f%%, gamma %.0f%%\n",
+                g_finish.smoothEdges ? "on" : "off", static_cast<double>(g_finish.sharpness) * 100.0,
+                static_cast<double>(g_finish.gamma) * 100.0);
     return true;
 }
 

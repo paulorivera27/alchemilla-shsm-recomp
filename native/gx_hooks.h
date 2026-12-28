@@ -114,6 +114,12 @@ bool gx_byname_draw_open(void);
 void gx_shadow_report(void);
 
 /**
+ * Sets how much of the strength of the game's own film grain is drawn, 0 (none) to 1 (all, the default). By-name mode
+ * only, and only when the map names the game's film_grain_draw.
+ */
+void gx_hooks_set_film_grain(float strength);
+
+/**
  * Returns whether the graphics state cannot be saved or loaded now: outside the by-name mode, inside a draw, or with a
  * command or a display list unfinished. Call with the decoder idle.
  */

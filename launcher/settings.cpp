@@ -19,8 +19,9 @@ namespace {
 constexpr std::string_view kLastWindowKey = "display.last_window";
 constexpr std::string_view kMenuVariable = "THAWMERE_MENU";
 constexpr std::string_view kFromSettingsVariable = "THAWMERE_MENU_OPTIONS";
-constexpr std::array<std::string_view, 6> kAtOnce = {"display.mode",     "display.vsync",       "display.fps",
-                                                     "graphics.scaling", "graphics.resolution", "audio.volume"};
+constexpr std::array<std::string_view, 10> kAtOnce = {
+    "display.mode",          "display.vsync",       "display.fps",    "graphics.scaling", "graphics.resolution",
+    "graphics.antialiasing", "graphics.sharpening", "graphics.gamma", "graphics.grain",   "audio.volume"};
 constexpr std::array<std::string_view, 3> kNewWindow = {"display.window", "display.backend", "graphics.filtering"};
 
 /** Reads text as a whole decimal number. */
@@ -143,6 +144,40 @@ const std::vector<Option>& options() {
          "How sharp slanted surfaces such as floors stay. 4x is what the original game asks for.",
          "16",
          {{"4", "4x (original)"}, {"8", "8x"}, {"16", "16x"}}},
+        {"graphics.antialiasing",
+         "THAWMERE_ANTIALIASING",
+         Page::Graphics,
+         "Anti-aliasing",
+         "Smooths jagged edges in the finished picture and softens fine detail slightly. A larger render size smooths "
+         "edges without that, but needs a faster graphics card.",
+         "off",
+         {{"off", "Off"}, {"fxaa", "FXAA"}}},
+        {"graphics.sharpening",
+         "THAWMERE_SHARPENING",
+         Page::Graphics,
+         "Sharpening",
+         "Brings out fine detail (CAS), least where the contrast is already high. It also makes the film grain "
+         "stronger. 0 is off.",
+         "0",
+         {},
+         {0, 100, 10}},
+        {"graphics.gamma",
+         "THAWMERE_GAMMA",
+         Page::Graphics,
+         "Gamma",
+         "Above 100 dark places become brighter, below 100 darker. Black and white stay as they are.",
+         "100",
+         {},
+         {50, 200, 5}},
+        {"graphics.grain",
+         "THAWMERE_FILM_GRAIN",
+         Page::Graphics,
+         "Film grain",
+         "How much of the game's own film grain is shown; 100 is the original look. A change is seen when the game "
+         "goes on.",
+         "100",
+         {},
+         {0, 100, 10}},
         {"audio.volume",
          "THAWMERE_VOLUME",
          Page::Audio,
@@ -219,7 +254,12 @@ const std::vector<Preset>& presets() {
     static const std::vector<Preset> table = {
         {"original",
          "Original",
-         {{"graphics.resolution", "480p"}, {"graphics.scaling", "smooth"}, {"graphics.filtering", "4"}}},
+         {{"graphics.resolution", "480p"},
+          {"graphics.scaling", "smooth"},
+          {"graphics.filtering", "4"},
+          {"graphics.antialiasing", "off"},
+          {"graphics.sharpening", "0"},
+          {"graphics.grain", "100"}}},
         {"standard",
          "Standard",
          {{"graphics.resolution", "1080p"}, {"graphics.scaling", "smooth"}, {"graphics.filtering", "16"}}},
@@ -347,6 +387,14 @@ std::string Settings::label(const Option& option) const {
         if (choice.value == current)
             return std::string(choice.label);
     return option.choices.empty() ? current + "%" : current;
+}
+
+double Settings::position(const Option& option) const {
+    const Range& range = option.range;
+    if (range.max <= range.min)
+        return 0.0;
+    const double number = read_number(value(option)).value_or(range.min);
+    return std::clamp((number - range.min) / (range.max - range.min), 0.0, 1.0);
 }
 
 bool Settings::is_locked(const Option& option) {

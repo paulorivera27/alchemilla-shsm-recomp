@@ -22,6 +22,10 @@ extern "C" {
 #define PLAYER_WINDOW_WIDTH_DEFAULT 1920u
 #define PLAYER_WINDOW_HEIGHT_DEFAULT 1080u
 
+/** Lowest and highest gamma in percent. */
+#define PLAYER_GAMMA_MIN 50u
+#define PLAYER_GAMMA_MAX 200u
+
 /** The dispatch limit of a run that is neither a play session nor given a limit of its own. */
 #define PLAYER_DISPATCH_LIMIT_DEFAULT 200000000ull
 
@@ -48,6 +52,18 @@ uint16_t player_anisotropy(void);
 
 /** THAWMERE_SCALING: true for area, false for smooth (the default). */
 bool player_area_scaling(void);
+
+/** THAWMERE_ANTIALIASING: true for fxaa, false for off (the default). */
+bool player_edge_smoothing(void);
+
+/** THAWMERE_SHARPENING: 0 to 100 percent; default 0. */
+uint32_t player_sharpening(void);
+
+/** THAWMERE_GAMMA: 50 to 200 percent, brighter middle tones above 100; default 100. */
+uint32_t player_gamma(void);
+
+/** THAWMERE_FILM_GRAIN: 0 to 100 percent of the game's own film grain; default 100. */
+uint32_t player_film_grain(void);
 
 /** THAWMERE_FPS: 0 or 1; default off. */
 bool player_fps_counter(void);

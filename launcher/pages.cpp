@@ -28,7 +28,8 @@ struct PageEntry {
 constexpr std::array<PageEntry, 7> kPages = {{
     {"Play", ""},
     {"Display", "The window and the shape of the picture."},
-    {"Graphics", "How the picture is drawn. A preset sets the three options below it."},
+    {"Graphics", "How the picture is drawn. A preset sets the three options below it; Original also undoes the changes "
+                 "to the picture except gamma."},
     {"Audio", "What you hear."},
     {"Controls", "What your buttons do. A change counts at once."},
     {"System", "What the game is told about the console."},
@@ -428,8 +429,7 @@ void Pages::update_value(Rml::Element* item) {
         item->SetClass("first", !m_settings.has_step(*option, -1));
         item->SetClass("last", !m_settings.has_step(*option, 1));
         if (Rml::Element* fill = item->QuerySelector(".fill")) {
-            const double part = std::atof(m_settings.value(*option).c_str()) / option->range.max;
-            fill->SetProperty("width", std::to_string(std::clamp(part, 0.0, 1.0) * 100.0) + "%");
+            fill->SetProperty("width", std::to_string(m_settings.position(*option) * 100.0) + "%");
         }
     } else {
         const Preset* preset = m_settings.current_preset();

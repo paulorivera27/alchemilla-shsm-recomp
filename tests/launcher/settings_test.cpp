@@ -4,6 +4,7 @@
 #include "scratch.hpp"
 #include "test_util.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <map>
 #include <set>
@@ -108,6 +109,30 @@ void test_presets(const Scratch& scratch) {
     check(settings.value(option("display.aspect")) == "4:3", "a preset leaves the aspect alone");
     settings.choose(option("graphics.scaling"), "smooth");
     check(settings.current_preset() == nullptr, "any other combination is custom");
+    settings.choose(option("graphics.antialiasing"), "fxaa");
+    settings.choose(option("graphics.sharpening"), "50");
+    settings.choose(option("graphics.grain"), "0");
+    settings.choose(option("graphics.gamma"), "120");
+    settings.apply(*std::find_if(presets().begin(), presets().end(), [](const Preset& p) { return p.name == "high"; }));
+    check(settings.value(option("graphics.antialiasing")) == "fxaa", "High leaves anti-aliasing alone");
+    settings.apply(presets().front());
+    check(settings.value(option("graphics.antialiasing")) == "off" &&
+              settings.value(option("graphics.sharpening")) == "0" && settings.value(option("graphics.grain")) == "100",
+          "Original undoes what changes the look");
+    check(settings.value(option("graphics.gamma")) == "120", "Original leaves the gamma alone");
+}
+
+/** The slider's bar runs from the lowest value of the range to the highest. */
+void test_position(const Scratch& scratch) {
+    Settings settings(scratch / "none.ini");
+    const Option& gamma = option("graphics.gamma");
+    settings.choose(gamma, "50");
+    check(settings.position(gamma) == 0.0, "the lowest value is an empty bar");
+    settings.choose(gamma, "200");
+    check(settings.position(gamma) == 1.0, "the highest value is a full bar");
+    settings.choose(gamma, "125");
+    check(settings.position(gamma) == 0.5, "the middle is half a bar");
+    check(settings.position(option("graphics.scaling")) == 0.0, "an option without a range has no bar");
 }
 
 /** What is written is read again; unknown settings stay, bad values fall back, a failed write keeps the old file. */
@@ -255,7 +280,7 @@ void test_session(const Scratch& scratch) {
         new_window += needs_new_window(entry);
     }
     check(new_window == 3, "each option that needs a new window exists");
-    check(at_once == 6, "each option that applies at once exists");
+    check(at_once == 10, "each option that applies at once exists");
 }
 
 } // namespace
@@ -270,6 +295,7 @@ int main() {
     test_steps(scratch);
     test_locked(scratch);
     test_presets(scratch);
+    test_position(scratch);
     test_file(scratch);
     test_language(scratch);
     test_storage();

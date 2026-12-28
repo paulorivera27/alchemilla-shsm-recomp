@@ -1,0 +1,471 @@
+diff --git a/GXRuntime/graphics/aurora/cmake/aurora_core.cmake b/GXRuntime/graphics/aurora/cmake/aurora_core.cmake
+index c4b4bf2a3e..a9fd334c50 100644
+--- a/GXRuntime/graphics/aurora/cmake/aurora_core.cmake
++++ b/GXRuntime/graphics/aurora/cmake/aurora_core.cmake
+@@ -58,6 +58,7 @@ endif ()
+ if (AURORA_ENABLE_GX)
+     target_compile_definitions(aurora_core PUBLIC AURORA_ENABLE_GX WEBGPU_DAWN)
+     target_sources(aurora_core PRIVATE
++            lib/webgpu/finish.cpp
+             lib/webgpu/gpu.cpp
+             lib/webgpu/gpu_cache.cpp
+             lib/webgpu/gpu_prof.cpp
+diff --git a/GXRuntime/graphics/aurora/include/aurora/aurora.h b/GXRuntime/graphics/aurora/include/aurora/aurora.h
+index 7edc8c681d..b5ff1cd160 100644
+--- a/GXRuntime/graphics/aurora/include/aurora/aurora.h
++++ b/GXRuntime/graphics/aurora/include/aurora/aurora.h
+@@ -148,6 +148,16 @@ void aurora_set_pause_on_focus_lost(bool value);
+ void aurora_set_background_input(bool value);
+ void aurora_set_resampler(AuroraSampler sampler);
+ 
++/** How the picture is finished on its way to the window. All zero but a gamma of 1 leaves it as it is. */
++typedef struct {
++  bool smoothEdges; /**< Smooths the edges of the finished picture (FXAA). */
++  float sharpness;  /**< Contrast adaptive sharpening at the window's size, 0 (off) to 1. */
++  float gamma;      /**< Above 1 the middle tones become brighter, below 1 darker; black and white stay. */
++} AuroraPictureFinish;
++
++/** Sets the finish from the next picture on. Pictures read back from the framebuffer do not have it. */
++void aurora_set_picture_finish(const AuroraPictureFinish* finish);
++
+ AuroraBackend aurora_get_backend();
+ const AuroraBackend* aurora_get_available_backends(size_t* count);
+ 
+diff --git a/GXRuntime/graphics/aurora/lib/aurora.cpp b/GXRuntime/graphics/aurora/lib/aurora.cpp
+index 4bd1a7c722..044db2b1ed 100644
+--- a/GXRuntime/graphics/aurora/lib/aurora.cpp
++++ b/GXRuntime/graphics/aurora/lib/aurora.cpp
+@@ -5,6 +5,7 @@
+ #include "gfx/render_worker.hpp"
+ #include "gx/fifo.hpp"
+ #include "imgui.hpp"
++#include "webgpu/finish.hpp"
+ #include "webgpu/gpu.hpp"
+ #include "webgpu/gpu_prof.hpp"
+ #include <webgpu/webgpu_cpp.h>
+@@ -296,7 +297,7 @@ void end_frame() noexcept {
+         presentBindGroup = rmlBindGroup;
+       } else {
+         const auto& resampledSource = webgpu::resample_present_source(encoder, viewport);
+-        presentBindGroup = webgpu::create_copy_bind_group(resampledSource);
++        presentBindGroup = webgpu::create_copy_bind_group(webgpu::sharpen_and_correct(encoder, resampledSource));
+       }
+       {
+         const std::array attachments{
+@@ -449,6 +450,13 @@ void aurora_set_background_input(bool value) {
+   aurora::g_config.allowJoystickBackgroundEvents = value;
+   aurora::window::set_background_input(value);
+ }
++void aurora_set_picture_finish(const AuroraPictureFinish* finish) {
++#ifdef AURORA_ENABLE_GX
++  aurora::webgpu::set_picture_finish(*finish);
++#else
++  (void)finish;
++#endif
++}
+ void aurora_set_resampler(AuroraSampler sampler) {
+ #ifdef AURORA_ENABLE_GX
+   aurora::webgpu::set_resampler(sampler);
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+index 80b1cfb748..495e5aa4d7 100644
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+@@ -1,5 +1,7 @@
+ #include "gpu.hpp"
+ 
++#include "finish.hpp"
++
+ #include <algorithm>
+ #include <array>
+ #include <cmath>
+@@ -646,7 +648,7 @@ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source) {
+ }
+ 
+ const TextureWithSampler& resample_present_source(const wgpu::CommandEncoder& encoder, const Viewport& viewport) {
+-  const auto& source = present_source();
++  const auto& source = smooth_edges(encoder, present_source());
+   const uint32_t width = viewport_extent(viewport.width);
+   const uint32_t height = viewport_extent(viewport.height);
+   if (!g_resampledFrameBuffer.view || g_resampledFrameBuffer.size.width != width ||
+@@ -1067,6 +1069,7 @@ void shutdown() {
+   g_ResampleBindGroupLayout = {};
+   g_ResamplePipeline = {};
+   g_ResampleUniformBuffer = {};
++  shutdown_picture_finish();
+   g_resampledFrameBuffer = {};
+   g_frameBuffer = {};
+   g_frameBufferResolved = {};
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/finish.cpp b/GXRuntime/graphics/aurora/lib/webgpu/finish.cpp
+new file mode 100644
+index 0000000000..999b7dc541
+--- /dev/null
++++ b/GXRuntime/graphics/aurora/lib/webgpu/finish.cpp
+@@ -0,0 +1,343 @@
++/*
++ * Edge smoothing follows the method of NVIDIA's FXAA by Timothy Lottes, in the form its 3.11 quality variant is known
++ * for; sharpening follows AMD's FidelityFX Contrast Adaptive Sharpening. Both are written anew here. The notice of the
++ * latter:
++ *
++ * Copyright (c) 2020 Advanced Micro Devices, Inc. All rights reserved.
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy
++ * of this software and associated documentation files (the "Software"), to deal
++ * in the Software without restriction, including without limitation the rights
++ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++ * copies of the Software, and to permit persons to whom the Software is
++ * furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
++ * THE SOFTWARE.
++ */
++#include "finish.hpp"
++
++#include "gpu_prof.hpp"
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <string_view>
++
++using namespace std::string_view_literals;
++
++namespace aurora::webgpu {
++namespace {
++
++struct FinishUniformBlock {
++  float sharpness = 0.f;
++  float inverseGamma = 1.f;
++  float padding[2] = {};
++};
++static_assert(sizeof(FinishUniformBlock) == 16);
++
++constexpr std::string_view finishShaderSource = R"(
++struct Uniforms {
++    sharpness: f32,
++    inverse_gamma: f32,
++};
++
++@group(0) @binding(0) var<uniform> uniforms: Uniforms;
++@group(0) @binding(1) var s: sampler;
++@group(0) @binding(2) var t: texture_2d<f32>;
++
++@vertex
++fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
++    let corner = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
++    return vec4<f32>(corner * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
++}
++
++fn color_at(pixel: vec2<i32>) -> vec3<f32> {
++    let last = vec2<i32>(textureDimensions(t)) - vec2<i32>(1, 1);
++    return textureLoad(t, clamp(pixel, vec2<i32>(0, 0), last), 0).rgb;
++}
++
++fn luma_of(color: vec3<f32>) -> f32 {
++    return dot(color, vec3<f32>(0.299, 0.587, 0.114));
++}
++
++fn luma_near(pixel: vec2<i32>, x: i32, y: i32) -> f32 {
++    return luma_of(color_at(pixel + vec2<i32>(x, y)));
++}
++
++fn luma_between(uv: vec2<f32>) -> f32 {
++    return luma_of(textureSampleLevel(t, s, uv, 0.0).rgb);
++}
++
++struct EdgeEnd {
++    distance: f32,
++    difference: f32,
++};
++
++// Walks along the edge from uv until the brightness between its two sides leaves the edge's own.
++fn edge_end(uv: vec2<f32>, step_uv: vec2<f32>, edge_luma: f32, threshold: f32) -> EdgeEnd {
++    var end = EdgeEnd(0.0, 0.0);
++    for (var i = 0; i < 12; i = i + 1) {
++        end.distance += select(1.0, 2.0, i >= 5);
++        end.difference = luma_between(uv + step_uv * end.distance) - edge_luma;
++        if (abs(end.difference) >= threshold) {
++            break;
++        }
++    }
++    return end;
++}
++
++@fragment
++fn fs_smooth_edges(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
++    let pixel = vec2<i32>(position.xy);
++    let texel = vec2<f32>(1.0, 1.0) / vec2<f32>(textureDimensions(t));
++    let center_color = color_at(pixel);
++    let center = luma_of(center_color);
++    let north = luma_near(pixel, 0, -1);
++    let south = luma_near(pixel, 0, 1);
++    let west = luma_near(pixel, -1, 0);
++    let east = luma_near(pixel, 1, 0);
++    let brightest = max(center, max(max(north, south), max(west, east)));
++    let contrast = brightest - min(center, min(min(north, south), min(west, east)));
++    if (contrast < max(0.03, brightest * 0.125)) {
++        return vec4<f32>(center_color, 1.0);
++    }
++
++    let north_west = luma_near(pixel, -1, -1);
++    let north_east = luma_near(pixel, 1, -1);
++    let south_west = luma_near(pixel, -1, 1);
++    let south_east = luma_near(pixel, 1, 1);
++    let change_down = abs(north_west + south_west - 2.0 * west) + 2.0 * abs(north + south - 2.0 * center) +
++                      abs(north_east + south_east - 2.0 * east);
++    let change_across = abs(north_west + north_east - 2.0 * north) + 2.0 * abs(west + east - 2.0 * center) +
++                        abs(south_west + south_east - 2.0 * south);
++    let lies_flat = change_down >= change_across;
++
++    let before = select(west, north, lies_flat);
++    let after = select(east, south, lies_flat);
++    let toward_before = abs(before - center) >= abs(after - center);
++    let other = select(after, before, toward_before);
++    let side = select(1.0, -1.0, toward_before);
++    let across = select(vec2<f32>(side * texel.x, 0.0), vec2<f32>(0.0, side * texel.y), lies_flat);
++    let along = select(vec2<f32>(0.0, texel.y), vec2<f32>(texel.x, 0.0), lies_flat);
++
++    let uv = position.xy * texel;
++    let edge_luma = 0.5 * (center + other);
++    let threshold = 0.25 * abs(center - other);
++    let back = edge_end(uv + 0.5 * across, -along, edge_luma, threshold);
++    let forth = edge_end(uv + 0.5 * across, along, edge_luma, threshold);
++    var nearest = forth;
++    if (back.distance < forth.distance) {
++        nearest = back;
++    }
++    var shift = 0.0;
++    if ((nearest.difference < 0.0) != (center < edge_luma)) {
++        shift = 0.5 - nearest.distance / (back.distance + forth.distance);
++    }
++
++    let around = (2.0 * (north + south + west + east) + north_west + north_east + south_west + south_east) / 12.0;
++    let speck = smoothstep(0.0, 1.0, clamp(abs(around - center) / contrast, 0.0, 1.0));
++    shift = max(shift, 0.75 * speck * speck);
++    return vec4<f32>(textureSampleLevel(t, s, uv + shift * across, 0.0).rgb, 1.0);
++}
++
++// Contrast adaptive sharpening after AMD FidelityFX CAS: the more a pixel's surroundings already differ, or the less
++// room they leave to black and white, the less it is sharpened.
++fn sharpened(pixel: vec2<i32>) -> vec3<f32> {
++    let center = color_at(pixel);
++    let north = color_at(pixel + vec2<i32>(0, -1));
++    let south = color_at(pixel + vec2<i32>(0, 1));
++    let west = color_at(pixel + vec2<i32>(-1, 0));
++    let east = color_at(pixel + vec2<i32>(1, 0));
++    let darkest = min(center, min(min(north, south), min(west, east)));
++    let brightest = max(center, max(max(north, south), max(west, east)));
++    let room = min(darkest, vec3<f32>(1.0) - brightest) / max(brightest, vec3<f32>(0.0001));
++    let weight = -0.2 * uniforms.sharpness * sqrt(clamp(room, vec3<f32>(0.0), vec3<f32>(1.0)));
++    let color = (center + weight * (north + south + west + east)) / (1.0 + 4.0 * weight);
++    return clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
++}
++
++@fragment
++fn fs_sharpen_and_correct(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
++    let pixel = vec2<i32>(position.xy);
++    var color: vec3<f32>;
++    if (uniforms.sharpness > 0.0) {
++        color = sharpened(pixel);
++    } else {
++        color = color_at(pixel);
++    }
++    return vec4<f32>(pow(color, vec3<f32>(uniforms.inverse_gamma)), 1.0);
++}
++)"sv;
++
++std::atomic_bool g_smoothEdges = false;
++std::atomic<float> g_sharpness = 0.f;
++std::atomic<float> g_gamma = 1.f;
++
++wgpu::BindGroupLayout g_layout;
++wgpu::RenderPipeline g_smoothPipeline;
++wgpu::RenderPipeline g_finishPipeline;
++wgpu::Buffer g_uniformBuffer;
++TextureWithSampler g_smoothed;
++TextureWithSampler g_finished;
++
++/** Creates the pipelines, their layout and the uniform buffer at the first use. */
++void ensure_pipelines() {
++  if (g_layout) {
++    return;
++  }
++  const std::array entries{
++      wgpu::BindGroupLayoutEntry{
++          .binding = 0,
++          .visibility = wgpu::ShaderStage::Fragment,
++          .buffer = wgpu::BufferBindingLayout{.type = wgpu::BufferBindingType::Uniform},
++      },
++      wgpu::BindGroupLayoutEntry{
++          .binding = 1,
++          .visibility = wgpu::ShaderStage::Fragment,
++          .sampler = wgpu::SamplerBindingLayout{.type = wgpu::SamplerBindingType::Filtering},
++      },
++      wgpu::BindGroupLayoutEntry{
++          .binding = 2,
++          .visibility = wgpu::ShaderStage::Fragment,
++          .texture =
++              wgpu::TextureBindingLayout{
++                  .sampleType = wgpu::TextureSampleType::Float,
++                  .viewDimension = wgpu::TextureViewDimension::e2D,
++              },
++      },
++  };
++  const wgpu::BindGroupLayoutDescriptor layoutDescriptor{
++      .label = "Picture finish layout",
++      .entryCount = entries.size(),
++      .entries = entries.data(),
++  };
++  g_layout = g_device.CreateBindGroupLayout(&layoutDescriptor);
++  const wgpu::PipelineLayoutDescriptor pipelineLayoutDescriptor{
++      .bindGroupLayoutCount = 1,
++      .bindGroupLayouts = &g_layout,
++  };
++  const auto pipelineLayout = g_device.CreatePipelineLayout(&pipelineLayoutDescriptor);
++
++  wgpu::ShaderSourceWGSL source{};
++  source.code = finishShaderSource;
++  const wgpu::ShaderModuleDescriptor moduleDescriptor{.nextInChain = &source, .label = "Picture finish module"};
++  const auto module = g_device.CreateShaderModule(&moduleDescriptor);
++  const auto make_pipeline = [&](const char* label, const char* entryPoint) {
++    const wgpu::ColorTargetState target{
++        .format = g_graphicsConfig.surfaceConfiguration.format,
++        .writeMask = wgpu::ColorWriteMask::All,
++    };
++    const wgpu::FragmentState fragment{
++        .module = module,
++        .entryPoint = entryPoint,
++        .targetCount = 1,
++        .targets = &target,
++    };
++    const wgpu::RenderPipelineDescriptor descriptor{
++        .label = label,
++        .layout = pipelineLayout,
++        .vertex = wgpu::VertexState{.module = module, .entryPoint = "vs_main"},
++        .primitive = wgpu::PrimitiveState{.topology = wgpu::PrimitiveTopology::TriangleList},
++        .multisample = wgpu::MultisampleState{.count = 1, .mask = UINT32_MAX},
++        .fragment = &fragment,
++    };
++    return g_device.CreateRenderPipeline(&descriptor);
++  };
++  g_smoothPipeline = make_pipeline("Edge smoothing pipeline", "fs_smooth_edges");
++  g_finishPipeline = make_pipeline("Sharpening and gamma pipeline", "fs_sharpen_and_correct");
++
++  const wgpu::BufferDescriptor bufferDescriptor{
++      .label = "Picture finish uniform buffer",
++      .usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::Uniform,
++      .size = sizeof(FinishUniformBlock),
++  };
++  g_uniformBuffer = g_device.CreateBuffer(&bufferDescriptor);
++}
++
++/** Draws source through pipeline into target, which is made anew when its size or format differs from source's. */
++void run_pass(const wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& pipeline,
++              const TextureWithSampler& source, TextureWithSampler& target, const char* label) {
++  if (!target.view || target.size.width != source.size.width || target.size.height != source.size.height ||
++      target.format != source.format) {
++    target = create_render_texture(source.size.width, source.size.height, false);
++  }
++  const std::array entries{
++      wgpu::BindGroupEntry{.binding = 0, .buffer = g_uniformBuffer, .size = sizeof(FinishUniformBlock)},
++      wgpu::BindGroupEntry{.binding = 1, .sampler = source.sampler},
++      wgpu::BindGroupEntry{.binding = 2, .textureView = source.view},
++  };
++  const wgpu::BindGroupDescriptor bindGroupDescriptor{
++      .layout = g_layout,
++      .entryCount = entries.size(),
++      .entries = entries.data(),
++  };
++  const auto bindGroup = g_device.CreateBindGroup(&bindGroupDescriptor);
++  const wgpu::RenderPassColorAttachment attachment{
++      .view = target.view,
++      .loadOp = wgpu::LoadOp::Clear,
++      .storeOp = wgpu::StoreOp::Store,
++  };
++  const wgpu::RenderPassDescriptor passDescriptor{
++      .label = label,
++      .colorAttachmentCount = 1,
++      .colorAttachments = &attachment,
++      .timestampWrites = gpu_prof::pass_writes(label),
++  };
++  const auto pass = encoder.BeginRenderPass(&passDescriptor);
++  pass.SetPipeline(pipeline);
++  pass.SetBindGroup(0, bindGroup, 0, nullptr);
++  pass.Draw(3);
++  pass.End();
++}
++
++} // namespace
++
++void set_picture_finish(const AuroraPictureFinish& finish) noexcept {
++  g_smoothEdges = finish.smoothEdges;
++  g_sharpness = std::clamp(finish.sharpness, 0.f, 1.f);
++  g_gamma = std::clamp(finish.gamma, 0.25f, 4.f);
++}
++
++const TextureWithSampler& smooth_edges(const wgpu::CommandEncoder& encoder, const TextureWithSampler& source) {
++  if (!g_smoothEdges) {
++    g_smoothed = {};
++    return source;
++  }
++  ensure_pipelines();
++  run_pass(encoder, g_smoothPipeline, source, g_smoothed, "Edge smoothing");
++  return g_smoothed;
++}
++
++const TextureWithSampler& sharpen_and_correct(const wgpu::CommandEncoder& encoder, const TextureWithSampler& source) {
++  const float sharpness = g_sharpness;
++  const float gamma = g_gamma;
++  if (sharpness == 0.f && gamma == 1.f) {
++    g_finished = {};
++    return source;
++  }
++  ensure_pipelines();
++  const FinishUniformBlock uniform{.sharpness = sharpness, .inverseGamma = 1.f / gamma};
++  g_queue.WriteBuffer(g_uniformBuffer, 0, &uniform, sizeof(uniform));
++  run_pass(encoder, g_finishPipeline, source, g_finished, "Sharpening and gamma");
++  return g_finished;
++}
++
++void shutdown_picture_finish() noexcept {
++  g_layout = {};
++  g_smoothPipeline = {};
++  g_finishPipeline = {};
++  g_uniformBuffer = {};
++  g_smoothed = {};
++  g_finished = {};
++}
++
++} // namespace aurora::webgpu
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/finish.hpp b/GXRuntime/graphics/aurora/lib/webgpu/finish.hpp
+new file mode 100644
+index 0000000000..55a73c906f
+--- /dev/null
++++ b/GXRuntime/graphics/aurora/lib/webgpu/finish.hpp
+@@ -0,0 +1,19 @@
++#pragma once
++
++#include "gpu.hpp"
++
++namespace aurora::webgpu {
++
++/** Sets how the picture is finished on its way to the window; see aurora_set_picture_finish. */
++void set_picture_finish(const AuroraPictureFinish& finish) noexcept;
++
++/** Returns source with its edges smoothed, or source itself while smoothing is off. Render worker only. */
++const TextureWithSampler& smooth_edges(const wgpu::CommandEncoder& encoder, const TextureWithSampler& source);
++
++/** Returns source sharpened and gamma corrected, or source itself while both are neutral. Render worker only. */
++const TextureWithSampler& sharpen_and_correct(const wgpu::CommandEncoder& encoder, const TextureWithSampler& source);
++
++/** Releases everything the finishing passes hold on the device. */
++void shutdown_picture_finish() noexcept;
++
++} // namespace aurora::webgpu

@@ -128,6 +128,10 @@ class Settings {
     /** Chooses a value; an invalid value or a locked option is refused with false. */
     bool choose(const Option& option, std::string_view value);
 
+    /** Where the value of an option with a range lies between its lowest (0) and highest (1); 0 for any other option.
+     */
+    double position(const Option& option) const;
+
     /** True when there is a next (direction 1) or previous (-1) value and the option is not locked. */
     bool has_step(const Option& option, int direction) const;
 

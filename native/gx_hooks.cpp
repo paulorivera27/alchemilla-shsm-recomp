@@ -31,6 +31,7 @@ extern "C" {
 #include <cerrno>
 #include <iterator>
 #include <cinttypes>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -899,6 +900,13 @@ void load_texobj(u32 obj, u32 id) {
     }
 }
 
+/** The game's film grain: the part of its strength to draw, whether it is being drawn, and how often it was. */
+struct FilmGrain {
+    float strength = 1.f;
+    bool drawing = false;
+    u64 draws = 0;
+} g_film_grain;
+
 #define H(name) static bool h_##name(CPUState* c)
 #define ENTER(name, cmp)                                                                                               \
     if (!enter(c, #name, cmp))                                                                                         \
@@ -1361,9 +1369,24 @@ H(GXSetTevAlphaOp) {
     return leave();
 }
 
+/** Ends the film grain drawing that hook_film_grain saw begin. */
+void film_grain_drawn(CPUState*, void*) {
+    g_film_grain.drawing = false;
+}
+
+/** Filter on the game's film_grain_draw, which gives the grain's strength as the alpha of its TEV colours. */
+bool hook_film_grain(CPUState* c) {
+    g_film_grain.draws++;
+    g_film_grain.drawing = g_film_grain.strength < 1.f && hooks_after(c, film_grain_drawn, nullptr);
+    return false;
+}
+
 H(GXSetTevColor) {
     ENTER(GXSetTevColor, false);
-    GXSetTevColor(static_cast<GXTevRegID>(A(0)), read_color(A(1)));
+    GXColor color = read_color(A(1));
+    if (g_film_grain.drawing)
+        color.a = static_cast<u8>(std::lround(static_cast<float>(color.a) * g_film_grain.strength));
+    GXSetTevColor(static_cast<GXTevRegID>(A(0)), color);
     return leave();
 }
 
@@ -1962,6 +1985,19 @@ void report_unhooked() {
         std::fprintf(stderr, "[gx] %s is not in the symbol map; not hooked\n", name.c_str());
 }
 
+/** Hooks film_grain_draw when it is in the verified map at the symbol map's address and has no other handler. */
+void scale_film_grain(const SymMap* map, const std::map<std::string, uint32_t>& verified) {
+    const char* name = "film_grain_draw";
+    const auto known = verified.find(name);
+    const u32 address = sym_map_address_of(map, name);
+    if (known == verified.end() || address != known->second || hooks_has_handler(address) ||
+        !hooks_filter(map, name, hook_film_grain))
+        std::fprintf(stderr,
+                     "[gx] %s is not in the verified map or cannot be hooked; the film grain keeps its "
+                     "strength\n",
+                     name);
+}
+
 } // namespace
 
 bool gx_byname_pipe(const u8* data, u32 size) {
@@ -2085,6 +2121,7 @@ bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
         return false;
     observe_texture_invalidation(map, verified);
     observe_palette_loads(map, verified);
+    scale_film_grain(map, verified);
     gxfifo_sink_only();
     std::printf("[gx] by-name mode, %u of %u listed GX functions replaced, GXInit hooked to start Aurora's GX state\n",
                 replaced, g_table_size);
@@ -2254,6 +2291,8 @@ void gx_shadow_report(void) {
                     " loads after one found the sampled texels unchanged)\n",
                     g_tex_loads, g_tex_ids.size(), g_tex_hashes, g_tex_rewrites, g_tex_unresolved, g_tex_invalidations,
                     g_tex_rechecks);
+        std::printf("film grain    : drawn %" PRIu64 " times, strength %.0f%%\n", g_film_grain.draws,
+                    static_cast<double>(g_film_grain.strength) * 100.0);
         std::printf("tripwire      : %" PRIu64 " times a guest dirty flag was found set (%s)\n", g_trip_hits,
                     g_layout.has_dirty_state
                         ? "checked at GXBegin, GXFlush, GXCallDisplayList, GXSetDrawSync, GXDrawDone, GXAbortFrame"
@@ -2381,6 +2420,10 @@ void sent_file_state(StateIo* io) {
 }
 
 } // namespace
+
+void gx_hooks_set_film_grain(float strength) {
+    g_film_grain.strength = std::clamp(strength, 0.f, 1.f);
+}
 
 bool gx_hooks_busy(void) {
     return g_mode != Mode::ByName || g_vtx_open || g_in_begin || g_sent_held || aurora::gx::fifo::command_open();

@@ -57,6 +57,25 @@ static uint32_t volume_of(const char* value) {
     return player_volume();
 }
 
+/** Checks an option with a whole number from min to max: the standard for unset, empty and anything else. */
+static void check_range(uint32_t (*option)(void), const char* name, uint32_t min, uint32_t max, uint32_t standard,
+                        const char* what) {
+    char text[16];
+    const uint32_t good[] = {min, min + 1, standard, max - 1, max};
+    for (size_t i = 0; i < COUNT(good); i++) {
+        snprintf(text, sizeof text, "%u", good[i]);
+        set(name, text);
+        check(option() == good[i], what);
+    }
+    snprintf(text, sizeof text, "%u", max + 1);
+    const char* const bad[] = {NULL, "", text, "-1", "50%", " 60", "60 ", "bright", "0.5", "99999999999999999999"};
+    for (size_t i = 0; i < COUNT(bad); i++) {
+        set(name, bad[i]);
+        check(option() == standard, what);
+    }
+    set(name, NULL);
+}
+
 /** Returns whether reading an option with its variable set to value writes a line naming the variable to stderr. */
 static bool reports(void (*read)(void), const char* name, const char* value) {
     char text[512] = "";
@@ -86,6 +105,10 @@ static void read_all(void) {
     (void)player_vsync();
     (void)player_anisotropy();
     (void)player_area_scaling();
+    (void)player_edge_smoothing();
+    (void)player_sharpening();
+    (void)player_gamma();
+    (void)player_film_grain();
     (void)player_fps_counter();
     (void)player_menu();
     (void)player_volume();
@@ -98,7 +121,8 @@ int main(void) {
     } options[] = {
         {"THAWMERE_DISPLAY", "fullscreen"}, {"THAWMERE_WINDOW", "1280x720"}, {"THAWMERE_VSYNC", "1"},
         {"THAWMERE_ANISOTROPY", "8"},       {"THAWMERE_SCALING", "area"},    {"THAWMERE_FPS", "1"},
-        {"THAWMERE_MENU", "start"},         {"THAWMERE_VOLUME", "50"},
+        {"THAWMERE_MENU", "start"},         {"THAWMERE_VOLUME", "50"},       {"THAWMERE_ANTIALIASING", "fxaa"},
+        {"THAWMERE_SHARPENING", "50"},      {"THAWMERE_GAMMA", "120"},       {"THAWMERE_FILM_GRAIN", "50"},
     };
     for (size_t i = 0; i < COUNT(options); i++) {
         check(reports(read_all, options[i].name, "bad"), "E1 a value not listed is reported with its variable");
@@ -111,6 +135,7 @@ int main(void) {
     check_switch(player_vsync, "THAWMERE_VSYNC", "0", "1", "D2 vsync off unless 1");
     check_switch(player_area_scaling, "THAWMERE_SCALING", "smooth", "area", "D3 smooth scaling unless area");
     check_switch(player_fps_counter, "THAWMERE_FPS", "0", "1", "D4 no counter unless 1");
+    check_switch(player_edge_smoothing, "THAWMERE_ANTIALIASING", "off", "fxaa", "D5 no edge smoothing unless fxaa");
 
     check(menu_is(NULL, PLAYER_MENU_OFF) && menu_is("", PLAYER_MENU_OFF) && menu_is("0", PLAYER_MENU_OFF),
           "M1 no menu");
@@ -133,6 +158,13 @@ int main(void) {
     const char* const bad_anisotropy[] = {"0", "1", "2", "3", "32", "16x", "x", "-4", " 8"};
     for (size_t i = 0; i < COUNT(bad_anisotropy); i++)
         check(anisotropy_of(bad_anisotropy[i]) == 16, "A3 any other number is 16");
+
+    check_range(player_sharpening, "THAWMERE_SHARPENING", 0, 100, 0, "R1 sharpening from 0 to 100, else 0");
+    check_range(player_gamma, "THAWMERE_GAMMA", PLAYER_GAMMA_MIN, PLAYER_GAMMA_MAX, 100, "R2 gamma, else 100");
+    check_range(player_film_grain, "THAWMERE_FILM_GRAIN", 0, 100, 100, "R4 film grain from 0 to 100, else 100");
+    set("THAWMERE_GAMMA", "49");
+    check(player_gamma() == 100, "R3 a gamma below the lowest is 100");
+    set("THAWMERE_GAMMA", NULL);
 
     check(volume_of(NULL) == 100 && volume_of("") == 100, "V1 100 by default");
     check(volume_of("0") == 0 && volume_of("35") == 35 && volume_of("100") == 100, "V2 0 to 100");

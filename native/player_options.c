@@ -31,6 +31,19 @@ static bool read_number(const char** text, uint32_t max, uint32_t* value) {
     return true;
 }
 
+/** Reads a variable with a whole number from min to max; standard when it is unset, empty or not valid. */
+static uint32_t read_range(const char* name, uint32_t min, uint32_t max, uint32_t standard) {
+    const char* text = value_of(name);
+    if (!text)
+        return standard;
+    uint32_t number = 0;
+    const char* rest = text;
+    if (read_number(&rest, max, &number) && !*rest && number >= min)
+        return number;
+    fprintf(stderr, "%s \"%s\" is not a number from %u to %u; using %u\n", name, text, min, max, standard);
+    return standard;
+}
+
 /** Reads a variable with two words: true for chosen, false for standard (the default). */
 static bool read_choice(const char* name, const char* standard, const char* chosen) {
     const char* text = value_of(name);
@@ -83,6 +96,22 @@ bool player_area_scaling(void) {
     return read_choice("THAWMERE_SCALING", "smooth", "area");
 }
 
+bool player_edge_smoothing(void) {
+    return read_choice("THAWMERE_ANTIALIASING", "off", "fxaa");
+}
+
+uint32_t player_sharpening(void) {
+    return read_range("THAWMERE_SHARPENING", 0, 100, 0);
+}
+
+uint32_t player_gamma(void) {
+    return read_range("THAWMERE_GAMMA", PLAYER_GAMMA_MIN, PLAYER_GAMMA_MAX, 100);
+}
+
+uint32_t player_film_grain(void) {
+    return read_range("THAWMERE_FILM_GRAIN", 0, 100, 100);
+}
+
 bool player_fps_counter(void) {
     return read_choice("THAWMERE_FPS", "0", "1");
 }
@@ -100,15 +129,7 @@ PlayerMenu player_menu(void) {
 }
 
 uint32_t player_volume(void) {
-    const char* text = value_of("THAWMERE_VOLUME");
-    if (!text)
-        return 100;
-    uint32_t volume = 0;
-    const char* rest = text;
-    if (read_number(&rest, 100, &volume) && !*rest)
-        return volume;
-    fprintf(stderr, "THAWMERE_VOLUME \"%s\" is not a number from 0 to 100; using 100\n", text);
-    return 100;
+    return read_range("THAWMERE_VOLUME", 0, 100, 100);
 }
 
 uint64_t player_dispatch_limit(const uint64_t* given, bool stops_at_retrace, bool play_session) {
