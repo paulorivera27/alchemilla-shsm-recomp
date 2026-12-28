@@ -20,11 +20,7 @@ absolute() {
 }
 
 sha256() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d ' ' -f 1
-  else
-    shasum -a 256 "$1" | cut -d ' ' -f 1
-  fi
+  sha256sum "$1" | cut -d ' ' -f 1
 }
 
 only_id=
@@ -53,14 +49,6 @@ if [ -z "$nodtool" ]; then
       Linux-aarch64)
         asset=nodtool-linux-aarch64
         digest=b0d94617ed2393334845669cc1f74f1e4fce0d6acb24e8be28c479689a1b907b
-        ;;
-      Darwin-arm64)
-        asset=nodtool-macos-arm64
-        digest=e23ca466999b720c55e6d29c9683fce8cc74451ba64ead2e543d50129f24528a
-        ;;
-      Darwin-x86_64)
-        asset=nodtool-macos-x86_64
-        digest=f68f504dc2b72694b468ca78b6a24142c7aa5c8800f77564297f4143682e6575
         ;;
       *)
         echo "error: no prebuilt nodtool for this platform; install it and set NODTOOL." >&2

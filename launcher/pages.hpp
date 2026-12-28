@@ -188,6 +188,7 @@ class Pages : private Rml::EventListener, private ControlsHost {
      * which asks before it does anything.
      */
     void refresh_states(const std::string& file);
+    void ask_restore(const std::string& name);
     void ask_save(int slot);
     void ask_load(const SavedState& state);
     void ask_delete(const SavedState& state);

@@ -22,8 +22,6 @@ extern "C" {
 #include <system_error>
 #include <unistd.h>
 
-extern char** environ;
-
 namespace fs = std::filesystem;
 
 namespace launcher {

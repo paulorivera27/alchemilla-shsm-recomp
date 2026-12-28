@@ -36,7 +36,11 @@ constexpr std::array<PageEntry, 7> kPages = {{
     {"Saves", "Save states, which keep a moment of the game, and copies of your save."},
 }};
 constexpr std::size_t kPlayPage = 0;
+constexpr std::size_t kDisplayPage = 1;
+constexpr std::size_t kGraphicsPage = 2;
+constexpr std::size_t kAudioPage = 3;
 constexpr std::size_t kControlsPage = 4;
+constexpr std::size_t kSystemPage = 5;
 constexpr std::size_t kSavesPage = 6;
 constexpr const char* kPresetKey = "preset";
 constexpr const char* kTabs = "#tabs";
@@ -292,17 +296,17 @@ void Pages::game_known() {
 
 std::string Pages::page_content(std::size_t index) {
     switch (index) {
-    case 0:
+    case kPlayPage:
         return play_page();
-    case 1:
+    case kDisplayPage:
         return options_page(Page::Display);
-    case 2:
+    case kGraphicsPage:
         return row(kPresetKey, "Preset", false) + "<div class=\"gap\"></div>" + options_page(Page::Graphics);
-    case 3:
+    case kAudioPage:
         return options_page(Page::Audio);
     case kControlsPage:
         return m_controls.content();
-    case 5:
+    case kSystemPage:
         return options_page(Page::System);
     default:
         return saves_page();
@@ -360,7 +364,7 @@ void Pages::show_import() {
     const ImportStep before = m_import.step;
     m_import = m_host.import_state();
     if (m_import.step != before) {
-        if (m_page == 0) {
+        if (m_page == kPlayPage) {
             const bool inside = in_group(kContent);
             refresh();
             if (inside && was_running && !m_import.running() && m_answers.empty())
@@ -370,7 +374,7 @@ void Pages::show_import() {
             notify("The game's files were copied.");
         else if (m_import.step == ImportStep::Cancelled)
             notify("Nothing was copied.");
-    } else if (m_page == 0) {
+    } else if (m_page == kPlayPage) {
         update_import();
     }
 }
@@ -588,15 +592,24 @@ void Pages::activate(Rml::Element* item) {
     } else if (action == "backup") {
         m_host.back_up();
     } else if (action == "restore") {
-        SaveCopy chosen;
-        for (const SaveCopy& copy : m_host.save_copies())
-            if (copy.name == argument)
-                chosen = copy;
-        ask("Restore this copy?",
-            "Your save becomes the one of " + chosen.time + ". A copy of the present save is made first." +
-                (m_host.in_game() ? " The game starts again, and everything since its last save is lost." : ""),
-            {{"Restore", [this, argument] { m_host.restore(argument); }}, {"Cancel", {}}});
+        ask_restore(argument);
     }
+}
+
+/** Makes a copy the save, after a question. */
+void Pages::ask_restore(const std::string& name) {
+    const std::vector<SaveCopy> copies = m_host.save_copies();
+    const auto chosen =
+        std::find_if(copies.begin(), copies.end(), [&name](const SaveCopy& copy) { return copy.name == name; });
+    if (chosen == copies.end()) {
+        refresh();
+        notify("This copy is not there any more.");
+        return;
+    }
+    ask("Restore this copy?",
+        "Your save becomes the one of " + chosen->time + ". A copy of the present save is made first." +
+            (m_host.in_game() ? " The game starts again, and everything since its last save is lost." : ""),
+        {{"Restore", [this, name] { m_host.restore(name); }}, {"Cancel", {}}});
 }
 
 /** Saves a state to the slot, after a question when it holds one. */

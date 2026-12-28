@@ -148,7 +148,7 @@ std::string ControlsPage::list_view() const {
 }
 
 std::string ControlsPage::name(const Input& input) const {
-    const std::string text = input_name(input.text, m_style);
+    std::string text = input_name(input.text, m_style);
     if (!input.layered)
         return text;
     const std::string motion = motion_button();

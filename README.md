@@ -127,6 +127,8 @@ scripts/build-linux.sh                  # translates and compiles the game, then
 build/linux-x86_64/launcher/thawmere-launcher
 ```
 
+[Building](docs/building.md) goes through these steps one by one and lists every parameter of the scripts.
+
 `private/` and `build/` are ignored by Git, so Git leaves the files of the game out of commits.
 
 ## Controls
@@ -162,7 +164,7 @@ and the format of the bindings file, is in [Controls](docs/controls.md).
 | Page | Contents |
 |---|---|
 | [Architecture](docs/architecture.md) | How the parts fit together, for people who want to read or change the code |
-| [Building](docs/building.md) | Dependencies, build options, profile-guided optimisation, tests |
+| [Building](docs/building.md) | Dependencies, building from the command line, every script and its parameters, tests |
 | [Launcher](docs/launcher.md) | The menu, disc import, save states, backups, texture packs |
 | [Controls](docs/controls.md) | Default layouts and the bindings file |
 | [Settings](docs/settings.md) | Every environment variable |

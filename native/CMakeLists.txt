@@ -134,6 +134,8 @@ function(thawmere_add_test name)
 endfunction()
 
 thawmere_add_test(dvd CORE dvd/read_test.c)
+thawmere_add_test(dvd-hooks CORE dvd/hooks_test.c)
+thawmere_add_test(boot CORE boot/boot_test.c)
 thawmere_add_test(host-file host_file/host_file_test.c host_file.c)
 thawmere_add_test(nand CORE nand/nand_test.c nand.c sc.c)
 thawmere_add_test(sc CORE sc/sc_test.c sc.c nand.c)

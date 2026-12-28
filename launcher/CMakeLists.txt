@@ -38,7 +38,8 @@ foreach(target thawmere-launcher-logic thawmere-pages thawmere-launcher)
   target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/native")
 endforeach()
 
-foreach(name settings backups controls game disc_font disc_import disc_sound input_capture pad_keys request states)
+foreach(name settings backups controls game disc_font disc_import disc_sound input_capture pad_keys paths request
+    states)
   string(REPLACE "_" "-" suffix ${name})
   set(target thawmere-launcher-${suffix}-test)
   add_executable(${target} EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/tests/launcher/${name}_test.cpp")

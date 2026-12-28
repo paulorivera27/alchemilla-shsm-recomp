@@ -9,17 +9,122 @@
 - Downloaded into `build/` when a disc is extracted: `nodtool`.
 - For some scripts in `tools/`: the Python packages capstone and Pillow.
 
-## Steps
+On Arch Linux these packages cover the tools and libraries of a build:
 
-1. Put your disc image in `private/`.
-2. Extract the disc: `scripts/extract-disc.sh`. The build does this by itself when the files are missing.
-3. Build: `scripts/build-linux.sh`. It applies `patches/`, installs the commit guard, translates and compiles the game
-   and builds the runner and the launcher.
-4. Put the map files of your copy of the game in `private/maps/`; the runner does not start without the required ones.
-   `tools/sdk_symbols` builds a first symbol map from the extracted `main.dol`, and
-   [Running the game directly](running.md#files-the-runner-reads) lists every file.
+```sh
+sudo pacman -S --needed cmake ninja clang lld llvm pkgconf curl git python \
+  sdl3 xxhash gtest abseil-cpp zlib zlib-ng libpng freetype2 sqlite zstd
+```
 
-The header of `scripts/build-linux.sh` lists its options.
+## Building from the command line
+
+Everything runs from the repository's folder. `<disc ID>` is the ID the game's disc carries; step 2 prints it.
+
+1. Get the source with its submodules:
+
+   ```sh
+   git clone --recursive <repository> thawmere
+   cd thawmere
+   ```
+
+   In a clone made without `--recursive`, run `git submodule update --init --recursive`.
+
+2. Put your disc image in `private/` and extract it:
+
+   ```sh
+   mkdir -p private/maps
+   cp /path/to/your/image.rvz private/
+   scripts/extract-disc.sh --id      # prints the disc ID
+   scripts/extract-disc.sh           # writes private/extracted/<disc ID>
+   ```
+
+   An image can also stay where it is: `scripts/extract-disc.sh /path/to/your/image.rvz`. The build extracts the image
+   in `private/` by itself when the files are missing.
+
+3. Build:
+
+   ```sh
+   scripts/build-linux.sh
+   ```
+
+   The script applies `patches/`, installs the commit guard, configures `build/linux-x86_64`, builds the recompiler, the
+   runner and the launcher, and then translates the game and compiles it into the game module. It can be run again at
+   any time; only what changed is built.
+
+4. Put the map files of your copy of the game in `private/maps/`. The runner does not start without the required ones;
+   [Running the game directly](running.md#files-the-runner-reads) lists them all. A first symbol map can be made from
+   the extracted game (see [Symbol map builder](#symbol-map-builder)).
+
+5. Start the launcher, or the runner without it:
+
+   ```sh
+   build/linux-x86_64/launcher/thawmere-launcher
+   THAWMERE_GX=aurora build/linux-x86_64/native/thawmere-native
+   ```
+
+## Build parameters
+
+`scripts/build-linux.sh` takes no arguments. Environment variables set what it builds:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `MODULES` | `3` | Game modules to build: `3` (optimised), `0` (unoptimised, a faster first build) or `"0 3"` for both. See [Game modules](#game-modules) |
+| `MARCH` | `native` | Processor to build for, as in the compiler's `-march`. A build for `native` can fail to run on another computer |
+| `TOOLCHAIN` | `clang` | Compiler of the game module: `clang` or `gcc`. `gcc` builds without link-time optimisation and without a profile |
+| `PGO` | `1` | `1` uses the recorded profile when it matches, `0` ignores it |
+| `KEEP_MODULES` | `2` | Builds of the game module kept for each level, 1 or more; older ones are deleted. One takes about 1.2 GB |
+| `TARGETS` | `moderngekko-port thawmere-native thawmere-launcher` | CMake targets to build before the game module, which needs `moderngekko-port` |
+| `CC`, `CXX` | `clang`, `clang++` | Compilers of the runner and the launcher; they count for a new build directory |
+
+```sh
+MODULES=0 scripts/build-linux.sh                    # quick first build
+PGO=0 KEEP_MODULES=1 scripts/build-linux.sh         # no profile, keep one module build
+```
+
+After a change to the code of the runner or the launcher, CMake can build just that part:
+
+```sh
+cmake --build build/linux-x86_64 --target thawmere-native thawmere-launcher
+```
+
+Everything the build makes is in `build/`; without that folder the next build starts from nothing.
+
+## Other scripts
+
+| Command | Purpose |
+|---|---|
+| `scripts/extract-disc.sh [--id] [IMAGE]` | Extracts a disc image to `private/extracted/<disc ID>`; `--id` only prints the ID. Without `IMAGE` it takes the first image in `private/` (`.rvz`, `.wia`, `.iso`, `.wbfs`, `.ciso`, `.gcz`, `.nfs`). `NODTOOL` names the `nodtool` to use; without it the one on the `PATH` is used, or one is downloaded and checked. Exit status 1: a problem with the image or the copy; 3: no `nodtool` |
+| `scripts/module-profile.sh make` | Records a profile of the game for the next build. Variables: `MARCH`, `TRAIN` (the training script, by default `private/pgo/train.sh`) and `OUT` (the build directory) |
+| `scripts/module-profile.sh flags` | Prints the compiler flags of the recorded profile, or why there is none that matches |
+| `scripts/run-tests.sh` | Builds and runs all tests; `BUILD` names another build directory |
+| `scripts/apply-patches.sh` | Applies `patches/` to the submodule; part of every build |
+| `scripts/install-hooks.sh` | Installs the commit guard; part of every build |
+| `scripts/legal-check.sh [--staged \| --all \| --history \| --message FILE]` | Runs the commit guard on the staged files (default), the tracked files, the whole history or a commit message |
+
+`scripts/module-build.sh` is a helper of the build and profile scripts and is not meant to be called by hand.
+
+### Symbol map builder
+
+```sh
+python3 tools/sdk_symbols/build_map.py --id <disc ID> --dol private/extracted/<disc ID>/sys/main.dol \
+  --decomps /path/to/decompilations
+```
+
+| Option | Effect |
+|---|---|
+| `--id ID` | Disc ID used in the names of the output files (required) |
+| `--dol FILE` | The game's executable (required) |
+| `--decomps DIR` | Folder with the reference projects (required, here or in `SDK_DECOMPS`) |
+| `--out DIR` | Output folder instead of `private/maps` |
+
+It writes `<disc ID>.map` and a coverage report, and replaces a map with that name.
+[Its own page](../tools/sdk_symbols/README.md) describes the method and the reference projects it reads.
+
+### The programs
+
+The launcher takes `--window`, which opens its own window at once, and `--runner FILE`, which starts another build of
+the runner; [Launcher](launcher.md) says more. The options of the runner are in
+[Running the game directly](running.md), and the environment variables of both in [Settings](settings.md).
 
 ## Game modules
 
