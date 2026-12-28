@@ -58,13 +58,13 @@ typedef struct WpadRaw {
  */
 bool wpad_stage1_requested(void);
 
-/** Which controller library runs on top of native WPAD: the game's own KPAD (stage 1) or native KPAD (stage 2). */
+/** Which controller library runs on top of native WPAD: the game's own KPAD (measuring build) or native KPAD. */
 typedef enum WpadMode { WPAD_MODE_STAGE1, WPAD_MODE_NATIVE_KPAD } WpadMode;
 
 /**
  * Reports on stderr each measuring-build setting that is set to a non-empty value and has no effect in mode, and
  * returns how many were reported; each is ignored then. With native KPAD: THAWMERE_WPAD_REST, THAWMERE_KPAD_DUMP,
- * THAWMERE_KPADPROBE, _CASES. With the stage-1 build: none.
+ * THAWMERE_KPADPROBE, _CASES. With the measuring build: none.
  */
 u32 wpad_report_ignored_settings(WpadMode mode);
 
@@ -217,7 +217,7 @@ void wpad_state(StateIo* io);
 void wpad_report(void);
 
 /**
- * Observes WENCGetEncodeData by name without replacing it (7.4 path (a)): each call's PCM is kept by its output buffer
+ * Observes WENCGetEncodeData by name without replacing it: each call's PCM is kept by its output buffer
  * and queued for the speaker when WPADSendStreamData accepts that buffer. The name must be a row of the verified map
  * at verified_path with the same address as in map. Returns false, observing nothing, otherwise.
  */

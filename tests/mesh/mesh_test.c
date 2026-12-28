@@ -57,7 +57,7 @@ static u32 g_seed = 1u;
 static double g_worst[PATH_COUNT];
 static char g_layout_path[256];
 
-static const char g_layout[] = "# made-up mesh layout\n"
+static const char g_layout[] = "# synthetic mesh layout\n"
                                "streams_count = 8\n"
                                "streams_normal_gap = 0x0C  # hexadecimal\n"
                                "streams_normal_size = 0x10\n"
@@ -191,9 +191,9 @@ static void test_point(Path path) {
         fn(in, in, m);
         in_place &= memcmp(in, out, MESH_VECTOR_SIZE) == 0;
     }
-    check(ok, "P1 a point matches the reference");
-    check(in_place, "P2 an in-place point gives the same result");
-    check(bounded, "P3 a point writes 12 bytes");
+    check(ok, "a point matches the reference");
+    check(in_place, "an in-place point gives the same result");
+    check(bounded, "a point writes 12 bytes");
 }
 
 /** Product kernels against the reference: rows, flags, untouched words and overlapping arguments. */
@@ -222,10 +222,10 @@ static void test_multiply(Path path) {
         for (u32 r = 0; r < 4u; r++)
             overlap &= memcmp(same + r * 16u, out + r * 16u, r ? 12u : 16u) == 0;
     }
-    check(ok, "M1 a product matches the reference");
-    check(flags, "M2 the flags word is the AND of both");
-    check(untouched, "M3 the words after rows 1 to 3 are left alone");
-    check(overlap, "M4 a product into A or B gives the same result");
+    check(ok, "a product matches the reference");
+    check(flags, "the flags word is the AND of both");
+    check(untouched, "the words after rows 1 to 3 are left alone");
+    check(overlap, "a product into A or B gives the same result");
 }
 
 /** Fills the weights and indices of count vertices: every zero pattern, sums of 128 and random bytes; indices 0, 255.
@@ -311,9 +311,9 @@ static void test_skin(Path path) {
             in_place &= memcmp(normals, out_normals, size) == 0;
         }
     }
-    check(ok, "S1 skinned vertices match the reference");
-    check(bounded, "S2 a skin call writes nothing past its outputs");
-    check(in_place, "S3 in-place skinning gives the same result");
+    check(ok, "skinned vertices match the reference");
+    check(bounded, "a skin call writes nothing past its outputs");
+    check(in_place, "in-place skinning gives the same result");
 }
 
 /** Returns the first output float of one vertex at (1, 1, 1) whose matrix k has only the translation x = 2^k. */
@@ -334,15 +334,15 @@ static float weigh(Path path, u32 n, u32 w0, u32 w1, u32 w2, u32 w3) {
 
 /** The weight rule with exact values, and non-finite inputs. */
 static void test_weights(Path path) {
-    check(weigh(path, 2, 128, 128, 0, 0) == 3.0f, "W1 two influences count");
-    check(weigh(path, 3, 128, 128, 128, 0) == 7.0f, "W2 three influences count");
-    check(weigh(path, 4, 128, 128, 128, 128) == 15.0f, "W3 four influences count");
-    check(weigh(path, 4, 0, 128, 128, 128) == 14.0f, "W4 a zero first weight does not end the list");
-    check(weigh(path, 4, 128, 0, 128, 128) == 1.0f, "W5 a zero second weight ends the list");
-    check(weigh(path, 4, 128, 128, 0, 128) == 3.0f, "W6 a zero third weight ends the list");
-    check(weigh(path, 4, 128, 128, 128, 0) == 7.0f, "W7 a zero fourth weight adds nothing");
-    check(weigh(path, 4, 0, 0, 128, 128) == 0.0f, "W8 zero first and second weights give 0");
-    check(weigh(path, 2, 255, 1, 0, 0) == 257.0f / 128.0f, "W9 a weight is its byte over 128");
+    check(weigh(path, 2, 128, 128, 0, 0) == 3.0f, "two influences count");
+    check(weigh(path, 3, 128, 128, 128, 0) == 7.0f, "three influences count");
+    check(weigh(path, 4, 128, 128, 128, 128) == 15.0f, "four influences count");
+    check(weigh(path, 4, 0, 128, 128, 128) == 14.0f, "a zero first weight does not end the list");
+    check(weigh(path, 4, 128, 0, 128, 128) == 1.0f, "a zero second weight ends the list");
+    check(weigh(path, 4, 128, 128, 0, 128) == 3.0f, "a zero third weight ends the list");
+    check(weigh(path, 4, 128, 128, 128, 0) == 7.0f, "a zero fourth weight adds nothing");
+    check(weigh(path, 4, 0, 0, 128, 128) == 0.0f, "zero first and second weights give 0");
+    check(weigh(path, 2, 255, 1, 0, 0) == 257.0f / 128.0f, "a weight is its byte over 128");
 
     u8 m[MESH_MATRIX_SIZE] = {0};
     u8 v[MESH_VECTOR_SIZE] = {0};
@@ -353,10 +353,10 @@ static void test_weights(Path path) {
     const u8 indices[4] = {0, 0, 200, 200};
     MeshSkin s = {out[0], out[1], v, v, m, weights, indices, 4u, 1u};
     run_skin(&s, path);
-    check(isnan(get_float(out[0])) && isnan(get_float(out[1])), "W10 a NaN input gives NaN");
+    check(isnan(get_float(out[0])) && isnan(get_float(out[1])), "a NaN input gives NaN");
     put_float(v, 0.0f);
     run_skin(&s, path);
-    check(isinf(get_float(out[0])) && get_float(out[1]) == 0.0f, "W11 an infinite translation leaves normals alone");
+    check(isinf(get_float(out[0])) && get_float(out[1]) == 0.0f, "an infinite translation leaves normals alone");
 }
 
 /** Calls the hooked function at fn. Returns true when a hook handled it. */
@@ -435,23 +435,23 @@ static void test_small_hooks(CPUState* cpu, u32 base) {
     put_random(v, 3u, 100.0f);
     const u32 out = base + IN_POSITIONS + MESH_VECTOR_SIZE;
     check(call(cpu, FN_POINT, out, base + IN_POSITIONS, base + PALETTE) && cpu->pc == CALLER && cpu->gpr[3] == out,
-          "H1 a point call is handled, returns to the caller and keeps r3");
-    check(vector_matches(v + MESH_VECTOR_SIZE, v, m, true, PATH_SIMD), "H2 the point hook writes the point");
+          "a point call is handled, returns to the caller and keeps r3");
+    check(vector_matches(v + MESH_VECTOR_SIZE, v, m, true, PATH_SIMD), "the point hook writes the point");
     u8 expected[MESH_VECTOR_SIZE];
     memcpy(expected, v + MESH_VECTOR_SIZE, sizeof(expected));
     check(call(cpu, FN_POINT, base + IN_POSITIONS, base + IN_POSITIONS, base + PALETTE) &&
               memcmp(v, expected, sizeof(expected)) == 0,
-          "H3 an in-place point call gives the same point");
+          "an in-place point call gives the same point");
     const u32 product = base + PALETTE + 128u;
     write_be32(m + 128 + 28, 0x12345678u);
     check(call(cpu, FN_MULTIPLY, product, base + PALETTE, base + PALETTE + 64u) && cpu->pc == CALLER &&
               cpu->gpr[3] == product,
-          "H4 a product call is handled, returns to the caller and keeps r3");
+          "a product call is handled, returns to the caller and keeps r3");
     bool ok = read_be32(m + 128 + 12) == (read_be32(m + 12) & read_be32(m + 64 + 12)) &&
               read_be32(m + 128 + 28) == 0x12345678u;
     for (u32 r = 0; r < 4u; r++)
         ok &= vector_matches(m + 128 + r * 16u, m + r * 16u, m + 64, r == 3u, PATH_SIMD);
-    check(ok, "H5 the product hook writes the product and the flags");
+    check(ok, "the product hook writes the product and the flags");
 }
 
 /** Point and product calls with one argument outside memory are declined with nothing written. */
@@ -470,8 +470,8 @@ static void test_small_declines(CPUState* cpu) {
             ok &= !call(cpu, FN_MULTIPLY, a[0], a[1], a[2]) && cpu->pc == FN_MULTIPLY;
         }
     }
-    check(ok && memcmp(before, memory, ARENA_END) == 0, "D1 arguments outside memory are declined, nothing written");
-    check(mesh_hooks_stats().declined == 30u, "D2 the declined calls are counted");
+    check(ok && memcmp(before, memory, ARENA_END) == 0, "arguments outside memory are declined, nothing written");
+    check(mesh_hooks_stats().declined == 30u, "the declined calls are counted");
     cpu->gqr[0] = 4u;
     ok = !call(cpu, FN_POINT, good[0], good[1], good[2]) && cpu->pc == FN_POINT &&
          !call(cpu, FN_MULTIPLY, good[0], good[1], good[2]) && cpu->pc == FN_MULTIPLY;
@@ -479,7 +479,7 @@ static void test_small_declines(CPUState* cpu) {
     ok &= !call(cpu, FN_POINT, good[0], good[1], good[2]) && !call(cpu, FN_MULTIPLY, good[0], good[1], good[2]);
     cpu->gqr[0] = 0;
     check(ok && memcmp(before, memory, ARENA_END) == 0 && mesh_hooks_stats().declined == 34u,
-          "D3 another plain float format is declined and counted, nothing written");
+          "another plain float format is declined and counted, nothing written");
 }
 
 /** The skin hooks in one memory area: 2, 3 and 4 influences, counts, in-place streams and the area's last bytes. */
@@ -497,7 +497,7 @@ static void test_skin_hooks(CPUState* cpu, u32 base) {
             set_stream(cpu, base, MESH_STREAMS_OUT_POSITIONS, out_positions | (in_place ? 0x40000000u : 0));
             set_stream(cpu, base, MESH_STREAMS_OUT_NORMALS, out_normals);
             check(call_skin(cpu, base, n) && cpu->pc == CALLER && cpu->gpr[3] == base + PALETTE,
-                  "K1 a skin call is handled, returns to the caller and keeps r3");
+                  "a skin call is handled, returns to the caller and keeps r3");
             const MeshSkin s = {.out_positions = guest_range(cpu, out_positions, size),
                                 .out_normals = guest_range(cpu, out_normals, size),
                                 .palette = guest_range(cpu, base + PALETTE, PALETTE_COUNT * MESH_MATRIX_SIZE),
@@ -505,7 +505,7 @@ static void test_skin_hooks(CPUState* cpu, u32 base) {
                                 .indices = guest_range(cpu, base + INDICES, VERTICES * n),
                                 .influences = n,
                                 .count = VERTICES};
-            check(skin_matches(&s, positions, normals, PATH_SIMD), "K2 the skin hook writes the skinned vertices");
+            check(skin_matches(&s, positions, normals, PATH_SIMD), "the skin hook writes the skinned vertices");
         }
     }
     const u32 counts[] = {0, 0xFFFFFFFFu, 0x80000000u};
@@ -513,13 +513,13 @@ static void test_skin_hooks(CPUState* cpu, u32 base) {
         set_up_skin(cpu, base, counts[i]);
         check(call_skin(cpu, base, 4u) && cpu->pc == CALLER && mem_read32(cpu, base + OUT_POSITIONS) == 0xA5A5A5A5u &&
                   mem_read32(cpu, base + OUT_NORMALS) == 0xA5A5A5A5u,
-              "K3 a count of 0 or less is handled and writes nothing");
+              "a count of 0 or less is handled and writes nothing");
     }
     set_up_skin(cpu, base, 1u);
     check(call_skin(cpu, base, 4u) && mem_read32(cpu, base + OUT_POSITIONS + 8u) != 0xA5A5A5A5u &&
               mem_read32(cpu, base + OUT_POSITIONS + 12u) == 0xA5A5A5A5u &&
               mem_read32(cpu, base + OUT_NORMALS + 12u) == 0xA5A5A5A5u,
-          "K4 a count of 1 writes one vertex");
+          "a count of 1 writes one vertex");
 }
 
 /** A palette that ends with the area is accepted up to its last matrix; an unused index past it does not matter. */
@@ -532,7 +532,7 @@ static void test_palette_end(CPUState* cpu) {
     mem_write32(cpu, MEM1 + WEIGHTS, 0x40400040u);
     mem_write32(cpu, MEM1 + INDICES, 0x0001FFFFu);
     check(call(cpu, FN_SKIN_4, palette, MEM1 + SKIN, MEM1 + STREAMS),
-          "E1 indices that no weight uses may lie outside memory");
+          "indices that no weight uses may lie outside memory");
     const u32 size = MESH_VECTOR_SIZE;
     const MeshSkin s = {.out_positions = guest_range(cpu, MEM1 + OUT_POSITIONS, size),
                         .out_normals = guest_range(cpu, MEM1 + OUT_NORMALS, size),
@@ -543,10 +543,10 @@ static void test_palette_end(CPUState* cpu) {
                         .count = 1u};
     check(skin_matches(&s, guest_range(cpu, MEM1 + IN_POSITIONS, size), guest_range(cpu, MEM1 + IN_NORMALS, size),
                        PATH_SIMD),
-          "E2 the last matrix of the area is used");
+          "the last matrix of the area is used");
     mem_write32(cpu, MEM1 + INDICES, 0x0002FFFFu);
     memset(guest_range(cpu, MEM1 + OUT_POSITIONS, size), 0xA5, size);
-    check(declined_with(cpu, palette), "E3 a used index outside memory is declined");
+    check(declined_with(cpu, palette), "a used index outside memory is declined");
 }
 
 /** Every reason to decline a skin call: formats, sizes, memory and overlap, each with nothing written. */
@@ -556,15 +556,15 @@ static void test_skin_declines(CPUState* cpu) {
     for (u32 i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
         set_up_skin(cpu, MEM1, 9u);
         cpu->gqr[formats[i][0]] = formats[i][1];
-        check(declined(cpu), "F1 another number format is declined");
+        check(declined(cpu), "another number format is declined");
     }
     const u32 fns[] = {FN_SKIN_2, FN_SKIN_3, FN_SKIN_4};
     for (u32 i = 0; i < 3u; i++) {
         set_up_skin(cpu, MEM1, 9u);
         cpu->gqr[0] = 0x00040004u;
-        check(declined_by(cpu, fns[i], MEM1 + PALETTE), "F1b another plain float format is declined");
+        check(declined_by(cpu, fns[i], MEM1 + PALETTE), "another plain float format is declined");
         cpu->gqr[0] = 0;
-        check(call_skin(cpu, MEM1, i + 2u), "F1c the same call with plain floats is handled");
+        check(call_skin(cpu, MEM1, i + 2u), "the same call with plain floats is handled");
     }
     const u32 words[][2] = {{MESH_STREAMS_POSITION_SIZE, 2},
                             {MESH_STREAMS_NORMAL_SIZE, 1},
@@ -603,22 +603,22 @@ static void test_skin_declines(CPUState* cpu) {
         mem_write8(cpu, MEM1 + INDICES, 255u);
         set_stream(cpu, MEM1, words[i][0], words[i][1]);
         char what[96];
-        snprintf(what, sizeof(what), "F2 %s = %08x is declined", mesh_layout_label_name((MeshLayoutLabel)words[i][0]),
+        snprintf(what, sizeof(what), "%s = %08x is declined", mesh_layout_label_name((MeshLayoutLabel)words[i][0]),
                  words[i][1]);
         check(declined(cpu), what);
     }
     for (u32 i = 0; i < 2u; i++) {
         set_up_skin(cpu, MEM1, 9u);
         mem_write32(cpu, MEM1 + SKIN + (i ? SKIN_INDICES_AT : SKIN_WEIGHTS_AT), MEM1 + cpu->ram_size - 35u);
-        check(declined(cpu), "F3 weights or indices past memory are declined");
+        check(declined(cpu), "weights or indices past memory are declined");
     }
     set_up_skin(cpu, MEM1, 9u);
-    check(declined_with(cpu, UNMAPPED), "F4 a palette outside memory is declined");
+    check(declined_with(cpu, UNMAPPED), "a palette outside memory is declined");
     check(!call(cpu, FN_SKIN_4, MEM1 + PALETTE, UNMAPPED, MEM1 + STREAMS) &&
               !call(cpu, FN_SKIN_4, MEM1 + PALETTE, MEM1 + SKIN, MEM1 + cpu->ram_size - STREAMS_END + 4u) &&
               !call(cpu, FN_SKIN_4, MEM1 + PALETTE, MEM1 + cpu->ram_size - SKIN_END + 4u, MEM1 + STREAMS),
-          "F5 structures outside memory are declined");
-    check(call_skin(cpu, MEM1, 4u), "F6 the unchanged call is handled");
+          "structures outside memory are declined");
+    check(call_skin(cpu, MEM1, 4u), "the unchanged call is handled");
 }
 
 /** Structures that end with the area and outputs beside the named words are accepted: the checks follow the layout. */
@@ -626,18 +626,18 @@ static void test_layout_spans(CPUState* cpu) {
     set_up_skin(cpu, MEM1, 1u);
     set_stream(cpu, MEM1, MESH_STREAMS_OUT_POSITIONS, MEM1 + SKIN + SKIN_WEIGHTS_AT - MESH_VECTOR_SIZE);
     set_stream(cpu, MEM1, MESH_STREAMS_OUT_NORMALS, MEM1 + SKIN + SKIN_END);
-    check(call_skin(cpu, MEM1, 4u), "L1 outputs right before and after the skin's words are accepted");
+    check(call_skin(cpu, MEM1, 4u), "outputs right before and after the skin's words are accepted");
     set_up_skin(cpu, MEM1, 1u);
     set_stream(cpu, MEM1, MESH_STREAMS_OUT_NORMALS, MEM1 + STREAMS + STREAMS_END);
-    check(call_skin(cpu, MEM1, 4u), "L2 an output right after the streams' words is accepted");
+    check(call_skin(cpu, MEM1, 4u), "an output right after the streams' words is accepted");
     const u32 skin = MEM1 + cpu->ram_size - SKIN_END;
     mem_write32(cpu, skin + SKIN_WEIGHTS_AT, MEM1 + WEIGHTS);
     mem_write32(cpu, skin + SKIN_INDICES_AT, MEM1 + INDICES);
-    check(call(cpu, FN_SKIN_4, MEM1 + PALETTE, skin, MEM1 + STREAMS), "L3 a skin that ends with the area is accepted");
+    check(call(cpu, FN_SKIN_4, MEM1 + PALETTE, skin, MEM1 + STREAMS), "a skin that ends with the area is accepted");
     set_up_skin(cpu, MEM1, 1u);
     const u32 streams = MEM1 + cpu->ram_size - STREAMS_END;
     memcpy(guest_range(cpu, streams, STREAMS_END), guest_range(cpu, MEM1 + STREAMS, STREAMS_END), STREAMS_END);
-    check(call(cpu, FN_SKIN_4, MEM1 + PALETTE, MEM1 + SKIN, streams), "L4 streams that end with the area are accepted");
+    check(call(cpu, FN_SKIN_4, MEM1 + PALETTE, MEM1 + SKIN, streams), "streams that end with the area are accepted");
 }
 
 /** Reads layout text. Returns true when the result is ok and, for a fault, when the reason contains reason. */
@@ -652,7 +652,7 @@ static bool layout_gives(const char* text, const char* reason) {
     return reason ? !ok && strstr(error, reason) != NULL : ok && !error[0];
 }
 
-/** layout_gives for the made-up layout with the line of label replaced by line, which may be empty. */
+/** layout_gives for the synthetic layout with the line of label replaced by line, which may be empty. */
 static bool changed_layout_gives(MeshLayoutLabel label, const char* line, const char* reason) {
     char text[sizeof(g_layout) + 256u];
     const char* at = strstr(g_layout, mesh_layout_label_name(label));
@@ -665,24 +665,24 @@ static bool changed_layout_gives(MeshLayoutLabel label, const char* line, const 
 static void test_layout(void) {
     char error[128] = "";
     MeshLayout layout;
-    check(mesh_layout_load(&layout, g_layout_path, error, sizeof(error)), "Y1 a valid layout loads");
+    check(mesh_layout_load(&layout, g_layout_path, error, sizeof(error)), "a valid layout loads");
     bool same =
         layout.value[MESH_SKIN_WEIGHTS] == SKIN_WEIGHTS_AT && layout.value[MESH_SKIN_INDICES] == SKIN_INDICES_AT &&
         layout.value[MESH_GQR_WEIGHTS] == FORMAT_WEIGHTS && layout.value[MESH_GQR_POSITIONS] == FORMAT_POSITIONS &&
         layout.value[MESH_GQR_NORMALS] == FORMAT_NORMALS;
     for (u32 label = MESH_STREAMS_OUT_POSITIONS; label <= MESH_STREAMS_COUNT; label++)
         same &= layout.value[label] == g_stream_at[label];
-    check(same, "Y2 every number is read");
+    check(same, "every number is read");
     check(layout.skin.first == SKIN_WEIGHTS_AT && layout.skin.first + layout.skin.size == SKIN_END &&
               layout.streams.first == STREAMS_FIRST && layout.streams.first + layout.streams.size == STREAMS_END,
-          "Y3 the spans cover the named words");
+          "the spans cover the named words");
     for (u32 label = 0; label < MESH_LAYOUT_LABELS; label++) {
         char reason[64];
         snprintf(reason, sizeof(reason), "%s is missing", mesh_layout_label_name((MeshLayoutLabel)label));
-        check(changed_layout_gives((MeshLayoutLabel)label, "", reason), "Y4 a missing label is a fault");
+        check(changed_layout_gives((MeshLayoutLabel)label, "", reason), "a missing label is a fault");
     }
     check(changed_layout_gives(MESH_SKIN_WEIGHTS, "skin_weights = 24\nskin_weights = 24", "repeats skin_weights"),
-          "Y5 a duplicate label is a fault");
+          "a duplicate label is a fault");
     static const char* const bad[] = {"skin_weights =",
                                       "skin_weights = x",
                                       "skin_weights = -4",
@@ -696,40 +696,39 @@ static void test_layout(void) {
                                       "skin_weights = 99999999999999999999999"};
     for (u32 i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
         check(changed_layout_gives(MESH_SKIN_WEIGHTS, bad[i], "no valid number for skin_weights"), bad[i]);
-    check(changed_layout_gives(MESH_SKIN_WEIGHTS, "skin_weights 20", "does not parse"), "Y6 a line without =");
-    check(changed_layout_gives(MESH_SKIN_WEIGHTS, "skin_weight = 20", "unknown label"), "Y7 an unknown label");
-    check(changed_layout_gives(MESH_SKIN_WEIGHTS, "skin_weights = 22", "multiple of 4"), "Y8 an unaligned offset");
+    check(changed_layout_gives(MESH_SKIN_WEIGHTS, "skin_weights 20", "does not parse"), "a line without =");
+    check(changed_layout_gives(MESH_SKIN_WEIGHTS, "skin_weight = 20", "unknown label"), "an unknown label");
+    check(changed_layout_gives(MESH_SKIN_WEIGHTS, "skin_weights = 22", "multiple of 4"), "an unaligned offset");
     check(changed_layout_gives(MESH_STREAMS_COUNT, "streams_count = 4096", "multiple of 4"),
-          "Y9 an offset past the bound");
+          "an offset past the bound");
     check(changed_layout_gives(MESH_STREAMS_COUNT, "streams_count = 0xFFFFFFFC", "multiple of 4"),
-          "Y10 an offset near 2^32");
-    check(changed_layout_gives(MESH_STREAMS_COUNT, "streams_count = 4092", NULL), "Y11 the last offset is accepted");
+          "an offset near 2^32");
+    check(changed_layout_gives(MESH_STREAMS_COUNT, "streams_count = 4092", NULL), "the last offset is accepted");
     check(changed_layout_gives(MESH_STREAMS_COUNT, "streams_count = 0x30", "are the same offset"),
-          "Y12 two words at one offset");
-    check(changed_layout_gives(MESH_GQR_WEIGHTS, "gqr_weights = 0xFFFFFFFF", NULL),
-          "Y13 any register value is accepted");
+          "two words at one offset");
+    check(changed_layout_gives(MESH_GQR_WEIGHTS, "gqr_weights = 0xFFFFFFFF", NULL), "any register value is accepted");
     check(!mesh_layout_load(&layout, "/nonexistent/mesh.layout", error, sizeof(error)) && strstr(error, "missing") &&
               !mesh_layout_load(&layout, NULL, error, sizeof(error)),
-          "Y14 a missing file is a fault");
-    check(!mesh_layout_load(&layout, "/", error, sizeof(error)), "Y15 a folder is a fault");
+          "a missing file is a fault");
+    check(!mesh_layout_load(&layout, "/", error, sizeof(error)), "a folder is a fault");
 }
 
 /** Without a valid layout the skin functions stay with the game; points and products run natively. */
 static void test_without_layout(CPUState* cpu, const SymMap* map) {
     hooks_init(map);
-    check(mesh_hooks_init(map, "/nonexistent/mesh.layout"), "X1 a missing layout is no failure");
+    check(mesh_hooks_init(map, "/nonexistent/mesh.layout"), "a missing layout is no failure");
     check(!hooks_has_handler(FN_SKIN_2) && !hooks_has_handler(FN_SKIN_3) && !hooks_has_handler(FN_SKIN_4),
-          "X2 the skin functions are not hooked");
+          "the skin functions are not hooked");
     set_up_skin(cpu, MEM1, 1u);
     check(!call_skin(cpu, MEM1, 4u) && mem_read32(cpu, MEM1 + OUT_POSITIONS) == 0xA5A5A5A5u,
-          "X3 a skin call stays the game's");
+          "a skin call stays the game's");
     check(call(cpu, FN_POINT, MEM1 + OUT_POSITIONS, MEM1 + IN_POSITIONS, MEM1 + PALETTE) &&
               call(cpu, FN_MULTIPLY, MEM1 + OUT_NORMALS, MEM1 + PALETTE, MEM1 + PALETTE),
-          "X4 points and products run natively");
+          "points and products run natively");
     mesh_hooks_report();
 }
 
-/** Writes the made-up layout to a new temporary file named in g_layout_path. Returns false when that fails. */
+/** Writes the synthetic layout to a new temporary file named in g_layout_path. Returns false when that fails. */
 static bool write_layout(void) {
     const char* folder = getenv("TMPDIR");
     snprintf(g_layout_path, sizeof(g_layout_path), "%s/mesh-layout.XXXXXX", folder && *folder ? folder : "/tmp");
@@ -744,7 +743,7 @@ static bool write_layout(void) {
 /** The counts of the report. */
 static void test_stats(CPUState* cpu, const SymMap* map) {
     hooks_init(map);
-    check(mesh_hooks_init(map, g_layout_path), "R1 the hooks are registered");
+    check(mesh_hooks_init(map, g_layout_path), "the hooks are registered");
     set_up_skin(cpu, MEM1, 7u);
     call(cpu, FN_POINT, MEM1 + OUT_POSITIONS, MEM1 + IN_POSITIONS, MEM1 + PALETTE);
     call(cpu, FN_MULTIPLY, MEM1 + OUT_NORMALS, MEM1 + PALETTE, MEM1 + PALETTE);
@@ -755,7 +754,7 @@ static void test_stats(CPUState* cpu, const SymMap* map) {
     const MeshHooksStats stats = mesh_hooks_stats();
     check(stats.points == 1u && stats.multiplies == 1u && stats.skins[0] == 1u && stats.skins[1] == 2u &&
               stats.skins[2] == 1u && stats.vertices == 28u && stats.declined == 0,
-          "R2 calls and vertices are counted");
+          "calls and vertices are counted");
     mesh_hooks_report();
 }
 
@@ -774,15 +773,15 @@ static bool switch_gives(const SymMap* map, const char* value, bool hooked) {
 
 /** The switch, a missing name and a name that is already hooked. */
 static void test_switch(CPUState* cpu, const SymMap* map, const SymMap* partial) {
-    check(switch_gives(map, NULL, true), "T1 unset hooks the functions");
-    check(switch_gives(map, "", true), "T2 an empty value hooks the functions");
-    check(switch_gives(map, "1", true), "T3 1 hooks the functions");
-    check(switch_gives(map, "bogus", true), "T4 another value hooks the functions");
-    check(switch_gives(map, "0", false), "T5 0 hooks nothing");
+    check(switch_gives(map, NULL, true), "unset hooks the functions");
+    check(switch_gives(map, "", true), "an empty value hooks the functions");
+    check(switch_gives(map, "1", true), "1 hooks the functions");
+    check(switch_gives(map, "bogus", true), "another value hooks the functions");
+    check(switch_gives(map, "0", false), "0 hooks nothing");
     mesh_hooks_report();
-    check(switch_gives(partial, NULL, true), "T6 a missing name is no failure");
-    check(!hooks_has_handler(FN_SKIN_3) && !call(cpu, FN_SKIN_3, 0, 0, 0), "T7 a missing name stays the game's");
-    check(!mesh_hooks_init(partial, g_layout_path), "T8 a name that is already hooked is a failure");
+    check(switch_gives(partial, NULL, true), "a missing name is no failure");
+    check(!hooks_has_handler(FN_SKIN_3) && !call(cpu, FN_SKIN_3, 0, 0, 0), "a missing name stays the game's");
+    check(!mesh_hooks_init(partial, g_layout_path), "a name that is already hooked is a failure");
 }
 
 int main(void) {

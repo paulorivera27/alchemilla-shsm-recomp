@@ -140,75 +140,74 @@ int main(void) {
         {"THAWMERE_GAMMA", "120"},          {"THAWMERE_FILM_GRAIN", "50"},   {"THAWMERE_FOV", "120"},
     };
     for (size_t i = 0; i < COUNT(options); i++) {
-        check(reports(read_all, options[i].name, "bad"), "E1 a value not listed is reported with its variable");
+        check(reports(read_all, options[i].name, "bad"), "a value not listed is reported with its variable");
         check(!reports(read_all, options[i].name, options[i].good) && !reports(read_all, options[i].name, "") &&
                   !reports(read_all, options[i].name, NULL),
-              "E2 a listed, empty or unset value is not reported");
+              "a listed, empty or unset value is not reported");
     }
 
-    check_switch(player_fullscreen, "THAWMERE_DISPLAY", "windowed", "fullscreen", "D1 windowed unless fullscreen");
-    check_switch(player_vsync, "THAWMERE_VSYNC", "0", "1", "D2 vsync off unless 1");
-    check_switch(player_area_scaling, "THAWMERE_SCALING", "smooth", "area", "D3 smooth scaling unless area");
-    check_switch(player_fps_counter, "THAWMERE_FPS", "0", "1", "D4 no counter unless 1");
-    check_switch(player_edge_smoothing, "THAWMERE_ANTIALIASING", "off", "fxaa", "D5 no edge smoothing unless fxaa");
-    check_switch(player_multisampling, "THAWMERE_MSAA", "off", "4x", "D6 one sample unless 4x");
-    check_switch(player_texture_pack, "THAWMERE_TEXTURES", "off", "on", "D7 no texture pack unless on");
-    check_switch(player_texture_dumps, "THAWMERE_TEXTURE_DUMPS", "0", "1", "D8 no texture dumps unless 1");
+    check_switch(player_fullscreen, "THAWMERE_DISPLAY", "windowed", "fullscreen", "windowed unless fullscreen");
+    check_switch(player_vsync, "THAWMERE_VSYNC", "0", "1", "vsync off unless 1");
+    check_switch(player_area_scaling, "THAWMERE_SCALING", "smooth", "area", "smooth scaling unless area");
+    check_switch(player_fps_counter, "THAWMERE_FPS", "0", "1", "no counter unless 1");
+    check_switch(player_edge_smoothing, "THAWMERE_ANTIALIASING", "off", "fxaa", "no edge smoothing unless fxaa");
+    check_switch(player_multisampling, "THAWMERE_MSAA", "off", "4x", "one sample unless 4x");
+    check_switch(player_texture_pack, "THAWMERE_TEXTURES", "off", "on", "no texture pack unless on");
+    check_switch(player_texture_dumps, "THAWMERE_TEXTURE_DUMPS", "0", "1", "no texture dumps unless 1");
 
-    check_switch(player_skip_intro, "THAWMERE_SKIP_INTRO", "0", "1", "D9 the intro stays unless 1");
+    check_switch(player_skip_intro, "THAWMERE_SKIP_INTRO", "0", "1", "the intro stays unless 1");
 
-    check(menu_is(NULL, PLAYER_MENU_OFF) && menu_is("", PLAYER_MENU_OFF) && menu_is("0", PLAYER_MENU_OFF),
-          "M1 no menu");
-    check(menu_is("1", PLAYER_MENU_ON) && menu_is("start", PLAYER_MENU_START), "M2 a menu, open from the start or not");
+    check(menu_is(NULL, PLAYER_MENU_OFF) && menu_is("", PLAYER_MENU_OFF) && menu_is("0", PLAYER_MENU_OFF), "no menu");
+    check(menu_is("1", PLAYER_MENU_ON) && menu_is("start", PLAYER_MENU_START), "a menu, open from the start or not");
     check(menu_is("2", PLAYER_MENU_OFF) && menu_is("Start", PLAYER_MENU_OFF) && menu_is("start ", PLAYER_MENU_OFF),
-          "M3 any other value is no menu");
+          "any other value is no menu");
 
-    check(window_is(NULL, 1920, 1080) && window_is("", 1920, 1080), "W1 1920x1080 by default");
-    check(window_is("1280x720", 1280, 720), "W2 a size is taken");
-    check(window_is("640x480", 640, 480) && window_is("7680x4320", 7680, 4320), "W3 the smallest and largest size");
+    check(window_is(NULL, 1920, 1080) && window_is("", 1920, 1080), "1920x1080 by default");
+    check(window_is("1280x720", 1280, 720), "a size is taken");
+    check(window_is("640x480", 640, 480) && window_is("7680x4320", 7680, 4320), "the smallest and largest size");
     const char* const bad_sizes[] = {
         "639x480",   "640x479",  "7681x4320", "7680x4321", "1280",           "1280x",
         "x720",      "1280X720", "1280x720 ", " 1280x720", "1280x720x",      "-1280x720",
         "1280x-720", "1280*720", "720p",      "wide",      "4294968576x720", "1280x99999999999999999999"};
     for (size_t i = 0; i < COUNT(bad_sizes); i++)
-        check(window_is(bad_sizes[i], 1920, 1080), "W4 any other size is the default");
+        check(window_is(bad_sizes[i], 1920, 1080), "any other size is the default");
 
-    check(shadow_size_of(NULL) == 0 && shadow_size_of("") == 0 && shadow_size_of("auto") == 0, "SH1 auto by default");
+    check(shadow_size_of(NULL) == 0 && shadow_size_of("") == 0 && shadow_size_of("auto") == 0, "auto by default");
     check(shadow_size_of("512") == 512 && shadow_size_of("1024") == 1024 && shadow_size_of("2048") == 2048 &&
               shadow_size_of("4096") == 4096,
-          "SH2 the listed sizes");
+          "the listed sizes");
     const char* const bad_shadows[] = {"0", "256", "1000", "8192", "2048x", "Auto", "-512", " 512", "4294967808"};
     for (size_t i = 0; i < COUNT(bad_shadows); i++)
-        check(shadow_size_of(bad_shadows[i]) == 0, "SH3 any other value is auto");
-    check(anisotropy_of(NULL) == 16 && anisotropy_of("") == 16 && anisotropy_of("16") == 16, "A1 16 by default");
-    check(anisotropy_of("8") == 8 && anisotropy_of("4") == 4, "A2 8 and 4");
+        check(shadow_size_of(bad_shadows[i]) == 0, "any other value is auto");
+    check(anisotropy_of(NULL) == 16 && anisotropy_of("") == 16 && anisotropy_of("16") == 16, "16 by default");
+    check(anisotropy_of("8") == 8 && anisotropy_of("4") == 4, "8 and 4");
     const char* const bad_anisotropy[] = {"0", "1", "2", "3", "32", "16x", "x", "-4", " 8"};
     for (size_t i = 0; i < COUNT(bad_anisotropy); i++)
-        check(anisotropy_of(bad_anisotropy[i]) == 16, "A3 any other number is 16");
+        check(anisotropy_of(bad_anisotropy[i]) == 16, "any other number is 16");
 
-    check_range(player_sharpening, "THAWMERE_SHARPENING", 0, 100, 0, "R1 sharpening from 0 to 100, else 0");
-    check_range(player_gamma, "THAWMERE_GAMMA", PLAYER_GAMMA_MIN, PLAYER_GAMMA_MAX, 100, "R2 gamma, else 100");
-    check_range(player_film_grain, "THAWMERE_FILM_GRAIN", 0, 100, 100, "R4 film grain from 0 to 100, else 100");
+    check_range(player_sharpening, "THAWMERE_SHARPENING", 0, 100, 0, "sharpening from 0 to 100, else 0");
+    check_range(player_gamma, "THAWMERE_GAMMA", PLAYER_GAMMA_MIN, PLAYER_GAMMA_MAX, 100, "gamma, else 100");
+    check_range(player_film_grain, "THAWMERE_FILM_GRAIN", 0, 100, 100, "film grain from 0 to 100, else 100");
     check_range(player_field_of_view, "THAWMERE_FOV", PLAYER_FIELD_OF_VIEW_MIN, PLAYER_FIELD_OF_VIEW_MAX, 100,
-                "R5 field of view, else 100");
+                "field of view, else 100");
     set("THAWMERE_FOV", "79");
-    check(player_field_of_view() == 100, "R6 a field of view below the lowest is 100");
+    check(player_field_of_view() == 100, "a field of view below the lowest is 100");
     set("THAWMERE_FOV", NULL);
     set("THAWMERE_GAMMA", "49");
-    check(player_gamma() == 100, "R3 a gamma below the lowest is 100");
+    check(player_gamma() == 100, "a gamma below the lowest is 100");
     set("THAWMERE_GAMMA", NULL);
 
-    check(volume_of(NULL) == 100 && volume_of("") == 100, "V1 100 by default");
-    check(volume_of("0") == 0 && volume_of("35") == 35 && volume_of("100") == 100, "V2 0 to 100");
+    check(volume_of(NULL) == 100 && volume_of("") == 100, "100 by default");
+    check(volume_of("0") == 0 && volume_of("35") == 35 && volume_of("100") == 100, "0 to 100");
     const char* const bad_volumes[] = {"101", "-1", "50%", " 50", "loud", "0.5", "99999999999999999999"};
     for (size_t i = 0; i < COUNT(bad_volumes); i++)
-        check(volume_of(bad_volumes[i]) == 100, "V3 any other volume is 100");
+        check(volume_of(bad_volumes[i]) == 100, "any other volume is 100");
 
     const uint64_t given = 5;
-    check(player_dispatch_limit(NULL, false, false) == PLAYER_DISPATCH_LIMIT_DEFAULT, "L1 a test run has the default");
-    check(player_dispatch_limit(NULL, false, true) == UINT64_MAX, "L2 a play session has no limit");
-    check(player_dispatch_limit(NULL, true, false) == UINT64_MAX, "L3 a run to a retrace has no limit");
+    check(player_dispatch_limit(NULL, false, false) == PLAYER_DISPATCH_LIMIT_DEFAULT, "a test run has the default");
+    check(player_dispatch_limit(NULL, false, true) == UINT64_MAX, "a play session has no limit");
+    check(player_dispatch_limit(NULL, true, false) == UINT64_MAX, "a run to a retrace has no limit");
     check(player_dispatch_limit(&given, false, false) == 5 && player_dispatch_limit(&given, true, false) == 5,
-          "L4 a given limit is kept");
+          "a given limit is kept");
     return test_finish("player options: all checks passed");
 }

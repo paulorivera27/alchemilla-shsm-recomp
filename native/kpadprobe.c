@@ -1226,7 +1226,7 @@ static bool s2_find_pointer(CPUState* cpu, long cx) {
 #define S2_BIG_STEP 90
 #define S2_SMALL_STEP 11
 
-/** Case (d) on the probe channel: default smoothing, then a made-up pair with no revise mode call. */
+/** Case (d) on the probe channel: default smoothing, then a synthetic pair with no revise mode call. */
 static bool s2_case_d_on(CPUState* cpu) {
     fprintf(g_out, "S2 D ch=%u wpad connect callback %08x, set-up calls seen before %u\n", g_chan,
             wpad_connect_callback(g_chan), g_setup_calls[g_chan]);

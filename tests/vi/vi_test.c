@@ -290,7 +290,7 @@ static bool returned(void) {
     return g_cpu.pc == CALLER;
 }
 
-/** Writes a render mode object at the made-up offsets. */
+/** Writes a render mode object at the synthetic offsets. */
 static void write_mode(u32 object, u32 tv_mode, u16 width, u16 height) {
     mem_write32(&g_cpu, object + AT_TV_MODE, tv_mode);
     mem_write16(&g_cpu, object + AT_FB_WIDTH, width);
@@ -325,7 +325,7 @@ static bool fresh_with(const Maps* maps, const ViRenderModeLayout* layout, u32 q
     return vi_native_register(&g_cpu, &g_map, &g_verified, layout, receiver, queue);
 }
 
-/** Registers native video with the made-up layout and the wait queue at QUEUE. */
+/** Registers native video with the synthetic layout and the wait queue at QUEUE. */
 static bool fresh(void) {
     static const ViRenderModeLayout layout = {AT_TV_MODE, AT_FB_WIDTH, AT_EFB_HEIGHT};
     return fresh_with(NULL, &layout, QUEUE, configured);

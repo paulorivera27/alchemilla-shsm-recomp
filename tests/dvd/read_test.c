@@ -55,7 +55,7 @@ static bool all(const u8* p, size_t size, u8 value) {
 }
 
 /**
- * Writes a made-up disc: two files with a gap between them, a third that lies inside the first, a fourth that
+ * Writes a synthetic disc: two files with a gap between them, a third that lies inside the first, a fourth that
  * starts inside the second and runs past its end, and a fifth that starts where the first does and is shorter.
  * Files that share disc bytes hold the same bytes there, as on a real disc.
  */
@@ -146,7 +146,7 @@ int main(void) {
         return 2;
     }
     make_disc(root);
-    check(dvd_init(root), "the made-up disc is indexed");
+    check(dvd_init(root), "the synthetic disc is indexed");
 
     u8 buffer[0x400];
     memset(buffer, FILL_BYTE, sizeof(buffer));

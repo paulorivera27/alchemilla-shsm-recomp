@@ -1025,7 +1025,7 @@ static void can_send_stream_data(CPUState* cpu) {
 
 /**
  * WPADSendStreamData(channel, buffer, length): accepted at the speaker's rate with a small burst; an accepted packet
- * queues the PCM the observed encoder call made it from (7.4 path (a)).
+ * queues the PCM the observed encoder call made it from.
  */
 static void send_stream_data(CPUState* cpu) {
     const u32 channel = hook_arg(cpu, 0);
@@ -1557,7 +1557,7 @@ void wpad_report(void) {
         speaker_report(&g_speaker, stdout);
 }
 
-/** The observer of the speaker encoder (7.4 path (a)): keeps the PCM of the call by its output buffer. */
+/** The observer of the speaker encoder: keeps the PCM of the call by its output buffer. */
 static void encoder_called(CPUState* cpu) {
     const u32 pcm = hook_arg(cpu, 2);
     const u32 count = hook_arg(cpu, 3);

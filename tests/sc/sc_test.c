@@ -373,65 +373,65 @@ static void test_defaults(void) {
     check(get(F_ASPECT) == 1 && get(F_DH) == 0 && get(F_LNG) == 1 && get(F_SSV) == 0 && get(F_SND) == 1 &&
               get(F_CB) == 0 && get(F_SENS) == 2 && get(F_MOT) == 1 && get(F_BAR) == 0 && get(F_SPKV) == 89 &&
               get(F_AREA) == 1 && get(F_REGION) == 1,
-          "S1a no file: every getter answers its default");
-    check(sc_aspect_wide(), "S1b no file: the aspect is 16:9");
+          "no file: every getter answers its default");
+    check(sc_aspect_wide(), "no file: the aspect is 16:9");
     const u32 buffer = guard_buffer(DINF_SIZE);
     check(call(F_IDL, buffer, 0, 0) == 0 && call(F_GET_DINF, buffer, 0, 0) == 0 &&
               call(F_GET_CDIF, buffer, 0, 0) == 0 && guarded(0, DINF_SIZE + OUT_GUARD),
-          "S1c no file: the array and idle getters answer FALSE and write nothing");
+          "no file: the array and idle getters answer FALSE and write nothing");
     const char* text = report_text();
     check(strstr(text, "SYSCONF absent") != NULL && strstr(text, "aspect from default") != NULL,
-          "S1d the report says absent and the aspect source");
+          "the report says absent and the aspect source");
     check(strstr(text, "SC defaults   : IPL.AR IPL.DH IPL.LNG IPL.SSV IPL.SND IPL.CB BT.SENS BT.MOT BT.BAR BT.SPKV "
                        "IPL.IDL BT.DINF BT.CDIF\n") != NULL,
-          "S1e the report lists the SYSCONF names answered by default in first-use order");
+          "the report lists the SYSCONF names answered by default in first-use order");
     check(strstr(text, "SC rejected") == NULL && strstr(text, "SC unexpected") == NULL,
-          "S1f the report has no rejected and no unexpected line");
+          "the report has no rejected and no unexpected line");
 }
 
 static void test_values(void) {
     Builder b;
     full_file(&b);
     start_builder("t-full", &b);
-    check(get(F_ASPECT) == 0 && !sc_aspect_wide(), "S2a IPL.AR 0 gives 4:3");
-    check(get(F_DH) == 0xFFFFFFF0u, "S2b IPL.DH 0xF0 is read as signed: -16");
+    check(get(F_ASPECT) == 0 && !sc_aspect_wide(), "IPL.AR 0 gives 4:3");
+    check(get(F_DH) == 0xFFFFFFF0u, "IPL.DH 0xF0 is read as signed: -16");
     check(get(F_LNG) == 5 && get(F_SSV) == 1 && get(F_SND) == 2 && get(F_CB) == 0x12345678u,
-          "S2c language, screen saver, sound and counter bias come from the file");
+          "language, screen saver, sound and counter bias come from the file");
     check(get(F_SENS) == 5 && get(F_MOT) == 0 && get(F_BAR) == 1 && get(F_SPKV) == 127,
-          "S2d the Wii Remote settings come from the file, 5 and 127 being the top of their ranges");
-    check(get(F_AREA) == 1 && get(F_REGION) == 1, "S2e product area and game region never come from the file");
+          "the Wii Remote settings come from the file, 5 and 127 being the top of their ranges");
+    check(get(F_AREA) == 1 && get(F_REGION) == 1, "product area and game region never come from the file");
     u32 buffer = guard_buffer(DINF_SIZE);
     check(call(F_GET_DINF, buffer, 0, 0) == 1 && pattern_equal(DINF_SIZE, 7) &&
               guarded(DINF_SIZE, DINF_SIZE + OUT_GUARD),
-          "S2f the device array copies exactly its data bytes");
+          "the device array copies exactly its data bytes");
     buffer = guard_buffer(CDIF_SIZE);
     check(call(F_GET_CDIF, buffer, 0, 0) == 1 && pattern_equal(CDIF_SIZE, 5) &&
               guarded(CDIF_SIZE, CDIF_SIZE + OUT_GUARD),
-          "S2g the companion array copies exactly its data bytes");
+          "the companion array copies exactly its data bytes");
     buffer = guard_buffer(2);
     check(call(F_IDL, buffer, 0, 0) == 1 && ram(OUT, 2)[0] == 1 && ram(OUT, 2)[1] == 2 && guarded(2, 2 + OUT_GUARD),
-          "S2h the idle mode writes its two bytes");
-    check(strstr(report_text(), "SYSCONF loaded (13 items)") != NULL, "S2i the report counts the loaded items");
-    check(strstr(report_text(), "SC defaults") == NULL, "S2j nothing was answered by default");
+          "the idle mode writes its two bytes");
+    check(strstr(report_text(), "SYSCONF loaded (13 items)") != NULL, "the report counts the loaded items");
+    check(strstr(report_text(), "SC defaults") == NULL, "nothing was answered by default");
 
     b_begin(&b);
     b_byte(&b, "IPL.DH", 0x7F);
     start_builder("t-dh7f", &b);
-    check(get(F_DH) == 0x7F, "S2k IPL.DH 0x7F stays 127");
+    check(get(F_DH) == 0x7F, "IPL.DH 0x7F stays 127");
     b_begin(&b);
     b_byte(&b, "IPL.DH", 0x80);
     start_builder("t-dh80", &b);
-    check(get(F_DH) == 0xFFFFFF80u, "S2l IPL.DH 0x80 is -128");
+    check(get(F_DH) == 0xFFFFFF80u, "IPL.DH 0x80 is -128");
     b_begin(&b);
     b_long(&b, "BT.SENS", 0);
     b_long(&b, "IPL.CB", 0xFFFFFFFFu);
     start_builder("t-sens0", &b);
-    check(get(F_SENS) == 0 && get(F_CB) == 0xFFFFFFFFu, "S2m BT.SENS 0 is kept and IPL.CB takes any value");
+    check(get(F_SENS) == 0 && get(F_CB) == 0xFFFFFFFFu, "BT.SENS 0 is kept and IPL.CB takes any value");
     b_begin(&b);
     b_byte(&b, "IPL.LNG", 9);
     b_byte(&b, "IPL.AR", 1);
     start_builder("t-lng9", &b);
-    check(get(F_LNG) == 9 && get(F_ASPECT) == 1, "S2n the last language is kept");
+    check(get(F_LNG) == 9 && get(F_ASPECT) == 1, "the last language is kept");
 }
 
 static void test_rejected(void) {
@@ -449,16 +449,16 @@ static void test_rejected(void) {
     start_builder("t-range", &b);
     check(get(F_ASPECT) == 1 && sc_aspect_wide() && get(F_LNG) == 1 && get(F_SSV) == 0 && get(F_SND) == 1 &&
               get(F_SENS) == 2 && get(F_MOT) == 1 && get(F_BAR) == 0 && get(F_SPKV) == 89,
-          "S3a a value outside its set gives the default");
+          "a value outside its set gives the default");
     get(F_LNG);
     get(F_SPKV);
     check(count_since(mark, "IPL.LNG: out of range") == 1 && logged_since(mark, "BT.SENS: out of range") &&
               logged_since(mark, "IPL.AR: out of range") && count_since(mark, "BT.SPKV: out of range") == 1,
-          "S3b each item is reported once, with the reason");
+          "each item is reported once, with the reason");
     const char* text = report_text();
     check(strstr(text, "SC rejected   : IPL.AR (out of range) IPL.LNG (out of range)") != NULL &&
               strstr(text, "SC defaults") == NULL,
-          "S3c the report lists the rejected items apart from the missing ones");
+          "the report lists the rejected items apart from the missing ones");
 
     b_begin(&b);
     b_item(&b, 4, "IPL.LNG", (const u8*)"\x00\x01", 2);
@@ -473,14 +473,14 @@ static void test_rejected(void) {
     start_builder("t-type", &b);
     check(get(F_LNG) == 1 && get(F_CB) == 0 && get(F_SENS) == 2 && get(F_SND) == 1 && get(F_ASPECT) == 1 &&
               sc_aspect_wide(),
-          "S4a an item of another type gives the default");
+          "an item of another type gives the default");
     const u32 buffer = guard_buffer(DINF_SIZE);
     check(call(F_IDL, buffer, 0, 0) == 0 && call(F_GET_DINF, buffer, 0, 0) == 0 &&
               call(F_GET_CDIF, buffer, 0, 0) == 0 && guarded(0, DINF_SIZE + OUT_GUARD),
-          "S4b an array item of another type gives FALSE and writes nothing");
+          "an array item of another type gives FALSE and writes nothing");
     get(F_LNG);
     check(count_since(mark, "IPL.LNG: wrong type") == 1 && logged_since(mark, "BT.DINF: wrong type"),
-          "S4c a wrong type is reported once per item");
+          "a wrong type is reported once per item");
 
     b_begin(&b);
     const u8 three[3] = {1, 2, 3};
@@ -492,15 +492,15 @@ static void test_rejected(void) {
     const u32 big = guard_buffer(DINF_SIZE);
     check(call(F_IDL, big, 0, 0) == 0 && call(F_GET_DINF, big, 0, 0) == 0 && call(F_GET_CDIF, big, 0, 0) == 0 &&
               guarded(0, DINF_SIZE + OUT_GUARD),
-          "S4d an array of another size gives FALSE and writes nothing");
+          "an array of another size gives FALSE and writes nothing");
     check(logged_since(mark, "IPL.IDL: wrong size") && logged_since(mark, "BT.DINF: wrong size") &&
               logged_since(mark, "BT.CDIF: wrong size"),
-          "S4e a wrong size is reported");
-    check(strstr(report_text(), "BT.CDIF (wrong size)") != NULL, "S4f the report names the wrong size");
+          "a wrong size is reported");
+    check(strstr(report_text(), "BT.CDIF (wrong size)") != NULL, "the report names the wrong size");
 }
 
 static void test_aspect(void) {
-    check(sc_aspect_wide(), "S5a before any start the aspect is 16:9");
+    check(sc_aspect_wide(), "before any start the aspect is 16:9");
     Builder wide;
     Builder narrow;
     b_begin(&wide);
@@ -510,27 +510,27 @@ static void test_aspect(void) {
 
     setenv("THAWMERE_ASPECT", "4:3", 1);
     start_builder("t-a1", &wide);
-    check(get(F_ASPECT) == 0 && !sc_aspect_wide(), "S5b THAWMERE_ASPECT 4:3 wins over a stored 16:9");
+    check(get(F_ASPECT) == 0 && !sc_aspect_wide(), "THAWMERE_ASPECT 4:3 wins over a stored 16:9");
     setenv("THAWMERE_ASPECT", "16:9", 1);
-    check(get(F_ASPECT) == 0, "S5c the choice is fixed at the start");
-    check(strstr(report_text(), "aspect from THAWMERE_ASPECT") != NULL, "S5d the report names the setting");
+    check(get(F_ASPECT) == 0, "the choice is fixed at the start");
+    check(strstr(report_text(), "aspect from THAWMERE_ASPECT") != NULL, "the report names the setting");
     start_builder("t-a2", &narrow);
-    check(get(F_ASPECT) == 1 && sc_aspect_wide(), "S5e THAWMERE_ASPECT 16:9 wins over a stored 4:3");
+    check(get(F_ASPECT) == 1 && sc_aspect_wide(), "THAWMERE_ASPECT 16:9 wins over a stored 4:3");
     unsetenv("THAWMERE_ASPECT");
     start_builder("t-a3", &narrow);
     check(get(F_ASPECT) == 0 && !sc_aspect_wide() && strstr(report_text(), "aspect from IPL.AR") != NULL,
-          "S5f a stored 4:3 holds when the setting is unset");
+          "a stored 4:3 holds when the setting is unset");
     setenv("THAWMERE_ASPECT", "", 1);
     start_builder("t-a4", &narrow);
-    check(get(F_ASPECT) == 0 && !sc_aspect_wide(), "S5g a stored 4:3 holds when the setting is empty");
+    check(get(F_ASPECT) == 0 && !sc_aspect_wide(), "a stored 4:3 holds when the setting is empty");
     setenv("THAWMERE_ASPECT", "5:4", 1);
     const long mark = log_mark();
     start_builder("t-a5", &narrow);
     check(get(F_ASPECT) == 1 && sc_aspect_wide() && logged_since(mark, "THAWMERE_ASPECT \"5:4\" is not 16:9 or 4:3"),
-          "S5h an invalid setting gives 16:9 and a report line, whatever is stored");
+          "an invalid setting gives 16:9 and a report line, whatever is stored");
     unsetenv("THAWMERE_ASPECT");
     start("t-a6", NULL, 0);
-    check(get(F_ASPECT) == 1 && sc_aspect_wide(), "S5i no file and no setting give 16:9");
+    check(get(F_ASPECT) == 1 && sc_aspect_wide(), "no file and no setting give 16:9");
 }
 
 /** Builds a file image with one fault and returns its report class by starting the library on it. */
@@ -540,7 +540,7 @@ static void expect_invalid(const char* name, const u8* data, size_t length, cons
     const long mark = log_mark();
     start(name, data, length);
     check(logged_since(mark, want), name);
-    check(get(F_LNG) == 1 && get(F_SPKV) == 89, "S6 an invalid file leaves every answer at its default");
+    check(get(F_LNG) == 1 && get(F_SPKV) == 89, "an invalid file leaves every answer at its default");
 }
 
 static void test_invalid(void) {
@@ -583,7 +583,7 @@ static void test_invalid(void) {
     b_byte(&m, "AB", 1);
     start("t-edge-ok", m.data, FILE_SIZE);
     check(strstr(report_text(), "SYSCONF loaded (1 items)") != NULL,
-          "S6a an item whose last byte is just before the footer is valid");
+          "an item whose last byte is just before the footer is valid");
 
     const u8 pad[1] = {0};
     b_begin(&m);
@@ -609,7 +609,7 @@ static void test_invalid(void) {
     const long mark = log_mark();
     start("t-bad-first", m.data, FILE_SIZE);
     check(logged_since(mark, "SYSCONF invalid (item)") && get(F_LNG) == 1,
-          "S6b a valid item after an invalid one does not count: the whole file is invalid");
+          "a valid item after an invalid one does not count: the whole file is invalid");
 }
 
 static void test_duplicates(void) {
@@ -618,12 +618,12 @@ static void test_duplicates(void) {
     b_byte(&b, "IPL.LNG", 3);
     b_byte(&b, "IPL.LNG", 4);
     start_builder("t-dup1", &b);
-    check(get(F_LNG) == 3, "S7a the first of two items with one name is used");
+    check(get(F_LNG) == 3, "the first of two items with one name is used");
     b_begin(&b);
     b_long(&b, "IPL.LNG", 4);
     b_byte(&b, "IPL.LNG", 4);
     start_builder("t-dup2", &b);
-    check(get(F_LNG) == 1, "S7b the first item counts even when its type is wrong");
+    check(get(F_LNG) == 1, "the first item counts even when its type is wrong");
 }
 
 static void test_unreadable(void) {
@@ -642,8 +642,8 @@ static void test_unreadable(void) {
     long mark = log_mark();
     sc_hooks_init(&g_map);
     check(logged_since(mark, "SYSCONF unreadable (NAND result -1)") && get(F_LNG) == 1,
-          "S8a a directory in place of the file is unreadable and every answer is a default");
-    check(strstr(report_text(), "SYSCONF unreadable (NAND result -1)") != NULL, "S8b the report says unreadable");
+          "a directory in place of the file is unreadable and every answer is a default");
+    check(strstr(report_text(), "SYSCONF unreadable (NAND result -1)") != NULL, "the report says unreadable");
 
     snprintf(root, sizeof(root), "%s", host("t-link"));
     mkdir(root, 0700);
@@ -659,7 +659,7 @@ static void test_unreadable(void) {
     mark = log_mark();
     sc_hooks_init(&g_map);
     check(logged_since(mark, "SYSCONF unreadable (NAND result -1)") && get(F_LNG) == 1,
-          "S8c a symbolic link in place of the file is unreadable");
+          "a symbolic link in place of the file is unreadable");
 
     nand_shutdown();
     setenv("THAWMERE_NAND", host("t-no-such-root"), 1);
@@ -668,62 +668,62 @@ static void test_unreadable(void) {
     mark = log_mark();
     sc_hooks_init(&g_map);
     check(logged_since(mark, "SYSCONF unreadable (NAND result -128)") && get(F_LNG) == 1,
-          "S8d an invalid NAND root is unreadable and the run goes on");
+          "an invalid NAND root is unreadable and the run goes on");
 }
 
 static void test_guest_buffers(void) {
     Builder b;
     full_file(&b);
     start_builder("t-refuse", &b);
-    check(ram(UNMAPPED, 4) == NULL, "S9a the test address is not guest memory");
+    check(ram(UNMAPPED, 4) == NULL, "the test address is not guest memory");
     u32 buffer = guard_buffer(DINF_SIZE);
     const long mark = log_mark();
     check(call(F_GET_DINF, UNMAPPED, 0, 0) == 0 && call(F_GET_CDIF, UNMAPPED, 0, 0) == 0 &&
               call(F_IDL, UNMAPPED, 0, 0) == 0,
-          "S9b a getter whose buffer is refused answers FALSE");
-    check(logged_since(mark, "[sc] SCGetBtDeviceInfoArray: guest buffer 7fff0000"), "S9c the refusal is reported");
+          "a getter whose buffer is refused answers FALSE");
+    check(logged_since(mark, "[sc] SCGetBtDeviceInfoArray: guest buffer 7fff0000"), "the refusal is reported");
     check(call(F_SET_DINF, UNMAPPED, 0, 0) == 0 && call(F_SET_CDIF, UNMAPPED, 0, 0) == 0,
-          "S9d a setter whose buffer is refused answers FALSE");
+          "a setter whose buffer is refused answers FALSE");
     check(call(F_GET_DINF, buffer, 0, 0) == 1 && pattern_equal(DINF_SIZE, 7),
-          "S9e a refused setter leaves the stored value unchanged");
+          "a refused setter leaves the stored value unchanged");
     buffer = (u32)0x80000000u + 0x01800000u - (DINF_SIZE - 1u);
     check(ram(buffer, DINF_SIZE) == NULL && call(F_GET_DINF, buffer, 0, 0) == 0,
-          "S9f a buffer that runs past the end of memory is refused whole");
+          "a buffer that runs past the end of memory is refused whole");
 }
 
 static void test_setters(void) {
     Builder b;
     full_file(&b);
     start_builder("t-set", &b);
-    check(call(F_SET_MOT, 1, 0, 0) == 1 && get(F_MOT) == 1, "S10a the stored value wins over the file");
-    check(call(F_SET_SPKV, 100, 0, 0) == 1 && get(F_SPKV) == 100, "S10b a stored speaker volume is read back");
+    check(call(F_SET_MOT, 1, 0, 0) == 1 && get(F_MOT) == 1, "the stored value wins over the file");
+    check(call(F_SET_SPKV, 100, 0, 0) == 1 && get(F_SPKV) == 100, "a stored speaker volume is read back");
     const long mark = log_mark();
     check(call(F_SET_SPKV, 200, 0, 0) == 1 && get(F_SPKV) == 89 && logged_since(mark, "BT.SPKV: out of range"),
-          "S10c a stored value outside its range reads back as the default, with a report line");
-    check(call(F_SET_MOT, 0x100, 0, 0) == 1 && get(F_MOT) == 0, "S10d the argument is a byte");
+          "a stored value outside its range reads back as the default, with a report line");
+    check(call(F_SET_MOT, 0x100, 0, 0) == 1 && get(F_MOT) == 0, "the argument is a byte");
 
     u8* in = ram(OUT, DINF_SIZE);
     for (u32 i = 0; i < DINF_SIZE; i++)
         in[i] = (u8)(i * 11u + 1u);
-    check(call(F_SET_DINF, OUT, 0, 0) == 1, "S10e the device array setter answers TRUE");
+    check(call(F_SET_DINF, OUT, 0, 0) == 1, "the device array setter answers TRUE");
     const u32 buffer = guard_buffer(DINF_SIZE);
     check(call(F_GET_DINF, buffer, 0, 0) == 1 && ram(OUT, 1)[0] == 1 &&
               ram(OUT, DINF_SIZE)[DINF_SIZE - 1u] == (u8)((DINF_SIZE - 1u) * 11u + 1u) &&
               guarded(DINF_SIZE, DINF_SIZE + OUT_GUARD),
-          "S10f the stored device array is what the getter returns");
+          "the stored device array is what the getter returns");
     u8* companions = ram(OUT, CDIF_SIZE);
     for (u32 i = 0; i < CDIF_SIZE; i++)
         companions[i] = (u8)(i * 3u + 9u);
-    check(call(F_SET_CDIF, OUT, 0, 0) == 1, "S10g the companion array setter answers TRUE");
+    check(call(F_SET_CDIF, OUT, 0, 0) == 1, "the companion array setter answers TRUE");
     guard_buffer(CDIF_SIZE);
     check(call(F_GET_CDIF, OUT, 0, 0) == 1 && ram(OUT, 1)[0] == 9 &&
               ram(OUT, CDIF_SIZE)[CDIF_SIZE - 1u] == (u8)((CDIF_SIZE - 1u) * 3u + 9u),
-          "S10h the stored companion array is what the getter returns");
+          "the stored companion array is what the getter returns");
 
     start("t-set2", NULL, 0);
-    check(call(F_SET_SPKV, 7, 0, 0) == 1 && get(F_SPKV) == 7, "S10i a stored value is seen with no file");
+    check(call(F_SET_SPKV, 7, 0, 0) == 1 && get(F_SPKV) == 7, "a stored value is seen with no file");
     start("t-set3", NULL, 0);
-    check(get(F_SPKV) == 89, "S10j the stored values last for one start only");
+    check(get(F_SPKV) == 89, "the stored values last for one start only");
 
     u8 before[FILE_SIZE];
     memcpy(before, b.data, FILE_SIZE);
@@ -738,7 +738,7 @@ static void test_setters(void) {
     const size_t n = f ? fread(after, 1, sizeof(after), f) : 0;
     if (f)
         fclose(f);
-    check(n == FILE_SIZE && memcmp(before, after, FILE_SIZE) == 0, "S10k setters and flush never write the file");
+    check(n == FILE_SIZE && memcmp(before, after, FILE_SIZE) == 0, "setters and flush never write the file");
 }
 
 static void test_idle(void) {
@@ -749,25 +749,24 @@ static void test_idle(void) {
     start_builder("t-idle", &b);
     guard_buffer(2);
     check(call(F_IDL, OUT, 0, 0) == 1 && ram(OUT, 2)[0] == 0 && ram(OUT, 2)[1] == 2 && guarded(2, 2 + OUT_GUARD),
-          "S11a idle mode found: TRUE, mode then slot light");
+          "idle mode found: TRUE, mode then slot light");
     start("t-idle2", NULL, 0);
     guard_buffer(2);
-    check(call(F_IDL, OUT, 0, 0) == 0 && guarded(0, 2 + OUT_GUARD),
-          "S11b idle mode missing: FALSE, the struct untouched");
+    check(call(F_IDL, OUT, 0, 0) == 0 && guarded(0, 2 + OUT_GUARD), "idle mode missing: FALSE, the struct untouched");
 }
 
 static void test_flush(void) {
     start("t-flush", NULL, 0);
     deliver();
     call(F_FLUSH, CALLBACK_FN, 0, 0);
-    check(g_delivered == 0, "S12a the callback is not called inside the hook");
+    check(g_delivered == 0, "the callback is not called inside the hook");
     check(deliver() == 1 && g_delivered_fn == CALLBACK_FN && g_delivered_arg == 0,
-          "S12b the callback is posted once with result 0");
-    check(deliver() == 0, "S12c nothing is posted twice");
+          "the callback is posted once with result 0");
+    check(deliver() == 0, "nothing is posted twice");
     call(F_FLUSH, 0, 0, 0);
-    check(deliver() == 0, "S12d a null callback posts nothing");
+    check(deliver() == 0, "a null callback posts nothing");
     const char* text = report_text();
-    check(strstr(text, "SCFlushAsync 2") != NULL, "S12e both calls are counted");
+    check(strstr(text, "SCFlushAsync 2") != NULL, "both calls are counted");
 }
 
 static u32 nand_create(const char* path) {
@@ -776,17 +775,17 @@ static u32 nand_create(const char* path) {
 
 static void test_init(void) {
     start_with("t-init", NULL, 0, &g_map, true);
-    check(get(F_CHECK) == 0, "S13a SCCheckStatus is OK before SCInit");
-    check(nand_create("a") == (u32)FATAL, "S13b a NAND call before SCInit gives FATAL_ERROR");
-    check(get(F_INIT) == 0, "S13c SCInit returns 0");
-    check(nand_create("a") == 0, "S13d a NAND call after SCInit works");
+    check(get(F_CHECK) == 0, "SCCheckStatus is OK before SCInit");
+    check(nand_create("a") == (u32)FATAL, "a NAND call before SCInit gives FATAL_ERROR");
+    check(get(F_INIT) == 0, "SCInit returns 0");
+    check(nand_create("a") == 0, "a NAND call after SCInit works");
     const long mark = log_mark();
-    check(get(F_INIT) == 0 && get(F_CHECK) == 0, "S13e a second SCInit returns 0 and the status stays OK");
+    check(get(F_INIT) == 0 && get(F_CHECK) == 0, "a second SCInit returns 0 and the status stays OK");
     nand_report();
     char line[96];
     snprintf(line, sizeof(line), "  %-26s %s\n", "init (start-up)", "OK 1");
-    check(logged_since(mark, line), "S13f the second SCInit initialises nothing again");
-    check(strstr(report_text(), "SCInit 2") != NULL, "S13g both calls are counted");
+    check(logged_since(mark, line), "the second SCInit initialises nothing again");
+    check(strstr(report_text(), "SCInit 2") != NULL, "both calls are counted");
 }
 
 static void test_group_c(void) {
@@ -796,17 +795,17 @@ static void test_group_c(void) {
     bool zero = true;
     for (int i = F_C_FIRST; i <= F_C_LAST; i++)
         zero = zero && call(i, OUT, 0x10, 3) == 0;
-    check(zero, "S14a each id-based name answers FALSE");
-    check(guarded(0, 0x100), "S14b they write no guest memory");
+    check(zero, "each id-based name answers FALSE");
+    check(guarded(0, 0x100), "they write no guest memory");
     check(count_since(mark, "unexpected call") == 9u && logged_since(mark, "SCReloadConfFileAsync: unexpected call"),
-          "S14c each call is reported with its name");
+          "each call is reported with its name");
     for (int i = 0; i < 20; i++)
         call(F_C_FIRST, 0, 0, 0);
     check(count_since(mark, "SCFindByteArrayItem: unexpected call") == 16u,
-          "S14d at most sixteen lines are printed per name");
+          "at most sixteen lines are printed per name");
     const char* text = report_text();
     check(strstr(text, "SC unexpected : SCFindByteArrayItem 21,") != NULL && strstr(text, "__SCF1 1") != NULL,
-          "S14e the report counts them, all calls");
+          "the report counts them, all calls");
 }
 
 static void test_log(void) {
@@ -819,7 +818,7 @@ static void test_log(void) {
     get(F_LNG);
     guard_buffer(DINF_SIZE);
     call(F_GET_DINF, OUT, 0, 0);
-    check(!logged_since(mark, "SCGetLanguage"), "S15a without THAWMERE_SC_LOG a call prints no line");
+    check(!logged_since(mark, "SCGetLanguage"), "without THAWMERE_SC_LOG a call prints no line");
     setenv("THAWMERE_SC_LOG", "1", 1);
     start_builder("t-log1", &b);
     mark = log_mark();
@@ -828,18 +827,18 @@ static void test_log(void) {
     call(F_GET_DINF, OUT, 0, 0);
     call(F_SET_DINF, OUT, 0, 0);
     check(logged_since(mark, "[sc] SCGetLanguage() = 1") && logged_since(mark, "[sc] SCSetWpadSpeakerVolume(12) = 1"),
-          "S15b THAWMERE_SC_LOG=1 prints one line per call with its arguments and answer");
+          "THAWMERE_SC_LOG=1 prints one line per call with its arguments and answer");
     check(logged_since(mark, "[sc] SCGetBtDeviceInfoArray(size 1121) = 1") &&
               logged_since(mark, "[sc] SCSetBtDeviceInfoArray(size 1121) = 1"),
-          "S15c the array calls log their size and result");
-    check(!logged_since(mark, "SECRETNAME"), "S15d the array contents never reach the log");
+          "the array calls log their size and result");
+    check(!logged_since(mark, "SECRETNAME"), "the array contents never reach the log");
     setenv("THAWMERE_SC_LOG", "yes", 1);
     mark = log_mark();
     start_builder("t-log2", &b);
     check(logged_since(mark, "THAWMERE_SC_LOG \"yes\" is not 0 or 1") && !logged_since(mark, "[sc] SCGetLanguage"),
-          "S15e an invalid value is reported and logging stays off");
+          "an invalid value is reported and logging stays off");
     get(F_LNG);
-    check(!logged_since(mark, "[sc] SCGetLanguage"), "S15f logging stays off after an invalid value");
+    check(!logged_since(mark, "[sc] SCGetLanguage"), "logging stays off after an invalid value");
     unsetenv("THAWMERE_SC_LOG");
 }
 
@@ -849,7 +848,7 @@ static void test_map(void) {
     const long mark = log_mark();
     start_with("t-map", NULL, 0, &partial, false);
     check(logged_since(mark, "SCGetLanguage not in map") && get(F_LNG) == 0x7FFFFFFFu && get(F_SND) == 1,
-          "S16a a name missing from the map is reported and the others still work");
+          "a name missing from the map is reported and the others still work");
     free(partial.entries);
 }
 
@@ -864,14 +863,14 @@ static void test_report(void) {
     get(F_DH);
     const char* text = report_text();
     check(strstr(text, "SC calls      : SCGetDisplayOffsetH 1, SCGetLanguage 2, SCGetSoundMode 1\n") != NULL,
-          "S17a the report lists the calls per name and leaves out names never called");
-    check(strstr(text, "SC defaults   : IPL.SND IPL.DH\n") != NULL, "S17b defaults are listed in first-use order");
-    check(strstr(text, "SYSCONF loaded (1 items)") != NULL, "S17c the report counts the loaded items");
-    check(strstr(text, g_base) == NULL && strstr(text, "/shared2") == NULL, "S17d the report holds no host path");
+          "the report lists the calls per name and leaves out names never called");
+    check(strstr(text, "SC defaults   : IPL.SND IPL.DH\n") != NULL, "defaults are listed in first-use order");
+    check(strstr(text, "SYSCONF loaded (1 items)") != NULL, "the report counts the loaded items");
+    check(strstr(text, g_base) == NULL && strstr(text, "/shared2") == NULL, "the report holds no host path");
     const long mark = log_mark();
     start_builder("t-rep2", &b);
     get(F_SND);
-    check(!logged_since(mark, g_base), "S17e no start-up or default line holds a host path");
+    check(!logged_since(mark, g_base), "no start-up or default line holds a host path");
 }
 
 static void test_exports(void) {
@@ -879,34 +878,34 @@ static void test_exports(void) {
     full_file(&b);
     start_builder("t-exp1", &b);
     check(sc_display_offset_h() == -16 && sc_screen_saver_mode() == 1,
-          "S18a the exports give the stored display offset and screen saver mode");
+          "the exports give the stored display offset and screen saver mode");
     check(strstr(report_text(), "SC calls      : SCGetDisplayOffsetH 1, SCGetScreenSaverMode 1\n") != NULL,
-          "S18b the exports count under the getters' names");
+          "the exports count under the getters' names");
     check((s8)get(F_DH) == sc_display_offset_h() && get(F_SSV) == sc_screen_saver_mode(),
-          "S18c the exports and the getters agree");
+          "the exports and the getters agree");
     check(strstr(report_text(), "SC calls      : SCGetDisplayOffsetH 3, SCGetScreenSaverMode 3\n") != NULL,
-          "S18d the calls of both kinds add up");
+          "the calls of both kinds add up");
 
     b_begin(&b);
     start_builder("t-exp2", &b);
     long mark = log_mark();
     const s8 offset = sc_display_offset_h();
     const u8 saver = sc_screen_saver_mode();
-    check(offset == (s8)get(F_DH) && saver == get(F_SSV), "S18e missing items give the getters' defaults");
+    check(offset == (s8)get(F_DH) && saver == get(F_SSV), "missing items give the getters' defaults");
     check(logged_since(mark, "IPL.DH: missing; the default is answered") &&
               logged_since(mark, "IPL.SSV: missing; the default is answered"),
-          "S18f a missing item is reported as the getters report it");
-    check(strstr(report_text(), "SC defaults   : IPL.DH IPL.SSV\n") != NULL, "S18g the default lines list both names");
+          "a missing item is reported as the getters report it");
+    check(strstr(report_text(), "SC defaults   : IPL.DH IPL.SSV\n") != NULL, "the default lines list both names");
 
     b_begin(&b);
     b_byte(&b, "IPL.SSV", 7);
     b_byte(&b, "IPL.DH", 0x80);
     start_builder("t-exp3", &b);
     mark = log_mark();
-    check(sc_screen_saver_mode() == get(F_SSV), "S18h a rejected screen saver value gives the getter's default");
+    check(sc_screen_saver_mode() == get(F_SSV), "a rejected screen saver value gives the getter's default");
     check(logged_since(mark, "IPL.SSV: out of range; the default is answered"),
-          "S18i a rejected value is reported as the getter reports it");
-    check(sc_display_offset_h() == -128, "S18j the display offset is a signed byte");
+          "a rejected value is reported as the getter reports it");
+    check(sc_display_offset_h() == -128, "the display offset is a signed byte");
 }
 
 typedef struct {
@@ -973,30 +972,30 @@ static void check_variable(const Variable* v, const Builder* stored) {
         setenv(v->variable, v->words[i], 1);
         const long mark = log_mark();
         start("t-var-none", NULL, 0);
-        CHECK_VARIABLE(get(v->fn) == i, "S19a each accepted value gives its answer without a file");
+        CHECK_VARIABLE(get(v->fn) == i, "each accepted value gives its answer without a file");
         CHECK_VARIABLE(!logged_since(mark, v->item) && !strstr(report_text(), v->item),
-                       "S19b an item its variable answers is noted nowhere");
-        CHECK_VARIABLE(!logged_since(mark, "is not one of"), "S19c an accepted value is not reported");
+                       "an item its variable answers is noted nowhere");
+        CHECK_VARIABLE(!logged_since(mark, "is not one of"), "an accepted value is not reported");
         CHECK_VARIABLE(source_is(log_text(mark), v, v->variable) && source_is(report_text(), v, v->variable),
-                       "S19d the start line and the report name the variable");
+                       "the start line and the report name the variable");
         start_builder("t-var-file", stored);
-        CHECK_VARIABLE(get(v->fn) == i, "S19e the variable wins over a valid stored item");
+        CHECK_VARIABLE(get(v->fn) == i, "the variable wins over a valid stored item");
     }
     setenv(v->variable, v->words[0], 1);
     start_builder("t-var-file", stored);
     setenv(v->variable, v->words[1], 1);
-    CHECK_VARIABLE(get(v->fn) == 0, "S19f the choice is fixed at the start");
+    CHECK_VARIABLE(get(v->fn) == 0, "the choice is fixed at the start");
 
     setenv(v->variable, "", 1);
     long mark = log_mark();
     start_builder("t-var-file", stored);
     CHECK_VARIABLE(get(v->fn) == v->stored && source_is(log_text(mark), v, v->item) &&
                        source_is(report_text(), v, v->item),
-                   "S19g an empty value leaves the stored item, named as the source");
+                   "an empty value leaves the stored item, named as the source");
     start("t-var-none", NULL, 0);
     CHECK_VARIABLE(get(v->fn) == v->fallback && source_is(report_text(), v, "default"),
-                   "S19h an empty value without a file gives the default, named as the source");
-    CHECK_VARIABLE(!logged_since(mark, v->variable), "S19i an empty value is not reported");
+                   "an empty value without a file gives the default, named as the source");
+    CHECK_VARIABLE(!logged_since(mark, v->variable), "an empty value is not reported");
 
     for (u32 i = 0; i < 3; i++) {
         char line[256];
@@ -1005,20 +1004,20 @@ static void check_variable(const Variable* v, const Builder* stored) {
         mark = log_mark();
         start_builder("t-var-file", stored);
         CHECK_VARIABLE(get(v->fn) == v->stored && get(v->fn) == v->stored && source_is(report_text(), v, v->item),
-                       "S19j a bad value leaves the stored item, named as the source");
+                       "a bad value leaves the stored item, named as the source");
         CHECK_VARIABLE(count_since(mark, line) == 1 && count_since(mark, v->variable) == 1,
-                       "S19k a bad value is reported once with the accepted values");
+                       "a bad value is reported once with the accepted values");
         mark = log_mark();
         start("t-var-none", NULL, 0);
         CHECK_VARIABLE(get(v->fn) == v->fallback && source_is(report_text(), v, "default") &&
                            count_since(mark, line) == 1,
-                       "S19l a bad value without a file is reported and gives the default");
+                       "a bad value without a file is reported and gives the default");
         CHECK_VARIABLE(logged_since(mark, v->item) && strstr(report_text(), v->item),
-                       "S19m the default answered after a bad value is noted");
+                       "the default answered after a bad value is noted");
     }
     unsetenv(v->variable);
     start("t-var-none", NULL, 0);
-    CHECK_VARIABLE(get(v->fn) == v->fallback, "S19n an earlier start's choice is forgotten");
+    CHECK_VARIABLE(get(v->fn) == v->fallback, "an earlier start's choice is forgotten");
 #undef CHECK_VARIABLE
 }
 
@@ -1030,10 +1029,10 @@ static void test_variables(void) {
 
     setenv("THAWMERE_SCREENSAVER", "on", 1);
     start("t-var-none", NULL, 0);
-    check(sc_screen_saver_mode() == 1 && get(F_SSV) == 1, "S20a the export gives the variable's screen saver mode");
+    check(sc_screen_saver_mode() == 1 && get(F_SSV) == 1, "the export gives the variable's screen saver mode");
     setenv("THAWMERE_SCREENSAVER", "off", 1);
     start_builder("t-var-file", &stored);
-    check(sc_screen_saver_mode() == 0 && get(F_SSV) == 0, "S20b the export and the hook agree over a stored item");
+    check(sc_screen_saver_mode() == 0 && get(F_SSV) == 0, "the export and the hook agree over a stored item");
     unsetenv("THAWMERE_SCREENSAVER");
 
     setenv("THAWMERE_LANGUAGE", "german", 1);
@@ -1041,10 +1040,10 @@ static void test_variables(void) {
     setenv("THAWMERE_SCREENSAVER", "on", 1);
     start("t-var-none", NULL, 0);
     check(get(F_LNG) == 2 && get(F_SND) == 0 && get(F_SSV) == 1 && get(F_ASPECT) == 1,
-          "S20c the three variables together each choose their own setting");
+          "the three variables together each choose their own setting");
     check(strstr(report_text(), "; aspect from default; language from THAWMERE_LANGUAGE; sound from THAWMERE_SOUND; "
                                 "screen saver from THAWMERE_SCREENSAVER\n") != NULL,
-          "S20d the report names the three sources next to the aspect's");
+          "the report names the three sources next to the aspect's");
     unsetenv("THAWMERE_LANGUAGE");
     unsetenv("THAWMERE_SOUND");
     unsetenv("THAWMERE_SCREENSAVER");
@@ -1056,17 +1055,17 @@ static void test_variables(void) {
     b_byte(&rejected, "IPL.SSV", 2);
     start_builder("t-var-rejected", &rejected);
     check(strstr(report_text(), "; language from default; sound from default; screen saver from default\n") != NULL,
-          "S20e a stored item that is rejected is not named as the source");
+          "a stored item that is rejected is not named as the source");
 
     setenv("THAWMERE_LANGUAGE", "german", 1);
     setenv("THAWMERE_SOUND", "mono", 1);
     setenv("THAWMERE_SCREENSAVER", "on", 1);
     const long mark = log_mark();
     start_builder("t-var-rejected", &rejected);
-    check(get(F_LNG) == 2 && get(F_SND) == 0 && get(F_SSV) == 1, "S20f the variables win over rejected stored items");
+    check(get(F_LNG) == 2 && get(F_SND) == 0 && get(F_SSV) == 1, "the variables win over rejected stored items");
     check(!logged_since(mark, "IPL.LNG") && !logged_since(mark, "IPL.SND") && !logged_since(mark, "IPL.SSV") &&
               strstr(report_text(), "SC rejected") == NULL,
-          "S20g a rejected item its variable answers is noted nowhere");
+          "a rejected item its variable answers is noted nowhere");
     unsetenv("THAWMERE_LANGUAGE");
     unsetenv("THAWMERE_SOUND");
     unsetenv("THAWMERE_SCREENSAVER");

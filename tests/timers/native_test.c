@@ -42,7 +42,7 @@ static u32 g_work_at;
 static u32 g_input_at;
 static u32 g_retrace_at;
 
-/** The native work of a made-up source: counts the retrace and notes its place in the order. */
+/** The native work of a synthetic source: counts the retrace and notes its place in the order. */
 static void work(CPUState* cpu) {
     (void)cpu;
     g_work_calls++;

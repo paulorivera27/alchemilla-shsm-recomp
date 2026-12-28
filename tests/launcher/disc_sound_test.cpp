@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/** @file Unit tests for the sound read from the player's own game, with made-up samples. */
+/** @file Unit tests for the sound read from the player's own game, with synthetic samples. */
 #include "disc_sound.hpp"
 
 #include "scratch.hpp"

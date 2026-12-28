@@ -57,7 +57,7 @@ static bool is_rest(const KpadHostSample* s, uint16_t buttons) {
            s->classic_right[1] == 0 && s->classic_trigger[0] == 0 && s->classic_trigger[1] == 0;
 }
 
-/** V11: every plain script parses as pad_parse_script parses it and holds the same buttons per retrace. */
+/** Every plain script parses as pad_parse_script parses it and holds the same buttons per retrace. */
 static void test_script_compat(void) {
     const char* scripts[] = {"4500:c00,4510:0",
                              "10:800,20:c00,30:400,40:0",
@@ -78,13 +78,13 @@ static void test_script_compat(void) {
         HostScript now;
         const bool a = pad_parse_script(scripts[i], &old);
         const bool b = host_script_parse(scripts[i], &now);
-        check(a == b, "V11 a script is valid exactly when the old parser takes it");
+        check(a == b, "a script is valid exactly when the old parser takes it");
         bool same = true;
         for (uint64_t r = 0; r < 5000u && a && b; r++)
             same = same && pad_script_buttons(&old, r) == pad_script_buttons(&now.pad, r);
         same = same && pad_script_buttons(&old, 100000u) == pad_script_buttons(&now.pad, 100000u);
-        check(same, "V11 the same held buttons at every retrace");
-        check(now.item_count == 0, "V11 a plain script has no optional items");
+        check(same, "the same held buttons at every retrace");
+        check(now.item_count == 0, "a plain script has no optional items");
     }
     HostScript mixed;
     PadScript plain;
@@ -284,17 +284,17 @@ static bool same_config(const HostConfig* a, const HostConfig* b) {
            memcmp(a->active, b->active, sizeof(a->active)) == 0;
 }
 
-/** V10 and the other rules of the bindings file. */
+/** The rules of the bindings file. */
 static void test_bindings(void) {
     HostConfig c;
     FILE* report = tmpfile();
     check(report != NULL, "a report file");
     char text[4096];
     const uint32_t one = host_config_parse(&c, "[profile keyboard]\na = mouse:left\nb = pad:nosuch\n", report);
-    check(one == 1, "V10 one bad line is one problem");
-    check(strstr(slurp(report, text, sizeof(text)), "line 3") != NULL, "V10 the report names the line");
+    check(one == 1, "one bad line is one problem");
+    check(strstr(slurp(report, text, sizeof(text)), "line 3") != NULL, "the report names the line");
     check(binds(&c, 0, "b", "mouse:right, key:Left Shift"),
-          "V10 an invalid line with no earlier valid line leaves the default");
+          "an invalid line with no earlier valid line leaves the default");
     check(binds(&c, 0, "a", "mouse:left"), "a valid line replaces the target's bindings");
 
     HostConfig d;
@@ -382,7 +382,7 @@ static bool same_binds(const HostProfile* a, const HostProfile* b) {
     return a->bind_count == b->bind_count && memcmp(a->binds, b->binds, a->bind_count * sizeof(a->binds[0])) == 0;
 }
 
-/** V28: an invalid line after a valid one of the same setting, binding, gesture or channel changes nothing. */
+/** An invalid line after a valid one of the same setting, binding, gesture or channel changes nothing. */
 static void test_invalid_after_valid(void) {
     static const struct {
         const char* section;
@@ -390,26 +390,26 @@ static void test_invalid_after_valid(void) {
         const char* invalid;
         const char* what;
     } cases[] = {
-        {"profile gamepad", "pointer_speed = 3", "pointer_speed = 50", "V28 the pointer speed keeps its earlier value"},
-        {"profile gamepad", "roll_max = 120", "roll_max = 0", "V28 the roll maximum keeps its earlier value"},
-        {"profile gamepad", "roll_hold = off", "roll_hold = maybe", "V28 roll hold keeps its earlier value"},
-        {"profile gamepad", "layer.roll.center = pad:west", "layer.roll.center = pad:left", "V28 roll.center is kept"},
-        {"profile gamepad", "a = pad:west", "a = pad:nosuch", "V28 a button binding keeps its earlier inputs"},
+        {"profile gamepad", "pointer_speed = 3", "pointer_speed = 50", "the pointer speed keeps its earlier value"},
+        {"profile gamepad", "roll_max = 120", "roll_max = 0", "the roll maximum keeps its earlier value"},
+        {"profile gamepad", "roll_hold = off", "roll_hold = maybe", "roll hold keeps its earlier value"},
+        {"profile gamepad", "layer.roll.center = pad:west", "layer.roll.center = pad:left", "roll.center is kept"},
+        {"profile gamepad", "a = pad:west", "a = pad:nosuch", "a button binding keeps its earlier inputs"},
         {"profile gamepad", "a = pad:west, pad:north", "a = pad:south, pad:nosuch, pad:east",
-         "V28 one unknown input among valid ones makes the whole line invalid"},
-        {"profile gamepad", "layer.a = pad:west", "layer.a = pad:south, pad:left", "V28 a layered binding is kept"},
-        {"profile gamepad", "layer = pad:lshoulder", "layer = pad:south, pad:east", "V28 the layer input is kept"},
-        {"profile gamepad", "device = keyboard", "device = wheel", "V28 the device kind is kept"},
-        {"profile gamepad", "channel = 3", "channel = 5", "V28 the channel is kept"},
-        {"profile gamepad", "gamepad = 2", "gamepad = 0", "V28 the gamepad slot is kept"},
-        {"profile gamepad", "extension = none", "extension = wheel", "V28 the extension is kept"},
-        {"profile gamepad", "pointer = lstick", "pointer = up", "V28 the pointer source is kept"},
-        {"profile gamepad", "filter = direct", "filter = smooth", "V28 the filter is kept"},
-        {"profile gamepad", "rumble = off", "rumble = maybe", "V28 the rumble setting is kept"},
-        {"gestures", "push.peak = 3", "push.peak = 99", "V28 a gesture's peak is kept"},
-        {"gestures", "push.samples = 40", "push.samples = 0", "V28 a gesture's duration is kept"},
-        {"gestures", "push.hz = 7", "push.hz = 99", "V28 a gesture's frequency is kept"},
-        {"active", "1 = gamepad", "1 = nosuch", "V28 an unknown active profile keeps the earlier one"},
+         "one unknown input among valid ones makes the whole line invalid"},
+        {"profile gamepad", "layer.a = pad:west", "layer.a = pad:south, pad:left", "a layered binding is kept"},
+        {"profile gamepad", "layer = pad:lshoulder", "layer = pad:south, pad:east", "the layer input is kept"},
+        {"profile gamepad", "device = keyboard", "device = wheel", "the device kind is kept"},
+        {"profile gamepad", "channel = 3", "channel = 5", "the channel is kept"},
+        {"profile gamepad", "gamepad = 2", "gamepad = 0", "the gamepad slot is kept"},
+        {"profile gamepad", "extension = none", "extension = wheel", "the extension is kept"},
+        {"profile gamepad", "pointer = lstick", "pointer = up", "the pointer source is kept"},
+        {"profile gamepad", "filter = direct", "filter = smooth", "the filter is kept"},
+        {"profile gamepad", "rumble = off", "rumble = maybe", "the rumble setting is kept"},
+        {"gestures", "push.peak = 3", "push.peak = 99", "a gesture's peak is kept"},
+        {"gestures", "push.samples = 40", "push.samples = 0", "a gesture's duration is kept"},
+        {"gestures", "push.hz = 7", "push.hz = 99", "a gesture's frequency is kept"},
+        {"active", "1 = gamepad", "1 = nosuch", "an unknown active profile keeps the earlier one"},
     };
     HostConfig valid, both, alone, defaults;
     char text[256], reported[512];
@@ -424,7 +424,7 @@ static void test_invalid_after_valid(void) {
         snprintf(text, sizeof(text), "[%s]\n%s\n", cases[i].section, cases[i].invalid);
         check(parse_reported(&alone, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 2) &&
                   same_config(&alone, &defaults),
-              "V28 an invalid line with no earlier valid line gives the default");
+              "an invalid line with no earlier valid line gives the default");
     }
 
     check(host_config_parse(&both,
@@ -432,20 +432,20 @@ static void test_invalid_after_valid(void) {
                             "pointer_speed = 4\n",
                             NULL) == 0 &&
               binds(&both, 1, "a", "pad:north") && both.profiles[1].pointer_speed == 4.0f,
-          "V28 of several valid lines for one target the last counts");
+          "of several valid lines for one target the last counts");
     check(parse_reported(&both, "[profile gamepad]\nchannel = 2\n[active]\n1 = keyboard\n1 = gamepad\n", reported,
                          sizeof(reported)) == 1 &&
               ignored_lines(reported, 1, 5) && both.active[0] == 0,
-          "V28 an active line naming an unbound profile keeps the earlier active profile");
+          "an active line naming an unbound profile keeps the earlier active profile");
     check(parse_reported(&both,
                          "[active]\n1 = gamepad\n[gestures]\npush.hz = 7\n[active]\n1 = nosuch\n[gestures]\n"
                          "push.hz = 99\n",
                          reported, sizeof(reported)) == 2 &&
               ignored_lines(reported, 2, 6) && both.active[0] == 1 && both.gestures[HOST_GESTURE_PUSH].hz == 7.0f,
-          "V28 a [gestures] or [active] section that appears twice counts as one");
+          "a [gestures] or [active] section that appears twice counts as one");
 }
 
-/** V28: an empty item makes a binding line invalid, and a number that is not decimal makes its line invalid. */
+/** An empty item makes a binding line invalid, and a number that is not decimal makes its line invalid. */
 static void test_items_and_numbers(void) {
     static const char* const lists[] = {"",           ",",     "key:K,", ", key:K", "key:K,,key:L", "key:K, ,key:L",
                                         "key:K,\t,x", "none,", ",none"};
@@ -461,7 +461,7 @@ static void test_items_and_numbers(void) {
     char text[256], reported[512], what[128];
     for (size_t i = 0; i < sizeof(lists) / sizeof(lists[0]); i++) {
         snprintf(text, sizeof(text), "[profile keyboard]\na = key:J\na = %s\n", lists[i]);
-        snprintf(what, sizeof(what), "V28 an empty item makes the binding line invalid: '%s'", lists[i]);
+        snprintf(what, sizeof(what), "an empty item makes the binding line invalid: '%s'", lists[i]);
         check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
                   binds(&c, 0, "a", "key:J"),
               what);
@@ -476,7 +476,7 @@ static void test_items_and_numbers(void) {
         host_config_parse(&valid, text, NULL);
         for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++) {
             snprintf(text, sizeof(text), "%s = %s\n", settings[s][0], numbers[i]);
-            snprintf(what, sizeof(what), "V28 %s does not take %s", settings[s][1], numbers[i]);
+            snprintf(what, sizeof(what), "%s does not take %s", settings[s][1], numbers[i]);
             check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
                       same_config(&c, &valid),
                   what);
@@ -484,41 +484,41 @@ static void test_items_and_numbers(void) {
     }
 }
 
-/** V28: lines are judged against the final settings, each invalid one gives one report line, refused sections one. */
+/** Lines are judged against the final settings, each invalid one gives one report line, refused sections one. */
 static void test_line_reports(void) {
     HostConfig c;
     char reported[1024];
     check(parse_reported(&c, "[profile keyboard]\nrumble = maybe\nrumble = off\n", reported, sizeof(reported)) == 2 &&
               ignored_lines(reported, 2, 2) && ignored_lines(reported, 2, 3) && c.profiles[0].rumble,
-          "V28 each rumble line of a keyboard profile is reported once and changes nothing");
+          "each rumble line of a keyboard profile is reported once and changes nothing");
     check(host_config_parse(&c, "[profile new]\nrumble = off\ndevice = gamepad\n", NULL) == 0 && !c.profiles[2].rumble,
-          "V28 a rumble line is judged against a device line below it");
+          "a rumble line is judged against a device line below it");
     check(parse_reported(&c, "[profile gamepad]\nrumble = off\ndevice = keyboard\n", reported, sizeof(reported)) == 1 &&
               ignored_lines(reported, 1, 2) && c.profiles[1].rumble,
-          "V28 and is invalid when that line makes the profile a keyboard one");
+          "and is invalid when that line makes the profile a keyboard one");
     check(parse_reported(&c, "[profile gamepad]\nlayer.a = pad:west\nextension = classic\nextension = nunchuk\n",
                          reported, sizeof(reported)) == 0 &&
               binds(&c, 1, "layer.a", "pad:west"),
-          "V28 a layered line is judged against the last extension line");
+          "a layered line is judged against the last extension line");
     check(parse_reported(&c, "[profile gamepad]\nlayer.a = pad:west\nextension = classic\n", reported,
                          sizeof(reported)) == 1 &&
               strstr(reported, "bindings line 2: ") && binds(&c, 1, "layer.a", ""),
-          "V28 and is invalid when an extension line below it selects the Classic Controller");
+          "and is invalid when an extension line below it selects the Classic Controller");
     check(host_config_parse(&c, "[active]\n2 = gamepad\n[profile gamepad]\nchannel = 2\n", NULL) == 0 &&
               c.active[1] == 1,
-          "V28 an active line is judged against a channel line below it");
+          "an active line is judged against a channel line below it");
     check(parse_reported(&c,
                          "[nosuch]\na = b\nlonely\n[profile keyboard]\none = key:J\n[profile keyboard]\n"
                          "one = key:K\nlonely\n",
                          reported, sizeof(reported)) == 2 &&
               ignored_lines(reported, 2, 1) && ignored_lines(reported, 2, 6) && binds(&c, 0, "one", "key:J"),
-          "V28 a refused section header is reported once and the lines under it are not");
+          "a refused section header is reported once and the lines under it are not");
     check(parse_reported(&c, "a = key:J\n[profile keyboard]\nlonely\nnosuch = 1\n", reported, sizeof(reported)) == 3 &&
               ignored_lines(reported, 3, 1) && ignored_lines(reported, 3, 3) && ignored_lines(reported, 3, 4),
-          "V28 a line outside any section, one without '=' and an unknown key give one report line each");
+          "a line outside any section, one without '=' and an unknown key give one report line each");
 }
 
-/** V28: a binding line refused for the binding limit leaves every binding of the profile as it was. */
+/** A binding line refused for the binding limit leaves every binding of the profile as it was. */
 static void test_binding_limit(void) {
     static const char* const full[] = {"a", "b", "one", "two", "plus", "minus", "home", "up", "down"};
     static const char* const refused[] = {"left", "z", "roll.right", "layer.a"};
@@ -535,10 +535,10 @@ static void test_binding_limit(void) {
         snprintf(longer, sizeof(longer), "%s%s = key:1, key:2, key:3, key:4, key:5, key:6, key:7\n", text, refused[i]);
         check(parse_reported(&after, longer, reported, sizeof(reported)) == 1 &&
                   ignored_lines(reported, 1, lines + 1u) && strstr(reported, "too many bindings"),
-              "V28 a binding line past the limit is reported once");
+              "a binding line past the limit is reported once");
         check(same_binds(&before.profiles[0], &after.profiles[0]) && binds(&after, 0, "left", "key:J") &&
                   same_config(&before, &after),
-              "V28 a binding line past the limit leaves every target's bindings as they were");
+              "a binding line past the limit leaves every target's bindings as they were");
     }
     snprintf(longer, sizeof(longer), "%sleft = key:1, key:2\n", text);
     check(host_config_parse(&after, longer, NULL) == 0 && after.profiles[0].bind_count == HOST_BINDS_MAX &&
@@ -553,32 +553,32 @@ static void long_line(char* out, size_t size, const char* section, const char* v
     snprintf(out, size, "[%s]\n%s\n%s%*s%s\n", section, valid, head, blanks, "", tail);
 }
 
-/** V28: a line of 512 characters or more is invalid as a whole and never cut; one of 511 is taken. */
+/** A line of 512 characters or more is invalid as a whole and never cut; one of 511 is taken. */
 static void test_long_lines(void) {
     HostConfig c;
     char text[2048], reported[512];
     long_line(text, sizeof(text), "profile keyboard", "a = key:J", "a = key:K", ", key:L", 600);
     check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
               strstr(reported, "longer than 511 characters") && binds(&c, 0, "a", "key:J"),
-          "V28 an over-long binding line is reported once and changes nothing");
+          "an over-long binding line is reported once and changes nothing");
     long_line(text, sizeof(text), "profile keyboard", "roll_max = 120", "roll_max =", "60", 512);
     check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
               c.profiles[0].roll_max_deg == 120.0f,
-          "V28 a setting line of 512 characters is reported once and changes nothing");
+          "a setting line of 512 characters is reported once and changes nothing");
     long_line(text, sizeof(text), "profile keyboard", "roll_max = 120", "roll_max =", "60", 511);
     check(host_config_parse(&c, text, NULL) == 0 && c.profiles[0].roll_max_deg == 60.0f,
-          "V28 a setting line of 511 characters is taken");
+          "a setting line of 511 characters is taken");
     long_line(text, sizeof(text), "active", "1 = gamepad", "1 =", "keyboard", 600);
     check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
               c.active[0] == 1,
-          "V28 an over-long active line is reported once and changes nothing");
+          "an over-long active line is reported once and changes nothing");
     long_line(text, sizeof(text), "nosuch", "x = 1", "a = key:K", ", key:L", 600);
-    check(host_config_parse(&c, text, NULL) == 1, "V28 an over-long line of a refused section is not reported");
+    check(host_config_parse(&c, text, NULL) == 1, "an over-long line of a refused section is not reported");
     long_line(text, sizeof(text), "profile keyboard", "a = key:J", "# a comment", "end", 600);
     check(host_config_parse(&c, text, NULL) == 0, "a comment may have any length");
 }
 
-/** V28: the file written on first start, the Classic selection and the order of an extension line. */
+/** The file written on first start, the Classic selection and the order of an extension line. */
 static void test_written_file(void) {
     char dir[] = "/tmp/thawmere-host-input-XXXXXX";
     if (!mkdtemp(dir)) {
@@ -611,20 +611,20 @@ static void test_written_file(void) {
         line += len;
     }
     uncommented[n] = 0;
-    check(inactive, "V28 the written file has no active setting");
+    check(inactive, "the written file has no active setting");
     check(count_of(written, "\n#roll_hold = on\n") == 2 && count_of(written, "\n#roll.center = key:\\\n") == 1 &&
               count_of(written, "\n#layer.roll.center = pad:dpleft\n") == 1,
-          "V22b the written file names roll hold and both default bindings of roll.center");
+          "the written file names roll hold and both default bindings of roll.center");
     check(count_of(written, "\n#tilt = key:Left Ctrl\n") == 1 &&
               count_of(written, "\n#layer.pitch = pad:righty\n") == 1 && strstr(written, "pitch.up") &&
               strstr(written, "pitch.down"),
-          "V39 the written file names the new targets and their default bindings");
+          "the written file names the new targets and their default bindings");
     check(strstr(written, "An invalid line is reported and ignored") && !strstr(written, "keeps the default"),
-          "V28 the note in the written file does not promise the default");
+          "the note in the written file does not promise the default");
 
     FILE* report = tmpfile();
-    check(host_config_load(&c, path, report) == 0 && same_config(&c, &d), "V28 it reads back as the defaults");
-    check(*slurp(report, again, sizeof(again)) == 0, "V28 and no problem or line is reported");
+    check(host_config_load(&c, path, report) == 0 && same_config(&c, &d), "it reads back as the defaults");
+    check(*slurp(report, again, sizeof(again)) == 0, "and no problem or line is reported");
     fclose(report);
     check(host_config_parse(&c, uncommented, NULL) == 0 && same_config(&c, &d),
           "every commented line, uncommented, is a valid setting at its default");
@@ -648,15 +648,15 @@ static void test_written_file(void) {
                             "[profile gamepad]\nclassic.a = pad:south\nextension = classic\n[profile second]\n"
                             "device = gamepad\nextension = classic\n",
                             report) == 0,
-          "V28 selecting the Classic Controller is not a problem");
+          "selecting the Classic Controller is not a problem");
     check(count_of(slurp(report, again, sizeof(again)), "no Classic Controller support") == 1 &&
               count_of(again, "\n") == 1,
-          "V28 and writes the one Classic line");
+          "and writes the one Classic line");
     check(c.profiles[1].pointer == HOST_POINTER_MOUSE && !c.profiles[1].has_layer &&
               binds(&c, 1, "classic.b", "pad:south") && binds(&c, 1, "classic.zr", "pad:rshoulder") &&
               binds(&c, 1, "layer.gesture.pull", ""),
-          "V28 the one-to-one bindings, the mouse pointer and no gesture layer");
-    check(binds(&c, 1, "classic.a", "pad:south"), "V28 an extension line after a binding line keeps that binding");
+          "the one-to-one bindings, the mouse pointer and no gesture layer");
+    check(binds(&c, 1, "classic.a", "pad:south"), "an extension line after a binding line keeps that binding");
     check(host_config_parse(&c, "[profile gamepad]\nextension = classic\nlayer = pad:south\nlayer.a = pad:south\n",
                             NULL) == 2,
           "a Classic gamepad profile takes no gesture layer");
@@ -770,7 +770,7 @@ static void test_mouse_names(void) {
     check(host_config_parse(&c, "[profile keyboard]\none = mouse:?\n", NULL) == 1, "the parser refuses the name ?");
 }
 
-/** V21: every base input of the default gamepad profile gives exactly its function. */
+/** Every base input of the default gamepad profile gives exactly its function. */
 static void test_default_pad(void) {
     static const struct {
         HostPadButton button;
@@ -791,27 +791,27 @@ static void test_default_pad(void) {
                                                                     : 0u;
         check(s.buttons == base[i].buttons && held_gestures(&in) == gestures && s.stick[0] == 0 && s.stick[1] == 0 &&
                   s.classic_buttons == 0,
-              "V21 a base button gives exactly its function");
+              "a base button gives exactly its function");
         host_input_pad_button(&in, PAD_ID, base[i].button, false);
         samples(&in, 30);
     }
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LTRIGGER, 0.5f);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RTRIGGER, 0.5f);
     KpadHostSample s = samples(&in, 1);
-    check(s.buttons == 0, "V21 a trigger at half travel does not count");
+    check(s.buttons == 0, "a trigger at half travel does not count");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LTRIGGER, 0.6f);
     s = samples(&in, 1);
-    check(s.buttons == 0x2000u, "V21 the left trigger past half travel is Z");
+    check(s.buttons == 0x2000u, "the left trigger past half travel is Z");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RTRIGGER, 0.6f);
     s = samples(&in, 1);
-    check(s.buttons == (0x2000u | 0x0400u), "V21 the right trigger past half travel is B");
+    check(s.buttons == (0x2000u | 0x0400u), "the right trigger past half travel is B");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, -0.5f);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, -0.25f);
     s = samples(&in, 1);
-    check(near(s.stick[0], -0.5f) && near(s.stick[1], 0.25f), "V21 the left stick is the Nunchuk stick");
+    check(near(s.stick[0], -0.5f) && near(s.stick[1], 0.25f), "the left stick is the Nunchuk stick");
 }
 
-/** V22: the roll and the pointer under the layer, with config text whose profiles hold the roll or not. */
+/** The roll and the pointer under the layer, with config text whose profiles hold the roll or not. */
 static void check_layer_roll(const char* config_text, bool holds) {
     HostConfig c;
     HostInput in;
@@ -820,7 +820,7 @@ static void check_layer_roll(const char* config_text, bool holds) {
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
     KpadHostSample s = samples(&in, 200);
-    check(!s.pointer && near(s.roll, HALF_PI), "V22 the right stick turns the roll; an unused pointer stays off");
+    check(!s.pointer && near(s.roll, HALF_PI), "the right stick turns the roll; an unused pointer stays off");
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.4f);
     s = samples(&in, 10);
@@ -830,24 +830,24 @@ static void check_layer_roll(const char* config_text, bool holds) {
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, -1.0f);
     s = samples(&in, 200);
     check(s.pointer && s.pos[0] == x && near(s.roll, -HALF_PI),
-          "V22 under the layer the pointer keeps its position and on state while the roll turns");
+          "under the layer the pointer keeps its position and on state while the roll turns");
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
     s = samples(&in, 1);
-    check(s.pointer && s.pos[0] == x, "V22 the right stick click under the layer does not recenter");
+    check(s.pointer && s.pos[0] == x, "the right stick click under the layer does not recenter");
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, false);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
     s = samples(&in, 40);
-    check(s.roll == (holds ? -HALF_PI : 0), "V22 after release the roll stays with roll hold and returns to 0 without");
+    check(s.roll == (holds ? -HALF_PI : 0), "after release the roll stays with roll hold and returns to 0 without");
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_DPLEFT, true);
     s = samples(&in, 1);
-    check(s.buttons == 0, "V22 D-pad left under the layer gives no D-pad button");
+    check(s.buttons == 0, "D-pad left under the layer gives no D-pad button");
     s = samples(&in, 40);
-    check(s.buttons == 0 && s.roll == 0, "V22 and levels the roll");
+    check(s.buttons == 0 && s.roll == 0, "and levels the roll");
 }
 
-/** V22: the gesture layer of the default gamepad profile. */
+/** The gesture layer of the default gamepad profile. */
 static void test_layer(void) {
     static const struct {
         HostPadButton button;
@@ -862,17 +862,17 @@ static void test_layer(void) {
     start_pad(&in, NULL);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
     KpadHostSample s = samples(&in, 1);
-    check(is_rest(&s, 0), "V22 the layer input has no function of its own");
+    check(is_rest(&s, 0), "the layer input has no function of its own");
     for (size_t i = 0; i < sizeof(layered) / sizeof(layered[0]); i++) {
         const uint64_t fired = in.ch[0].gestures_fired;
         host_input_pad_button(&in, PAD_ID, layered[i].button, true);
         s = samples(&in, 60);
         check(s.buttons == 0 && held_gestures(&in) == 1u << layered[i].gesture,
-              "V22 a layered input gives its gesture and no base button");
-        check(in.ch[0].gestures_fired == fired + 1u, "V22 once per press");
+              "a layered input gives its gesture and no base button");
+        check(in.ch[0].gestures_fired == fired + 1u, "once per press");
         host_input_pad_button(&in, PAD_ID, layered[i].button, false);
         s = samples(&in, 40);
-        check(held_gestures(&in) == 0, "V22 released, the gesture ends");
+        check(held_gestures(&in) == 0, "released, the gesture ends");
     }
     host_input_pad_button(&in, PAD_ID, HOST_PAD_LSHOULDER, true);
     float low = 0, high = 0;
@@ -881,7 +881,7 @@ static void test_layer(void) {
         low = fminf(low, s.acc[1] + 1.0f);
         high = i >= 50 ? fmaxf(high, s.acc[1] + 1.0f) : high;
     }
-    check(low < -1.0f && high > 1.0f, "V22 the repeated motion goes on while held");
+    check(low < -1.0f && high > 1.0f, "the repeated motion goes on while held");
     host_input_pad_button(&in, PAD_ID, HOST_PAD_LSHOULDER, false);
 
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0.5f);
@@ -890,7 +890,7 @@ static void test_layer(void) {
     host_input_pad_button(&in, PAD_ID, HOST_PAD_LSTICK, true);
     s = samples(&in, 1);
     check(near(s.stick[0], 0.5f) && s.buttons == (0x2000u | 0x0400u) && held_gestures(&in) == 1u << HOST_GESTURE_SHAKE,
-          "V22 the left stick, Z, B and the left stick click still act under the layer");
+          "the left stick, Z, B and the left stick click still act under the layer");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LTRIGGER, 0);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RTRIGGER, 0);
@@ -904,7 +904,7 @@ static void test_layer(void) {
     host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
     s = samples(&in, 2);
-    check(s.buttons == 0x0800u && held_gestures(&in) == 0, "V22 a button pressed before the layer stays its base one");
+    check(s.buttons == 0x0800u && held_gestures(&in) == 0, "a button pressed before the layer stays its base one");
     host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, false);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
@@ -912,7 +912,7 @@ static void test_layer(void) {
     uint16_t buttons = 0, classic = 0;
     host_input_buttons_now(&in, 0, &buttons, &classic);
     check(s.buttons == 0 && buttons == 0 && held_gestures(&in) == 1u << HOST_GESTURE_PULL,
-          "V22 one pressed under the layer never gives the base button after the layer is released");
+          "one pressed under the layer never gives the base button after the layer is released");
     host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, false);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
     s = samples(&in, 1);
@@ -926,27 +926,27 @@ static void test_layer(void) {
     check(is_rest(&s, 0), "an input chosen as the layer input loses its own bindings");
 }
 
-/** V23: the right stick pointer is off until first used. */
+/** The right stick pointer is off until first used. */
 static void test_stick_pointer(void) {
     HostInput in;
     start_pad(&in, NULL);
     KpadHostSample s = samples(&in, 5);
-    check(!s.pointer, "V23 off before any input");
+    check(!s.pointer, "off before any input");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.1f);
     s = samples(&in, 5);
-    check(!s.pointer, "V23 a deflection inside the dead zone leaves it off");
+    check(!s.pointer, "a deflection inside the dead zone leaves it off");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.5f);
     s = samples(&in, 10);
-    check(s.pointer && near(s.pos[0], 0.1f) && s.pos[1] == 0, "V23 beyond it, on, starting from the centre");
+    check(s.pointer && near(s.pos[0], 0.1f) && s.pos[1] == 0, "beyond it, on, starting from the centre");
     const float x = s.pos[0];
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
     s = samples(&in, 50);
-    check(s.pointer && s.pos[0] == x, "V23 released, it stays on at the same position");
+    check(s.pointer && s.pos[0] == x, "released, it stays on at the same position");
     check(in.ch[0].pointer_samples == 60u, "the pointer-on host samples are counted");
     start_pad(&in, NULL);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
     s = samples(&in, 1);
-    check(s.pointer && s.pos[0] == 0 && s.pos[1] == 0, "V23 recenter alone turns it on at (0, 0)");
+    check(s.pointer && s.pos[0] == 0 && s.pos[1] == 0, "recenter alone turns it on at (0, 0)");
 }
 
 /** The active profile rule, the combining of devices, ignored inputs, the motor and the rumble setting. */
@@ -1015,10 +1015,10 @@ static void test_profiles(void) {
     host_config_parse(&c, "[profile gamepad]\nrumble = off\n", NULL);
     start_pad(&in, &c);
     host_input_set_motor(&in, 0, true);
-    check(!host_input_pad_rumble(&in, 0), "V24 with rumble off the gamepad is not told to rumble");
+    check(!host_input_pad_rumble(&in, 0), "with rumble off the gamepad is not told to rumble");
 }
 
-/** V26: a named active profile whose gamepad is absent is reported once each time that begins. */
+/** A named active profile whose gamepad is absent is reported once each time that begins. */
 static void test_fallback(void) {
     HostConfig c;
     host_config_parse(&c, "[active]\n1 = gamepad\n", NULL);
@@ -1032,16 +1032,16 @@ static void test_fallback(void) {
     host_input_set_live(&in, true);
     for (int i = 0; i < 100; i++)
         host_input_log_fallback(&in, report);
-    check(strcmp(host_input_active_name(&in, 0), "keyboard") == 0, "V26 the default rule applies");
-    check(count_of(slurp(report, text, sizeof(text)), "default rule") == 1, "V26 one line, however many samples");
+    check(strcmp(host_input_active_name(&in, 0), "keyboard") == 0, "the default rule applies");
+    check(count_of(slurp(report, text, sizeof(text)), "default rule") == 1, "one line, however many samples");
     fseek(report, 0, SEEK_END);
     host_input_pad_added(&in, PAD_ID);
     host_input_log_fallback(&in, report);
-    check(strcmp(host_input_active_name(&in, 0), "gamepad") == 0, "V26 the named profile is active again");
+    check(strcmp(host_input_active_name(&in, 0), "gamepad") == 0, "the named profile is active again");
     host_input_pad_removed(&in, PAD_ID);
     for (int i = 0; i < 10; i++)
         host_input_log_fallback(&in, report);
-    check(count_of(slurp(report, text, sizeof(text)), "default rule") == 2, "V26 one more when it leaves again");
+    check(count_of(slurp(report, text, sizeof(text)), "default rule") == 2, "one more when it leaves again");
     fclose(report);
 }
 
@@ -1215,7 +1215,7 @@ static float direct_stick_roll(const char* config_text, bool holds, float axis, 
     return samples(&in, n).roll;
 }
 
-/** V29: the roll maximum of 6.3 and 6.4. */
+/** The roll maximum, from the bindings file and by default. */
 static void test_roll_max(void) {
     KpadHostSample s;
     HostConfig c;
@@ -1223,9 +1223,9 @@ static void test_roll_max(void) {
 
     host_config_defaults(&c);
     check(c.profiles[0].roll_max_deg == 90.0f && c.profiles[1].roll_max_deg == 90.0f,
-          "V29 the default roll maximum of both profiles is 90 degrees");
+          "the default roll maximum of both profiles is 90 degrees");
     check(near_tight(key_roll("", true, "]", 300), HALF_PI) && near_tight(key_roll("", true, "[", 300), -HALF_PI),
-          "V29 with no setting a held roll binding stops at 90 degrees on either side");
+          "with no setting a held roll binding stops at 90 degrees on either side");
     host_config_parse(&c, HOLD_OFF, NULL);
     host_input_init(&in, &c);
     host_input_set_live(&in, true);
@@ -1233,58 +1233,58 @@ static void test_roll_max(void) {
     host_input_key(&in, "]", true);
     s = samples(&in, 300);
     check(near_tight(s.acc[0], 1.0f) && near_tight(s.acc[1], 0.0f) && s.acc[2] == 0,
-          "V29 the gravity direction at 90 degrees is (1, 0, 0)");
+          "the gravity direction at 90 degrees is (1, 0, 0)");
     host_input_key(&in, "]", false);
     host_input_key(&in, "[", true);
     s = samples(&in, 300);
-    check(near_tight(s.acc[0], -1.0f) && near_tight(s.acc[1], 0.0f), "V29 and (-1, 0, 0) on the other side");
+    check(near_tight(s.acc[0], -1.0f) && near_tight(s.acc[1], 0.0f), "and (-1, 0, 0) on the other side");
     host_input_key(&in, "[", false);
     int back = 0;
     while (s.roll != 0 && back < 100) {
         host_input_sample(&in, 0, &s);
         back++;
     }
-    check(s.roll == 0 && back <= 60, "V29 release returns the angle from the maximum to 0");
+    check(s.roll == 0 && back <= 60, "release returns the angle from the maximum to 0");
 
     check(near_tight(key_roll("", false, "]", 300), HALF_PI) &&
               near_tight(key_roll("[profile keyboard]\nroll_max = 180\n", false, "[", 400), -DEG(180)) &&
               near_tight(key_roll("[profile keyboard]\nroll_max = 45.5\n", false, "]", 400), DEG(45.5)),
-          "V29 with roll hold off a held binding stops at the same maximum");
+          "with roll hold off a held binding stops at the same maximum");
     check(near_tight(layered_stick_roll("", true, 1.0f, 300), HALF_PI) &&
               near_tight(layered_stick_roll("", true, -1.0f, 300), -HALF_PI) &&
               near_tight(direct_stick_roll("[profile gamepad]\nroll = pad:leftx\n", true, 1.0f, 300), HALF_PI),
-          "V29 with roll hold on a stick at full deflection stops at 90 degrees");
+          "with roll hold on a stick at full deflection stops at 90 degrees");
     check(near_tight(layered_stick_roll("[profile gamepad]\nroll_max = 180\n", true, 1.0f, 400), DEG(180)) &&
               near_tight(layered_stick_roll("[profile keyboard]\nroll_max = 45.5\n[profile gamepad]\nroll_max = 45.5\n",
                                             true, 1.0f, 400),
                          DEG(45.5)),
-          "V29 and at 180 and 45.5 degrees when set so");
+          "and at 180 and 45.5 degrees when set so");
     check(near_tight(layered_stick_roll("", false, 1.0f, 5), HALF_PI) &&
               near_tight(layered_stick_roll("", false, -1.0f, 5), -HALF_PI),
-          "V29 the default gamepad's right stick under the layer gives 90 degrees at full deflection");
-    check(near_tight(layered_stick_roll("", false, 0.5f, 5), HALF_PI / 2.0f), "V29 and 45 degrees at half deflection");
+          "the default gamepad's right stick under the layer gives 90 degrees at full deflection");
+    check(near_tight(layered_stick_roll("", false, 0.5f, 5), HALF_PI / 2.0f), "and 45 degrees at half deflection");
     check(near_tight(layered_stick_roll("", false, 0.06f, 5), 0.06f * HALF_PI),
-          "V29 a deflection just beyond the dead zone gives its share of the maximum, the dead zone not rescaled");
-    check(layered_stick_roll("", false, 0.04f, 5) == 0, "V29 inside the dead zone the angle stays 0");
+          "a deflection just beyond the dead zone gives its share of the maximum, the dead zone not rescaled");
+    check(layered_stick_roll("", false, 0.04f, 5) == 0, "inside the dead zone the angle stays 0");
     check(near_tight(direct_stick_roll("[profile gamepad]\nroll = pad:leftx\n", false, 1.0f, 5), HALF_PI) &&
               near_tight(direct_stick_roll("[profile gamepad]\nroll = pad:leftx\n", false, 0.5f, 5), HALF_PI / 2.0f),
-          "V29 a profile binding the roll axis directly gives 90 degrees and 45");
+          "a profile binding the roll axis directly gives 90 degrees and 45");
 
     check(near_tight(key_roll("[profile keyboard]\nroll_max = 180\n", true, "]", 400), DEG(180)) &&
               near_tight(key_roll("[profile keyboard]\nroll_max = 180\n", true, "[", 400), -DEG(180)),
-          "V29 with roll_max = 180 a held binding reaches 180 degrees on either side");
+          "with roll_max = 180 a held binding reaches 180 degrees on either side");
     check(near_tight(layered_stick_roll("[profile gamepad]\nroll_max = 180\n", false, 1.0f, 5), DEG(180)) &&
               near_tight(layered_stick_roll("[profile gamepad]\nroll_max = 180\n", false, 0.5f, 5), DEG(90)) &&
               near_tight(direct_stick_roll("[profile gamepad]\nroll_max = 180\nroll = pad:leftx\n", false, 1.0f, 5),
                          DEG(180)),
-          "V29 and a stick axis gives 180 at full deflection");
+          "and a stick axis gives 180 at full deflection");
     check(near_tight(key_roll("[profile keyboard]\nroll_max = 45.5\n", true, "]", 400), DEG(45.5)) &&
               near_tight(layered_stick_roll("[profile keyboard]\nroll_max = 45.5\n[profile gamepad]\nroll_max = 45.5\n",
                                             false, 1.0f, 5),
                          DEG(45.5)),
-          "V29 a fractional maximum of 45.5 gives 45.5 degrees");
+          "a fractional maximum of 45.5 gives 45.5 degrees");
     check(near_tight(key_roll("[profile keyboard]\nroll_max = 1\n", true, "]", 400), DEG(1)),
-          "V29 the lowest maximum is 1 degree");
+          "the lowest maximum is 1 degree");
 
     host_config_parse(&c, "[profile keyboard]\nroll_max = 180\n", NULL);
     host_input_init(&in, &c);
@@ -1293,9 +1293,9 @@ static void test_roll_max(void) {
     host_input_key(&in, "]", true);
     s = samples(&in, 400);
     check(near_tight(s.acc[0], 0.0f) && near_tight(s.acc[1], 1.0f) && s.acc[2] == 0,
-          "V29 the gravity direction at 180 degrees is (0, 1, 0)");
+          "the gravity direction at 180 degrees is (0, 1, 0)");
     check(near_tight(cosf(s.roll), -1.0f) && near_tight(-sinf(s.roll), 0.0f),
-          "V29 host side: the roll fed to KPAD at 180 degrees gives (cos, -sin) = (-1, 0); KPAD itself is checked in "
+          "host side: the roll fed to KPAD at 180 degrees gives (cos, -sin) = (-1, 0); KPAD itself is checked in "
           "the kpad test");
 
     static const char* const bad[] = {"0", "181", "-5", "word", "nan", "", "90x", "0.9", "0x2D", "inf"};
@@ -1308,18 +1308,18 @@ static void test_roll_max(void) {
         fclose(report);
         check(problems == 1 && strstr(reported, "line 2") && strstr(reported, "roll_max") &&
                   c.profiles[0].roll_max_deg == 90.0f,
-              "V29 an invalid roll maximum alone in the profile is reported once and 90 degrees is used");
+              "an invalid roll maximum alone in the profile is reported once and 90 degrees is used");
         snprintf(text, sizeof(text), "[profile keyboard]\nroll_max = 120\nroll_max = %s\n", bad[i]);
         check(parse_reported(&c, text, reported, sizeof(reported)) == 1 && ignored_lines(reported, 1, 3) &&
                   c.profiles[0].roll_max_deg == 120.0f && near_tight(key_roll(text, true, "]", 400), DEG(120)),
-              "V29 after a valid line of 120 an invalid line is reported and 120 kept");
+              "after a valid line of 120 an invalid line is reported and 120 kept");
     }
     host_config_parse(&c, "[profile keyboard]\nroll_max = 0\n", NULL);
     host_input_init(&in, &c);
     host_input_set_live(&in, true);
     host_input_advance(&in, DT);
     host_input_key(&in, "]", true);
-    check(near_tight(samples(&in, 300).roll, HALF_PI), "V29 the game still starts and the default applies");
+    check(near_tight(samples(&in, 300).roll, HALF_PI), "the game still starts and the default applies");
 
     const char* two = "[profile keyboard]\nroll_max = 60\n[profile gamepad]\nroll_max = 120\n";
     parse_roll_config(&c, two, false);
@@ -1327,18 +1327,18 @@ static void test_roll_max(void) {
     host_input_set_live(&in, true);
     host_input_advance(&in, DT);
     host_input_key(&in, "]", true);
-    check(near_tight(samples(&in, 300).roll, DEG(60)), "V29 a keyboard profile alone stops at its 60 degrees");
+    check(near_tight(samples(&in, 300).roll, DEG(60)), "a keyboard profile alone stops at its 60 degrees");
     host_input_pad_added(&in, PAD_ID);
     check(near_tight(samples(&in, 300).roll, DEG(120)),
-          "V29 with the keyboard at 60 and a gamepad at 120 on one channel the combined angle stops at 120");
+          "with the keyboard at 60 and a gamepad at 120 on one channel the combined angle stops at 120");
     host_input_pad_removed(&in, PAD_ID);
-    check(near_tight(samples(&in, 1).roll, DEG(60)), "V29 when the gamepad goes away the angle is bounded by 60 again");
+    check(near_tight(samples(&in, 1).roll, DEG(60)), "when the gamepad goes away the angle is bounded by 60 again");
     host_input_key(&in, "]", false);
     host_input_pad_added(&in, PAD_ID);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
     check(near_tight(samples(&in, 5).roll, DEG(120)),
-          "V29 the stick of the 120 degree profile gives 120 although the keyboard is set to 60");
+          "the stick of the 120 degree profile gives 120 although the keyboard is set to 60");
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
 
@@ -1348,7 +1348,7 @@ static void test_roll_max(void) {
     host_input_pad_added(&in, PAD_ID);
     host_input_advance(&in, DT);
     host_input_key(&in, "]", true);
-    check(near_tight(samples(&in, 300).roll, DEG(60)), "V29 profiles on other channels do not raise the maximum");
+    check(near_tight(samples(&in, 300).roll, DEG(60)), "profiles on other channels do not raise the maximum");
 
     host_input_init(&in, NULL);
     host_input_set_live(&in, true);
@@ -1364,16 +1364,16 @@ static void test_roll_max(void) {
         base = in.ch[0].angles[HOST_ROLL].value;
     }
     check(near_tight(base, HALF_PI) && top > HALF_PI + 0.7f && top <= HALF_PI + 0.8f + TIGHT,
-          "V29 a twist gesture at the maximum adds its motion on top of the maximum");
+          "a twist gesture at the maximum adds its motion on top of the maximum");
     check(near_tight(s.acc[0], sinf(s.roll)) && near_tight(s.acc[1], -cosf(s.roll)),
-          "V29 and the gravity direction follows the combined angle");
+          "and the gravity direction follows the combined angle");
 
     host_input_init(&in, NULL);
     host_input_set_live(&in, true);
     host_input_advance(&in, DT);
     check(host_input_set_script(&in, "10:roll=3"), "a script with a large roll item parses");
     host_input_script_sample(&in, 15, 0, &s);
-    check(s.roll == 3.0f, "V29 the scripted controller's roll item keeps its own value above the maximum");
+    check(s.roll == 3.0f, "the scripted controller's roll item keeps its own value above the maximum");
 
     HostConfig w;
     char written[FILE_MAX];
@@ -1385,7 +1385,7 @@ static void test_roll_max(void) {
     fclose(f);
     check(count_of(written, "#roll_max = 135.5\n") == 1 && count_of(written, "#roll_max = 90\n") == 1 &&
               strstr(written, "\nroll_max") == NULL,
-          "V29 the written file lists the roll maximum of every profile as a comment");
+          "the written file lists the roll maximum of every profile as a comment");
 }
 
 /** Samples channel 1 for one period, as the sampling clock does. */
@@ -1432,34 +1432,33 @@ static float turn_by_stick(HostInput* in, float axis, int n) {
     return roll;
 }
 
-/** V22b: with roll hold on the angle stays where it was left. */
+/** With roll hold on the angle stays where it was left. */
 static void test_roll_hold(void) {
     HostInput in;
     start_roll(&in, "", true);
     const float key = turn_by_key(&in, "]", 20);
     KpadHostSample s = periods(&in, 1000);
-    check(near(key, 0.4f) && s.roll == key, "V22b turned by a key and released, the angle stays");
+    check(near(key, 0.4f) && s.roll == key, "turned by a key and released, the angle stays");
     check(near(s.acc[0], sinf(key)) && near(s.acc[1], -cosf(key)) && s.acc[2] == 0,
-          "V22b the gravity direction matches the kept angle");
-    check(
-        near(cosf(s.roll), cosf(0.4f)) && near(-sinf(s.roll), -sinf(0.4f)),
-        "V22b host side: the roll fed to KPAD gives the horizon of the kept angle; KPAD itself is checked in the kpad "
-        "test");
+          "the gravity direction matches the kept angle");
+    check(near(cosf(s.roll), cosf(0.4f)) && near(-sinf(s.roll), -sinf(0.4f)),
+          "host side: the roll fed to KPAD gives the horizon of the kept angle; KPAD itself is checked in the kpad "
+          "test");
     const float stick = turn_by_stick(&in, -1.0f, 30);
     check(near(stick, -0.2f) && periods(&in, 1000).roll == stick,
-          "V22b a fully deflected stick turns at the speed of a key, and the angle stays");
+          "a fully deflected stick turns at the speed of a key, and the angle stays");
 
     check(near_tight(turn_by_key(&in, "]", 300), HALF_PI) && near_tight(turn_by_key(&in, "[", 300), -HALF_PI),
-          "V22b a held key reaches the maximum on either side and stops there");
+          "a held key reaches the maximum on either side and stops there");
     check(near_tight(turn_by_stick(&in, 1.0f, 300), HALF_PI) && near_tight(turn_by_stick(&in, -1.0f, 300), -HALF_PI),
-          "V22b and so does a fully deflected stick");
+          "and so does a fully deflected stick");
 
     start_roll(&in, "", true);
     const float half = turn_by_stick(&in, 0.5f, 20);
-    check(half > 0 && half < 0.4f - EPS, "V22b half deflection turns slower than full");
+    check(half > 0 && half < 0.4f - EPS, "half deflection turns slower than full");
     check(turn_by_stick(&in, 0, 1000) == half && turn_by_stick(&in, 0.1f, 1000) == half &&
               turn_by_stick(&in, -0.15f, 1000) == half,
-          "V22b a centred stick and one inside the dead zone leave the angle alone");
+          "a centred stick and one inside the dead zone leave the angle alone");
     float slower = 0;
     bool grows = true;
     for (int i = 16; i <= 100; i++) {
@@ -1468,32 +1467,32 @@ static void test_roll_hold(void) {
         grows = grows && faster > slower;
         slower = faster;
     }
-    check(grows && near(slower, 0.02f), "V22b the speed grows with the deflection up to that of a key");
+    check(grows && near(slower, 0.02f), "the speed grows with the deflection up to that of a key");
 
     start_roll(&in, "", true);
     const float kept = turn_by_key(&in, "]", 20);
     host_input_key(&in, "[", true);
-    check(turn_by_key(&in, "]", 100) == kept, "V22b opposite keys leave the angle alone");
-    check(turn_by_stick(&in, 1.0f, 100) == kept, "V22b and so do a key and a stick that cancel out");
+    check(turn_by_key(&in, "]", 100) == kept, "opposite keys leave the angle alone");
+    check(turn_by_stick(&in, 1.0f, 100) == kept, "and so do a key and a stick that cancel out");
     host_input_key(&in, "[", false);
     turn_by_key(&in, "Backspace", 5);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
     s = periods(&in, 100);
-    check(s.pointer && s.roll == kept, "V22b pointer recenter leaves the angle alone");
+    check(s.pointer && s.roll == kept, "pointer recenter leaves the angle alone");
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, false);
     host_input_key(&in, "Tab", true);
     check(periods(&in, 15).roll > kept + 0.7f, "a twist gesture adds to the kept angle");
     host_input_key(&in, "Tab", false);
-    check(periods(&in, 100).roll == kept, "V22b after a twist gesture the angle is what it was");
+    check(periods(&in, 100).roll == kept, "after a twist gesture the angle is what it was");
 }
 
-/** V22b: roll.center brings a kept angle back to 0. */
+/** The binding roll.center brings a kept angle back to 0. */
 static void test_roll_center(void) {
     HostInput in;
     start_roll(&in, "", true);
     turn_by_key(&in, "]", 30);
     float before = turn_by_key(&in, "\\", 1);
-    check(near(before, 0.54f), "V22b the backslash key starts a return at the speed of the return without hold");
+    check(near(before, 0.54f), "the backslash key starts a return at the speed of the return without hold");
     int steps = 1;
     bool falls = true;
     while (before != 0 && steps < 100) {
@@ -1502,48 +1501,48 @@ static void test_roll_center(void) {
         before = now;
         steps++;
     }
-    check(falls && steps >= 9 && steps <= 11, "V22b a tap returns the angle to 0 over several samples");
-    check(periods(&in, 1000).roll == 0, "V22b and it stays there");
+    check(falls && steps >= 9 && steps <= 11, "a tap returns the angle to 0 over several samples");
+    check(periods(&in, 1000).roll == 0, "and it stays there");
 
     turn_by_key(&in, "]", 30);
     host_input_key(&in, "\\", true);
-    check(periods(&in, 30).roll == 0, "V22b a held press returns the angle too");
+    check(periods(&in, 30).roll == 0, "a held press returns the angle too");
     check(near(turn_by_key(&in, "]", 30), 0.6f) && near(periods(&in, 100).roll, 0.6f),
-          "V22b a press still held does not act again");
+          "a press still held does not act again");
     host_input_key(&in, "\\", false);
 
     before = turn_by_key(&in, "\\", 3);
     const float after = turn_by_key(&in, "]", 5);
     check(near(after, before + 0.1f) && periods(&in, 100).roll == after,
-          "V22b a key pressed during the return takes over from the angle reached");
+          "a key pressed during the return takes over from the angle reached");
     before = turn_by_key(&in, "\\", 3);
     const float stick = turn_by_stick(&in, 1.0f, 5);
-    check(near(stick, before + 0.1f) && periods(&in, 100).roll == stick, "V22b and so does a stick");
+    check(near(stick, before + 0.1f) && periods(&in, 100).roll == stick, "and so does a stick");
 
     host_input_key(&in, "]", true);
     before = periods(&in, 5).roll;
     host_input_key(&in, "\\", true);
-    check(near(periods(&in, 5).roll, before + 0.1f), "V22b with a turning key already held the angle goes on turning");
+    check(near(periods(&in, 5).roll, before + 0.1f), "with a turning key already held the angle goes on turning");
     host_input_key(&in, "\\", false);
     host_input_key(&in, "]", false);
-    check(near(periods(&in, 100).roll, before + 0.1f), "V22b and stays after the release");
+    check(near(periods(&in, 100).roll, before + 0.1f), "and stays after the release");
 
     host_input_key(&in, "]", true);
     host_input_key(&in, "[", true);
     turn_by_key(&in, "\\", 1);
-    check(periods(&in, 100).roll == 0, "V22b opposite keys held do not stop the return");
+    check(periods(&in, 100).roll == 0, "opposite keys held do not stop the return");
     host_input_key(&in, "]", false);
     host_input_key(&in, "[", false);
 
     turn_by_key(&in, "]", 30);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_DPLEFT, true);
     KpadHostSample s = periods(&in, 50);
-    check(s.buttons == 0x0001u && near(s.roll, 0.6f), "V22b D-pad left alone is still the D-pad");
+    check(s.buttons == 0x0001u && near(s.roll, 0.6f), "D-pad left alone is still the D-pad");
     host_input_pad_button(&in, PAD_ID, HOST_PAD_DPLEFT, false);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_DPLEFT, true);
     s = periods(&in, 50);
-    check(s.buttons == 0 && s.roll == 0, "V22b the layer with D-pad left levels the roll");
+    check(s.buttons == 0 && s.roll == 0, "the layer with D-pad left levels the roll");
 
     start_roll(&in, "[profile keyboard]\nroll.center = none\n", false);
     before = turn_by_key(&in, "]", 30);
@@ -1556,7 +1555,7 @@ static void test_roll_center(void) {
     check(near(periods(&in, 10).roll, 0.6f), "a press released before the next sample does nothing");
 }
 
-/** V22b: what levels the angle at once and what does not. */
+/** What levels the angle at once and what does not. */
 static void test_roll_reset(void) {
     HostInput in;
     start_roll(&in, "[profile keyboard]\nchannel = 2\n", true);
@@ -1567,27 +1566,27 @@ static void test_roll_reset(void) {
     host_input_advance(&in, DT);
     KpadHostSample s;
     host_input_sample(&in, 0, &s);
-    check(s.roll == 0 && periods(&in, 10).roll == 0, "V22b the angle is 0 after the device went away and came back");
+    check(s.roll == 0 && periods(&in, 10).roll == 0, "the angle is 0 after the device went away and came back");
 
     turn_by_stick(&in, 1.0f, 30);
     host_input_pad_removed(&in, PAD_ID);
-    check(period(&in).roll == 0, "V22b and in a sample taken while the device is away");
+    check(period(&in).roll == 0, "and in a sample taken while the device is away");
 
     start_roll(&in, "", false);
     turn_by_key(&in, "]", 30);
     host_input_advance(&in, DT);
-    check(period(&in).roll == 0, "V22b the angle is 0 after the game disconnected the channel");
+    check(period(&in).roll == 0, "the angle is 0 after the game disconnected the channel");
     turn_by_key(&in, "]", 30);
     turn_by_key(&in, "\\", 2);
     host_input_advance(&in, DT);
     host_input_key(&in, "]", true);
-    check(near(period(&in).roll, 0.02f), "V22b and a running return has ended");
+    check(near(period(&in).roll, 0.02f), "and a running return has ended");
     host_input_key(&in, "]", false);
 
     turn_by_key(&in, "]", 30);
     host_input_set_live(&in, false);
     host_input_set_live(&in, true);
-    check(period(&in).roll == 0, "V22b the angle is 0 after live input started again");
+    check(period(&in).roll == 0, "the angle is 0 after live input started again");
 
     start_roll(&in, "", true);
     host_input_key(&in, "]", true);
@@ -1600,10 +1599,10 @@ static void test_roll_reset(void) {
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
     host_input_mouse_move(&in, -1.0f, -1.0f, 0, 0, 0, 0);
-    check(near(held, 0.6f) && periods(&in, 100).roll == held, "V22b every input released at once keeps the angle");
+    check(near(held, 0.6f) && periods(&in, 100).roll == held, "every input released at once keeps the angle");
 }
 
-/** V22b: several profiles on one channel, the keyboard with roll hold on and the gamepad with it off or on. */
+/** Several profiles on one channel, the keyboard with roll hold on and the gamepad with it off or on. */
 static void test_roll_profiles(void) {
     static const char* const pad_off = "roll_hold = off\n";
     static const char* const keyboard_off = "[profile keyboard]\nroll_hold = off\n";
@@ -1612,64 +1611,64 @@ static void test_roll_profiles(void) {
     host_input_key(&in, "]", true);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, -0.5f);
     check(near_tight(periods(&in, 10).roll, -HALF_PI / 2.0f),
-          "V22b a stick with hold off sets the angle while a hold-on key is held");
+          "a stick with hold off sets the angle while a hold-on key is held");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0);
     host_input_key(&in, "]", false);
-    check(periods(&in, 100).roll == 0, "V22b released together, the angle the stick set returns to 0");
+    check(periods(&in, 100).roll == 0, "released together, the angle the stick set returns to 0");
     const float kept = turn_by_key(&in, "]", 20);
-    check(near(kept, 0.4f) && periods(&in, 100).roll == kept, "V22b after a turn by the hold-on profile it stays");
+    check(near(kept, 0.4f) && periods(&in, 100).roll == kept, "after a turn by the hold-on profile it stays");
     check(near_tight(turn_by_stick(&in, 0.5f, 10), HALF_PI / 2.0f) && periods(&in, 100).roll == 0,
-          "V22b a hold-off stick deflected and released after it returns the angle to 0");
+          "a hold-off stick deflected and released after it returns the angle to 0");
 
     start_roll(&in, keyboard_off, true);
     check(near(turn_by_key(&in, "]", 20), 0.4f) && periods(&in, 100).roll == 0,
-          "V22b after a turn by the hold-off profile alone the angle returns");
+          "after a turn by the hold-off profile alone the angle returns");
     turn_by_stick(&in, 1.0f, 20);
     check(turn_by_key(&in, "]", 20) > 0.7f && periods(&in, 100).roll == 0,
-          "V22b also when the hold-on profile turned it before");
+          "also when the hold-on profile turned it before");
     host_input_key(&in, "]", true);
     const float both = turn_by_stick(&in, 1.0f, 20);
     host_input_key(&in, "]", false);
     check(near(both, 0.4f) && periods(&in, 100).roll == both,
-          "V22b both together turn at the speed of one key, and the angle stays");
+          "both together turn at the speed of one key, and the angle stays");
     host_input_key(&in, "[", true);
-    check(turn_by_stick(&in, 1.0f, 20) == both, "V22b inputs of two profiles that cancel out do not turn it");
+    check(turn_by_stick(&in, 1.0f, 20) == both, "inputs of two profiles that cancel out do not turn it");
     host_input_key(&in, "[", false);
-    check(periods(&in, 100).roll == both, "V22b nor change whether it is held");
+    check(periods(&in, 100).roll == both, "nor change whether it is held");
     check(turn_by_key(&in, "\\", 1) < both && periods(&in, 100).roll == 0,
-          "V22b roll.center of a hold-off profile levels an angle the other one holds");
+          "roll.center of a hold-off profile levels an angle the other one holds");
 
     const float left = turn_by_stick(&in, 1.0f, 20);
     host_input_pad_removed(&in, PAD_ID);
     check(near(left, 0.4f) && periods(&in, 100).roll == left,
-          "V22b the angle stays when the gamepad that turned it is unplugged beside the keyboard");
+          "the angle stays when the gamepad that turned it is unplugged beside the keyboard");
 
     start_roll(&in, "roll_max = 120\n[profile keyboard]\nroll_max = 60\n", true);
     check(near_tight(turn_by_stick(&in, 1.0f, 300), DEG(120)) && near_tight(periods(&in, 100).roll, DEG(120)),
           "the larger maximum bounds a kept angle");
     host_input_pad_removed(&in, PAD_ID);
     check(near_tight(period(&in).roll, DEG(60)) && near_tight(periods(&in, 100).roll, DEG(60)),
-          "V22b a kept angle of 120 becomes 60 at once when the profile with 120 goes away");
+          "a kept angle of 120 becomes 60 at once when the profile with 120 goes away");
 }
 
-/** V22b: roll_hold and roll.center in the bindings file. */
+/** The settings roll_hold and roll.center in the bindings file. */
 static void test_roll_hold_file(void) {
     HostConfig c;
     char reported[512];
     check(host_config_parse(&c, "[profile keyboard]\nroll_max = 90\n[profile second]\ndevice = gamepad\n", NULL) == 0 &&
               c.profiles[0].roll_hold && c.profiles[1].roll_hold && c.profiles[2].roll_hold &&
               binds(&c, 0, "roll.center", "key:\\") && binds(&c, 1, "layer.roll.center", "pad:dpleft"),
-          "V22b a file without the line gets roll hold and the default bindings of roll.center");
+          "a file without the line gets roll hold and the default bindings of roll.center");
     check(host_config_parse(&c, "[profile keyboard]\nroll_hold = off\n", NULL) == 0 && !c.profiles[0].roll_hold &&
               c.profiles[1].roll_hold,
           "roll hold is set per profile");
     check(parse_reported(&c, "[profile keyboard]\nroll_hold = 1\n", reported, sizeof(reported)) == 1 &&
               ignored_lines(reported, 1, 2) && c.profiles[0].roll_hold,
-          "V22b an invalid roll_hold line is reported and ignored");
+          "an invalid roll_hold line is reported and ignored");
     check(parse_reported(&c, "[profile keyboard]\nroll_hold = off\nroll_hold = yes\n", reported, sizeof(reported)) ==
                   1 &&
               ignored_lines(reported, 1, 3) && !c.profiles[0].roll_hold,
-          "V22b after a valid line the valid value stays");
+          "after a valid line the valid value stays");
 }
 
 /** Starts input in the window mode with the bindings file text and no gamepad, and takes one sample. */
@@ -1681,7 +1680,7 @@ static void start_keyboard(HostInput* in, const char* text) {
     period(in);
 }
 
-/** Returns the push waveform of 6.5 for sample i of n at peak 1. */
+/** Returns the push waveform for sample i of n at peak 1. */
 static double wave(uint32_t i, uint32_t n) {
     const double pi = 3.14159265358979323846;
     const uint32_t h = n / 2u;
@@ -1735,7 +1734,7 @@ static KpadHostSample tap(HostInput* in, const char* key) {
     return s;
 }
 
-/** V30: push, pull, left and right move both hands. */
+/** Push, pull, left and right move both hands. */
 static void test_both_hands(void) {
     static const struct {
         const char* name;
@@ -1756,7 +1755,7 @@ static void test_both_hands(void) {
                          "%s.peak = 1.5\n",
                          hands == 2 ? "nunchuk" : "none", moves[m].name, moves[m].name, n, moves[m].name);
                 start_keyboard(&in, text);
-                check(all_still(&in, 5), "V30 before a gesture the samples rest");
+                check(all_still(&in, 5), "before a gesture the samples rest");
                 host_input_key(&in, "P", true);
                 bool good = true;
                 bool wider = true;
@@ -1765,11 +1764,11 @@ static void test_both_hands(void) {
                     good = is_motion(&s, moves[m].gesture, 1.5, i, n, hands) && good;
                     wider = fabsf(s.acc[0]) > fabsf(s.acc[2]) && wider;
                 }
-                check(good, hands == 2 ? "V30 both hands move by the waveform in the same samples"
-                                       : "V30 without a Nunchuk the Remote alone moves");
+                check(good, hands == 2 ? "both hands move by the waveform in the same samples"
+                                       : "without a Nunchuk the Remote alone moves");
                 check(wider == (moves[m].gesture >= HOST_GESTURE_LEFT),
-                      "V30 left and right move more sideways than forward in every sample");
-                check(all_still(&in, 30), "V30 after it the samples rest, held or not");
+                      "left and right move more sideways than forward in every sample");
+                check(all_still(&in, 30), "after it the samples rest, held or not");
             }
         }
     }
@@ -1777,10 +1776,10 @@ static void test_both_hands(void) {
     const HostGestureSetting* g = in.config.gestures;
     for (int i = HOST_GESTURE_PUSH; i <= HOST_GESTURE_RIGHT; i++)
         check(g[i].peak == (i >= HOST_GESTURE_LEFT ? 2.6f : 2.0f) && g[i].samples == 20u,
-              "V30 the default peaks and samples");
+              "the default peaks and samples");
 }
 
-/** V30: the gestures the revision does not name keep their samples. */
+/** The other gestures keep their samples. */
 static void test_other_gestures(void) {
     static const struct {
         const char* key;
@@ -1801,9 +1800,9 @@ static void test_other_gestures(void) {
             good = good && near(s.acc[0], sinf(roll)) && near(s.acc[1], down - cosf(roll)) && near(s.acc[2], back) &&
                    s.ext_acc[0] == 0 && s.ext_acc[1] == -1.0f && s.ext_acc[2] == 0 && near(s.roll, roll);
         }
-        check(good, "V30 the other gestures give the samples they gave before");
+        check(good, "the other gestures give the samples they gave before");
         host_input_key(&in, others[k].key, false);
-        check(all_still(&in, 3), "V30 and end at rest");
+        check(all_still(&in, 3), "and end at rest");
     }
     HostInput in;
     start_keyboard(&in, "");
@@ -1812,7 +1811,7 @@ static void test_other_gestures(void) {
     period(&in);
     const KpadHostSample s = period(&in);
     check(s.acc[2] < -0.5f && s.ext_acc[2] < -0.5f && s.acc[1] > -0.8f && s.ext_acc[1] == -1.0f,
-          "V30 another gesture adds to a running pull, on the Remote alone");
+          "another gesture adds to a running pull, on the Remote alone");
 }
 
 /** Returns whether s is at rest except for sample i of a Nunchuk shake of peak and hz at 100 samples per second. */
@@ -1826,7 +1825,7 @@ static bool is_shake(const KpadHostSample* s, double peak, double hz, int i) {
            near(s->ext_acc[2], (float)(0.7 * peak * cos(a)));
 }
 
-/** V37: the waveform of the Nunchuk shake, its start, its end and its settings. */
+/** The waveform of the Nunchuk shake, its start, its end and its settings. */
 static void test_shake_wave(void) {
     static const struct {
         const char* text;
@@ -1842,17 +1841,17 @@ static void test_shake_wave(void) {
                 const KpadHostSample s = period(&in);
                 good = is_shake(&s, cases[k].peak, cases[k].hz, i) && good;
             }
-            check(good, "V37 held, the Nunchuk alone follows the waveform, each press from t = 0");
+            check(good, "held, the Nunchuk alone follows the waveform, each press from t = 0");
             host_input_key(&in, "C", false);
             const KpadHostSample s = period(&in);
-            check(is_rest(&s, 0), "V37 the first sample after the release is at rest");
+            check(is_rest(&s, 0), "the first sample after the release is at rest");
         }
     }
     HostInput in;
     KpadHostSample s;
     start_keyboard(&in, "[profile keyboard]\nextension = none\n");
     host_input_key(&in, "C", true);
-    check(all_still(&in, 40), "V37 without a Nunchuk nothing moves");
+    check(all_still(&in, 40), "without a Nunchuk nothing moves");
     host_input_init(&in, NULL);
     check(host_input_set_script(&in, "0:ext=none,1:gesture=shake"), "a script shakes without a Nunchuk");
     bool rest = true;
@@ -1861,10 +1860,10 @@ static void test_shake_wave(void) {
         host_input_script_sample(&in, i, 0, &s);
         rest = is_rest(&s, 0) && rest;
     }
-    check(rest, "V37 nor in a script");
+    check(rest, "nor in a script");
 }
 
-/** V37: at the defaults every held sample is strong enough and no axis goes too far, whatever the sampling rate. */
+/** At the defaults every held sample stays within the bounds of the shake waveform, whatever the sampling rate. */
 static void test_shake_strength(void) {
     static const int rates[] = {60, 100, 200};
     for (size_t k = 0; k < sizeof(rates) / sizeof(rates[0]); k++) {
@@ -1883,8 +1882,8 @@ static void test_shake_strength(void) {
             bounded = bounded && fabsf(e[0]) <= peak + EPS && fabsf(e[2]) <= 0.7f * peak + EPS &&
                       up >= (0.775f - 0.175f) * peak - EPS && up <= (0.775f + 0.175f) * peak + EPS;
         }
-        check(strong, "V37 every held sample has at least the waveform's least sum over the three axes");
-        check(bounded, "V37 every axis stays within the waveform's range");
+        check(strong, "every held sample has at least the waveform's least sum over the three axes");
+        check(bounded, "every axis stays within the waveform's range");
     }
 }
 
@@ -1898,14 +1897,14 @@ static HostGesture shoved(float x, float y) {
     period(&in);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_EAST, true);
     const KpadHostSample s = period(&in);
-    check(near(s.stick[0], x) && near(s.stick[1], y), "V31 the stick keeps working as a stick");
+    check(near(s.stick[0], x) && near(s.stick[1], y), "the stick keeps working as a stick");
     for (int g = 0; g < HOST_GESTURE_COUNT; g++)
         if (in.ch[0].fired_by[g] == 1 && in.ch[0].gestures_fired == 1)
             return (HostGesture)g;
     return HOST_GESTURE_COUNT;
 }
 
-/** V31: the shove's direction. */
+/** The shove's direction. */
 static void test_shove(void) {
     static const struct {
         float x, y;
@@ -1920,7 +1919,7 @@ static void test_shove(void) {
         {0.5f, 0.5f, HOST_GESTURE_PUSH},    {-0.5f, -0.5f, HOST_GESTURE_PULL},
     };
     for (size_t i = 0; i < sizeof(sticks) / sizeof(sticks[0]); i++)
-        check(shoved(sticks[i].x, sticks[i].y) == sticks[i].gesture, "V31 the stick chooses the shove's direction");
+        check(shoved(sticks[i].x, sticks[i].y) == sticks[i].gesture, "the stick chooses the shove's direction");
 
     HostInput in;
     start_keyboard(&in, "[gestures]\nright.peak = 3\nright.samples = 8\n");
@@ -1933,25 +1932,25 @@ static void test_shove(void) {
         host_input_key(&in, "D", false);
         host_input_key(&in, "S", true);
     }
-    check(good, "V31 with keys: the chosen gesture's settings, and its direction kept when the stick changes");
-    check(all_still(&in, 5), "V31 and nothing after it");
+    check(good, "with keys: the chosen gesture's settings, and its direction kept when the stick changes");
+    check(all_still(&in, 5), "and nothing after it");
 
     start_pad(&in, NULL);
     period(&in);
     host_input_key(&in, "A", true);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, 0.5f);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_EAST, true);
-    check(whole_motion(&in, HOST_GESTURE_LEFT), "V31 the sticks of all devices count together");
+    check(whole_motion(&in, HOST_GESTURE_LEFT), "the sticks of all devices count together");
 
     start_keyboard(&in, "[profile keyboard]\nextension = none\n");
     host_input_key(&in, "S", true);
     host_input_key(&in, "F", true);
     period(&in);
-    check(in.ch[0].fired_by[HOST_GESTURE_PUSH] == 1, "V31 without a Nunchuk there is no stick: a push");
+    check(in.ch[0].fired_by[HOST_GESTURE_PUSH] == 1, "without a Nunchuk there is no stick: a push");
 
     host_input_init(&in, NULL);
     check(host_input_set_script(&in, "10:stick=0/-1,10:gesture=shove,15:stick=1/0,15:release=shove,90:gesture=shove"),
-          "V31 a script takes shove");
+          "a script takes shove");
     KpadHostSample s;
     good = true;
     for (uint32_t r = 0; r < 130u; r++) {
@@ -1961,13 +1960,13 @@ static void test_shove(void) {
                         : r >= 90u && r < 110u ? is_motion(&s, HOST_GESTURE_RIGHT, 2.6, r - 90u, 20, 2)
                                                : still(&s));
     }
-    check(good, "V31 and shoves by its stick on both hands");
+    check(good, "and shoves by its stick on both hands");
     host_input_init(&in, NULL);
     check(host_input_set_script(&in, "0:ext=none,0:stick=0/-1,1:gesture=shove"), "a script without a Nunchuk");
     host_input_script_sample(&in, 0, 0, &s);
     host_input_script_sample(&in, 1, 0, &s);
-    check(is_motion(&s, HOST_GESTURE_PUSH, 2.0, 0, 20, 1), "V31 a script without a Nunchuk pushes with the Remote");
-    check(!host_input_set_script(&in, "10:gesture=flick"), "V31 a script does not take the mouse flick");
+    check(is_motion(&s, HOST_GESTURE_PUSH, 2.0, 0, 20, 1), "a script without a Nunchuk pushes with the Remote");
+    check(!host_input_set_script(&in, "10:gesture=flick"), "a script does not take the mouse flick");
 }
 
 /**
@@ -1984,7 +1983,7 @@ static bool rest_of_interval(HostInput* in, HostGesture gesture, uint32_t first)
     return good;
 }
 
-/** V32: a press at sample at after the start of a push starts then or, too early, 70 samples after that start. */
+/** A press at sample at after the start of a push starts then or, too early, 70 samples after that start. */
 static void test_motion_interval(void) {
     static const uint32_t presses[] = {1, 10, 19, 20, 21, 40, 68, 69, 70, 71, 90};
     for (size_t k = 0; k < sizeof(presses) / sizeof(presses[0]); k++) {
@@ -1999,7 +1998,7 @@ static void test_motion_interval(void) {
                                                             : still(&s));
         }
         check(good && in.ch[0].gestures_fired == 2,
-              "V32 the next motion starts at its press, but not before 70 samples from the last start");
+              "the next motion starts at its press, but not before 70 samples from the last start");
     }
 
     HostInput in;
@@ -2009,10 +2008,10 @@ static void test_motion_interval(void) {
         const KpadHostSample s = i == 0 ? tap(&in, "P") : i == 80u ? tap(&in, "R") : period(&in);
         good = is_motion(&s, HOST_GESTURE_PUSH, 2.0, i, 100, 2) && good;
     }
-    check(good && whole_motion(&in, HOST_GESTURE_PULL), "V32 after a motion longer than 70 the next starts at its end");
+    check(good && whole_motion(&in, HOST_GESTURE_PULL), "after a motion longer than 70 the next starts at its end");
 }
 
-/** V32: presses that come too early, several at once, other gestures and disconnects. */
+/** Presses that come too early, several at once, other gestures and disconnects. */
 static void test_motion_queue(void) {
     static const char* const keys = "[profile keyboard]\ngesture.push = key:P\n";
     HostInput in;
@@ -2024,23 +2023,23 @@ static void test_motion_queue(void) {
         else
             period(&in);
     }
-    check(whole_motion(&in, HOST_GESTURE_RIGHT), "V32 of several early presses the last one runs");
+    check(whole_motion(&in, HOST_GESTURE_RIGHT), "of several early presses the last one runs");
     check(all_still(&in, 150) && in.ch[0].gestures_fired == 2 && in.ch[0].fired_by[HOST_GESTURE_PUSH] == 1 &&
               in.ch[0].fired_by[HOST_GESTURE_RIGHT] == 1,
-          "V32 once; the dropped ones are not counted");
+          "once; the dropped ones are not counted");
 
     tap(&in, "P");
     host_input_key(&in, "S", true);
     tap(&in, "F");
     host_input_key(&in, "S", false);
     host_input_key(&in, "D", true);
-    check(rest_of_interval(&in, HOST_GESTURE_PUSH, 2), "V32 an early shove changes nothing yet");
+    check(rest_of_interval(&in, HOST_GESTURE_PUSH, 2), "an early shove changes nothing yet");
     host_input_key(&in, "D", false);
     KpadHostSample s = tap(&in, "Z");
     check(is_motion(&s, HOST_GESTURE_PULL, 2.0, 0, 20, 2) && rest_of_interval(&in, HOST_GESTURE_PULL, 1),
-          "V32 a remembered shove keeps the direction of its press");
+          "a remembered shove keeps the direction of its press");
     check(whole_motion(&in, HOST_GESTURE_LEFT) && all_still(&in, 100),
-          "V32 a press in the sample a remembered motion starts in waits in its turn");
+          "a press in the sample a remembered motion starts in waits in its turn");
 
     static const struct {
         const char* keys[2];
@@ -2055,7 +2054,7 @@ static void test_motion_queue(void) {
         host_input_key(&in, pairs[i].keys[0], true);
         host_input_key(&in, pairs[i].keys[1], true);
         check(whole_motion(&in, pairs[i].gesture) && all_still(&in, 150),
-              "V32 of two in one sample the first in order runs, the other is dropped; held, they run once");
+              "of two in one sample the first in order runs, the other is dropped; held, they run once");
         host_input_key(&in, pairs[i].keys[0], false);
         host_input_key(&in, pairs[i].keys[1], false);
         host_input_key(&in, "S", false);
@@ -2067,22 +2066,21 @@ static void test_motion_queue(void) {
         period(&in);
     const uint64_t downs = in.ch[0].fired_by[HOST_GESTURE_DOWN];
     s = tap(&in, "V");
-    check(in.ch[0].fired_by[HOST_GESTURE_DOWN] == downs + 1u && s.acc[1] > -1.0f,
-          "V32 the other gestures are not delayed");
+    check(in.ch[0].fired_by[HOST_GESTURE_DOWN] == downs + 1u && s.acc[1] > -1.0f, "the other gestures are not delayed");
     for (int i = 0; i < 20; i++)
         period(&in);
     s = tap(&in, "V");
-    check(s.acc[1] > -1.0f, "V32 nor by each other");
+    check(s.acc[1] > -1.0f, "nor by each other");
 
     start_keyboard(&in, keys);
     tap(&in, "P");
     tap(&in, "R");
     host_input_advance(&in, DT);
-    check(all_still(&in, 150), "V32 a channel not sampled for a period (disconnected) forgets both motions");
+    check(all_still(&in, 150), "a channel not sampled for a period (disconnected) forgets both motions");
     tap(&in, "P");
     host_input_advance(&in, DT);
     host_input_key(&in, "R", true);
-    check(whole_motion(&in, HOST_GESTURE_PULL), "V32 a press right after the reconnect starts at once");
+    check(whole_motion(&in, HOST_GESTURE_PULL), "a press right after the reconnect starts at once");
 
     start_pad(&in, NULL);
     in.live = false;
@@ -2090,9 +2088,9 @@ static void test_motion_queue(void) {
     period(&in);
     host_input_pad_removed(&in, PAD_ID);
     host_input_sample(&in, 0, &s);
-    check(still(&s), "V32 without a device the motion ends at once");
+    check(still(&s), "without a device the motion ends at once");
     host_input_pad_added(&in, PAD_ID);
-    check(all_still(&in, 50), "V32 and does not go on when it returns");
+    check(all_still(&in, 50), "and does not go on when it returns");
 }
 
 /** Moves the mouse to (x, y) in a window of 1600 x 1000 that the picture fills. */
@@ -2108,7 +2106,7 @@ static void start_mouse(HostInput* in, const char* text) {
         period(in);
 }
 
-/** V33: the mouse flick. */
+/** The mouse flick. */
 static void test_flick(void) {
     static const struct {
         float x, y;
@@ -2131,20 +2129,20 @@ static void test_flick(void) {
         for (int k = 1; k <= 4; k++)
             mouse_to(&in, 800 + sweeps[i].x * (float)k / 4, 500 + sweeps[i].y * (float)k / 4);
         if (sweeps[i].gesture < 0)
-            check(all_still(&in, 40), "V33 under the distance nothing happens");
+            check(all_still(&in, 40), "under the distance nothing happens");
         else
             check(whole_motion(&in, (HostGesture)sweeps[i].gesture) && all_still(&in, 100),
-                  "V33 a quick movement gives one gesture in its direction");
+                  "a quick movement gives one gesture in its direction");
     }
 
     start_mouse(&in, "");
     mouse_to(&in, 700, 500);
     mouse_to(&in, 800, 500);
-    check(all_still(&in, 40), "V33 without the flick input a movement is no gesture");
+    check(all_still(&in, 40), "without the flick input a movement is no gesture");
     mouse_to(&in, 740, 500);
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     mouse_to(&in, 680, 500);
-    check(all_still(&in, 1), "V33 the movement counts from the press on");
+    check(all_still(&in, 1), "the movement counts from the press on");
 
     start_mouse(&in, "");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
@@ -2153,7 +2151,7 @@ static void test_flick(void) {
         mouse_to(&in, 800 + 3.0f * (float)i, 500);
         rest = all_still(&in, 1) && rest;
     }
-    check(rest, "V33 a slow movement is no gesture");
+    check(rest, "a slow movement is no gesture");
 
     for (int late = 0; late < 2; late++) {
         start_mouse(&in, "");
@@ -2162,7 +2160,7 @@ static void test_flick(void) {
         rest = all_still(&in, 24 + late);
         mouse_to(&in, 900, 500);
         const KpadHostSample s = period(&in);
-        check(rest && still(&s) == (late == 1), "V33 the distance counts within 0.25 s, not later");
+        check(rest && still(&s) == (late == 1), "the distance counts within 0.25 s, not later");
     }
 
     start_mouse(&in, "");
@@ -2172,40 +2170,40 @@ static void test_flick(void) {
         period(&in);
     }
     check(in.ch[0].gestures_fired == 1 && in.ch[0].fired_by[HOST_GESTURE_LEFT] == 1 && !in.ch[0].motion.waiting,
-          "V33 one sweep gives one gesture, also outside the picture");
+          "one sweep gives one gesture, also outside the picture");
     for (int i = 0; i < 10; i++)
         period(&in);
     mouse_to(&in, -1500, 500);
     period(&in);
-    check(in.ch[0].gestures_fired == 1 && !in.ch[0].motion.waiting, "V33 a rest under 0.12 s does not end the sweep");
+    check(in.ch[0].gestures_fired == 1 && !in.ch[0].motion.waiting, "a rest under 0.12 s does not end the sweep");
     for (int i = 0; i < 11; i++)
         period(&in);
     mouse_to(&in, -1500, 400);
-    check(whole_motion(&in, HOST_GESTURE_PUSH), "V33 after a rest of 0.12 s the next one counts");
+    check(whole_motion(&in, HOST_GESTURE_PUSH), "after a rest of 0.12 s the next one counts");
 
     start_mouse(&in, "");
     mouse_to(&in, 1200, 250);
     host_input_pad_added(&in, PAD_ID);
     KpadHostSample s = period(&in);
-    check(s.pointer && near(s.pos[0], 0.5f) && near(s.pos[1], -0.5f), "V33 the pointer before the press");
+    check(s.pointer && near(s.pos[0], 0.5f) && near(s.pos[1], -0.5f), "the pointer before the press");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     mouse_to(&in, 400, 750);
     s = period(&in);
-    check(s.pointer && near(s.pos[0], 0.5f) && near(s.pos[1], -0.5f), "V33 held, the pointer keeps its position");
+    check(s.pointer && near(s.pos[0], 0.5f) && near(s.pos[1], -0.5f), "held, the pointer keeps its position");
     mouse_to(&in, 400, 1200);
     host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
     s = period(&in);
-    check(s.pointer && near(s.pos[0], 0.5f), "V33 also when the mouse leaves the picture and the window");
+    check(s.pointer && near(s.pos[0], 0.5f), "also when the mouse leaves the picture and the window");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
     s = period(&in);
-    check(s.pointer && near(s.pos[0], 0.5f) && near(s.pos[1], -0.5f), "V33 released, it waits for a mouse event");
+    check(s.pointer && near(s.pos[0], 0.5f) && near(s.pos[1], -0.5f), "released, it waits for a mouse event");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
     s = period(&in);
-    check(s.pointer && near(s.pos[0], 0.5f), "V33 a second press holds the same pointer");
+    check(s.pointer && near(s.pos[0], 0.5f), "a second press holds the same pointer");
     mouse_to(&in, 400, 750);
     s = period(&in);
-    check(s.pointer && near(s.pos[0], -0.5f) && near(s.pos[1], 0.5f), "V33 then it goes to the mouse");
+    check(s.pointer && near(s.pos[0], -0.5f) && near(s.pos[1], 0.5f), "then it goes to the mouse");
 
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
     period(&in);
@@ -2213,7 +2211,7 @@ static void test_flick(void) {
     const float before = period(&in).pos[0];
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     mouse_to(&in, 410, 750);
-    check(before != -0.5f && period(&in).pos[0] == before, "V33 a flick does not take the pointer from a stick");
+    check(before != -0.5f && period(&in).pos[0] == before, "a flick does not take the pointer from a stick");
 
     start_mouse(&in, "");
     mouse_to(&in, 800, 1100);
@@ -2221,29 +2219,29 @@ static void test_flick(void) {
     mouse_to(&in, 800, 980);
     s = period(&in);
     check(!s.pointer && is_motion(&s, HOST_GESTURE_PUSH, 2.0, 0, 20, 2),
-          "V33 pressed with the pointer off, it stays off and the movement counts");
+          "pressed with the pointer off, it stays off and the movement counts");
 
     start_mouse(&in, "");
     check(host_input_set_script(&in, "0:ptr=off"), "a script drives the channel");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     mouse_to(&in, 1000, 500);
     host_input_script_sample(&in, 1, 0, &s);
-    check(still(&s) && in.ch[0].gestures_fired == 0, "V33 a script-driven channel takes no flick");
+    check(still(&s) && in.ch[0].gestures_fired == 0, "a script-driven channel takes no flick");
     host_input_set_script(&in, NULL);
-    check(all_still(&in, 5), "V33 nor later");
+    check(all_still(&in, 5), "nor later");
 
     start_mouse(&in, "[profile keyboard]\ngesture.flick = key:L\n");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     mouse_to(&in, 1000, 500);
-    check(all_still(&in, 40), "V33 rebound, the default input does nothing");
+    check(all_still(&in, 40), "rebound, the default input does nothing");
     host_input_key(&in, "L", true);
     mouse_to(&in, 800, 500);
-    check(whole_motion(&in, HOST_GESTURE_LEFT), "V33 and the new one works");
+    check(whole_motion(&in, HOST_GESTURE_LEFT), "and the new one works");
     start_mouse(&in, "[profile keyboard]\ngesture.flick = none\n");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     mouse_to(&in, 1000, 500);
     s = period(&in);
-    check(still(&s) && near(s.pos[0], 0.25f), "V33 with none there is no flick");
+    check(still(&s) && near(s.pos[0], 0.25f), "with none there is no flick");
     start_mouse(&in, "[profile keyboard]\ngesture.flick = none\n[profile gamepad]\npointer = mouse\n"
                      "gesture.flick = key:L, pad:south\n");
     host_input_pad_added(&in, PAD_ID);
@@ -2251,14 +2249,14 @@ static void test_flick(void) {
     host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
     mouse_to(&in, 1000, 500);
     s = period(&in);
-    check(still(&s) && near(s.pos[0], 0.25f), "V33 a gamepad profile's flick never acts");
+    check(still(&s) && near(s.pos[0], 0.25f), "a gamepad profile's flick never acts");
 
     start_mouse(&in, "");
     tap(&in, "R");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     mouse_to(&in, 1000, 500);
     check(rest_of_interval(&in, HOST_GESTURE_PULL, 1) && whole_motion(&in, HOST_GESTURE_RIGHT),
-          "V32 a flick too early is remembered like a press");
+          "a flick too early is remembered like a press");
 
     start_mouse(&in, "[profile keyboard]\ngesture.flick = key:L\n");
     host_input_key(&in, "L", true);
@@ -2270,9 +2268,9 @@ static void test_flick(void) {
     host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
     mouse_to(&in, 1590, 500);
     check(all_still(&in, 80) && in.ch[0].gestures_fired == fired,
-          "V33 leaving the window at one edge and coming back at another is no movement");
+          "leaving the window at one edge and coming back at another is no movement");
     mouse_to(&in, 1490, 500);
-    check(whole_motion(&in, HOST_GESTURE_LEFT), "V33 the movement after it counts");
+    check(whole_motion(&in, HOST_GESTURE_LEFT), "the movement after it counts");
 }
 
 /** Lets 0.3 s pass, so that no earlier mouse movement counts any more, and returns the last sample. */
@@ -2296,24 +2294,24 @@ static bool points_at(HostInput* in, float x, float y) {
     return s.pointer && near(s.pos[0], x) && near(s.pos[1], y);
 }
 
-/** V35: what gives the mouse the pointer. */
+/** What gives the mouse the pointer. */
 static void test_mouse_takes(void) {
     static const float ways[][2] = {{50, 0}, {-50, 0}, {0, 50}, {0, -50}, {30, 40}, {-40, 30}};
     HostInput in;
     start_pad(&in, NULL);
-    check(!period(&in).pointer, "V35 no position, no pointer");
+    check(!period(&in).pointer, "no position, no pointer");
     mouse_to(&in, 1200, 250);
-    check(points_at(&in, 0.5f, -0.5f), "V35 before the stick is used a single position turns the pointer on");
+    check(points_at(&in, 0.5f, -0.5f), "before the stick is used a single position turns the pointer on");
     mouse_to(&in, 1201, 250);
-    check(points_at(&in, 0.50125f, -0.5f), "V35 and it follows without a threshold");
+    check(points_at(&in, 0.50125f, -0.5f), "and it follows without a threshold");
 
     start_both(&in);
-    check(points_at(&in, 0.1f, 0), "V35 the stick took the pointer");
+    check(points_at(&in, 0.1f, 0), "the stick took the pointer");
     mouse_to(&in, 840, 500);
-    check(points_at(&in, 0.1f, 0), "V35 a movement of 0.04 leaves it there");
+    check(points_at(&in, 0.1f, 0), "a movement of 0.04 leaves it there");
     pause_mouse(&in);
     mouse_to(&in, 840, 549);
-    check(points_at(&in, 0.1f, 0), "V35 one of 0.049 too");
+    check(points_at(&in, 0.1f, 0), "one of 0.049 too");
     pause_mouse(&in);
     bool stays = true;
     for (int i = 1; i <= 40; i++) {
@@ -2321,27 +2319,27 @@ static void test_mouse_takes(void) {
         for (int k = 0; k < 7; k++)
             stays = points_at(&in, 0.1f, 0) && stays;
     }
-    check(stays, "V35 many of 0.01 at 0.07 s leave it there");
+    check(stays, "many of 0.01 at 0.07 s leave it there");
     pause_mouse(&in);
     for (int i = 0; i < 40; i++) {
         mouse_to(&in, i % 2 ? 440 : 480, 549);
         stays = points_at(&in, 0.1f, 0) && stays;
     }
-    check(stays, "V35 a wobble leaves it there");
+    check(stays, "a wobble leaves it there");
 
     for (size_t i = 0; i < sizeof(ways) / sizeof(ways[0]); i++) {
         const float x = 800 + ways[i][0];
         const float y = 500 + ways[i][1];
         start_both(&in);
         mouse_to(&in, x, y);
-        check(points_at(&in, x / 800 - 1, y / 500 - 1), "V35 0.05 in one event gives it to the mouse where it is");
+        check(points_at(&in, x / 800 - 1, y / 500 - 1), "0.05 in one event gives it to the mouse where it is");
         start_both(&in);
         for (int k = 1; k <= 5; k++) {
             mouse_to(&in, 800 + ways[i][0] * (float)k / 5, 500 + ways[i][1] * (float)k / 5);
-            check(k == 5 || points_at(&in, 0.1f, 0), "V35 not before the sum reaches 0.05");
+            check(k == 5 || points_at(&in, 0.1f, 0), "not before the sum reaches 0.05");
             periods(&in, k == 5 ? 1 : 4);
         }
-        check(points_at(&in, x / 800 - 1, y / 500 - 1), "V35 0.05 in several events within 0.25 s gives it too");
+        check(points_at(&in, x / 800 - 1, y / 500 - 1), "0.05 in several events within 0.25 s gives it too");
     }
 
     for (int late = 0; late < 2; late++) {
@@ -2349,7 +2347,7 @@ static void test_mouse_takes(void) {
         mouse_to(&in, 830, 500);
         periods(&in, 24 + late);
         mouse_to(&in, 860, 500);
-        check(points_at(&in, late ? 0.1f : 0.075f, 0), "V35 the movement counts within 0.25 s, not later");
+        check(points_at(&in, late ? 0.1f : 0.075f, 0), "the movement counts within 0.25 s, not later");
     }
 
     start_both(&in);
@@ -2357,23 +2355,23 @@ static void test_mouse_takes(void) {
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.5f);
     period(&in);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
-    check(pause_mouse(&in).pointer, "V35 the stick has it again, the mouse outside the picture");
+    check(pause_mouse(&in).pointer, "the stick has it again, the mouse outside the picture");
     mouse_to(&in, 840, 1020);
-    check(period(&in).pointer, "V35 0.04 outside the picture leaves it with the stick");
+    check(period(&in).pointer, "0.04 outside the picture leaves it with the stick");
     pause_mouse(&in);
     mouse_to(&in, 890, 1020);
-    check(!period(&in).pointer, "V35 0.05 outside the picture takes it, and it is off");
+    check(!period(&in).pointer, "0.05 outside the picture takes it, and it is off");
 
     start_both(&in);
     mouse_to(&in, 900, 500);
-    check(points_at(&in, 0.125f, 0), "V35 the mouse has it");
+    check(points_at(&in, 0.125f, 0), "the mouse has it");
     mouse_to(&in, 900, 1001);
-    check(!period(&in).pointer, "V35 leaving the picture turns the mouse's pointer off, the stick does not get it");
+    check(!period(&in).pointer, "leaving the picture turns the mouse's pointer off, the stick does not get it");
     host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
-    check(!period(&in).pointer, "V35 nor when it leaves the window");
+    check(!period(&in).pointer, "nor when it leaves the window");
 }
 
-/** V35: what leaves the pointer with the stick, and how the stick takes it back. */
+/** What leaves the pointer with the stick, and how the stick takes it back. */
 static void test_stick_keeps(void) {
     HostInput in;
     start_pad(&in, NULL);
@@ -2381,23 +2379,23 @@ static void test_stick_keeps(void) {
     periods(&in, 10);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
     mouse_to(&in, 100, 900);
-    check(points_at(&in, 0.1f, 0), "V35 the first position known leaves the pointer with the stick");
+    check(points_at(&in, 0.1f, 0), "the first position known leaves the pointer with the stick");
     mouse_to(&in, 100, 900);
     mouse_to(&in, 100, 900);
-    check(points_at(&in, 0.1f, 0), "V35 so does a repeated position");
+    check(points_at(&in, 0.1f, 0), "so does a repeated position");
     host_input_mouse_button(&in, HOST_MOUSE_LEFT, true);
-    check(points_at(&in, 0.1f, 0), "V35 and a mouse button");
+    check(points_at(&in, 0.1f, 0), "and a mouse button");
     host_input_mouse_button(&in, HOST_MOUSE_LEFT, false);
     host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
-    check(points_at(&in, 0.1f, 0), "V35 and the mouse leaving the window");
+    check(points_at(&in, 0.1f, 0), "and the mouse leaving the window");
     mouse_to(&in, 1500, 100);
-    check(points_at(&in, 0.1f, 0), "V35 and coming back elsewhere");
+    check(points_at(&in, 0.1f, 0), "and coming back elsewhere");
     pause_mouse(&in);
     mouse_to(&in, 1540, 100);
     host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
     mouse_to(&in, 1540, 100);
     mouse_to(&in, 1580, 100);
-    check(points_at(&in, 0.1f, 0), "V35 movements before and after an absence do not add up");
+    check(points_at(&in, 0.1f, 0), "movements before and after an absence do not add up");
 
     start_both(&in);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, 0.5f);
@@ -2406,34 +2404,34 @@ static void test_stick_keeps(void) {
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, 0);
     host_input_key(&in, "W", false);
     host_input_mouse_move(&in, -1.0f, -1.0f, 0, 0, 0, 0);
-    check(points_at(&in, before.pos[0], before.pos[1]), "V35 the input taken away leaves the stick pointer on");
+    check(points_at(&in, before.pos[0], before.pos[1]), "the input taken away leaves the stick pointer on");
     mouse_to(&in, 800, 500);
-    check(before.pointer && points_at(&in, before.pos[0], before.pos[1]), "V35 and given back, at its place");
+    check(before.pointer && points_at(&in, before.pos[0], before.pos[1]), "and given back, at its place");
 
     start_both(&in);
     mouse_to(&in, 1200, 500);
-    check(points_at(&in, 0.5f, 0), "V35 the mouse has it");
+    check(points_at(&in, 0.5f, 0), "the mouse has it");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.5f);
-    check(points_at(&in, 0.11f, 0), "V35 the stick takes it back with its next movement");
+    check(points_at(&in, 0.11f, 0), "the stick takes it back with its next movement");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
     mouse_to(&in, 1201, 500);
-    check(points_at(&in, 0.11f, 0), "V35 and a small movement right after does not take it again");
+    check(points_at(&in, 0.11f, 0), "and a small movement right after does not take it again");
     mouse_to(&in, 800, 500);
-    check(points_at(&in, 0, 0), "V35 a real one does");
+    check(points_at(&in, 0, 0), "a real one does");
     mouse_to(&in, 1200, 500);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
-    check(points_at(&in, 0, 0), "V35 recenter takes it back, at the centre");
+    check(points_at(&in, 0, 0), "recenter takes it back, at the centre");
 
     start_both(&in);
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     mouse_to(&in, 1200, 500);
     check(points_at(&in, 0.1f, 0) && in.ch[0].fired_by[HOST_GESTURE_RIGHT] == 1,
-          "V35 a flick with the stick in possession leaves the pointer there");
+          "a flick with the stick in possession leaves the pointer there");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
     mouse_to(&in, 1201, 500);
-    check(points_at(&in, 0.1f, 0), "V35 also after its release");
+    check(points_at(&in, 0.1f, 0), "also after its release");
     mouse_to(&in, 1300, 500);
-    check(points_at(&in, 0.625f, 0), "V35 until the mouse really moves");
+    check(points_at(&in, 0.625f, 0), "until the mouse really moves");
 }
 
 /** Replaces the configuration of in by the bindings file text. */
@@ -2443,7 +2441,7 @@ static void set_text(HostInput* in, const char* text) {
     host_input_set_config(in, &c);
 }
 
-/** V36: every kind of setting acts from the next sample. */
+/** Every kind of setting acts from the next sample. */
 static void test_set_config_acts(void) {
     HostInput in;
     start_pad(&in, NULL);
@@ -2451,49 +2449,49 @@ static void test_set_config_acts(void) {
     set_text(&in,
              "[profile keyboard]\na = key:J\n[profile gamepad]\npointer_speed = 2\nrumble = off\nroll = pad:leftx\n"
              "roll_hold = off\n[gestures]\npush.peak = 3\npush.samples = 10\n");
-    check(in.pads[0].connected, "V36 the pads stay");
+    check(in.pads[0].connected, "the pads stay");
     host_input_key(&in, "Space", true);
-    check(period(&in).buttons == 0, "V36 the old binding is gone");
+    check(period(&in).buttons == 0, "the old binding is gone");
     host_input_key(&in, "J", true);
-    check(period(&in).buttons == 0x0800u, "V36 the new one acts");
+    check(period(&in).buttons == 0x0800u, "the new one acts");
     host_input_key(&in, "J", false);
     host_input_key(&in, "Space", false);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
-    check(points_at(&in, 0.04f, 0), "V36 the pointer speed");
+    check(points_at(&in, 0.04f, 0), "the pointer speed");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
     host_input_set_motor(&in, 0, true);
-    check(!host_input_pad_rumble(&in, 0), "V36 rumble off");
+    check(!host_input_pad_rumble(&in, 0), "rumble off");
     set_text(&in, "");
-    check(host_input_pad_rumble(&in, 0), "V36 rumble on, the motor kept running");
+    check(host_input_pad_rumble(&in, 0), "rumble on, the motor kept running");
     set_text(&in,
              "[profile gamepad]\nroll = pad:leftx\nroll_hold = off\n[gestures]\npush.peak = 3\npush.samples = 10\n");
     host_input_key(&in, "F", true);
     KpadHostSample s = period(&in);
-    check(is_motion(&s, HOST_GESTURE_PUSH, 3.0, 0, 10, 2), "V36 the settings of a gesture");
+    check(is_motion(&s, HOST_GESTURE_PUSH, 3.0, 0, 10, 2), "the settings of a gesture");
     host_input_key(&in, "F", false);
     periods(&in, 20);
     check(near(turn_by_stick(&in, 1.0f, 1), HALF_PI) && period(&in).roll < HALF_PI,
-          "V36 with roll hold off the stick sets the angle and it returns");
+          "with roll hold off the stick sets the angle and it returns");
     set_text(&in, "");
     turn_by_key(&in, "]", 20);
     const float kept = period(&in).roll;
-    check(kept > 0.3f && periods(&in, 20).roll == kept, "V36 with it on the angle stays");
+    check(kept > 0.3f && periods(&in, 20).roll == kept, "with it on the angle stays");
     set_text(&in, "[profile keyboard]\nroll_max = 10\n[profile gamepad]\nroll_max = 5\n");
-    check(near(period(&in).roll, DEG(10)), "V36 a smaller roll maximum brings a held angle to it");
+    check(near(period(&in).roll, DEG(10)), "a smaller roll maximum brings a held angle to it");
 
     start_pad(&in, NULL);
     mouse_to(&in, 1200, 500);
     period(&in);
     set_text(&in, "[profile keyboard]\npointer = none\n");
-    check(!period(&in).pointer && !host_input_mouse_pointer(&in, 0), "V36 the pointer source: the mouse is none now");
+    check(!period(&in).pointer && !host_input_mouse_pointer(&in, 0), "the pointer source: the mouse is none now");
     uint32_t type = 99;
     set_text(&in, "[profile gamepad]\nextension = none\n");
-    check(host_input_presence(&in, 0, &type) && type == KPAD_DEV_CORE, "V36 the extension of the active profile");
+    check(host_input_presence(&in, 0, &type) && type == KPAD_DEV_CORE, "the extension of the active profile");
     set_text(&in, "[active]\n1 = keyboard\n");
-    check(strcmp(host_input_active_name(&in, 0), "keyboard") == 0, "V36 the active profile");
+    check(strcmp(host_input_active_name(&in, 0), "keyboard") == 0, "the active profile");
 }
 
-/** V36: what outlives a new configuration, and what does not. */
+/** What outlives a new configuration, and what does not. */
 static void test_set_config_keeps(void) {
     HostInput in;
     start_both(&in);
@@ -2502,25 +2500,25 @@ static void test_set_config_keeps(void) {
     set_text(&in, "[profile other]\ndevice = keyboard\nchannel = 2\n[profile keyboard]\na = key:J\n"
                   "[profile gamepad]\npointer = lstick\n");
     KpadHostSample s = period(&in);
-    check(angle > 0.3f && s.roll == angle && periods(&in, 50).roll == angle, "V36 a held angle stays held");
-    check(s.pointer && near(s.pos[0], 0.1f) && s.pos[1] == 0, "V36 the stick pointer stays, on another stick too");
+    check(angle > 0.3f && s.roll == angle && periods(&in, 50).roll == angle, "a held angle stays held");
+    check(s.pointer && near(s.pos[0], 0.1f) && s.pos[1] == 0, "the stick pointer stays, on another stick too");
     mouse_to(&in, 840, 500);
-    check(points_at(&in, 0.1f, 0), "V36 and the stick still has the pointer");
+    check(points_at(&in, 0.1f, 0), "and the stick still has the pointer");
     pause_mouse(&in);
     mouse_to(&in, 1200, 500);
-    check(points_at(&in, 0.5f, 0), "V36 the mouse has it");
+    check(points_at(&in, 0.5f, 0), "the mouse has it");
     set_text(&in, "");
-    check(points_at(&in, 0.5f, 0), "V36 the pointer's age stays: the mouse still has it");
+    check(points_at(&in, 0.5f, 0), "the pointer's age stays: the mouse still has it");
     set_text(&in, "[profile keyboard]\npointer = none\n");
-    check(points_at(&in, 0.1f, 0), "V36 without the mouse it is the stick's again, at its place");
+    check(points_at(&in, 0.1f, 0), "without the mouse it is the stick's again, at its place");
 
     start_both(&in);
     set_text(&in, "[profile gamepad]\npointer = mouse\n");
-    check(points_at(&in, 0, 0), "V36 mouse as the only source has the pointer at once");
+    check(points_at(&in, 0, 0), "mouse as the only source has the pointer at once");
     set_text(&in, "[profile keyboard]\npointer = none\n");
-    check(!period(&in).pointer, "V36 a source that is newly a stick is unused, its old pointer is gone");
+    check(!period(&in).pointer, "a source that is newly a stick is unused, its old pointer is gone");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
-    check(points_at(&in, 0.02f, 0), "V36 and starts at the centre");
+    check(points_at(&in, 0.02f, 0), "and starts at the centre");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
 
     set_text(&in, "[profile keyboard]\npointer = none\n[profile gamepad]\npointer = mouse\n");
@@ -2528,7 +2526,7 @@ static void test_set_config_keeps(void) {
     period(&in);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, false);
     set_text(&in, "[profile keyboard]\npointer = none\n");
-    check(!period(&in).pointer, "V36 also when recenter was pressed with the mouse as its source");
+    check(!period(&in).pointer, "also when recenter was pressed with the mouse as its source");
 
     start_both(&in);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, -0.5f);
@@ -2540,12 +2538,12 @@ static void test_set_config_keeps(void) {
     swapped.profiles[0] = swapped.profiles[1];
     swapped.profiles[1] = first;
     host_input_set_config(&in, &swapped);
-    check(points_at(&in, 0.1f, -0.05f), "V36 the stick pointer follows the profile's name, on both axes");
+    check(points_at(&in, 0.1f, -0.05f), "the stick pointer follows the profile's name, on both axes");
 
     start_both(&in);
     set_text(&in, "[profile keyboard]\npointer = none\n[profile gamepad]\nchannel = 2\n[profile renamed]\n"
                   "device = gamepad\n");
-    check(!period(&in).pointer, "V36 a profile of another name does not get the stick pointer");
+    check(!period(&in).pointer, "a profile of another name does not get the stick pointer");
 
     start_pad(&in, NULL);
     period(&in);
@@ -2556,43 +2554,43 @@ static void test_set_config_keeps(void) {
         s = period(&in);
         runs = is_motion(&s, HOST_GESTURE_PULL, 2.0, i, 20, 2) && runs;
     }
-    check(runs, "V36 a running gesture goes on");
+    check(runs, "a running gesture goes on");
     s = tap(&in, "Z");
     runs = still(&s);
     set_text(&in, "");
     runs = all_still(&in, 49) && runs;
-    check(runs && whole_motion(&in, HOST_GESTURE_LEFT), "V36 the 70 samples and a waiting gesture stay");
-    check(in.ch[0].gestures_fired == 2, "V36 the counters stay");
+    check(runs && whole_motion(&in, HOST_GESTURE_LEFT), "the 70 samples and a waiting gesture stay");
+    check(in.ch[0].gestures_fired == 2, "the counters stay");
 }
 
-/** V36: flicks and inputs held at the call, and run-time state in the new configuration. */
+/** Flicks and inputs held at the call, and run-time state in the new configuration. */
 static void test_set_config_held(void) {
     HostInput in;
     start_mouse(&in, "");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     mouse_to(&in, 1200, 500);
-    check(points_at(&in, 0, 0), "V36 a flick holds the pointer");
+    check(points_at(&in, 0, 0), "a flick holds the pointer");
     set_text(&in, "[profile keyboard]\ngesture.flick = none\n");
-    check(points_at(&in, 0.5f, 0), "V36 it ends");
+    check(points_at(&in, 0.5f, 0), "it ends");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
     set_text(&in, "");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     mouse_to(&in, 800, 500);
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
-    check(points_at(&in, 0.5f, 0), "V36 a released flick waits for a mouse event");
+    check(points_at(&in, 0.5f, 0), "a released flick waits for a mouse event");
     set_text(&in, "");
-    check(points_at(&in, 0, 0), "V36 and ends too");
+    check(points_at(&in, 0, 0), "and ends too");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     mouse_to(&in, 1200, 500);
     set_text(&in, "");
     mouse_to(&in, 400, 500);
-    check(points_at(&in, 0.5f, 0), "V36 its input still held is a new flick from the mouse's present position");
+    check(points_at(&in, 0.5f, 0), "its input still held is a new flick from the mouse's present position");
 
     start_pad(&in, NULL);
     host_input_key(&in, "F", true);
     host_input_key(&in, "J", true);
     host_input_key(&in, "Backspace", true);
-    check(whole_motion(&in, HOST_GESTURE_PUSH) && all_still(&in, 60), "V36 a held key gives one push");
+    check(whole_motion(&in, HOST_GESTURE_PUSH) && all_still(&in, 60), "a held key gives one push");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
     periods(&in, 20);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
@@ -2600,11 +2598,11 @@ static void test_set_config_held(void) {
                   "[profile gamepad]\npointer.recenter = pad:rstick, key:Backspace\n");
     KpadHostSample s = period(&in);
     check(is_motion(&s, HOST_GESTURE_PULL, 2.0, 0, 20, 2) && s.buttons == 0x0400u,
-          "V36 a held input is pressed at the call, with its new meaning");
-    check(s.pointer && s.pos[0] == 0, "V36 recenter too");
+          "a held input is pressed at the call, with its new meaning");
+    check(s.pointer && s.pos[0] == 0, "recenter too");
     periods(&in, 80);
     set_text(&in, "[profile keyboard]\ngesture.pull = key:F\ngesture.shove = none\n");
-    check(whole_motion(&in, HOST_GESTURE_PULL) && all_still(&in, 80), "V36 with the same meaning too, and once");
+    check(whole_motion(&in, HOST_GESTURE_PULL) && all_still(&in, 80), "with the same meaning too, and once");
 
     start_pad(&in, NULL);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
@@ -2613,7 +2611,7 @@ static void test_set_config_held(void) {
     HostConfig copy = in.config;
     host_input_set_config(&in, &copy);
     check(base && !(period(&in).buttons & 0x0800u) && held_gestures(&in) != 0,
-          "V36 a button held with the layer is pressed under the layer at the call");
+          "a button held with the layer is pressed under the layer at the call");
 
     set_text(&in, "[profile gamepad]\npointer.recenter = pad:south\n");
     host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, false);
@@ -2625,7 +2623,7 @@ static void test_set_config_held(void) {
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
     copy = in.config;
     host_input_set_config(&in, &copy);
-    check(away && points_at(&in, 0, 0), "V36 a held recenter is pressed again, also with a used configuration");
+    check(away && points_at(&in, 0, 0), "a held recenter is pressed again, also with a used configuration");
 
     start_pad(&in, NULL);
     check(host_input_set_script(&in, "1:gesture=push"), "a script holds a gesture");
@@ -2633,7 +2631,7 @@ static void test_set_config_held(void) {
         host_input_script_sample(&in, 1, 0, &s);
     set_text(&in, "");
     host_input_script_sample(&in, 1, 0, &s);
-    check(still(&s) && in.ch[0].gestures_fired == 1, "V36 the script's held gesture is no new press");
+    check(still(&s) && in.ch[0].gestures_fired == 1, "the script's held gesture is no new press");
 
     start_both(&in);
     host_input_key(&in, "Space", true);
@@ -2647,11 +2645,10 @@ static void test_set_config_held(void) {
     mouse_to(&in, 1200, 500);
     host_input_set_config(&in, &used);
     s = period(&in);
-    check(s.buttons == 0 && s.pointer && near(s.pos[0], 0.5f),
-          "V36 run-time state in the new configuration is ignored");
+    check(s.buttons == 0 && s.pointer && near(s.pos[0], 0.5f), "run-time state in the new configuration is ignored");
     host_input_key(&in, "F", true);
     s = period(&in);
-    check(is_motion(&s, HOST_GESTURE_PUSH, 2.0, 0, 20, 2), "V36 and its presses are forgotten");
+    check(is_motion(&s, HOST_GESTURE_PUSH, 2.0, 0, 20, 2), "and its presses are forgotten");
 }
 
 /** Returns the pitch of channel 1. */
@@ -2697,7 +2694,7 @@ static void start_pitch(HostInput* in, const char* pad_lines, const char* keyboa
     period(in);
 }
 
-/** V38: the acceleration at a roll and a pitch, from the script. */
+/** The acceleration at a roll and a pitch, from the script. */
 static void test_pitch_acc(void) {
     static const float angles[][2] = {{0, 45}, {0, -45}, {30, 60}, {90, 45}, {0, 90}, {180, 45}, {-70, -20}};
     char text[128];
@@ -2708,49 +2705,49 @@ static void test_pitch_acc(void) {
     for (size_t i = 0; i < sizeof(angles) / sizeof(angles[0]); i++) {
         const float r = DEG(angles[i][0]), p = DEG(angles[i][1]);
         snprintf(text, sizeof(text), "0:ptr=0.25/-0.5,0:roll=%.9g", (double)r);
-        check(host_input_set_script(&in, text), "V38 a script with a roll");
+        check(host_input_set_script(&in, text), "a script with a roll");
         host_input_script_sample(&in, 1, 0, &level);
         snprintf(text, sizeof(text), "0:ptr=0.25/-0.5,0:roll=%.9g,0:pitch=%.9g", (double)r, (double)p);
-        check(host_input_set_script(&in, text), "V38 a script with a roll and a pitch");
+        check(host_input_set_script(&in, text), "a script with a roll and a pitch");
         for (uint64_t retrace = 1; retrace < 1000; retrace += 333) {
             host_input_script_sample(&in, retrace, 0, &s);
             check(near_tight(s.acc[0], sinf(r) * cosf(p)) && near_tight(s.acc[1], -cosf(r) * cosf(p)) &&
                       near_tight(s.acc[2], -sinf(p)),
-                  "V38 acc follows the roll and the pitch, and stays");
+                  "acc follows the roll and the pitch, and stays");
         }
         memcpy(s.acc, level.acc, sizeof(s.acc));
-        check(memcmp(&s, &level, sizeof(s)) == 0, "V38 the pitch changes nothing but acc");
+        check(memcmp(&s, &level, sizeof(s)) == 0, "the pitch changes nothing but acc");
     }
-    check(host_input_set_script(&in, "0:roll=0.5,0:pitch=0"), "V38 a script with a pitch of 0");
+    check(host_input_set_script(&in, "0:roll=0.5,0:pitch=0"), "a script with a pitch of 0");
     host_input_script_sample(&in, 1, 0, &s);
     const float expected[3] = {sinf(0.5f), -1.0f + (1.0f - cosf(0.5f)), 0.0f};
-    check(memcmp(s.acc, expected, sizeof(expected)) == 0, "V38 at pitch 0 acc is as before bit for bit, z +0");
-    check(host_input_set_script(&in, "0:pitch=0"), "V38 a script with a pitch of 0 alone");
+    check(memcmp(s.acc, expected, sizeof(expected)) == 0, "at pitch 0 acc is as before bit for bit, z +0");
+    check(host_input_set_script(&in, "0:pitch=0"), "a script with a pitch of 0 alone");
     host_input_script_sample(&in, 1, 0, &s);
-    check(is_rest(&s, 0), "V38 level is the rest sample bit for bit");
+    check(is_rest(&s, 0), "level is the rest sample bit for bit");
 
-    check(host_input_set_script(&in, "5:pitch=0.5,20:pitch=-0.25"), "V38 a script with two pitches");
+    check(host_input_set_script(&in, "5:pitch=0.5,20:pitch=-0.25"), "a script with two pitches");
     host_input_script_sample(&in, 4, 0, &s);
-    check(is_rest(&s, 0), "V38 the pitch is 0 before its first item");
+    check(is_rest(&s, 0), "the pitch is 0 before its first item");
     host_input_script_sample(&in, 19, 0, &s);
     check(near_tight(s.acc[1], -cosf(0.5f)) && near_tight(s.acc[2], -sinf(0.5f)) && s.roll == 0,
-          "V38 pitch=0.5 by the formula");
+          "pitch=0.5 by the formula");
     host_input_script_sample(&in, 20, 0, &s);
-    check(near_tight(s.acc[2], sinf(0.25f)), "V38 a later item replaces it");
-    check(host_input_set_script(&in, "0:pitch=1.5708,1:pitch=-1.5708"), "V38 the limits of the item");
+    check(near_tight(s.acc[2], sinf(0.25f)), "a later item replaces it");
+    check(host_input_set_script(&in, "0:pitch=1.5708,1:pitch=-1.5708"), "the limits of the item");
     static const char* const bad[] = {"0:pitch=1.6", "0:pitch=-1.6", "0:pitch=up", "0:pitch=", "0:pitch=nan"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
-        check(!host_input_set_script(&in, bad[i]), "V38 a pitch out of range or no number makes the script invalid");
+        check(!host_input_set_script(&in, bad[i]), "a pitch out of range or no number makes the script invalid");
 }
 
-/** V38: a twist at a pitch adds as at level. */
+/** A twist at a pitch adds as at level. */
 static void test_pitch_gestures(void) {
     HostInput in;
     start_pitch(&in, "", "", false);
     host_input_key(&in, "Left Ctrl", true);
     host_input_mouse_way(&in, 0, -DEG(60) / DEG(225) * 1000.0f, 1000);
     host_input_key(&in, "Left Ctrl", false);
-    check(at(&in, 0, 60), "V38 a pitch of 60 degrees");
+    check(at(&in, 0, 60), "a pitch of 60 degrees");
     host_input_key(&in, "Tab", true);
     float top = 0;
     bool same = true;
@@ -2760,24 +2757,23 @@ static void test_pitch_gestures(void) {
         top = fmaxf(top, s.roll);
     }
     host_input_key(&in, "Tab", false);
-    check(same && top > 0.7f && at(&in, 0, 60), "V38 a twist turns the roll and leaves the pitch");
+    check(same && top > 0.7f && at(&in, 0, 60), "a twist turns the roll and leaves the pitch");
 }
 
-/** V38: turning the pitch, its limit and its dead zones. */
+/** Turning the pitch, its limit and its dead zones. */
 static void test_pitch_turn(void) {
     HostInput in;
     start_pitch(&in, "", "", true);
     const float up = pitch_by_key(&in, "I", 20);
     KpadHostSample s = periods(&in, 1000);
-    check(near(up, 0.4f) && turned(&in, &s, 0, up) && pitch_of(&in) == up,
-          "V38 pitch.up raises the front and it stays");
-    check(near(pitch_by_key(&in, "K", 30), -0.2f), "V38 pitch.down lowers it");
-    check(near(pitch_by_stick(&in, 1.0f, 20), 0.2f), "V38 the stick up raises it at the speed of a key");
+    check(near(up, 0.4f) && turned(&in, &s, 0, up) && pitch_of(&in) == up, "pitch.up raises the front and it stays");
+    check(near(pitch_by_key(&in, "K", 30), -0.2f), "pitch.down lowers it");
+    check(near(pitch_by_stick(&in, 1.0f, 20), 0.2f), "the stick up raises it at the speed of a key");
     const float half = pitch_by_stick(&in, 0.5f, 10);
     check(half > 0.2f && half < 0.4f - EPS && pitch_by_stick(&in, 0.15f, 500) == half,
-          "V38 half deflection turns slower, the dead zone not at all");
+          "half deflection turns slower, the dead zone not at all");
     host_input_key(&in, "I", true);
-    check(pitch_by_key(&in, "K", 100) == half, "V38 opposite keys leave it alone");
+    check(pitch_by_key(&in, "K", 100) == half, "opposite keys leave it alone");
     host_input_key(&in, "I", false);
 
     static const struct {
@@ -2790,23 +2786,22 @@ static void test_pitch_turn(void) {
         start_pitch(&in, limits[i].max, keyboard, true);
         check(near_tight(pitch_by_key(&in, "I", 300), DEG(limits[i].limit)) &&
                   near_tight(pitch_by_stick(&in, -1.0f, 400), -DEG(limits[i].limit)),
-              "V38 the pitch stops at the roll maximum or 90 degrees");
+              "the pitch stops at the roll maximum or 90 degrees");
         snprintf(pad, sizeof(pad), "%sroll_hold = off\n", limits[i].max);
         snprintf(keyboard, sizeof(keyboard), "%sroll_hold = off\n", limits[i].max);
         start_pitch(&in, pad, keyboard, true);
         check(near_tight(pitch_by_stick(&in, 0.5f, 1), DEG(limits[i].limit / 2)) &&
                   near_tight(pitch_by_stick(&in, -1.0f, 1), -DEG(limits[i].limit)),
-              "V38 without hold a stick sets the pitch, half deflection half the limit");
+              "without hold a stick sets the pitch, half deflection half the limit");
         periods(&in, 60);
-        check(pitch_of(&in) == 0 && pitch_by_stick(&in, 0.05f, 5) == 0,
-              "V38 and it returns; the dead zone sets nothing");
-        check(near(pitch_by_key(&in, "I", 10), 0.2f), "V38 a key turns it");
+        check(pitch_of(&in) == 0 && pitch_by_stick(&in, 0.05f, 5) == 0, "and it returns; the dead zone sets nothing");
+        check(near(pitch_by_key(&in, "I", 10), 0.2f), "a key turns it");
         periods(&in, 10);
-        check(pitch_of(&in) == 0, "V38 and released it returns");
+        check(pitch_of(&in) == 0, "and released it returns");
     }
 }
 
-/** V38: one stick for both angles, and the other axis's binding. */
+/** One stick for both angles, and the other axis's binding. */
 static void test_pitch_one_stick(void) {
     static const struct {
         float x, y;
@@ -2823,45 +2818,45 @@ static void test_pitch_one_stick(void) {
             const float roll = periods(&in, 5).roll;
             check((roll != 0) == pushes[i].roll && (pitch_of(&in) != 0) == pushes[i].pitch && roll * pushes[i].x >= 0 &&
                       pitch_of(&in) * pushes[i].y >= 0,
-                  "V38 the smaller deflection of one stick counts from half of the larger one on");
+                  "the smaller deflection of one stick counts from half of the larger one on");
         }
     start_roll(&in, "", true);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0.4f);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, 1.0f);
-    check(periods(&in, 5).roll > 0 && pitch_of(&in) == 0, "V38 an axis that turns nothing takes nothing away");
+    check(periods(&in, 5).roll > 0 && pitch_of(&in) == 0, "an axis that turns nothing takes nothing away");
     start_roll(&in, "pitch = pad:righty\n", true);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0.4f);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, -1.0f);
-    check(periods(&in, 5).roll > 0 && pitch_of(&in) > 0, "V38 two sticks do not disturb each other");
+    check(periods(&in, 5).roll > 0 && pitch_of(&in) > 0, "two sticks do not disturb each other");
     start_roll(&in, "[profile second]\ndevice = gamepad\npitch = pad:lefty\n", true);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0.4f);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTY, -1.0f);
-    check(periods(&in, 5).roll == 0 && pitch_of(&in) > 0, "V38 the rule holds for one stick bound in two profiles");
+    check(periods(&in, 5).roll == 0 && pitch_of(&in) > 0, "the rule holds for one stick bound in two profiles");
 }
 
-/** V38: each angle for itself, and roll.center for both. */
+/** Each angle for itself, and roll.center for both. */
 static void test_pitch_independent(void) {
     HostInput in;
     start_pitch(&in, "", "", true);
     const float pitch = pitch_by_key(&in, "I", 30);
     const float roll = turn_by_key(&in, "]", 30);
-    check(near(roll, 0.6f) && pitch_of(&in) == pitch, "V38 turning the roll leaves a held pitch alone");
+    check(near(roll, 0.6f) && pitch_of(&in) == pitch, "turning the roll leaves a held pitch alone");
     pitch_by_key(&in, "K", 5);
-    check(period(&in).roll == roll && near(pitch_of(&in), 0.5f), "V38 and the other way round");
+    check(period(&in).roll == roll && near(pitch_of(&in), 0.5f), "and the other way round");
     turn_by_key(&in, "\\", 1);
-    check(near(period(&in).roll, 0.48f) && near(pitch_of(&in), 0.38f), "V38 roll.center starts the return of both");
+    check(near(period(&in).roll, 0.48f) && near(pitch_of(&in), 0.38f), "roll.center starts the return of both");
     const float kept = pitch_by_key(&in, "I", 2);
     check(near(kept, 0.42f) && periods(&in, 50).roll == 0 && pitch_of(&in) == kept,
-          "V38 turning the pitch ends its own return only");
+          "turning the pitch ends its own return only");
     turn_by_key(&in, "\\", 1);
     periods(&in, 50);
-    check(pitch_of(&in) == 0, "V38 roll.center levels the pitch alone too");
+    check(pitch_of(&in) == 0, "roll.center levels the pitch alone too");
     pitch_by_key(&in, "I", 30);
     turn_by_key(&in, "]", 30);
     turn_by_key(&in, "\\", 1);
     const float taken = turn_by_key(&in, "]", 1);
     periods(&in, 50);
-    check(period(&in).roll == taken && pitch_of(&in) == 0, "V38 turning the roll ends its own return only");
+    check(period(&in).roll == taken && pitch_of(&in) == 0, "turning the roll ends its own return only");
 
     static const char* const none[] = {"layer.pitch = none\n", "layer.roll = none\n",
                                        "layer.roll = none\nlayer.pitch = none\n"};
@@ -2869,58 +2864,58 @@ static void test_pitch_independent(void) {
         HostConfig c;
         char text[128];
         snprintf(text, sizeof(text), "[profile gamepad]\n%s", none[i]);
-        check(host_config_parse(&c, text, NULL) == 0, "V38 the layered axes can be removed");
+        check(host_config_parse(&c, text, NULL) == 0, "the layered axes can be removed");
         start_pad(&in, &c);
         host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
         host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.8f);
         host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, -0.8f);
         const KpadHostSample s = periods(&in, 10);
         check((s.roll > 0) == (i == 0) && (pitch_of(&in) > 0) == (i == 1) && s.pointer == (i == 2),
-              "V38 only without both layered axes the stick moves its pointer under the layer");
+              "only without both layered axes the stick moves its pointer under the layer");
     }
 }
 
-/** V38: the default layer turns the pitch with the right stick y. */
+/** The default layer turns the pitch with the right stick y. */
 static void test_pitch_layer(void) {
     HostInput in;
     start_pad(&in, NULL);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, -0.5f);
     KpadHostSample s = periods(&in, 10);
-    check(s.pointer && near(s.pos[1], -0.1f) && turned(&in, &s, 0, 0), "V38 alone the right stick y moves the pointer");
+    check(s.pointer && near(s.pos[1], -0.1f) && turned(&in, &s, 0, 0), "alone the right stick y moves the pointer");
     const float y = s.pos[1];
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, -1.0f);
     s = periods(&in, 20);
     check(near(pitch_of(&in), 0.4f) && s.roll == 0 && s.pointer && s.pos[1] == y,
-          "V38 under the layer up raises the front end and the pointer stays");
+          "under the layer up raises the front end and the pointer stays");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, 1.0f);
     periods(&in, 40);
-    check(near(pitch_of(&in), -0.4f), "V38 and down lowers it");
+    check(near(pitch_of(&in), -0.4f), "and down lowers it");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, 0);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_DPLEFT, true);
     periods(&in, 40);
-    check(pitch_of(&in) == 0, "V22 D-pad left under the layer levels the pitch");
+    check(pitch_of(&in) == 0, "D-pad left under the layer levels the pitch");
 }
 
-/** V38: what levels the pitch at once, what keeps it and what bounds it. */
+/** What levels the pitch at once, what keeps it and what bounds it. */
 static void test_pitch_reset(void) {
     HostInput in;
     start_pitch(&in, "", "", false);
     pitch_by_key(&in, "I", 30);
     turn_by_key(&in, "]", 30);
     host_input_advance(&in, DT);
-    check(at(&in, 0, 0), "V38 both angles are 0 after the game disconnected the channel");
+    check(at(&in, 0, 0), "both angles are 0 after the game disconnected the channel");
     pitch_by_key(&in, "I", 30);
     turn_by_key(&in, "]", 30);
     host_input_set_live(&in, false);
     host_input_set_live(&in, true);
-    check(at(&in, 0, 0), "V38 and after live input started again");
+    check(at(&in, 0, 0), "and after live input started again");
 
     start_pitch(&in, "", "channel = 2\n", true);
     pitch_by_stick(&in, 1.0f, 30);
     host_input_pad_removed(&in, PAD_ID);
     KpadHostSample s = period(&in);
-    check(pitch_of(&in) == 0 && s.acc[2] == 0, "V38 and after the device went away");
+    check(pitch_of(&in) == 0 && s.acc[2] == 0, "and after the device went away");
 
     start_pitch(&in, "roll_max = 80\n", "", true);
     host_input_key(&in, "I", true);
@@ -2931,56 +2926,56 @@ static void test_pitch_reset(void) {
     const float held = pitch_of(&in);
     host_input_mouse_move(&in, -1.0f, -1.0f, 0, 0, 0, 0);
     periods(&in, 100);
-    check(near(held, 0.6f) && pitch_of(&in) == held, "V38 every input released at once keeps the pitch");
+    check(near(held, 0.6f) && pitch_of(&in) == held, "every input released at once keeps the pitch");
     set_text(&in, "[profile keyboard]\na = key:J\n");
     periods(&in, 50);
-    check(pitch_of(&in) == held, "V38 and so does a replaced configuration");
+    check(pitch_of(&in) == held, "and so does a replaced configuration");
     set_text(&in, "[profile keyboard]\nroll_max = 20\n[profile gamepad]\nroll_max = 30\n");
     period(&in);
-    check(near_tight(pitch_of(&in), DEG(30)), "V38 a smaller roll maximum brings the pitch to it");
+    check(near_tight(pitch_of(&in), DEG(30)), "a smaller roll maximum brings the pitch to it");
     host_input_pad_removed(&in, PAD_ID);
     period(&in);
-    check(near_tight(pitch_of(&in), DEG(20)), "V38 also when the profile with the larger one goes away");
+    check(near_tight(pitch_of(&in), DEG(20)), "also when the profile with the larger one goes away");
 }
 
-/** V38: V22b's cases of several profiles for the pitch. */
+/** Several profiles on one channel, for the pitch. */
 static void test_pitch_profiles(void) {
     HostInput in;
     start_pitch(&in, "roll_hold = off\n", "", true);
     host_input_key(&in, "I", true);
-    check(near_tight(pitch_by_stick(&in, -0.5f, 10), DEG(-45)), "V38 a stick with hold off sets the pitch over a key");
+    check(near_tight(pitch_by_stick(&in, -0.5f, 10), DEG(-45)), "a stick with hold off sets the pitch over a key");
     host_input_key(&in, "I", false);
     periods(&in, 100);
-    check(pitch_of(&in) == 0, "V38 released, it returns");
+    check(pitch_of(&in) == 0, "released, it returns");
     const float kept = pitch_by_key(&in, "I", 20);
     periods(&in, 100);
-    check(near(kept, 0.4f) && pitch_of(&in) == kept, "V38 after a turn by the hold-on profile it stays");
+    check(near(kept, 0.4f) && pitch_of(&in) == kept, "after a turn by the hold-on profile it stays");
     pitch_by_stick(&in, 0.5f, 10);
     periods(&in, 100);
-    check(pitch_of(&in) == 0, "V38 a hold-off stick deflected and released after it returns the pitch");
+    check(pitch_of(&in) == 0, "a hold-off stick deflected and released after it returns the pitch");
 
     start_pitch(&in, "", "roll_hold = off\n", true);
     pitch_by_stick(&in, 1.0f, 20);
     pitch_by_key(&in, "I", 10);
     periods(&in, 100);
-    check(pitch_of(&in) == 0, "V38 after a turn by the hold-off profile alone it returns");
+    check(pitch_of(&in) == 0, "after a turn by the hold-off profile alone it returns");
     host_input_key(&in, "I", true);
     const float both = pitch_by_stick(&in, 1.0f, 20);
     host_input_key(&in, "I", false);
     periods(&in, 100);
-    check(near(both, 0.4f) && pitch_of(&in) == both, "V38 both together turn at the speed of one key, and it stays");
+    check(near(both, 0.4f) && pitch_of(&in) == both, "both together turn at the speed of one key, and it stays");
     host_input_key(&in, "K", true);
     pitch_by_stick(&in, 1.0f, 20);
     host_input_key(&in, "K", false);
     periods(&in, 50);
-    check(pitch_of(&in) == both, "V38 inputs that cancel out change nothing");
+    check(pitch_of(&in) == both, "inputs that cancel out change nothing");
     turn_by_key(&in, "\\", 1);
     periods(&in, 50);
-    check(pitch_of(&in) == 0, "V38 roll.center of a hold-off profile levels a held pitch");
+    check(pitch_of(&in) == 0, "roll.center of a hold-off profile levels a held pitch");
     const float left = pitch_by_stick(&in, 1.0f, 20);
     host_input_pad_removed(&in, PAD_ID);
     periods(&in, 100);
-    check(near(left, 0.4f) && pitch_of(&in) == left, "V38 it stays when the gamepad that turned it is unplugged");
+    check(near(left, 0.4f) && pitch_of(&in) == left, "it stays when the gamepad that turned it is unplugged");
 }
 
 /** Moves the mouse by (x, y) picture heights, y down, as relative movement alone. */
@@ -3001,7 +2996,7 @@ static bool same_acc(const KpadHostSample* a, const KpadHostSample* b) {
     return memcmp(a->acc, b->acc, sizeof(a->acc)) == 0 && memcmp(a->ext_acc, b->ext_acc, sizeof(a->ext_acc)) == 0;
 }
 
-/** V38: a both-hands motion runs with the gravity of a level Remote, live and by the script. */
+/** A both-hands motion runs with the gravity of a level Remote, live and by the script. */
 static void test_tilted_motion(void) {
     static const float angles[][2] = {{0, 60}, {60, 0}, {30, -60}};
     static const char* const keys[] = {"F", "R", "Z", "X"};
@@ -3015,7 +3010,7 @@ static void test_tilted_motion(void) {
             host_input_key(&in, "Left Ctrl", true);
             host_input_mouse_way(&in, angles[i][0] / 225.0f, -angles[i][1] / 225.0f, 1.0f);
             host_input_key(&in, "Left Ctrl", false);
-            check(at(&in, angles[i][0], angles[i][1]), "V38 the gravity is tilted before the motion");
+            check(at(&in, angles[i][0], angles[i][1]), "the gravity is tilted before the motion");
             KpadHostSample a = tap(&level, keys[k]);
             KpadHostSample b = tap(&in, keys[k]);
             bool same = !still(&a) && same_acc(&a, &b) && near_tight(b.roll, r);
@@ -3024,8 +3019,8 @@ static void test_tilted_motion(void) {
                 b = period(&in);
                 same = same && !still(&a) && same_acc(&a, &b) && near_tight(b.roll, r) && near_tight(pitch_of(&in), p);
             }
-            check(same, "V38 a motion on a tilted Remote gives the samples of one on a level Remote, the roll stays");
-            check(at(&in, angles[i][0], angles[i][1]), "V38 and the gravity is tilted again after it");
+            check(same, "a motion on a tilted Remote gives the samples of one on a level Remote, the roll stays");
+            check(at(&in, angles[i][0], angles[i][1]), "and the gravity is tilted again after it");
 
             char text[128];
             HostInput plain;
@@ -3044,7 +3039,7 @@ static void test_tilted_motion(void) {
                              : near_tight(b.acc[0], sinf(r) * cosf(p)) && near_tight(b.acc[1], -cosf(r) * cosf(p)) &&
                                    near_tight(b.acc[2], -sinf(p)));
             }
-            check(same, "V38 and so by the script");
+            check(same, "and so by the script");
         }
 
     HostInput in;
@@ -3055,10 +3050,10 @@ static void test_tilted_motion(void) {
     mouse_to(&in, 1300, 250);
     const KpadHostSample s = period(&in);
     check(is_motion(&s, HOST_GESTURE_RIGHT, 2.6, 0, 20, 2) && near_tight(pitch_of(&in), DEG(45)),
-          "V38 a flick on a tilted Remote runs with level gravity too");
+          "a flick on a tilted Remote runs with level gravity too");
 }
 
-/** V39: how far a movement turns the hand. */
+/** How far a movement turns the hand. */
 static void test_tilt_way(void) {
     static const struct {
         float x, y, roll, pitch;
@@ -3076,58 +3071,58 @@ static void test_tilt_way(void) {
             }
             const KpadHostSample s = period(&in);
             check(near(s.roll, DEG(moves[i].roll)) && near(pitch_of(&in), DEG(moves[i].pitch)),
-                  "V39 the way turns the hand by 225 degrees per height, however it is split");
+                  "the way turns the hand by 225 degrees per height, however it is split");
         }
     start_tilt(&in, "");
     host_input_mouse_way(&in, 100, -50, 500);
-    check(at(&in, 45, 22.5f), "V39 the same in heights at another picture height");
+    check(at(&in, 45, 22.5f), "the same in heights at another picture height");
 
     start_tilt(&in, "");
     static const float bad[][3] = {{100, 100, 0},  {100, 100, -1000},   {100, 100, NAN},      {NAN, 0, 1000},
                                    {0, NAN, 1000}, {INFINITY, 0, 1000}, {0, -INFINITY, 1000}, {1e30f, 0, 1e-30f}};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
         host_input_mouse_way(&in, bad[i][0], bad[i][1], bad[i][2]);
-    check(at(&in, 0, 0), "V39 no height and no finite movement turn nothing");
+    check(at(&in, 0, 0), "no height and no finite movement turn nothing");
     way(&in, 0.1f, 0);
-    check(at(&in, 22.5f, 0), "V39 and spoil nothing");
+    check(at(&in, 22.5f, 0), "and spoil nothing");
 
     start_tilt(&in, "");
     way(&in, 0, -1);
-    check(at(&in, 0, 90), "V39 one height up reaches the limit");
+    check(at(&in, 0, 90), "one height up reaches the limit");
     way(&in, 0, 0.1f);
-    check(at(&in, 0, 67.5f), "V39 what went beyond is lost");
+    check(at(&in, 0, 67.5f), "what went beyond is lost");
     way(&in, 0, -1);
     way(&in, 0, 0.1f);
-    check(at(&in, 0, 90), "V39 the limit applies once per sample, to the sum");
+    check(at(&in, 0, 90), "the limit applies once per sample, to the sum");
     way(&in, 0.1f, 0);
     way(&in, -0.1f, 0);
-    check(at(&in, 0, 90), "V39 to and fro in one sample is no turn");
+    check(at(&in, 0, 90), "to and fro in one sample is no turn");
 }
 
-/** V39: the mouse pointer while tilt is held and after it. */
+/** The mouse pointer while tilt is held and after it. */
 static void test_tilt_pointer(void) {
     HostInput in;
     start_tilt(&in, "");
     mouse_to(&in, 400, 750);
     KpadHostSample s = period(&in);
     check(s.pointer && near(s.pos[0], 0.5f) && near(s.pos[1], -0.5f) && turned(&in, &s, 0, 0),
-          "V39 held, the pointer keeps its position; positions alone turn nothing");
+          "held, the pointer keeps its position; positions alone turn nothing");
     host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
-    check(points_at(&in, 0.5f, -0.5f), "V39 also when the mouse leaves the window");
+    check(points_at(&in, 0.5f, -0.5f), "also when the mouse leaves the window");
     way(&in, 0.1f, 0);
     host_input_key(&in, "Left Ctrl", false);
-    check(points_at(&in, 0.5f, -0.5f), "V39 released, it waits for a mouse event");
+    check(points_at(&in, 0.5f, -0.5f), "released, it waits for a mouse event");
     mouse_to(&in, 400, 750);
-    check(points_at(&in, -0.5f, 0.5f), "V39 then it goes to the mouse");
+    check(points_at(&in, -0.5f, 0.5f), "then it goes to the mouse");
 
     start_mouse(&in, "");
     mouse_to(&in, 800, 1100);
     host_input_key(&in, "Left Ctrl", true);
     mouse_to(&in, 800, 500);
-    check(!period(&in).pointer, "V39 pressed with the pointer off, it stays off");
+    check(!period(&in).pointer, "pressed with the pointer off, it stays off");
     host_input_key(&in, "Left Ctrl", false);
     mouse_to(&in, 801, 500);
-    check(period(&in).pointer, "V39 until the release");
+    check(period(&in).pointer, "until the release");
 
     start_both(&in);
     host_input_key(&in, "Left Ctrl", true);
@@ -3137,47 +3132,47 @@ static void test_tilt_pointer(void) {
     }
     s = period(&in);
     check(s.pointer && near(s.pos[0], 0.1f) && near_tight(s.roll, HALF_PI),
-          "V39 a stick that has the pointer keeps it, the roll turns");
+          "a stick that has the pointer keeps it, the roll turns");
     host_input_key(&in, "Left Ctrl", false);
     mouse_to(&in, 1201, 500);
-    check(points_at(&in, 0.1f, 0), "V39 also after the release");
+    check(points_at(&in, 0.1f, 0), "also after the release");
 
     start_tilt(&in, "[profile second]\npointer = none\n[profile keyboard]\ntilt = none\n");
     mouse_to(&in, 400, 750);
-    check(points_at(&in, 0.5f, -0.5f), "V39 the tilt of another profile holds the channel's mouse pointer");
+    check(points_at(&in, 0.5f, -0.5f), "the tilt of another profile holds the channel's mouse pointer");
     start_tilt(&in, "[profile second]\nchannel = 2\n[profile keyboard]\ntilt = none\n");
     mouse_to(&in, 400, 750);
-    check(points_at(&in, -0.5f, 0.5f), "V39 one of another channel does not");
+    check(points_at(&in, -0.5f, 0.5f), "one of another channel does not");
 }
 
-/** V39: held and idle angles, and the pause of a return. */
+/** Held and idle angles, and the pause of a return. */
 static void test_tilt_hold(void) {
     HostInput in;
     start_tilt(&in, "");
     way(&in, 0.1f, -0.1f);
     host_input_key(&in, "Left Ctrl", false);
-    check(at(&in, 22.5f, 22.5f), "V39 movement before the release still counts");
+    check(at(&in, 22.5f, 22.5f), "movement before the release still counts");
     periods(&in, 200);
-    check(at(&in, 22.5f, 22.5f), "V39 with roll hold the angles stay after the release");
+    check(at(&in, 22.5f, 22.5f), "with roll hold the angles stay after the release");
     way(&in, 0.1f, 0);
-    check(at(&in, 22.5f, 22.5f), "V39 without tilt the mouse turns nothing");
+    check(at(&in, 22.5f, 22.5f), "without tilt the mouse turns nothing");
     host_input_key(&in, "Left Ctrl", true);
     periods(&in, 5);
     host_input_key(&in, "Left Ctrl", false);
-    check(at(&in, 22.5f, 22.5f), "V39 nor does a press without movement");
+    check(at(&in, 22.5f, 22.5f), "nor does a press without movement");
 
     start_tilt(&in, "[profile keyboard]\nroll_hold = off\n");
     way(&in, 0.1f, 0.1f);
     periods(&in, 100);
-    check(at(&in, 22.5f, -22.5f), "V39 without roll hold they stay while tilt is held");
+    check(at(&in, 22.5f, -22.5f), "without roll hold they stay while tilt is held");
     host_input_key(&in, "Left Ctrl", false);
     const float back = period(&in).roll;
-    check(near(back, DEG(22.5) - 0.06f), "V39 and return after the release");
+    check(near(back, DEG(22.5) - 0.06f), "and return after the release");
     host_input_key(&in, "Left Ctrl", true);
-    check(periods(&in, 100).roll == back, "V39 a return under way pauses at the press");
+    check(periods(&in, 100).roll == back, "a return under way pauses at the press");
     host_input_key(&in, "Left Ctrl", false);
     check(near(period(&in).roll, back - 0.06f) && periods(&in, 20).roll == 0 && pitch_of(&in) == 0,
-          "V39 and goes on after the release");
+          "and goes on after the release");
 
     start_tilt(&in, "[profile keyboard]\nroll_hold = off\n[profile second]\ntilt = none\nroll.right = key:M\n"
                     "roll.left = none\nroll.center = none\n");
@@ -3187,17 +3182,17 @@ static void test_tilt_hold(void) {
     host_input_key(&in, "M", false);
     host_input_key(&in, "Left Ctrl", false);
     check(near(both, DEG(22.5) + 0.02f) && periods(&in, 50).roll == both && pitch_of(&in) == 0,
-          "V39 held when any profile that turned the angle holds it, each angle for itself");
+          "held when any profile that turned the angle holds it, each angle for itself");
 
     start_tilt(&in, "[profile keyboard]\nroll_hold = off\n[profile second]\n");
     way(&in, 0.1f, 0);
-    check(at(&in, 22.5f, 0), "V39 two profiles holding tilt count the movement once");
+    check(at(&in, 22.5f, 0), "two profiles holding tilt count the movement once");
     host_input_key(&in, "Left Ctrl", false);
     periods(&in, 50);
-    check(at(&in, 22.5f, 0), "V39 and one with roll hold keeps the angle");
+    check(at(&in, 22.5f, 0), "and one with roll hold keeps the angle");
 }
 
-/** V39: roll.center with the mouse tilt. */
+/** The binding roll.center with the mouse tilt. */
 static void test_tilt_center(void) {
     HostInput in;
     start_tilt(&in, "");
@@ -3205,20 +3200,20 @@ static void test_tilt_center(void) {
     period(&in);
     host_input_key(&in, "\\", true);
     float roll = period(&in).roll;
-    check(near(roll, DEG(45) - 0.06f), "V39 roll.center acts while tilt is held");
+    check(near(roll, DEG(45) - 0.06f), "roll.center acts while tilt is held");
     way(&in, 0.005f, 0);
-    check(near(period(&in).roll, roll - 0.06f), "V39 a short way does not stop the return");
+    check(near(period(&in).roll, roll - 0.06f), "a short way does not stop the return");
     way(&in, 0, 0.004f);
     way(&in, -0.005f, 0);
-    check(near(period(&in).roll, roll - 0.12f), "V39 nor do several whose sum is short");
+    check(near(period(&in).roll, roll - 0.12f), "nor do several whose sum is short");
     host_input_key(&in, "\\", false);
     way(&in, 0.05f, 0);
     roll = period(&in).roll;
-    check(roll > DEG(45) - 0.18f + 0.15f, "V39 a longer one ends it");
+    check(roll > DEG(45) - 0.18f + 0.15f, "a longer one ends it");
     periods(&in, 50);
-    check(period(&in).roll == roll && pitch_of(&in) == 0, "V39 on its axis only");
+    check(period(&in).roll == roll && pitch_of(&in) == 0, "on its axis only");
     way(&in, 0.001f, 0);
-    check(near_tight(period(&in).roll, roll + DEG(0.225)), "V39 with both returns over every way counts again");
+    check(near_tight(period(&in).roll, roll + DEG(0.225)), "with both returns over every way counts again");
 
     start_tilt(&in, "");
     way(&in, 0.2f, 0);
@@ -3226,7 +3221,7 @@ static void test_tilt_center(void) {
     turn_by_key(&in, "\\", 1);
     periods(&in, 50);
     way(&in, 0.001f, 0);
-    check(at(&in, 0.225f, 0), "V39 also when no way was made during them");
+    check(at(&in, 0.225f, 0), "also when no way was made during them");
 
     start_tilt(&in, "");
     way(&in, 0.2f, 0);
@@ -3234,7 +3229,7 @@ static void test_tilt_center(void) {
     way(&in, 0.02f, 0);
     turn_by_key(&in, "\\", 1);
     check(near(periods(&in, 1).roll, DEG(49.5) - 0.12f) && periods(&in, 50).roll == 0,
-          "V39 a way made before the press is applied and does not stop the return");
+          "a way made before the press is applied and does not stop the return");
     way(&in, 0.2f, 0);
     period(&in);
     host_input_key(&in, "\\", true);
@@ -3243,7 +3238,7 @@ static void test_tilt_center(void) {
     way(&in, 0.02f, 0);
     period(&in);
     way(&in, 0.001f, 0);
-    check(period(&in).roll > DEG(45), "V39 the way is counted from the press on, later movement counts in full");
+    check(period(&in).roll > DEG(45), "the way is counted from the press on, later movement counts in full");
 
     start_tilt(&in, "");
     way(&in, 0.2f, 0);
@@ -3251,34 +3246,34 @@ static void test_tilt_center(void) {
     turn_by_key(&in, "\\", 1);
     host_input_key(&in, "Left Ctrl", false);
     host_input_key(&in, "Left Ctrl", true);
-    check(periods(&in, 50).roll == 0, "V39 press and release without movement end no return");
+    check(periods(&in, 50).roll == 0, "press and release without movement end no return");
 
     start_tilt(&in, "[profile keyboard]\nroll_hold = off\n");
     way(&in, 0.2f, 0);
     periods(&in, 10);
     turn_by_key(&in, "\\", 1);
-    check(periods(&in, 50).roll == 0, "V39 roll.center returns an angle that is not held, also while tilt is held");
+    check(periods(&in, 50).roll == 0, "roll.center returns an angle that is not held, also while tilt is held");
 }
 
-/** V39: mouse tilt together with keys, sticks and flicks. */
+/** Mouse tilt together with keys, sticks and flicks. */
 static void test_tilt_mixed(void) {
     HostInput in;
     start_tilt(&in, "");
     host_input_key(&in, "]", true);
     way(&in, 0.1f, 0);
-    check(near(period(&in).roll, DEG(22.5) + 0.02f), "V39 a held key and the way add");
+    check(near(period(&in).roll, DEG(22.5) + 0.02f), "a held key and the way add");
     way(&in, 1.0f, 0);
-    check(at(&in, 90, 0), "V39 and then the limit applies");
+    check(at(&in, 90, 0), "and then the limit applies");
     host_input_key(&in, "]", false);
 
     start_pitch(&in, "roll_hold = off\n", "", true);
     host_input_key(&in, "Left Ctrl", true);
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0.5f);
     way(&in, 0.1f, -0.1f);
-    check(at(&in, 45, 22.5f), "V39 a hold-off stick wins on its angle");
-    check(at(&in, 45, 22.5f), "V39 and nothing is left over");
+    check(at(&in, 45, 22.5f), "a hold-off stick wins on its angle");
+    check(at(&in, 45, 22.5f), "and nothing is left over");
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_LEFTX, 0);
-    check(at(&in, 45, 22.5f), "V39 nor after it");
+    check(at(&in, 45, 22.5f), "nor after it");
 
     for (int channel = 1; channel <= 2; channel++) {
         char text[128];
@@ -3287,7 +3282,7 @@ static void test_tilt_mixed(void) {
         start_tilt(&in, text);
         host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
         way(&in, 0.1f, 0);
-        check(at(&in, channel == 1 ? 0 : 22.5f, 0), "V39 a flick on the same channel takes the movement");
+        check(at(&in, channel == 1 ? 0 : 22.5f, 0), "a flick on the same channel takes the movement");
     }
 
     start_tilt(&in, "");
@@ -3295,22 +3290,22 @@ static void test_tilt_mixed(void) {
     mouse_to(&in, 1300, 250);
     way(&in, 0.1f, 0);
     KpadHostSample s = period(&in);
-    check(s.roll == 0 && in.ch[0].fired_by[HOST_GESTURE_RIGHT] == 1, "V39 the flick makes its gesture");
+    check(s.roll == 0 && in.ch[0].fired_by[HOST_GESTURE_RIGHT] == 1, "the flick makes its gesture");
     host_input_key(&in, "Left Ctrl", false);
     mouse_to(&in, 1301, 250);
-    check(points_at(&in, 0.5f, -0.5f), "V39 the pointer is held with the flick alone");
+    check(points_at(&in, 0.5f, -0.5f), "the pointer is held with the flick alone");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
     mouse_to(&in, 400, 750);
-    check(points_at(&in, -0.5f, 0.5f), "V39 until both are released");
+    check(points_at(&in, -0.5f, 0.5f), "until both are released");
 
     start_tilt(&in, "[profile keyboard]\ngesture.flick = none\n[profile second]\ntilt = none\n");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
     host_input_key(&in, "Left Ctrl", false);
     mouse_to(&in, 400, 750);
-    check(points_at(&in, 0.5f, -0.5f), "V39 also with the flick in another profile");
+    check(points_at(&in, 0.5f, -0.5f), "also with the flick in another profile");
     host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
     mouse_to(&in, 401, 750);
-    check(!points_at(&in, 0.5f, -0.5f), "V39 and it goes after that one too");
+    check(!points_at(&in, 0.5f, -0.5f), "and it goes after that one too");
 
     static const char* const split = "[profile keyboard]\ngesture.flick = none\n[profile second]\npointer = none\n";
     start_tilt(&in, split);
@@ -3318,40 +3313,40 @@ static void test_tilt_mixed(void) {
     host_input_key(&in, "Left Ctrl", false);
     set_text(&in, split);
     mouse_to(&in, 400, 750);
-    check(points_at(&in, -0.5f, 0.5f), "V39 a new configuration forgets that tilt was held");
+    check(points_at(&in, -0.5f, 0.5f), "a new configuration forgets that tilt was held");
 }
 
-/** V39: what drops the waiting movement and what keeps it, and the query. */
+/** What drops the waiting movement and what keeps it, and the query. */
 static void test_tilt_channel(void) {
     HostInput in;
     KpadHostSample s;
     start_tilt(&in, "");
-    check(host_input_tilting(&in), "V39 the query is true while tilt is held");
+    check(host_input_tilting(&in), "the query is true while tilt is held");
     way(&in, 0.1f, 0);
     host_input_advance(&in, DT);
     host_input_advance(&in, DT);
-    check(!host_input_tilting(&in), "V39 false on a channel that is not connected");
+    check(!host_input_tilting(&in), "false on a channel that is not connected");
     way(&in, 0.1f, 0);
     host_input_sample(&in, 0, &s);
-    check(s.roll == 0 && host_input_tilting(&in), "V39 a disconnect drops the movement");
+    check(s.roll == 0 && host_input_tilting(&in), "a disconnect drops the movement");
     way(&in, 0.1f, 0);
     host_input_set_live(&in, false);
-    check(!host_input_tilting(&in), "V39 the query is false without live input");
+    check(!host_input_tilting(&in), "the query is false without live input");
     host_input_set_live(&in, true);
-    check(at(&in, 0, 0), "V39 a start of live input drops it");
+    check(at(&in, 0, 0), "a start of live input drops it");
     way(&in, 0.1f, 0);
     check(host_input_set_script(&in, "0:ptr=off"), "a script takes the channel");
-    check(!host_input_tilting(&in), "V39 the query is false on a script-driven channel");
+    check(!host_input_tilting(&in), "the query is false on a script-driven channel");
     way(&in, 0.1f, 0);
     host_input_advance(&in, DT);
     host_input_script_sample(&in, 1, 0, &s);
     host_input_set_script(&in, NULL);
-    check(is_rest(&s, 0) && at(&in, 0, 0), "V39 a script drops the movement and takes none");
+    check(is_rest(&s, 0) && at(&in, 0, 0), "a script drops the movement and takes none");
 
     host_input_key(&in, "Left Ctrl", false);
     host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
     way(&in, 0.1f, 0);
-    check(!host_input_tilting(&in) && at(&in, 0, 0), "V39 with the input taken away nothing turns");
+    check(!host_input_tilting(&in) && at(&in, 0, 0), "with the input taken away nothing turns");
 
     start_tilt(&in, "");
     mouse_to(&in, 400, 750);
@@ -3359,32 +3354,31 @@ static void test_tilt_channel(void) {
     set_text(&in, "[profile keyboard]\nroll_hold = off\n");
     s = period(&in);
     check(turned(&in, &s, DEG(22.5), 0) && s.pointer && near(s.pos[0], -0.5f) && near(s.pos[1], 0.5f),
-          "V39 a new configuration applies the waiting way and holds the pointer at the mouse's present position");
+          "a new configuration applies the waiting way and holds the pointer at the mouse's present position");
     mouse_to(&in, 800, 500);
-    check(points_at(&in, -0.5f, 0.5f) && host_input_tilting(&in), "V39 tilt counts as pressed at the call");
+    check(points_at(&in, -0.5f, 0.5f) && host_input_tilting(&in), "tilt counts as pressed at the call");
     host_input_key(&in, "Left Ctrl", false);
     periods(&in, 50);
-    check(at(&in, 22.5f, 0), "V39 the roll hold counts as it was at the movement");
+    check(at(&in, 22.5f, 0), "the roll hold counts as it was at the movement");
     set_text(&in, "[profile keyboard]\ntilt = none\n");
     host_input_key(&in, "Left Ctrl", true);
     way(&in, 0.1f, 0);
     mouse_to(&in, 1200, 500);
-    check(!host_input_tilting(&in) && points_at(&in, 0.5f, 0) && at(&in, 22.5f, 0),
-          "V39 tilt = none: Left Ctrl is idle");
+    check(!host_input_tilting(&in) && points_at(&in, 0.5f, 0) && at(&in, 22.5f, 0), "tilt = none: Left Ctrl is idle");
 
     HostConfig c;
     check(host_config_parse(&c, "[profile gamepad]\ntilt = pad:south, key:L\n", NULL) == 0 &&
               binds(&c, 1, "tilt", "pad:south, key:L"),
-          "V39 a gamepad profile accepts a tilt line");
+          "a gamepad profile accepts a tilt line");
     start_pad(&in, &c);
     period(&in);
     host_input_key(&in, "L", true);
     host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
     way(&in, 0.1f, 0);
-    check(!host_input_tilting(&in) && at(&in, 0, 0), "V39 and it never acts");
+    check(!host_input_tilting(&in) && at(&in, 0, 0), "and it never acts");
 }
 
-/** Gives in the made-up input of period i: stick pointer, mouse, keys, layer and gestures, all released at times. */
+/** Gives in the synthetic input of period i: stick pointer, mouse, keys, layer and gestures, all released at times. */
 static void made_up_events(HostInput* in, int i) {
     static const char* const keys[] = {"F", "R", "Z", "W", "]", "[", "Space", "\\", "V", "T"};
     const int phase = i % 100;
@@ -3417,7 +3411,7 @@ static void made_up_events(HostInput* in, int i) {
         mouse_to(in, 510, 300);
 }
 
-/** V36: an equal configuration given while nothing is held changes no sample. */
+/** An equal configuration given while nothing is held changes no sample. */
 static void test_set_config_equal(void) {
     HostInput plain, replaced;
     HostConfig fresh;
@@ -3441,34 +3435,34 @@ static void test_set_config_equal(void) {
         motion = motion || !still(&a);
     }
     check(same && pointer && roll && motion && plain.ch[0].gestures_fired == replaced.ch[0].gestures_fired,
-          "V36 an equal configuration changes no sample");
+          "an equal configuration changes no sample");
 }
 
-/** V34: the default bindings, a file from before, and the report line. */
+/** The default bindings, a file from before, and the report line. */
 static void test_push_defaults(void) {
     HostConfig c;
     host_config_defaults(&c);
     check(binds(&c, 0, "gesture.shove", "key:F") && binds(&c, 0, "gesture.flick", "mouse:middle") &&
               binds(&c, 0, "gesture.push", "") && binds(&c, 0, "gesture.pull", "key:R") &&
               binds(&c, 0, "gesture.left", "key:Z") && binds(&c, 0, "gesture.right", "key:X"),
-          "V34 the keyboard's gestures");
+          "the keyboard's gestures");
     check(binds(&c, 1, "gesture.shove", "pad:east") && binds(&c, 1, "b", "pad:rtrigger") &&
               binds(&c, 1, "gesture.flick", "") && binds(&c, 1, "layer.gesture.right", "pad:east") &&
               binds(&c, 1, "layer.gesture.push", "pad:north"),
-          "V34 the gamepad's gestures");
+          "the gamepad's gestures");
     FILE* report = tmpfile();
     char text[4096];
     check(host_config_parse(&c, "[profile keyboard]\ngesture.push = key:F\n", report) == 0 &&
               *slurp(report, text, sizeof(text)) == 0,
-          "V34 a file that sets gesture.push = key:F loads without a report");
+          "a file that sets gesture.push = key:F loads without a report");
     fclose(report);
-    check(binds(&c, 0, "gesture.push", "key:F") && binds(&c, 0, "gesture.shove", "key:F"), "V34 F then gives both");
+    check(binds(&c, 0, "gesture.push", "key:F") && binds(&c, 0, "gesture.shove", "key:F"), "F then gives both");
     HostInput in;
     host_input_init(&in, &c);
     host_input_set_live(&in, true);
     period(&in);
     tap(&in, "F");
-    check(in.ch[0].gestures_fired == 1, "V34 which is one push");
+    check(in.ch[0].gestures_fired == 1, "which is one push");
     check(host_config_parse(&c, "[gestures]\nshove.peak = 2\nflick.samples = 9\n", NULL) == 2,
           "shove and flick have no settings");
     for (int i = 0; i < 30; i++)

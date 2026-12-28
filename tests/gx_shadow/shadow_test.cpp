@@ -367,7 +367,7 @@ void put64(std::vector<uint8_t>& s, uint64_t v) {
     put32(s, static_cast<uint32_t>(v));
 }
 
-/** Returns a made-up physical address for any host pointer. */
+/** Returns a synthetic physical address for any host pointer. */
 uint32_t fake_phys(const void*) {
     return 0x00345600u;
 }

@@ -13,17 +13,21 @@ static inline void test_fail_stream(FILE* stream) {
     g_test_stream = stream;
 }
 
-/** Records a failed check by name. */
-static inline void test_fail(const char* what) {
-    fprintf(g_test_stream ? g_test_stream : stderr, "FAIL: %s\n", what);
+/** Records a failed check with its place in the source. */
+static inline void test_fail_at(const char* file, int line, const char* what) {
+    fprintf(g_test_stream ? g_test_stream : stderr, "FAIL: %s:%d: %s\n", file, line, what);
     g_test_failures++;
 }
 
 /** Records a failed check when condition is false. */
-static inline void check(bool condition, const char* what) {
+static inline void check_at(const char* file, int line, bool condition, const char* what) {
     if (!condition)
-        test_fail(what);
+        test_fail_at(file, line, what);
 }
+
+/** test_fail_at and check_at for the line they are written on. */
+#define test_fail(...) test_fail_at(__FILE__, __LINE__, __VA_ARGS__)
+#define check(...) check_at(__FILE__, __LINE__, __VA_ARGS__)
 
 /** Returns the number of failed checks so far. */
 static inline int test_failures(void) {

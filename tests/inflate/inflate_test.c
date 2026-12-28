@@ -112,94 +112,94 @@ static int run_stream(CPUState* cpu, u32 strm, const u8* src, u32 size, u32 in_c
 /** Native mode: init checks, chunked inflate, totals, reset, end, errors, raw streams and the stream table. */
 static void test_native(CPUState* cpu, const SymMap* map) {
     hooks_init(map);
-    check(inflate_hooks_init(map, "bogus"), "N1 an unknown mode falls back to native");
+    check(inflate_hooks_init(map, "bogus"), "an unknown mode falls back to native");
     check(call(cpu, FN_INIT, STRM, BAD_VERSION_ADDR, STREAM_SIZE, 0) && (s32)cpu->gpr[3] == Z_VERSION_ERROR,
-          "N2 another major version is refused");
+          "another major version is refused");
     check(call(cpu, FN_INIT, STRM, VERSION_ADDR, 60, 0) && (s32)cpu->gpr[3] == Z_VERSION_ERROR,
-          "N3 another stream size is refused");
+          "another stream size is refused");
     check(call(cpu, FN_INIT, 0, VERSION_ADDR, STREAM_SIZE, 0) && (s32)cpu->gpr[3] == Z_STREAM_ERROR,
-          "N4 a null stream is refused");
-    check(!call(cpu, FN_INFLATE, STRM, Z_NO_FLUSH, 0, 0), "N5 an unbound stream runs the game's inflate");
+          "a null stream is refused");
+    check(!call(cpu, FN_INFLATE, STRM, Z_NO_FLUSH, 0, 0), "an unbound stream runs the game's inflate");
 
     mem_write32(cpu, STRM + ZS_TOTAL_IN, 77u);
     mem_write32(cpu, STRM + ZS_TOTAL_OUT, 77u);
     check(call(cpu, FN_INIT, STRM, VERSION_ADDR, STREAM_SIZE, 0) && cpu->gpr[3] == Z_OK && cpu->pc == CALLER,
-          "N6 a valid init is handled and returns to the caller");
+          "a valid init is handled and returns to the caller");
     check(mem_read32(cpu, STRM + ZS_STATE) && !mem_read32(cpu, STRM + ZS_MSG) && !mem_read32(cpu, STRM + ZS_TOTAL_IN) &&
               !mem_read32(cpu, STRM + ZS_TOTAL_OUT) && mem_read32(cpu, STRM + ZS_ADLER) == 1u,
-          "N7 init sets state, msg, totals and adler");
+          "init sets state, msg, totals and adler");
 
     u32 out_size = 0;
     check(run_stream(cpu, STRM, g_packed, (u32)g_packed_size, 1000u, 4096u, &out_size) == Z_STREAM_END,
-          "N8 a chunked stream ends with Z_STREAM_END");
+          "a chunked stream ends with Z_STREAM_END");
     check(out_size == DATA_SIZE && memcmp(guest_range(cpu, OUT_ADDR, DATA_SIZE), g_data, DATA_SIZE) == 0,
-          "N9 the output matches the data");
+          "the output matches the data");
     check(mem_read32(cpu, STRM + ZS_TOTAL_IN) == g_packed_size && mem_read32(cpu, STRM + ZS_TOTAL_OUT) == DATA_SIZE,
-          "N10 total_in and total_out count the stream");
+          "total_in and total_out count the stream");
     check(mem_read32(cpu, STRM + ZS_ADLER) == (u32)zng_adler32(zng_adler32(0, NULL, 0), g_data, DATA_SIZE),
-          "N11 adler holds the data's checksum");
+          "adler holds the data's checksum");
     check(mem_read32(cpu, STRM + ZS_NEXT_IN) == IN_ADDR + g_packed_size && !mem_read32(cpu, STRM + ZS_AVAIL_IN),
-          "N12 next_in moved past the consumed input");
+          "next_in moved past the consumed input");
 
     set_buffers(cpu, STRM, IN_ADDR, 4u, 0, 16u);
     check(call(cpu, FN_INFLATE, STRM, Z_NO_FLUSH, 0, 0) && (s32)cpu->gpr[3] == Z_STREAM_ERROR,
-          "N13 a null output buffer is refused");
+          "a null output buffer is refused");
     set_buffers(cpu, STRM, IN_ADDR, 4u, OUT_ADDR, 0);
     check(call(cpu, FN_INFLATE, STRM, Z_NO_FLUSH, 0, 0) && (s32)cpu->gpr[3] != Z_STREAM_ERROR &&
               mem_read32(cpu, STRM + ZS_NEXT_OUT) == OUT_ADDR,
-          "N13b a zero-length output buffer at an address is accepted");
+          "a zero-length output buffer at an address is accepted");
     set_buffers(cpu, STRM, IN_ADDR, 4u, 0x70000000u, 16u);
     check(call(cpu, FN_INFLATE, STRM, Z_NO_FLUSH, 0, 0) && (s32)cpu->gpr[3] == Z_STREAM_ERROR &&
               inflate_hooks_stats().unmapped == 1u,
-          "N14 an unmapped output buffer is refused and counted");
+          "an unmapped output buffer is refused and counted");
 
     check(call(cpu, FN_RESET, STRM, 0, 0, 0) && cpu->gpr[3] == Z_OK && !mem_read32(cpu, STRM + ZS_TOTAL_OUT),
-          "N15 reset is handled and clears the totals");
+          "reset is handled and clears the totals");
     check(run_stream(cpu, STRM, g_packed, (u32)g_packed_size, 333u, 50000u, &out_size) == Z_STREAM_END &&
               out_size == DATA_SIZE && memcmp(guest_range(cpu, OUT_ADDR, DATA_SIZE), g_data, DATA_SIZE) == 0,
-          "N16 a reset stream inflates again");
+          "a reset stream inflates again");
 
-    check(call(cpu, FN_RESET, STRM, 0, 0, 0), "N17 a second reset is handled");
+    check(call(cpu, FN_RESET, STRM, 0, 0, 0), "a second reset is handled");
     u8 bad[64];
     memcpy(bad, g_packed, sizeof(bad));
     bad[2] ^= 0xFFu;
     put(cpu, IN_ADDR, bad, sizeof(bad));
     set_buffers(cpu, STRM, IN_ADDR, sizeof(bad), OUT_ADDR, 4096u);
     check(call(cpu, FN_INFLATE, STRM, Z_NO_FLUSH, 0, 0) && (s32)cpu->gpr[3] == Z_DATA_ERROR,
-          "N18 corrupt data returns Z_DATA_ERROR");
+          "corrupt data returns Z_DATA_ERROR");
 
     check(call(cpu, FN_END, STRM, 0, 0, 0) && cpu->gpr[3] == Z_OK && !mem_read32(cpu, STRM + ZS_STATE),
-          "N19 end is handled and clears state");
+          "end is handled and clears state");
     check(!call(cpu, FN_INFLATE, STRM, Z_NO_FLUSH, 0, 0) && !call(cpu, FN_END, STRM, 0, 0, 0),
-          "N20 an ended stream runs the game's code");
+          "an ended stream runs the game's code");
 
     check(call(cpu, FN_INIT2, STRM, (u32)-15, VERSION_ADDR, STREAM_SIZE) && cpu->gpr[3] == Z_OK,
-          "N21 a raw init with window bits -15 is handled");
+          "a raw init with window bits -15 is handled");
     check(run_stream(cpu, STRM, g_raw, (u32)g_raw_size, 4096u, 8192u, &out_size) == Z_STREAM_END &&
               out_size == DATA_SIZE && memcmp(guest_range(cpu, OUT_ADDR, DATA_SIZE), g_data, DATA_SIZE) == 0,
-          "N22 a raw stream inflates");
-    check(mem_read32(cpu, STRM + ZS_ADLER) == 1u, "N22b a raw stream keeps adler at 1");
+          "a raw stream inflates");
+    check(mem_read32(cpu, STRM + ZS_ADLER) == 1u, "a raw stream keeps adler at 1");
     check(call(cpu, FN_INIT2, STRM + STRM_STRIDE, 0, VERSION_ADDR, STREAM_SIZE) && (s32)cpu->gpr[3] == Z_STREAM_ERROR,
-          "N22c window bits 0 are refused as by zlib 1.x");
+          "window bits 0 are refused as by zlib 1.x");
     check(call(cpu, FN_INIT2, STRM + STRM_STRIDE, 47u, VERSION_ADDR, STREAM_SIZE) && cpu->gpr[3] == Z_OK &&
               call(cpu, FN_END, STRM + STRM_STRIDE, 0, 0, 0),
-          "N22d automatic header detection with a 15-bit window is accepted");
+          "automatic header detection with a 15-bit window is accepted");
     check(call(cpu, FN_INIT2, STRM + STRM_STRIDE, 3u, VERSION_ADDR, STREAM_SIZE) &&
               (s32)cpu->gpr[3] == Z_STREAM_ERROR && !mem_read32(cpu, STRM + STRM_STRIDE + ZS_STATE),
-          "N23 invalid window bits are refused");
-    check(call(cpu, FN_END, STRM, 0, 0, 0), "N24 the raw stream ends");
+          "invalid window bits are refused");
+    check(call(cpu, FN_END, STRM, 0, 0, 0), "the raw stream ends");
 
     for (u32 i = 0; i < STREAMS_MAX; i++)
         call(cpu, FN_INIT, STRM + i * STRM_STRIDE, VERSION_ADDR, STREAM_SIZE, 0);
-    check(inflate_hooks_stats().left_to_game == 0, "N25 a full table holds every stream");
+    check(inflate_hooks_stats().left_to_game == 0, "a full table holds every stream");
     check(!call(cpu, FN_INIT, STRM + STREAMS_MAX * STRM_STRIDE, VERSION_ADDR, STREAM_SIZE, 0) &&
               inflate_hooks_stats().left_to_game == 1u,
-          "N26 a stream past the table is left to the game's zlib");
+          "a stream past the table is left to the game's zlib");
     check(call(cpu, FN_INIT, STRM, VERSION_ADDR, STREAM_SIZE, 0) && cpu->gpr[3] == Z_OK,
-          "N27 a second init at a bound address replaces the stream");
+          "a second init at a bound address replaces the stream");
     for (u32 i = 0; i < STREAMS_MAX; i++)
         call(cpu, FN_END, STRM + i * STRM_STRIDE, 0, 0, 0);
-    check(inflate_hooks_stats().ends == STREAMS_MAX + 3u, "N28 every stream ends");
+    check(inflate_hooks_stats().ends == STREAMS_MAX + 3u, "every stream ends");
 
     hooks_init(map);
     inflate_hooks_init(map, NULL);
@@ -207,15 +207,15 @@ static void test_native(CPUState* cpu, const SymMap* map) {
     call(cpu, FN_INIT, STRM, VERSION_ADDR, STREAM_SIZE, 0);
     check(run_stream(cpu, STRM, g_packed, (u32)g_packed_size, 777u, 5000u, &out_size) == Z_STREAM_END &&
               inflate_hooks_stats().digest == empty,
-          "N28b the default mode keeps no digest");
+          "the default mode keeps no digest");
     hooks_init(map);
-    check(inflate_hooks_init(map, "digest"), "N28c digest mode hooks the names");
+    check(inflate_hooks_init(map, "digest"), "digest mode hooks the names");
     call(cpu, FN_INIT, STRM + STRM_STRIDE, VERSION_ADDR, STREAM_SIZE, 0);
     check(run_stream(cpu, STRM + STRM_STRIDE, g_packed, (u32)g_packed_size, 777u, 5000u, &out_size) == Z_STREAM_END,
-          "N29 a stream at another address inflates");
+          "a stream at another address inflates");
     call(cpu, FN_END, STRM + STRM_STRIDE, 0, 0, 0);
     g_native_digest = inflate_hooks_stats().digest;
-    check(g_native_digest != empty && !inflate_hooks_stats().digest_gaps, "N30 the stream is folded into the digest");
+    check(g_native_digest != empty && !inflate_hooks_stats().digest_gaps, "the stream is folded into the digest");
 }
 
 typedef enum { FAULT_NONE, FAULT_BYTE, FAULT_AVAIL_OUT, FAULT_END_ADLER } Fault;
@@ -271,20 +271,20 @@ static void check_stream_spec(CPUState* cpu, StreamSpec spec, u32 fault_at, Faul
     zng_stream game = {0};
     const bool handled = spec.init2 ? call(cpu, FN_INIT2, STRM, (u32)spec.wbits, VERSION_ADDR, STREAM_SIZE)
                                     : call(cpu, FN_INIT, STRM, VERSION_ADDR, STREAM_SIZE, 0);
-    check(!handled && cpu->lr == HOOKS_RETURN_TRAP, "C1 check-mode init lets the game run and waits for its return");
+    check(!handled && cpu->lr == HOOKS_RETURN_TRAP, "check-mode init lets the game run and waits for its return");
     zng_inflateInit2(&game, spec.wbits);
     mem_write32(cpu, STRM + ZS_TOTAL_OUT, 0);
     mem_write32(cpu, STRM + ZS_ADLER, 1u);
     cpu->gpr[3] = Z_OK;
     cpu->pc = HOOKS_RETURN_TRAP;
-    check(hooks_return(cpu) && cpu->pc == CALLER, "C2 init returns to the caller");
+    check(hooks_return(cpu) && cpu->pc == CALLER, "init returns to the caller");
     put(cpu, IN_ADDR, spec.src, spec.size);
     u32 fed = 0;
     u32 written = 0;
     int ret = Z_OK;
     for (u32 n = 0; ret == Z_OK; n++) {
         if (n == spec.reset_at) {
-            check(!call(cpu, FN_RESET, STRM, 0, 0, 0), "C11 check-mode reset lets the game run");
+            check(!call(cpu, FN_RESET, STRM, 0, 0, 0), "check-mode reset lets the game run");
             zng_inflateReset(&game);
             mem_write32(cpu, STRM + ZS_TOTAL_OUT, 0);
             mem_write32(cpu, STRM + ZS_ADLER, 1u);
@@ -293,7 +293,7 @@ static void check_stream_spec(CPUState* cpu, StreamSpec spec, u32 fault_at, Faul
         }
         const u32 in = spec.size - fed < 1500u ? spec.size - fed : 1500u;
         set_buffers(cpu, STRM, IN_ADDR + fed, in, OUT_ADDR + written, 3000u);
-        check(!call(cpu, FN_INFLATE, STRM, Z_NO_FLUSH, 0, 0), "C7 check-mode inflate lets the game run");
+        check(!call(cpu, FN_INFLATE, STRM, Z_NO_FLUSH, 0, 0), "check-mode inflate lets the game run");
         game_inflate(cpu, &game, STRM, spec.wbits < 0, n == fault_at || fault == FAULT_END_ADLER ? fault : FAULT_NONE);
         ret = (int)(s32)cpu->gpr[3];
         fed += in - mem_read32(cpu, STRM + ZS_AVAIL_IN);
@@ -301,7 +301,7 @@ static void check_stream_spec(CPUState* cpu, StreamSpec spec, u32 fault_at, Faul
         hooks_return(cpu);
     }
     zng_inflateEnd(&game);
-    check(!call(cpu, FN_END, STRM, 0, 0, 0), "C3 check-mode end lets the game run");
+    check(!call(cpu, FN_END, STRM, 0, 0, 0), "check-mode end lets the game run");
 }
 
 /** Runs the zlib test stream in check mode with fault applied to call fault_at. */
@@ -330,7 +330,7 @@ static void test_check_init2(CPUState* cpu, const SymMap* map) {
     check_stream_spec(cpu, raw, UINT32_MAX, FAULT_NONE);
     InflateHooksStats stats = inflate_hooks_stats();
     check(stats.inits == 1u && stats.compared == stats.calls && stats.compared > 10u && !stats.mismatches,
-          "C12 a raw stream opened by inflateInit2_ compares clean; its adler is not compared");
+          "a raw stream opened by inflateInit2_ compares clean; its adler is not compared");
 
     hooks_init(map);
     inflate_hooks_init(map, "check");
@@ -340,24 +340,24 @@ static void test_check_init2(CPUState* cpu, const SymMap* map) {
     cpu->gpr[6] = STREAM_SIZE;
     cpu->pc = FN_INIT2;
     check(!hooks_dispatch(cpu, FN_INIT2) && inflate_hooks_stats().inits == 0 && !inflate_hooks_stats().left_to_game,
-          "C13 inflateInit2_ reached by tail branch from inflateInit_ binds nothing itself");
+          "inflateInit2_ reached by tail branch from inflateInit_ binds nothing itself");
     game_init_returns(cpu, Z_OK);
-    check(inflate_hooks_stats().inits == 1u, "C14 inflateInit_'s return binds one stream");
+    check(inflate_hooks_stats().inits == 1u, "inflateInit_'s return binds one stream");
     call(cpu, FN_END, STRM, 0, 0, 0);
 
     hooks_init(map);
     inflate_hooks_init(map, "check");
     call(cpu, FN_INIT2, STRM, 15u, VERSION_ADDR, STREAM_SIZE);
-    check(inflate_hooks_stats().inits == 1u, "C15 a direct inflateInit2_ binds before the game's code");
+    check(inflate_hooks_stats().inits == 1u, "a direct inflateInit2_ binds before the game's code");
     game_init_returns(cpu, Z_MEM_ERROR);
     set_buffers(cpu, STRM, IN_ADDR, 4u, OUT_ADDR, 16u);
     call(cpu, FN_INFLATE, STRM, Z_NO_FLUSH, 0, 0);
     stats = inflate_hooks_stats();
-    check(stats.inits == 0 && stats.calls == 0, "C16 a game init that fails drops the shadow stream");
+    check(stats.inits == 0 && stats.calls == 0, "a game init that fails drops the shadow stream");
     call(cpu, FN_INIT2, STRM, 0, VERSION_ADDR, STREAM_SIZE);
     stats = inflate_hooks_stats();
     check(stats.refused == 1u && stats.inits == 0 && !stats.left_to_game,
-          "C17 window bits zlib 1.x refuses count as refused, not as left to the game");
+          "window bits zlib 1.x refuses count as refused, not as left to the game");
 
     hooks_init(map);
     inflate_hooks_init(map, "check");
@@ -369,8 +369,7 @@ static void test_check_init2(CPUState* cpu, const SymMap* map) {
     }
     call(cpu, FN_INIT2, STRM, 15u, VERSION_ADDR, STREAM_SIZE);
     stats = inflate_hooks_stats();
-    check(stats.inits == 0 && stats.left_to_game == 1u,
-          "C19 a direct inflateInit2_ with no return slot left is counted");
+    check(stats.inits == 0 && stats.left_to_game == 1u, "a direct inflateInit2_ with no return slot left is counted");
     hooks_drop_returns(mark);
 
     hooks_init(map);
@@ -380,7 +379,7 @@ static void test_check_init2(CPUState* cpu, const SymMap* map) {
     check_stream_spec(cpu, reset, UINT32_MAX, FAULT_NONE);
     stats = inflate_hooks_stats();
     check(stats.resets == 1u && stats.compared == stats.calls && !stats.mismatches,
-          "C18 a reset restarts the shadow stream with the game's");
+          "a reset restarts the shadow stream with the game's");
 }
 
 /** A name another module already hooks: nothing is hooked and no stream binds. */
@@ -393,49 +392,49 @@ static bool foreign_filter(CPUState* cpu) {
 static void test_registration(CPUState* cpu, const SymMap* map) {
     hooks_init(map);
     hooks_filter(map, "inflate", foreign_filter);
-    check(!inflate_hooks_init(map, NULL), "R1 an already hooked name is reported");
-    check(!call(cpu, FN_INIT, STRM, VERSION_ADDR, STREAM_SIZE, 0), "R2 then no init is handled");
+    check(!inflate_hooks_init(map, NULL), "an already hooked name is reported");
+    check(!call(cpu, FN_INIT, STRM, VERSION_ADDR, STREAM_SIZE, 0), "then no init is handled");
     hooks_init(map);
     hooks_filter(map, "inflateInit2_", foreign_filter);
     check(!inflate_hooks_init(map, NULL) && !hooks_has_handler(FN_INFLATE) && !hooks_has_handler(FN_INIT),
-          "R3 an already hooked init leaves every name unhooked");
+          "an already hooked init leaves every name unhooked");
     inflate_hooks_report();
 }
 
 /** Check mode: a faithful stand-in compares clean; a flipped output byte is a mismatch that breaks the stream. */
 static void test_check(CPUState* cpu, const SymMap* map) {
     hooks_init(map);
-    check(inflate_hooks_init(map, "check"), "C4 check mode hooks the names");
+    check(inflate_hooks_init(map, "check"), "check mode hooks the names");
     check_stream(cpu, UINT32_MAX, FAULT_NONE);
     InflateHooksStats stats = inflate_hooks_stats();
     check(stats.compared == stats.calls && stats.compared > 10u && !stats.mismatches && !stats.broken &&
               stats.bytes_out == DATA_SIZE && stats.ends == 1u,
-          "C5 a faithful stream compares clean on every call");
+          "a faithful stream compares clean on every call");
     check(stats.digest == g_native_digest && !stats.digest_gaps,
-          "C9 the game's output folds to the native digest, other chunks and address notwithstanding");
+          "the game's output folds to the native digest, other chunks and address notwithstanding");
     check_stream(cpu, 5u, FAULT_BYTE);
     stats = inflate_hooks_stats();
     check(stats.mismatches == 1u && stats.broken == 1u && stats.not_checked > 0,
-          "C6 a flipped byte is one mismatch and later calls go unchecked");
+          "a flipped byte is one mismatch and later calls go unchecked");
     check_stream(cpu, 3u, FAULT_AVAIL_OUT);
     stats = inflate_hooks_stats();
-    check(stats.mismatches == 2u && stats.broken == 2u, "C8 a wrong avail_out is a mismatch");
+    check(stats.mismatches == 2u && stats.broken == 2u, "a wrong avail_out is a mismatch");
     hooks_init(map);
     inflate_hooks_init(map, "check");
     check_stream(cpu, UINT32_MAX, FAULT_END_ADLER);
     stats = inflate_hooks_stats();
-    check(stats.digest != g_native_digest && stats.mismatches == 1u, "C10 a wrong final adler changes the digest");
+    check(stats.digest != g_native_digest && stats.mismatches == 1u, "a wrong final adler changes the digest");
     inflate_hooks_report();
 }
 
 /** Game mode and a missing name: nothing is hooked. */
 static void test_game(CPUState* cpu, const SymMap* map, const SymMap* partial) {
     hooks_init(map);
-    check(inflate_hooks_init(map, "game"), "G1 game mode succeeds");
-    check(!call(cpu, FN_INIT, STRM, VERSION_ADDR, STREAM_SIZE, 0), "G2 game mode hooks nothing");
+    check(inflate_hooks_init(map, "game"), "game mode succeeds");
+    check(!call(cpu, FN_INIT, STRM, VERSION_ADDR, STREAM_SIZE, 0), "game mode hooks nothing");
     hooks_init(partial);
-    check(!inflate_hooks_init(partial, NULL), "G3 a missing name is reported");
-    check(!call(cpu, FN_INIT, STRM, VERSION_ADDR, STREAM_SIZE, 0), "G4 a missing name hooks nothing");
+    check(!inflate_hooks_init(partial, NULL), "a missing name is reported");
+    check(!call(cpu, FN_INIT, STRM, VERSION_ADDR, STREAM_SIZE, 0), "a missing name hooks nothing");
     inflate_hooks_report();
 }
 

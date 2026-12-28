@@ -49,12 +49,12 @@ static void count_external_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
     g_external_writes++;
 }
 
-/** Returns the made-up address of the name at index. */
+/** Returns the synthetic address of the name at index. */
 static u32 address_of(int index) {
     return 0x80100000u + 0x10u * (u32)index;
 }
 
-/** The made-up map with the seven names; the one at skip is left out (-1 for none). */
+/** The synthetic map with the seven names; the one at skip is left out (-1 for none). */
 static SymMap make_map(int skip) {
     SymMap map = {0};
     map.capacity = NAME_COUNT;

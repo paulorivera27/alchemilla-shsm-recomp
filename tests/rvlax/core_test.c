@@ -22,8 +22,8 @@
 #define PARAM 0x40u
 #define CALLS_MAX 256u
 
-/** The made-up descriptor of the tests: 8 voices, stride 0x200, parameter area at 0x40. */
-static const char* const TD_TEXT = "# made-up layout\n"
+/** The synthetic descriptor of the tests: 8 voices, stride 0x200, parameter area at 0x40. */
+static const char* const TD_TEXT = "# synthetic layout\n"
                                    "voice_array_base = 0x80100000\n"
                                    "voice_stride = 0x200\n"
                                    "voice_count = 8\n"
@@ -138,11 +138,11 @@ static RvlaxLayout parse_td(const char* extra) {
     const bool ok = rvlax_layout_parse(text, &layout, error, sizeof(error));
     if (!ok)
         fprintf(stderr, "descriptor error: %s\n", error);
-    check(ok, "the made-up descriptor parses");
+    check(ok, "the synthetic descriptor parses");
     return layout;
 }
 
-/** Resets the memory image and the call log and builds an uninitialised instance on the made-up layout. */
+/** Resets the memory image and the call log and builds an uninitialised instance on the synthetic layout. */
 static void fresh(const char* extra) {
     memset(g_image, 0xA5, sizeof(g_image));
     g_call_count = 0;
@@ -172,11 +172,11 @@ static bool parse_fails(const char* text) {
 
 static void test_layout(void) {
     RvlaxLayout l = parse_td("");
-    check(l.array_base == 0x80100000u && l.stride == 0x200u && l.count == 8u, "L1 geometry");
+    check(l.array_base == 0x80100000u && l.stride == 0x200u && l.count == 8u, "geometry");
     check(l.index_word == 4u && l.context_word == 8u && l.priority_word == 0x24u && l.callback_word == 0x2Cu &&
               l.flag_word == 0x30u && l.param_area == 0x40u,
-          "L1 word offsets");
-    check(l.reset_flag_word == 0 && l.link_count == 0 && l.internal_count == 0 && l.verified_count == 0, "L1 defaults");
+          "word offsets");
+    check(l.reset_flag_word == 0 && l.link_count == 0 && l.internal_count == 0 && l.verified_count == 0, "defaults");
 
     l = parse_td("reset_flag_word = 0x00A50011  # trailing comment\n"
                  "link_a = 0x1B0\nlink_b = 0x1B4\n"
@@ -186,14 +186,14 @@ static void test_layout(void) {
                  "verified_names = NameA NameB,NameC\n"
                  "pure_names = P1 P2\npure_addresses = 0x1000 0x2000\n"
                  "init_word_24 = base + i * stride\nsome_future_key = anything at all\n");
-    check(l.reset_flag_word == 0xA50011u, "L2 reset flag word");
-    check(l.link_count == 2 && l.link_words[0] == 0x1B0u && l.link_words[1] == 0x1B4u, "L2 link words");
-    check(l.internal_count == 3 && l.internal_words[2] == 0x4Au, "L2 internal list");
-    check(l.reset_zero_count == 2 && l.reset_zero_words[1] == 0x1A2u, "L2 reset list");
-    check(!strcmp(l.range_first, "FirstName") && !strcmp(l.range_last, "LastName"), "L2 range names");
-    check(l.verified_count == 3 && !strcmp(l.verified_names[2], "NameC"), "L2 verified names");
-    check(l.pure_name_count == 2 && !strcmp(l.pure_names[1], "P2"), "L2 pure names");
-    check(l.pure_address_count == 2 && l.pure_addresses[1] == 0x2000u, "L2 pure addresses");
+    check(l.reset_flag_word == 0xA50011u, "reset flag word");
+    check(l.link_count == 2 && l.link_words[0] == 0x1B0u && l.link_words[1] == 0x1B4u, "link words");
+    check(l.internal_count == 3 && l.internal_words[2] == 0x4Au, "internal list");
+    check(l.reset_zero_count == 2 && l.reset_zero_words[1] == 0x1A2u, "reset list");
+    check(!strcmp(l.range_first, "FirstName") && !strcmp(l.range_last, "LastName"), "range names");
+    check(l.verified_count == 3 && !strcmp(l.verified_names[2], "NameC"), "verified names");
+    check(l.pure_name_count == 2 && !strcmp(l.pure_names[1], "P2"), "pure names");
+    check(l.pure_address_count == 2 && l.pure_addresses[1] == 0x2000u, "pure addresses");
 
     static const char* const required[] = {"voice_array_base", "voice_stride",  "voice_count",  "index_word",
                                            "priority_word",    "callback_word", "context_word", "flag_word",
@@ -208,137 +208,137 @@ static void test_layout(void) {
                 strncat(without, line, length);
             line += length;
         }
-        check(parse_fails(without), "L3 a descriptor without one required key fails");
+        check(parse_fails(without), "a descriptor without one required key fails");
     }
     char text[2048];
     snprintf(text, sizeof(text), "%sparam_variant = L2\n", TD_TEXT);
-    check(parse_fails(text), "L4 other layout variants are refused");
+    check(parse_fails(text), "other layout variants are refused");
     snprintf(text, sizeof(text), "%svoice_count = twelve\n", TD_TEXT);
-    check(parse_fails(text), "L5 a malformed number fails");
+    check(parse_fails(text), "a malformed number fails");
     snprintf(text, sizeof(text), "%svoice_count = 0\n", TD_TEXT);
-    check(parse_fails(text), "L6 zero voices fail");
+    check(parse_fails(text), "zero voices fail");
     snprintf(text, sizeof(text), "%svoice_count = 257\n", TD_TEXT);
-    check(parse_fails(text), "L7 too many voices fail");
+    check(parse_fails(text), "too many voices fail");
     snprintf(text, sizeof(text), "%svoice_stride = 0x100\n", TD_TEXT);
-    check(parse_fails(text), "L8 a stride that cannot hold the parameter area fails");
+    check(parse_fails(text), "a stride that cannot hold the parameter area fails");
     snprintf(text, sizeof(text), "%svoice_count = 010\n", TD_TEXT);
-    check(parse_fails(text), "L5b a number with a leading zero is refused, not read as octal");
+    check(parse_fails(text), "a number with a leading zero is refused, not read as octal");
     snprintf(text, sizeof(text), "%sflag_word = 0x50\n", TD_TEXT);
-    check(parse_fails(text), "L9 a named word inside the parameter area fails");
+    check(parse_fails(text), "a named word inside the parameter area fails");
     snprintf(text, sizeof(text), "%sflag_word = 0x24\n", TD_TEXT);
-    check(parse_fails(text), "L10 two named words on one offset fail");
+    check(parse_fails(text), "two named words on one offset fail");
     snprintf(text, sizeof(text), "%slink_a = 0x24\n", TD_TEXT);
-    check(parse_fails(text), "L11 a link word on a named word fails");
+    check(parse_fails(text), "a link word on a named word fails");
     snprintf(text, sizeof(text), "%sreset_zero_words = 0x2E\n", TD_TEXT);
-    check(parse_fails(text), "L12 a reset word touching a named word fails");
+    check(parse_fails(text), "a reset word touching a named word fails");
     snprintf(text, sizeof(text), "%sinternal_words = 0x1FE\n", TD_TEXT);
-    check(parse_fails(text), "L13 an internal word past the stride fails");
+    check(parse_fails(text), "an internal word past the stride fails");
     snprintf(text, sizeof(text), "%svoice_array_base = 0xFFFFFF00\n", TD_TEXT);
-    check(parse_fails(text), "L14 an array that wraps fails");
+    check(parse_fails(text), "an array that wraps fails");
     snprintf(
         text, sizeof(text), "%sverified_names = %s\n", TD_TEXT,
         "n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19 n20 n21 n22 n23 n24 n25 n26 n27 n28 n29 "
         "n30 n31 n32 n33 n34 n35 n36 n37 n38 n39 n40 n41 n42 n43 n44 n45 n46 n47 n48 n49 n50 n51 n52 n53 n54 n55 "
         "n56 n57 n58 n59 n60 n61 n62 n63 n64 n65 n66 n67 n68 n69 n70 n71 n72 n73 n74 n75 n76 n77 n78 n79 n80 n81 "
         "n82 n83 n84 n85 n86 n87 n88 n89 n90 n91 n92 n93 n94 n95 n96 n97");
-    check(parse_fails(text), "L15 a name list that is too long fails");
+    check(parse_fails(text), "a name list that is too long fails");
     l = parse_td("change_map = 0x1@0x10+2, 0x2@0x14+48 0x2@0x6E+16\n");
     check(l.change_count == 3 && l.change_mask[1] == 2u && l.change_offset[1] == 0x14u && l.change_size[1] == 48u &&
               l.change_mask[2] == 2u && l.change_offset[2] == 0x6Eu,
-          "L16 the change map parses, a bit may cover several ranges");
-    check(parse_td("").change_count == 0, "L16b no change map by default");
+          "the change map parses, a bit may cover several ranges");
+    check(parse_td("").change_count == 0, "no change map by default");
     snprintf(text, sizeof(text), "%schange_map = 0x1@0x10\n", TD_TEXT);
-    check(parse_fails(text), "L17 a change map token without a size fails");
+    check(parse_fails(text), "a change map token without a size fails");
     snprintf(text, sizeof(text), "%schange_map = 0@0x10+2\n", TD_TEXT);
-    check(parse_fails(text), "L18 a change map entry without a bit fails");
+    check(parse_fails(text), "a change map entry without a bit fails");
     snprintf(text, sizeof(text), "%schange_map = 0x1@0x120+16\n", TD_TEXT);
-    check(parse_fails(text), "L19 a change map range past the parameter area fails");
+    check(parse_fails(text), "a change map range past the parameter area fails");
     snprintf(text, sizeof(text), "%schange_map = 0x1@0x10+0\n", TD_TEXT);
-    check(parse_fails(text), "L20 an empty change map range fails");
+    check(parse_fails(text), "an empty change map range fails");
 }
 
-static void test_hv1(void) {
+static void test_init(void) {
     fresh("");
     rvlax_init(&g_rx);
     check(calls_to(FN_REGISTER) == 1 && g_calls[0].function == FN_REGISTER && g_calls[0].args[0] == FN_FRAME,
-          "HV7a init registers the frame function as the DMA callback first");
-    check(calls_to(FN_INIT_DMA) == 1 && calls_to(FN_START) == 1, "HV7b init arms one buffer and starts once");
+          "init registers the frame function as the DMA callback first");
+    check(calls_to(FN_INIT_DMA) == 1 && calls_to(FN_START) == 1, "init arms one buffer and starts once");
     check(g_calls[1].function == FN_INIT_DMA && g_calls[1].args[0] == OUT_BASE && g_calls[1].args[1] == 0x180u &&
               g_calls[2].function == FN_START,
-          "HV7c init order is register, arm, start");
+          "init order is register, arm, start");
     g_call_count = 0;
     uint32_t got[8];
     for (uint32_t k = 0; k < 8; k++) {
         got[k] = rvlax_acquire(&g_rx, 5, 0x80300000u + k, 0x80400000u + k);
-        check(got[k] == voice(k), "HV1a eight acquires return B + k * stride in order");
-        check(r32(got[k] + 4) == k, "HV1b index word");
+        check(got[k] == voice(k), "eight acquires return B + k * stride in order");
+        check(r32(got[k] + 4) == k, "index word");
         check(r32(got[k] + 0x24) == 5 && r32(got[k] + 0x2C) == 0x80300000u + k && r32(got[k] + 8) == 0x80400000u + k,
-              "HV1c priority, callback and context words");
-        check(r16(got[k] + PARAM + 0x10) == 0, "HV1d running word 0");
+              "priority, callback and context words");
+        check(r16(got[k] + PARAM + 0x10) == 0, "running word 0");
     }
     check(rvlax_acquire(&g_rx, 5, 1, 2) == 0 && rvlax_acquire(&g_rx, 3, 1, 2) == 0,
-          "HV1e equal and lower priority are refused");
-    check(g_call_count == 0, "HV1f a refused acquire makes no guest call");
+          "equal and lower priority are refused");
+    check(g_call_count == 0, "a refused acquire makes no guest call");
     const uint32_t taken = rvlax_acquire(&g_rx, 6, 0x80300009u, 0x80400009u);
-    check(taken == voice(0), "HV1g the lowest-index voice of the lowest priority is taken");
+    check(taken == voice(0), "the lowest-index voice of the lowest priority is taken");
     check(g_call_count == 1 && g_calls[0].function == 0x80300000u && g_calls[0].argc == 1 &&
               g_calls[0].args[0] == taken,
-          "HV1h exactly one guest call, to the old callback with the voice");
+          "exactly one guest call, to the old callback with the voice");
     check(r32(taken + 0x24) == 6 && r32(taken + 0x2C) == 0x80300009u && r32(taken + 8) == 0x80400009u,
-          "HV1i the words now hold the new owner");
-    check(g_out_of_range == 0, "HV1j no access outside the image");
+          "the words now hold the new owner");
+    check(g_out_of_range == 0, "no access outside the image");
 }
 
-static void test_hv2(void) {
+static void test_acquire_order(void) {
     started("");
     for (uint32_t k = 0; k < 8; k++)
         rvlax_acquire(&g_rx, 5, 0x80300000u + k, k);
     rvlax_set_priority(&g_rx, voice(2), 1);
-    check(r32(voice(2) + 0x24) == 1, "HV2a set priority writes the word");
+    check(r32(voice(2) + 0x24) == 1, "set priority writes the word");
     g_call_count = 0;
-    check(rvlax_acquire(&g_rx, 2, 0x80300100u, 0) == voice(2), "HV2b the lowered voice is the victim");
-    check(g_call_count == 1 && g_calls[0].function == 0x80300002u, "HV2c its old callback ran");
+    check(rvlax_acquire(&g_rx, 2, 0x80300100u, 0) == voice(2), "the lowered voice is the victim");
+    check(g_call_count == 1 && g_calls[0].function == 0x80300002u, "its old callback ran");
     rvlax_free(&g_rx, voice(4));
-    check(rvlax_acquire(&g_rx, 1, 0x80300200u, 0) == voice(4), "HV2d the only free voice is returned");
+    check(rvlax_acquire(&g_rx, 1, 0x80300200u, 0) == voice(4), "the only free voice is returned");
     const uint64_t ignored = g_rx.counters.free_ignored;
     rvlax_free(&g_rx, voice(0) + 0x10);
     check(g_rx.counters.free_ignored == ignored + 1 && g_rx.counters.bad_voice_pointers == 1,
-          "HV2e a foreign pointer is a counted no-op");
+          "a foreign pointer is a counted no-op");
     rvlax_free(&g_rx, ARRAY_BASE + 8 * STRIDE);
-    check(g_rx.counters.bad_voice_pointers == 2, "HV2f a pointer one past the array is foreign");
+    check(g_rx.counters.bad_voice_pointers == 2, "a pointer one past the array is foreign");
     rvlax_free(&g_rx, voice(7));
     rvlax_free(&g_rx, voice(7));
-    check(g_rx.counters.free_ignored == ignored + 3, "HV2g a second free is a counted no-op");
+    check(g_rx.counters.free_ignored == ignored + 3, "a second free is a counted no-op");
     rvlax_set_priority(&g_rx, voice(7), 9);
-    check(g_rx.counters.priority_ignored == 1, "HV2h set priority on a free voice is a counted no-op");
+    check(g_rx.counters.priority_ignored == 1, "set priority on a free voice is a counted no-op");
     rvlax_set_priority(&g_rx, voice(1) + 4, 9);
-    check(g_rx.counters.priority_ignored == 2, "HV2i set priority on a foreign pointer is a counted no-op");
+    check(g_rx.counters.priority_ignored == 2, "set priority on a foreign pointer is a counted no-op");
 }
 
-static void test_hv2_ties(void) {
+static void test_acquire_ties(void) {
     started("");
     for (uint32_t k = 0; k < 8; k++)
         rvlax_acquire(&g_rx, 5, 0x80300000u + k, k);
     rvlax_free(&g_rx, voice(3));
     rvlax_free(&g_rx, voice(1));
-    check(rvlax_acquire(&g_rx, 5, 0x80300000u + 20, 0) == voice(1), "T1 the lowest-index free voice is returned");
-    check(rvlax_acquire(&g_rx, 5, 0x80300000u + 21, 0) == voice(3), "T2 then the next free one");
+    check(rvlax_acquire(&g_rx, 5, 0x80300000u + 20, 0) == voice(1), "the lowest-index free voice is returned");
+    check(rvlax_acquire(&g_rx, 5, 0x80300000u + 21, 0) == voice(3), "then the next free one");
     rvlax_set_priority(&g_rx, voice(6), 2);
     rvlax_set_priority(&g_rx, voice(4), 2);
     rvlax_set_priority(&g_rx, voice(5), 3);
     g_call_count = 0;
     check(rvlax_acquire(&g_rx, 9, 0x80300000u + 30, 0) == voice(4),
-          "T3 the lowest-index voice of the lowest priority is the victim");
-    check(g_calls[0].function == 0x80300004u, "T4 the victim's own callback ran");
+          "the lowest-index voice of the lowest priority is the victim");
+    check(g_calls[0].function == 0x80300004u, "the victim's own callback ran");
     check(rvlax_acquire(&g_rx, 9, 0x80300000u + 31, 0) == voice(6),
-          "T5 then the next lowest-index voice of that priority");
-    check(rvlax_acquire(&g_rx, 9, 0x80300000u + 32, 0) == voice(5), "T6 then the next priority");
+          "then the next lowest-index voice of that priority");
+    check(rvlax_acquire(&g_rx, 9, 0x80300000u + 32, 0) == voice(5), "then the next priority");
 }
 
-static void test_hv3(void) {
+static void test_reset(void) {
     started("reset_flag_word = 0x00A50011\nreset_zero_words = 0x1F0 0x1F2\n");
     const uint32_t a = rvlax_acquire(&g_rx, 5, 0, 0);
-    check(r32(a + 0x30) == 0xA50011u, "HV3a acquire writes the reset flag word");
+    check(r32(a + 0x30) == 0xA50011u, "acquire writes the reset flag word");
     const uint32_t words[] = {0x10, 0x44, 0xBA, 0xC2, 0xD6, 0x114};
     for (uint32_t i = 0; i < 6; i++)
         host_write16(NULL, a + PARAM + words[i], 1);
@@ -347,74 +347,73 @@ static void test_hv3(void) {
     host_write32(NULL, a + 0x30, 0x123);
     rvlax_free(&g_rx, a);
     for (uint32_t i = 0; i < 6; i++)
-        check(r16(a + PARAM + words[i]) == 0, "HV3b every optional stage is off after free");
-    check(r16(a + 0x1F0) == 0 && r16(a + 0x1F2) == 0, "HV3c the layout's extra reset words are zero after free");
-    check(r32(a + 0x30) == 0xA50011u, "HV3d free restores the flag word");
+        check(r16(a + PARAM + words[i]) == 0, "every optional stage is off after free");
+    check(r16(a + 0x1F0) == 0 && r16(a + 0x1F2) == 0, "the layout's extra reset words are zero after free");
+    check(r32(a + 0x30) == 0xA50011u, "free restores the flag word");
     for (uint32_t i = 0; i < 6; i++)
         host_write16(NULL, a + PARAM + words[i], 1);
-    check(rvlax_acquire(&g_rx, 5, 0, 0) == a, "HV3e the voice is acquired again");
+    check(rvlax_acquire(&g_rx, 5, 0, 0) == a, "the voice is acquired again");
     for (uint32_t i = 0; i < 6; i++)
-        check(r16(a + PARAM + words[i]) == 0, "HV3f every optional stage is off after acquire");
+        check(r16(a + PARAM + words[i]) == 0, "every optional stage is off after acquire");
     host_write16(NULL, a + PARAM + 0x30, 0x77);
     rvlax_free(&g_rx, a);
-    check(r16(a + PARAM + 0x30) == 0x77, "HV3g free leaves other parameter words alone");
+    check(r16(a + PARAM + 0x30) == 0x77, "free leaves other parameter words alone");
 }
 
-static void test_hv4(void) {
+static void test_frame_callback(void) {
     started("");
-    check(rvlax_register_callback(&g_rx, 0x80500001u) == 0, "HV4a first registration returns 0");
-    check(rvlax_register_callback(&g_rx, 0x80500002u) == 0x80500001u, "HV4b second returns the first");
+    check(rvlax_register_callback(&g_rx, 0x80500001u) == 0, "first registration returns 0");
+    check(rvlax_register_callback(&g_rx, 0x80500002u) == 0x80500001u, "second returns the first");
     for (int i = 0; i < 3; i++)
         rvlax_frame(&g_rx);
-    check(calls_to(0x80500002u) == 3 && calls_to(0x80500001u) == 0, "HV4c three frames call the second callback only");
+    check(calls_to(0x80500002u) == 3 && calls_to(0x80500001u) == 0, "three frames call the second callback only");
     for (uint32_t i = 0; i < g_call_count; i++)
         if (g_calls[i].function == 0x80500002u)
-            check(g_calls[i].argc == 0, "HV4d the frame callback has no arguments");
-    check(g_calls[0].function == 0x80500002u, "HV4e the frame callback runs before the output is armed");
+            check(g_calls[i].argc == 0, "the frame callback has no arguments");
+    check(g_calls[0].function == 0x80500002u, "the frame callback runs before the output is armed");
     rvlax_register_aux(&g_rx, 0, 0x80600001u, 0x1234);
     host_write32(NULL, SCRATCH, 0xFFFFFFFFu);
     host_write32(NULL, SCRATCH + 4, 0xFFFFFFFFu);
     rvlax_get_aux(&g_rx, 0, SCRATCH, SCRATCH + 4);
-    check(r32(SCRATCH) == 0x80600001u && r32(SCRATCH + 4) == 0x1234, "HV4f the aux getter writes both words");
+    check(r32(SCRATCH) == 0x80600001u && r32(SCRATCH + 4) == 0x1234, "the aux getter writes both words");
     rvlax_get_aux(&g_rx, 1, SCRATCH, 0);
-    check(r32(SCRATCH) == 0 && r32(SCRATCH + 4) == 0x1234,
-          "HV4g an unregistered bus reads 0 and a 0 pointer is skipped");
+    check(r32(SCRATCH) == 0 && r32(SCRATCH + 4) == 0x1234, "an unregistered bus reads 0 and a 0 pointer is skipped");
     rvlax_register_aux(&g_rx, 0, 0, 0);
     rvlax_get_aux(&g_rx, 0, SCRATCH, SCRATCH + 4);
-    check(r32(SCRATCH) == 0 && r32(SCRATCH + 4) == 0, "HV4h callback 0 unregisters");
+    check(r32(SCRATCH) == 0 && r32(SCRATCH + 4) == 0, "callback 0 unregisters");
     const uint64_t idle = g_rx.counters.calls_while_idle;
     rvlax_register_aux(&g_rx, 3, 1, 1);
     check(g_rx.aux_callback[0] == 0 && g_rx.counters.bad_arguments == 1 && g_rx.counters.calls_while_idle == idle,
-          "HV4i a bus out of range is ignored and counted as a bad argument");
-    check(g_out_of_range == 0, "HV4j no access outside the image");
+          "a bus out of range is ignored and counted as a bad argument");
+    check(g_out_of_range == 0, "no access outside the image");
 }
 
-static void test_hv5(void) {
+static void test_volumes(void) {
     started("");
     rvlax_set_master_volume(&g_rx, 0x1234);
-    check(rvlax_get_master_volume(&g_rx) == 0x1234, "HV5a master volume");
+    check(rvlax_get_master_volume(&g_rx) == 0x1234, "master volume");
     check(rvlax_get_aux_volume(&g_rx, 1) == 0x8000 && rvlax_get_master_volume(&g_rx) != 0 &&
               rvlax_get_aux_volume(&g_rx, 0) == 0x8000 && rvlax_get_aux_volume(&g_rx, 2) == 0x8000,
-          "HV5b aux return volumes default to unity");
+          "aux return volumes default to unity");
     rvlax_set_aux_volume(&g_rx, 2, 0x4000);
     check(rvlax_get_aux_volume(&g_rx, 2) == 0x4000 && rvlax_get_aux_volume(&g_rx, 0) == 0x8000,
-          "HV5c aux volumes are independent");
-    check(rvlax_get_aux_volume(&g_rx, 3) == 0, "HV5d a bus out of range reads 0");
-    check(rvlax_get_mode(&g_rx) == 0, "HV5e the mode defaults to 0");
+          "aux volumes are independent");
+    check(rvlax_get_aux_volume(&g_rx, 3) == 0, "a bus out of range reads 0");
+    check(rvlax_get_mode(&g_rx) == 0, "the mode defaults to 0");
     rvlax_set_mode(&g_rx, 1);
-    check(rvlax_get_mode(&g_rx) == 1, "HV5f mode");
+    check(rvlax_get_mode(&g_rx) == 1, "mode");
     rvlax_set_cycle_limit(&g_rx, 5000);
-    check(rvlax_get_cycle_limit(&g_rx) == 5000, "HV5g cycle limit");
-    check(rvlax_max_voices(&g_rx) == 8, "HV5h max voices is the descriptor's count");
+    check(rvlax_get_cycle_limit(&g_rx) == 5000, "cycle limit");
+    check(rvlax_max_voices(&g_rx) == 8, "max voices is the descriptor's count");
 }
 
-static void test_hv6(void) {
+static void test_before_init(void) {
     fresh("");
-    check(!rvlax_is_init(&g_rx), "HV6a not initialised before init");
+    check(!rvlax_is_init(&g_rx), "not initialised before init");
     check(rvlax_acquire(&g_rx, 5, 1, 2) == 0 && rvlax_register_callback(&g_rx, 7) == 0 && rvlax_get_mode(&g_rx) == 0 &&
               rvlax_max_voices(&g_rx) == 0 && rvlax_remote_left(&g_rx) == 0 && rvlax_remote_advance(&g_rx, 5) == 0 &&
               rvlax_remote_get(&g_rx, 0, SCRATCH, 5) == 0,
-          "HV6b everything is inert before init");
+          "everything is inert before init");
     rvlax_set_mode(&g_rx, 4);
     rvlax_set_master_volume(&g_rx, 9);
     rvlax_set_cycle_limit(&g_rx, 9);
@@ -423,19 +422,19 @@ static void test_hv6(void) {
     rvlax_register_aux(&g_rx, 0, 1, 1);
     rvlax_set_aux_volume(&g_rx, 0, 1);
     check(g_rx.aux_callback[0] == 0 && g_rx.aux_context[0] == 0 && g_rx.aux_volume[0] == 0,
-          "HV6c2 an aux registration or volume before init is ignored");
+          "an aux registration or volume before init is ignored");
     rvlax_frame(&g_rx);
     rvlax_quit(&g_rx);
-    check(g_call_count == 0, "HV6c a frame or quit before init arms nothing and calls nothing");
+    check(g_call_count == 0, "a frame or quit before init arms nothing and calls nothing");
     rvlax_init(&g_rx);
     check(rvlax_is_init(&g_rx) && rvlax_get_mode(&g_rx) == 0 && rvlax_get_master_volume(&g_rx) == 0x8000 &&
               rvlax_get_cycle_limit(&g_rx) == 0,
-          "HV6d idle stores did not take effect and init applies the defaults");
+          "idle stores did not take effect and init applies the defaults");
     const uint32_t a = rvlax_acquire(&g_rx, 5, 0x80300000u, 7);
     rvlax_init(&g_rx);
     check(rvlax_acquire(&g_rx, 5, 0x80300001u, 8) == voice(1),
-          "HV6e a second init changes nothing, the voice stays acquired");
-    check(a == voice(0), "HV6f the first voice");
+          "a second init changes nothing, the voice stays acquired");
+    check(a == voice(0), "the first voice");
     rvlax_register_callback(&g_rx, 0x80500001u);
     g_call_count = 0;
     rvlax_set_mode(&g_rx, 3);
@@ -443,51 +442,50 @@ static void test_hv6(void) {
     rvlax_set_cycle_limit(&g_rx, 77);
     rvlax_set_aux_volume(&g_rx, 1, 0x1111);
     rvlax_frame(&g_rx);
-    check(rvlax_get_mode(&g_rx) == 3 && rvlax_remote_left(&g_rx) == 18,
-          "HV6g0 the stores took effect while initialised");
+    check(rvlax_get_mode(&g_rx) == 3 && rvlax_remote_left(&g_rx) == 18, "the stores took effect while initialised");
     g_call_count = 0;
     rvlax_quit(&g_rx);
-    check(!rvlax_is_init(&g_rx), "HV6g is-init reads false after quit");
+    check(!rvlax_is_init(&g_rx), "is-init reads false after quit");
     check(rvlax_get_mode(&g_rx) == 0 && rvlax_get_master_volume(&g_rx) == 0 && rvlax_get_cycle_limit(&g_rx) == 0 &&
               rvlax_get_aux_volume(&g_rx, 1) == 0 && rvlax_max_voices(&g_rx) == 0 && rvlax_remote_left(&g_rx) == 0 &&
               rvlax_remote_get(&g_rx, 0, SCRATCH, 5) == 0 && rvlax_remote_advance(&g_rx, 5) == 0,
-          "HV6g1 every getter reads 0 after quit");
+          "every getter reads 0 after quit");
     check(calls_to(FN_STOP) == 1 && calls_to(FN_REGISTER) == 1 &&
               g_calls[calls_to(FN_STOP) ? 1 : 0].function == FN_REGISTER && g_calls[1].args[0] == 0 &&
               g_call_count == 2,
-          "HV6h quit stops the DMA and clears the registration, nothing else");
-    check(rvlax_acquire(&g_rx, 5, 1, 2) == 0, "HV6i acquire returns 0 after quit");
+          "quit stops the DMA and clears the registration, nothing else");
+    check(rvlax_acquire(&g_rx, 5, 1, 2) == 0, "acquire returns 0 after quit");
     g_call_count = 0;
     rvlax_frame(&g_rx);
-    check(g_call_count == 0, "HV6j a frame after quit calls nothing");
+    check(g_call_count == 0, "a frame after quit calls nothing");
     rvlax_init(&g_rx);
     check(rvlax_acquire(&g_rx, 5, 1, 2) == voice(0) && g_rx.frame_callback == 0,
-          "HV6k init after quit works and all voices are free again");
+          "init after quit works and all voices are free again");
     g_call_count = 0;
     rvlax_quit(&g_rx);
     rvlax_quit(&g_rx);
-    check(g_call_count == 2, "HV6l a second quit does nothing");
+    check(g_call_count == 2, "a second quit does nothing");
 }
 
-static void test_hv7(void) {
+static void test_frame_dma(void) {
     fresh("");
     rvlax_init(&g_rx);
-    check(calls_to(FN_INIT_DMA) == 1 && calls_to(FN_START) == 1, "HV7d one arm and one start after init");
+    check(calls_to(FN_INIT_DMA) == 1 && calls_to(FN_START) == 1, "one arm and one start after init");
     uint32_t first = g_calls[1].args[0];
     g_call_count = 0;
     uint32_t seen[3];
     for (int i = 0; i < 3; i++) {
         rvlax_frame(&g_rx);
         check(g_call_count == (uint32_t)(i + 1) && g_calls[i].function == FN_INIT_DMA && g_calls[i].args[1] == 0x180u,
-              "HV7e each frame requests one arm of 0x180");
+              "each frame requests one arm of 0x180");
         seen[i] = g_calls[i].args[0];
         check((seen[i] & 31u) == 0 && seen[i] >= OUT_BASE && seen[i] < OUT_BASE + 3 * 0x180u,
-              "HV7f aligned address inside the reserved block");
+              "aligned address inside the reserved block");
     }
     check(seen[0] != seen[1] && seen[1] != seen[2] && seen[0] != seen[2],
-          "HV7g three consecutive frames use three different buffers");
+          "three consecutive frames use three different buffers");
     check(first == OUT_BASE && seen[0] == OUT_BASE + 0x180u && seen[2] == OUT_BASE,
-          "HV7h the rotation walks the three buffers");
+          "the rotation walks the three buffers");
     memset(&g_image[OUT_BASE - IMAGE_BASE], 0x5A, 3 * 0x180u);
     g_call_count = 0;
     rvlax_frame(&g_rx);
@@ -495,10 +493,10 @@ static void test_hv7(void) {
     bool silent = true;
     for (uint32_t i = 0; i < 0x180; i++)
         silent = silent && g_image[armed - IMAGE_BASE + i] == 0;
-    check(silent, "HV7i the armed buffer holds a silent frame");
+    check(silent, "the armed buffer holds a silent frame");
     check(g_image[(armed == OUT_BASE ? OUT_BASE + 0x180 : OUT_BASE) - IMAGE_BASE] == 0x5A,
-          "HV7j the other buffers are not touched");
-    check(g_out_of_range == 0, "HV7k no access outside the image");
+          "the other buffers are not touched");
+    check(g_out_of_range == 0, "no access outside the image");
 }
 
 static void on_acquire_in_drop(const Call* call) {
@@ -509,14 +507,14 @@ static void on_acquire_in_drop(const Call* call) {
         return;
     entered = true;
     const uint32_t victim = call->args[0];
-    check(r32(victim + 0x24) == 5, "R1 the victim still holds its old words during its callback");
+    check(r32(victim + 0x24) == 5, "the victim still holds its old words during its callback");
     const uint32_t nested = rvlax_acquire(&g_rx, 6, 0x80300111u, 0);
-    check(nested != victim, "R2 a nested acquire cannot take the reserved victim");
+    check(nested != victim, "a nested acquire cannot take the reserved victim");
     const uint64_t ignored = g_rx.counters.free_ignored;
     rvlax_free(&g_rx, victim);
-    check(g_rx.counters.free_ignored == ignored + 1, "R3 a nested free of the victim is a counted no-op");
+    check(g_rx.counters.free_ignored == ignored + 1, "a nested free of the victim is a counted no-op");
     rvlax_set_priority(&g_rx, victim, 99);
-    check(g_rx.counters.priority_ignored == 1, "R4 a nested set priority on the victim is a counted no-op");
+    check(g_rx.counters.priority_ignored == 1, "a nested set priority on the victim is a counted no-op");
     entered = false;
 }
 
@@ -529,9 +527,9 @@ static void test_reentrancy(void) {
     g_call_hook = on_acquire_in_drop;
     const uint32_t got = rvlax_acquire(&g_rx, 9, 0x80300222u, 0);
     g_call_hook = NULL;
-    check(got == voice(0), "R5 the outer acquire still gets its victim");
+    check(got == voice(0), "the outer acquire still gets its victim");
     check(g_rx.voices[0].state == RVLAX_VOICE_OWNED && g_rx.voices[0].priority == 9,
-          "R6 the victim belongs to the outer caller");
+          "the victim belongs to the outer caller");
 }
 
 static uint32_t g_quit_in_callback_calls;
@@ -550,11 +548,11 @@ static void test_frame_edge_cases(void) {
     g_call_count = 0;
     rvlax_frame(&g_rx);
     check(g_rx.counters.calls_not_returned >= 1 && g_rx.frame_callback == 0,
-          "F1 a frame callback that does not return is counted and unregistered");
+          "a frame callback that does not return is counted and unregistered");
     g_call_returns = true;
     g_call_count = 0;
     rvlax_frame(&g_rx);
-    check(calls_to(0x80500001u) == 0, "F2 it is not called again");
+    check(calls_to(0x80500001u) == 0, "it is not called again");
 
     started("");
     rvlax_register_callback(&g_rx, 0x80500001u);
@@ -564,7 +562,7 @@ static void test_frame_edge_cases(void) {
     rvlax_frame(&g_rx);
     g_call_hook = NULL;
     check(!rvlax_is_init(&g_rx) && g_quit_in_callback_calls == 1 && calls_to(FN_INIT_DMA) == 0,
-          "F3 a callback that quits AX stops the frame before the output is armed");
+          "a callback that quits AX stops the frame before the output is armed");
 
     started("");
     g_rx.depth = RVLAX_CALL_DEPTH_MAX;
@@ -572,7 +570,7 @@ static void test_frame_edge_cases(void) {
     rvlax_register_callback(&g_rx, 0x80500001u);
     rvlax_frame(&g_rx);
     check(g_rx.counters.depth_refused >= 1 && calls_to(0x80500001u) == 0 && g_rx.frame_callback == 0x80500001u,
-          "F4 a call deeper than the bound is refused and counted without unregistering the callback");
+          "a call deeper than the bound is refused and counted without unregistering the callback");
     g_rx.depth = 0;
 }
 
@@ -595,12 +593,11 @@ static void test_epoch(void) {
         g_call_hook = quit_in_drop_callback;
         const uint32_t got = rvlax_acquire(&g_rx, 9, 0x80300222u, 0);
         g_call_hook = NULL;
-        check(got == 0, "E1 an acquire whose drop callback quit AX returns 0");
-        check(rvlax_is_init(&g_rx) == (reinit == 1), "E2 AX is as the callback left it");
+        check(got == 0, "an acquire whose drop callback quit AX returns 0");
+        check(rvlax_is_init(&g_rx) == (reinit == 1), "AX is as the callback left it");
         if (reinit)
-            check(
-                rvlax_acquire(&g_rx, 1, 0, 0) == voice(0) && g_rx.voices[0].priority == 1,
-                "E3 after a quit and init inside the callback every voice is free and the stale victim is not claimed");
+            check(rvlax_acquire(&g_rx, 1, 0, 0) == voice(0) && g_rx.voices[0].priority == 1,
+                  "after a quit and init inside the callback every voice is free and the stale victim is not claimed");
     }
 }
 
@@ -618,92 +615,91 @@ static void test_init_interrupted(void) {
     rvlax_init(&g_rx);
     g_call_hook = NULL;
     check(!rvlax_is_init(&g_rx) && calls_to(FN_INIT_DMA) == 0 && calls_to(FN_START) == 0,
-          "E4 an AX quit made while init registers the callback stops init before it arms or starts");
+          "an AX quit made while init registers the callback stops init before it arms or starts");
     fresh("");
     g_quit_on = FN_INIT_DMA;
     g_call_hook = quit_on_function;
     rvlax_init(&g_rx);
     g_call_hook = NULL;
     check(!rvlax_is_init(&g_rx) && calls_to(FN_START) == 0,
-          "E5 an AX quit made while init arms stops init before it starts");
+          "an AX quit made while init arms stops init before it starts");
 }
 
 static void test_init_state(void) {
     started("reset_flag_word = 0x00A50011\n");
-    check(r32(voice(5) + 0x30) == 0xA50011u, "I1 init writes the reset flag word into every voice");
-    check(r32(voice(5) + 4) == 5, "I2 and the index word");
+    check(r32(voice(5) + 0x30) == 0xA50011u, "init writes the reset flag word into every voice");
+    check(r32(voice(5) + 4) == 5, "and the index word");
     rvlax_frame(&g_rx);
     rvlax_frame(&g_rx);
-    check(rvlax_remote_left(&g_rx) == 36, "I3 the Remote store holds two frames");
+    check(rvlax_remote_left(&g_rx) == 36, "the Remote store holds two frames");
     rvlax_quit(&g_rx);
     rvlax_init(&g_rx);
-    check(rvlax_remote_left(&g_rx) == 0, "I4 init after quit starts with an empty Remote store");
-    check(rvlax_remote_get(&g_rx, 0, SCRATCH, 5) == 0, "I5 and reads nothing");
+    check(rvlax_remote_left(&g_rx) == 0, "init after quit starts with an empty Remote store");
+    check(rvlax_remote_get(&g_rx, 0, SCRATCH, 5) == 0, "and reads nothing");
 }
 
 static void test_poison(void) {
     started("link_a = 0x1B0\nlink_b = 0x1B4\ninternal_words = 0x1B8 0x3A\n");
     uint32_t a = voice(3);
     check(r32(a + 0x1B0) == 0 && r32(a + 0x1B4) == 0 && r32(a + 0x1B8) == 0 && r32(a + 0x3A) == 0 && r32(a + 0x3C) == 0,
-          "P1 by default the link and internal words are zero");
-    check(r32(a + 4) == 3 && r32(a + 0x30) == 0, "P2 the index word is still written");
+          "by default the link and internal words are zero");
+    check(r32(a + 4) == 3 && r32(a + 0x30) == 0, "the index word is still written");
     fresh("link_a = 0x1B0\nlink_b = 0x1B4\ninternal_words = 0x1B8 0x3A\n");
     rvlax_set_poison(&g_rx, RVLAX_POISON_LINKS);
     rvlax_init(&g_rx);
     check(r32(a + 0x1B0) == 0xDEAD03B0u && r32(a + 0x1B4) == 0xDEAD03B4u && r32(a + 0x1B8) == 0 && r32(a + 4) == 3,
-          "P3 poison of the links writes distinct invalid values and nothing else");
+          "poison of the links writes distinct invalid values and nothing else");
     fresh("link_a = 0x1B0\nlink_b = 0x1B4\ninternal_words = 0x1B8 0x3A\n");
     rvlax_set_poison(&g_rx, RVLAX_POISON_INTERNAL);
     rvlax_init(&g_rx);
     check(r32(a + 0x1B0) == 0 && r32(a + 0x1B8) == 0xDEAD03B8u && r16(a + 0x3A) == 0xDEAD && r16(a + 0x3C) == 0x033Au &&
               r32(a + 4) == 3,
-          "P4 poison of the internal words writes a 32-bit value at a halfword offset");
+          "poison of the internal words writes a 32-bit value at a halfword offset");
 }
 
 static void test_remote(void) {
     started("");
-    check(rvlax_remote_left(&g_rx) == 0 && rvlax_remote_get(&g_rx, 0, SCRATCH, 10) == 0, "S1 empty after init");
+    check(rvlax_remote_left(&g_rx) == 0 && rvlax_remote_get(&g_rx, 0, SCRATCH, 10) == 0, "empty after init");
     rvlax_frame(&g_rx);
     rvlax_frame(&g_rx);
-    check(rvlax_remote_left(&g_rx) == 36, "S2 each frame produces 18 samples per channel");
+    check(rvlax_remote_left(&g_rx) == 36, "each frame produces 18 samples per channel");
     host_write16(NULL, SCRATCH, 0x7777);
     check(rvlax_remote_get(&g_rx, 0, SCRATCH, 10) == 10 && r16(SCRATCH) == 0 && r16(SCRATCH + 18) == 0 &&
               rvlax_remote_left(&g_rx) == 36,
-          "S3 get copies without consuming");
-    check(rvlax_remote_get(&g_rx, 4, SCRATCH, 10) == 0, "S4 a channel out of range returns 0");
-    check(rvlax_remote_get(&g_rx, 3, SCRATCH, 100) == 36, "S5 get is limited to what is left");
-    check(rvlax_remote_advance(&g_rx, 30) == 30 && rvlax_remote_left(&g_rx) == 6, "S6 advance consumes");
-    check(rvlax_remote_advance(&g_rx, 30) == 6 && rvlax_remote_left(&g_rx) == 0,
-          "S7 advance is limited to what is left");
+          "get copies without consuming");
+    check(rvlax_remote_get(&g_rx, 4, SCRATCH, 10) == 0, "a channel out of range returns 0");
+    check(rvlax_remote_get(&g_rx, 3, SCRATCH, 100) == 36, "get is limited to what is left");
+    check(rvlax_remote_advance(&g_rx, 30) == 30 && rvlax_remote_left(&g_rx) == 6, "advance consumes");
+    check(rvlax_remote_advance(&g_rx, 30) == 6 && rvlax_remote_left(&g_rx) == 0, "advance is limited to what is left");
     host_write16(NULL, SCRATCH, 0x7777);
     check(rvlax_remote_get(&g_rx, 0, SCRATCH, 5) == 0 && r16(SCRATCH) == 0x7777,
-          "S8 get on an empty store writes nothing");
+          "get on an empty store writes nothing");
 
     for (uint32_t i = 0; i < RVLAX_REMOTE_CAPACITY / 18u + 3u; i++)
         rvlax_frame(&g_rx);
-    check(rvlax_remote_left(&g_rx) == RVLAX_REMOTE_CAPACITY, "S9 overflow leaves exactly the capacity");
-    check(RVLAX_REMOTE_CAPACITY >= 40 + 4 * 18, "S10 capacity covers the largest request seen plus four frames");
-    check(rvlax_remote_get(&g_rx, 1, SCRATCH, 1000) == RVLAX_REMOTE_CAPACITY, "S11 a read returns the capacity");
+    check(rvlax_remote_left(&g_rx) == RVLAX_REMOTE_CAPACITY, "overflow leaves exactly the capacity");
+    check(RVLAX_REMOTE_CAPACITY >= 40 + 4 * 18, "capacity covers the largest request seen plus four frames");
+    check(rvlax_remote_get(&g_rx, 1, SCRATCH, 1000) == RVLAX_REMOTE_CAPACITY, "a read returns the capacity");
 
     started("");
     for (uint32_t i = 0; i < 200; i++) {
         const int16_t samples[RVLAX_REMOTE_CHANNELS] = {(int16_t)i, (int16_t)(1000 + i), (int16_t)(-(int)i), 5};
         rvlax_remote_append(&g_rx, samples);
     }
-    check(rvlax_remote_left(&g_rx) == RVLAX_REMOTE_CAPACITY, "S12 appended samples overflow to the capacity");
+    check(rvlax_remote_left(&g_rx) == RVLAX_REMOTE_CAPACITY, "appended samples overflow to the capacity");
     rvlax_remote_get(&g_rx, 0, SCRATCH, 2);
     check(r16(SCRATCH) == 200 - RVLAX_REMOTE_CAPACITY && r16(SCRATCH + 2) == 201 - RVLAX_REMOTE_CAPACITY,
-          "S13 after an overflow the samples read are the newest ones, oldest first");
+          "after an overflow the samples read are the newest ones, oldest first");
     rvlax_remote_get(&g_rx, 1, SCRATCH, 1);
-    check(r16(SCRATCH) == 1000 + 200 - RVLAX_REMOTE_CAPACITY, "S14 channels keep their own values");
+    check(r16(SCRATCH) == 1000 + 200 - RVLAX_REMOTE_CAPACITY, "channels keep their own values");
     rvlax_remote_get(&g_rx, 2, SCRATCH, 1);
-    check((int16_t)r16(SCRATCH) == -(int)(200 - RVLAX_REMOTE_CAPACITY), "S15 negative samples are written as s16");
+    check((int16_t)r16(SCRATCH) == -(int)(200 - RVLAX_REMOTE_CAPACITY), "negative samples are written as s16");
     rvlax_remote_advance(&g_rx, 7);
     rvlax_remote_get(&g_rx, 0, SCRATCH, 3);
     check(r16(SCRATCH) == 200 - RVLAX_REMOTE_CAPACITY + 7 && r16(SCRATCH + 4) == 200 - RVLAX_REMOTE_CAPACITY + 9,
-          "S16 advance moves the read position");
+          "advance moves the read position");
     rvlax_remote_get(&g_rx, 3, SCRATCH, 1);
-    check(r16(SCRATCH) == 5, "S17 the fourth channel");
+    check(r16(SCRATCH) == 5, "the fourth channel");
 }
 
 #define SET_PARAM 0x40u
@@ -713,7 +709,7 @@ static void test_remote(void) {
 #define SET_SOURCE (SCRATCH + 0x3000u)
 #define SET_OUT (SCRATCH + 0x3800u)
 
-/** A made-up descriptor for the setters; the voice used by the tests lies outside its array. */
+/** A synthetic descriptor for the setters; the voice used by the tests lies outside its array. */
 static const char* const SETTER_TEXT = "voice_array_base = 0x80100000\n"
                                        "voice_stride = 0x200\n"
                                        "voice_count = 8\n"
@@ -834,7 +830,7 @@ static void scalar_vectors(void) {
     rvlax_set_voice_type(&g_rx, SET_VOICE, (uint16_t)0x00030007u);
     expect16(param_at(0x12), 0x0007);
     expect_flag(0x02000000u, 0);
-    setter_check("T1 type");
+    setter_check("type");
 
     static const struct {
         uint32_t type;
@@ -852,33 +848,33 @@ static void scalar_vectors(void) {
         if (converters[i].words >= 2)
             expect16(param_at(0x0A), converters[i].second);
         expect_flag(0x04000000u, 0);
-        setter_check("T2 converter type");
+        setter_check("converter type");
     }
 
     setter_begin();
     rvlax_set_voice_current_addr(&g_rx, SET_VOICE, 0xD1ABCDE4u);
     expect32(param_at(0x7A), 0xD1ABCDE4u);
     expect_flag(0x08000000u, 0);
-    setter_check("T3 current address");
+    setter_check("current address");
 
     setter_begin();
     rvlax_set_voice_rmt_on(&g_rx, SET_VOICE, (uint16_t)0x00C50009u);
     expect16(param_at(0xD6), 0x0009);
     expect_flag(0x00004000u, 0);
-    setter_check("T4 Remote on");
+    setter_check("Remote on");
 
     setter_begin();
     rvlax_set_voice_lpf_coefs(&g_rx, SET_VOICE, 0xA001, 0x0BEE);
     expect32(param_at(0xBE), 0xA0010BEEu);
     expect_flag(0x00000800u, 0);
-    setter_check("T5 low-pass coefficients");
+    setter_check("low-pass coefficients");
 
     static const uint16_t coefs[5] = {0x2001, 0xE002, 0x2003, 0x0004, 0x0005};
     setter_begin();
     rvlax_set_voice_biquad_coefs(&g_rx, SET_VOICE, coefs);
     expect_words(0xCC, coefs, 5);
     expect_flag(0x00002000u, 0);
-    setter_check("T6 biquad coefficients");
+    setter_check("biquad coefficients");
 }
 
 static void address_vectors(void) {
@@ -895,7 +891,7 @@ static void address_vectors(void) {
             expect16(param_at(0x9E), formats[i] == 0x000A ? 0x0800 : 0x0100);
         }
         expect_flag(0x00000030u, 0x000000C0u);
-        setter_check("T7 address block");
+        setter_check("address block");
     }
 }
 
@@ -925,13 +921,13 @@ static void structure_vectors(void) {
         vectors[i].set(&g_rx, SET_VOICE, SET_SOURCE);
         expect_words(vectors[i].offset, vectors[i].words, vectors[i].count);
         expect_flag(vectors[i].flag, vectors[i].clear);
-        setter_check("T8 structure copy");
+        setter_check("structure copy");
     }
 
     setter_begin();
     rvlax_set_voice_src(&g_rx, SET_VOICE, param_at(0xA6));
     expect_flag(0x00000100u, 0x00000200u);
-    setter_check("T9 a voice handed its own block back is unchanged");
+    setter_check("a voice handed its own block back is unchanged");
 
     setter_begin();
     for (uint32_t i = 0; i < 7; i++)
@@ -939,7 +935,7 @@ static void structure_vectors(void) {
     rvlax_set_voice_src(&g_rx, SET_VOICE, param_at(0xA4));
     expect_words(0xA6, converter, 7);
     expect_flag(0x00000100u, 0x00000200u);
-    setter_check("T10 an overlapping source is read before anything is stored");
+    setter_check("an overlapping source is read before anything is stored");
 
     setter_begin();
     for (uint32_t i = 0; i < 8; i++)
@@ -948,7 +944,7 @@ static void structure_vectors(void) {
     for (uint32_t i = 0; i < 8; i++)
         expect16(param_at(0x6E) + 2u * i, (uint16_t)(0x0100u + i));
     expect_flag(0x00000030u, 0x000000C0u);
-    setter_check("T11 an overlapping address structure is read before anything is stored");
+    setter_check("an overlapping address structure is read before anything is stored");
 }
 
 static void ratio_vectors(void) {
@@ -979,7 +975,7 @@ static void ratio_vectors(void) {
         rvlax_set_voice_src_ratio(&g_rx, SET_VOICE, vectors[i].ratio);
         expect32(param_at(0xA6), vectors[i].fixed);
         expect_flag(0x00000200u, 0);
-        setter_check("T12 ratio");
+        setter_check("ratio");
     }
 }
 
@@ -1009,8 +1005,8 @@ static void state_vectors(void) {
         }
         if (vectors[i].stops)
             expect32(SET_VOICE + SET_STOP, 1);
-        setter_check("T13 state");
-        check(g_rx.counters.setter_calls == 1 && g_rx.counters.setter_bad_pointers == 0, "T13 state call counted");
+        setter_check("state");
+        check(g_rx.counters.setter_calls == 1 && g_rx.counters.setter_bad_pointers == 0, "state call counted");
     }
 }
 
@@ -1091,20 +1087,20 @@ static void access_vectors(void) {
                    {call_biquad_coefs, 0xD5, 0}, {call_rmt_on, 0xD7, 0}};
     for (size_t i = 0; i < sizeof(setters) / sizeof(setters[0]); i++) {
         const uint32_t last = param_at(setters[i].last_byte);
-        refused(setters[i].run, SET_SOURCE, last, last + 1u, "T14 an inaccessible field refuses the call");
+        refused(setters[i].run, SET_SOURCE, last, last + 1u, "an inaccessible field refuses the call");
         refused(setters[i].run, SET_SOURCE, SET_VOICE + SET_FLAG + 3u, SET_VOICE + SET_FLAG + 4u,
-                "T15 an inaccessible flag word refuses the call");
+                "an inaccessible flag word refuses the call");
         if (setters[i].source_bytes)
             refused(setters[i].run, SET_SOURCE, SET_SOURCE + setters[i].source_bytes - 1u,
-                    SET_SOURCE + setters[i].source_bytes, "T16 an inaccessible source refuses the call");
+                    SET_SOURCE + setters[i].source_bytes, "an inaccessible source refuses the call");
         setter_begin();
         setters[i].run(IMAGE_BASE - 0x1000u, SET_SOURCE);
-        setter_check("T17 a voice pointer outside memory stores nothing");
-        check(g_rx.counters.setter_bad_pointers == 1, "T17 and is counted");
+        setter_check("a voice pointer outside memory stores nothing");
+        check(g_rx.counters.setter_bad_pointers == 1, "and is counted");
     }
 
     refused(call_state, 0, SET_VOICE + SET_STOP, SET_VOICE + SET_STOP + 4u,
-            "T18 a stop with an inaccessible stop-pending word is refused");
+            "a stop with an inaccessible stop-pending word is refused");
     setter_begin();
     g_blocked_lo = SET_VOICE + SET_STOP;
     g_blocked_hi = g_blocked_lo + 4u;
@@ -1112,26 +1108,26 @@ static void access_vectors(void) {
     rvlax_set_voice_state(&g_rx, SET_VOICE, 1);
     expect16(param_at(0x10), 1);
     expect_flag(0x01000000u, 0);
-    setter_check("T19 a state other than stop does not need the stop-pending word");
+    setter_check("a state other than stop does not need the stop-pending word");
     setter_begin();
     g_blocked_lo = SET_VOICE + SET_FLAG;
     g_blocked_hi = g_blocked_lo + 8u;
     preset16(param_at(0x10), 1);
     rvlax_set_voice_state(&g_rx, SET_VOICE, 1);
-    setter_check("T20 an unchanged state needs neither word");
-    check(g_rx.counters.setter_bad_pointers == 0, "T20 and is not a bad pointer");
+    setter_check("an unchanged state needs neither word");
+    check(g_rx.counters.setter_bad_pointers == 0, "and is not a bad pointer");
 
     setter_begin();
     rvlax_set_voice_src_type(&g_rx, SET_VOICE, 9);
     expect_flag(0x04000000u, 0);
-    setter_check("T21 a converter type without fields still updates the flag word");
+    setter_check("a converter type without fields still updates the flag word");
 
     started("");
     memset(&g_rx.counters, 0, sizeof(g_rx.counters));
     rvlax_set_voice_rmt_on(&g_rx, voice(2), 7);
     check(r16(voice(2) + PARAM + 0xD6) == 7 && g_rx.counters.setter_calls == 1 &&
               g_rx.counters.setter_bad_pointers == 0,
-          "T22 without an access check every pointer is accepted");
+          "without an access check every pointer is accepted");
 }
 
 /** The PCM form of the address setter needs the whole range up to the end of the ADPCM state, and no more. */
@@ -1142,8 +1138,8 @@ static void pcm_access_vectors(void) {
     g_blocked_lo = param_at(0xA5);
     g_blocked_hi = g_blocked_lo + 1u;
     rvlax_set_voice_addr(&g_rx, SET_VOICE, SET_SOURCE);
-    setter_check("T23 a PCM address block with an inaccessible last byte stores nothing");
-    check(g_rx.counters.setter_calls == 1 && g_rx.counters.setter_bad_pointers == 1, "T23 and is counted");
+    setter_check("a PCM address block with an inaccessible last byte stores nothing");
+    check(g_rx.counters.setter_calls == 1 && g_rx.counters.setter_bad_pointers == 1, "and is counted");
 
     setter_begin();
     source_at(SET_SOURCE, source, 8);
@@ -1155,8 +1151,8 @@ static void pcm_access_vectors(void) {
         expect16(param_at(offset), 0);
     expect16(param_at(0x9E), 0x0800);
     expect_flag(0x00000030u, 0x000000C0u);
-    setter_check("T24 the byte after the PCM range is not needed");
-    check(g_rx.counters.setter_bad_pointers == 0, "T24 and nothing is refused");
+    setter_check("the byte after the PCM range is not needed");
+    check(g_rx.counters.setter_bad_pointers == 0, "and nothing is refused");
 }
 
 static void test_setters(void) {
@@ -1188,7 +1184,7 @@ static void lpf_through_guest(uint16_t freq, uint16_t* a0, uint16_t* b0) {
     *b0 = r16(SET_OUT + 8u);
     expect16(SET_OUT, *a0);
     expect16(SET_OUT + 8u, *b0);
-    setter_check("H1 only the two halfwords at the output pointers change");
+    setter_check("only the two halfwords at the output pointers change");
 }
 
 /**
@@ -1212,9 +1208,9 @@ static void test_lpf_coefs(void) {
             previous = b0;
         }
     }
-    check(bad_sum == 0, "H2 a0 + b0 is 0x7FFF modulo 2^16 for every input");
-    check(bad_order == 0, "H3 b0 never rises from 0 to 16000 Hz");
-    check(bad_range == 0, "H4 b0 stays within the range of the filter");
+    check(bad_sum == 0, "a0 + b0 is 0x7FFF modulo 2^16 for every input");
+    check(bad_order == 0, "b0 never rises from 0 to 16000 Hz");
+    check(bad_range == 0, "b0 stays within the range of the filter");
 
     setter_instance();
     g_fill = 0x77;
@@ -1222,11 +1218,11 @@ static void test_lpf_coefs(void) {
     uint16_t a0 = 0;
     uint16_t b0 = 0;
     lpf_through_guest(0, &a0, &b0);
-    check(a0 == 0xFFFF && b0 == 0x8000, "H5 cut-off 0");
+    check(a0 == 0xFFFF && b0 == 0x8000, "cut-off 0");
     lpf_through_guest(8000, &a0, &b0);
-    check(b0 == (uint16_t)floor((2.0 - sqrt(3.0)) * 32768.0), "H6 a quarter of the sample rate");
+    check(b0 == (uint16_t)floor((2.0 - sqrt(3.0)) * 32768.0), "a quarter of the sample rate");
     lpf_through_guest(16000, &a0, &b0);
-    check(b0 == floor_b0, "H7 half the sample rate");
+    check(b0 == floor_b0, "half the sample rate");
 
     static const struct {
         uint16_t freq;
@@ -1237,7 +1233,7 @@ static void test_lpf_coefs(void) {
     for (size_t i = 0; i < sizeof(computed) / sizeof(computed[0]); i++) {
         lpf_through_guest(computed[i].freq, &a0, &b0);
         char text[96];
-        snprintf(text, sizeof(text), "H8 coefficients computed from the definition at %u", computed[i].freq);
+        snprintf(text, sizeof(text), "coefficients computed from the definition at %u", computed[i].freq);
         check(a0 == computed[i].a0 && b0 == computed[i].b0, text);
     }
 
@@ -1245,13 +1241,13 @@ static void test_lpf_coefs(void) {
     g_blocked_lo = SET_OUT + 9u;
     g_blocked_hi = g_blocked_lo + 1u;
     rvlax_get_lpf_coefs(&g_rx, 333, SET_OUT, SET_OUT + 8u);
-    setter_check("H9 an inaccessible output pointer stores nothing");
-    check(g_rx.counters.setter_calls == 1 && g_rx.counters.setter_bad_pointers == 1, "H9 and is counted");
+    setter_check("an inaccessible output pointer stores nothing");
+    check(g_rx.counters.setter_calls == 1 && g_rx.counters.setter_bad_pointers == 1, "and is counted");
     setter_begin();
     g_blocked_lo = SET_OUT;
     g_blocked_hi = g_blocked_lo + 2u;
     rvlax_get_lpf_coefs(&g_rx, 333, SET_OUT, SET_OUT + 8u);
-    setter_check("H10 either output pointer");
+    setter_check("either output pointer");
 }
 
 /** Parses the setter descriptor with extra lines and returns the problem of setter, or NULL. */
@@ -1275,48 +1271,47 @@ static uint32_t listed_count(const RvlaxLayout* layout) {
 static void test_setter_layout(void) {
     RvlaxLayout l = parse_td("");
     check(listed_count(&l) == 0 && l.unknown_setter_count == 0 && !l.has_stop_pending_word,
-          "N1 without the keys nothing is listed");
+          "without the keys nothing is listed");
 
     l = parse_td("native_setters = AXSetVoiceType, AXGetLpfCoefs Nonsense\tAXSetVoiceAddr\r\n"
                  "setter_flag.AXSetVoiceType = 0x20\nsetter_clear.AXSetVoiceType = 5\n"
                  "setter_flag.NoSuchSetter = junk\nstop_pending_word = 0x1C0\n");
     check(listed_count(&l) == 3 && l.setters[RVLAX_SETTER_TYPE].listed && l.setters[RVLAX_SETTER_ADDR].listed &&
               l.setters[RVLAX_SETTER_GET_LPF_COEFS].listed,
-          "N2 the listed names are marked, whatever the order of the keys");
+          "the listed names are marked, whatever the order of the keys");
     check(l.setters[RVLAX_SETTER_TYPE].set == 0x20u && l.setters[RVLAX_SETTER_TYPE].clear == 5u &&
               l.has_stop_pending_word && l.stop_pending_word == 0x1C0u,
-          "N3 masks and the stop-pending word are read");
-    check(l.unknown_setter_count == 1 && !strcmp(l.unknown_setters[0], "Nonsense"), "N4 an unknown name is kept");
+          "masks and the stop-pending word are read");
+    check(l.unknown_setter_count == 1 && !strcmp(l.unknown_setters[0], "Nonsense"), "an unknown name is kept");
 
     l = parse_td("native_setters = a b c d e f g h i j "
                  "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n");
-    check(l.unknown_setter_count == 11 && listed_count(&l) == 0,
-          "N5 many unknown names are counted, not a parse error");
+    check(l.unknown_setter_count == 11 && listed_count(&l) == 0, "many unknown names are counted, not a parse error");
     l = parse_td(
         "native_setters = kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\n");
     check(l.unknown_setter_count == 1 && strlen(l.unknown_setters[0]) == RVLAX_NAME_MAX - 1u,
-          "N6 an over-long name is cut");
+          "an over-long name is cut");
     l = parse_td("native_setters = AXSetVoiceType bogus\nnative_setters = AXSetVoiceAddr\n");
     check(listed_count(&l) == 1 && l.setters[RVLAX_SETTER_ADDR].listed && l.unknown_setter_count == 0,
-          "N7 a later list replaces the earlier one");
+          "a later list replaces the earlier one");
 
     uint32_t clean = 0;
     for (uint32_t i = 0; i < RVLAX_SETTER_COUNT; i++)
         clean += problem_of("", i) == NULL;
-    check(clean == RVLAX_SETTER_COUNT, "N8 the full descriptor serves every function");
-    check(problem_of("setter_flag.AXSetVoiceType = 0\n", RVLAX_SETTER_TYPE) != NULL, "N9 a zero set mask");
+    check(clean == RVLAX_SETTER_COUNT, "the full descriptor serves every function");
+    check(problem_of("setter_flag.AXSetVoiceType = 0\n", RVLAX_SETTER_TYPE) != NULL, "a zero set mask");
     check(problem_of("setter_flag.AXSetVoiceType = 0x1g\n", RVLAX_SETTER_TYPE) != NULL,
-          "N10 an unreadable set mask spoils that function");
-    check(problem_of("setter_flag.AXSetVoiceType = 0x1g\n", RVLAX_SETTER_ADDR) == NULL, "N11 and no other");
+          "an unreadable set mask spoils that function");
+    check(problem_of("setter_flag.AXSetVoiceType = 0x1g\n", RVLAX_SETTER_ADDR) == NULL, "and no other");
     check(problem_of("setter_flag.AXSetVoiceType = junk\nsetter_flag.AXSetVoiceType = 2\n", RVLAX_SETTER_TYPE) == NULL,
-          "N12 a later value replaces an unreadable one");
-    check(problem_of("setter_clear.AXSetVoiceType = -1\n", RVLAX_SETTER_TYPE) != NULL, "N13 an unreadable clear mask");
-    check(problem_of("setter_clear.AXSetVoiceAddr = 0xD0\n", RVLAX_SETTER_ADDR) != NULL, "N14 overlapping masks");
+          "a later value replaces an unreadable one");
+    check(problem_of("setter_clear.AXSetVoiceType = -1\n", RVLAX_SETTER_TYPE) != NULL, "an unreadable clear mask");
+    check(problem_of("setter_clear.AXSetVoiceAddr = 0xD0\n", RVLAX_SETTER_ADDR) != NULL, "overlapping masks");
     check(problem_of("setter_flag.AXGetLpfCoefs = junk\nsetter_clear.AXGetLpfCoefs = junk\n",
                      RVLAX_SETTER_GET_LPF_COEFS) == NULL,
-          "N15 AXGetLpfCoefs takes no masks");
+          "AXGetLpfCoefs takes no masks");
     check(problem_of("", RVLAX_SETTER_COUNT) != NULL && rvlax_setter_name(RVLAX_SETTER_COUNT) == NULL,
-          "N16 a number outside the table");
+          "a number outside the table");
 
     static const char* const bad_stops[] = {
         "stop_pending_word = junk\n",  "stop_pending_word = 0x0E\n", "stop_pending_word = 0x200\n",
@@ -1325,20 +1320,20 @@ static void test_setter_layout(void) {
         "stop_pending_word = 0x14\n",  "stop_pending_word = 0x18\n", "stop_pending_word = 0x164\n"};
     for (size_t i = 0; i < sizeof(bad_stops) / sizeof(bad_stops[0]); i++) {
         check(problem_of(bad_stops[i], RVLAX_SETTER_STATE) != NULL, bad_stops[i]);
-        check(problem_of(bad_stops[i], RVLAX_SETTER_TYPE) == NULL, "N17 only the state setter needs the word");
+        check(problem_of(bad_stops[i], RVLAX_SETTER_TYPE) == NULL, "only the state setter needs the word");
     }
     check(problem_of("stop_pending_word = 0x168\n", RVLAX_SETTER_STATE) == NULL,
-          "N18 the first word after the parameter area is usable");
+          "the first word after the parameter area is usable");
     char without[4096];
     snprintf(without, sizeof(without), "%s%s", TD_TEXT, SETTER_MASKS);
     char error[160] = "";
     check(rvlax_layout_parse(without, &l, error, sizeof(error)) &&
               rvlax_layout_setter_problem(&l, RVLAX_SETTER_STATE) != NULL &&
               rvlax_layout_setter_problem(&l, RVLAX_SETTER_TYPE) == NULL,
-          "N19 a missing stop-pending word spoils the state setter only");
+          "a missing stop-pending word spoils the state setter only");
     check(rvlax_layout_parse(TD_TEXT, &l, error, sizeof(error)) &&
               rvlax_layout_setter_problem(&l, RVLAX_SETTER_TYPE) != NULL,
-          "N20 a missing set mask");
+          "a missing set mask");
 }
 
 #define STATE_AT_VERSION 16u
@@ -1417,21 +1412,21 @@ static void test_state(void) {
     rvlax_remote_append(&g_rx, samples);
     const uint32_t remote_left = rvlax_remote_left(&g_rx);
     StateIo saved;
-    check(state_saves(&saved), "S1 a state is saved");
+    check(state_saves(&saved), "a state is saved");
     memcpy(at_save, g_image, sizeof(g_image));
     run_on(1, expected);
     check(memcmp(expected, at_save, sizeof(expected)) != 0 && g_rx.counters.sounding_frames > 1u,
-          "S2 the frames after the state sound");
+          "the frames after the state sound");
 
     fresh("");
     memcpy(g_image, at_save, sizeof(g_image));
-    check(state_loads(saved.data, saved.size), "S3 a new instance loads the state");
+    check(state_loads(saved.data, saved.size), "a new instance loads the state");
     check(rvlax_is_init(&g_rx) && rvlax_owned_count(&g_rx) == 2u && rvlax_get_master_volume(&g_rx) == 0x4000u &&
               rvlax_remote_left(&g_rx) == remote_left,
-          "S4 it answers as at the saved moment");
+          "it answers as at the saved moment");
     run_on(1, got);
-    check(memcmp(got, expected, sizeof(got)) == 0, "S5 the frames after a load are those of the run never left");
-    check(g_out_of_range == 0, "S6 no access outside the image");
+    check(memcmp(got, expected, sizeof(got)) == 0, "the frames after a load are those of the run never left");
+    check(g_out_of_range == 0, "no access outside the image");
 
     check_state_refusals(&saved);
     state_io_free(&saved);
@@ -1444,23 +1439,23 @@ static void test_state(void) {
         g_rx.remote_head = i == 3 ? RVLAX_REMOTE_CAPACITY : 0;
         g_rx.remote_left = i == 4 ? RVLAX_REMOTE_CAPACITY + 1u : 0;
         g_rx.voices[3].state = i == 5 ? (RvlaxVoiceState)(RVLAX_VOICE_RESERVED + 1) : RVLAX_VOICE_FREE;
-        check(!state_saves(&saved), "S7 a call or frame in progress or a bad index is not saved");
+        check(!state_saves(&saved), "a call or frame in progress or a bad index is not saved");
         g_rx = good;
-        check(!state_loads(saved.data, saved.size), "S8 and refused when loading");
+        check(!state_loads(saved.data, saved.size), "and refused when loading");
         state_io_free(&saved);
     }
 }
 
 int main(void) {
     test_layout();
-    test_hv1();
-    test_hv2();
-    test_hv2_ties();
-    test_hv3();
-    test_hv4();
-    test_hv5();
-    test_hv6();
-    test_hv7();
+    test_init();
+    test_acquire_order();
+    test_acquire_ties();
+    test_reset();
+    test_frame_callback();
+    test_volumes();
+    test_before_init();
+    test_frame_dma();
     test_reentrancy();
     test_frame_edge_cases();
     test_epoch();

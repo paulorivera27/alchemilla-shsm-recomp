@@ -599,7 +599,7 @@ static void test_settings(CPUState* cpu) {
                          "THAWMERE_KPAD_DUMP",   "THAWMERE_KPADPROBE", "THAWMERE_KPADPROBE_CASES"};
     for (u32 i = 0; i < 9u; i++)
         setenv(all[i], "1", 1);
-    check(wpad_report_ignored_settings(WPAD_MODE_STAGE1) == 0, "the stage-1 build ignores none");
+    check(wpad_report_ignored_settings(WPAD_MODE_STAGE1) == 0, "the measuring build ignores none");
     check(wpad_report_ignored_settings(WPAD_MODE_NATIVE_KPAD) == 4,
           "native KPAD ignores the rest, the record dump and the probe settings");
     for (u32 i = 0; i < 9u; i++)
@@ -721,7 +721,7 @@ static void test_script(CPUState* cpu, const char* text) {
     check(any_press == (pressed > 0), "the script's presses are sampled");
     check(same, "each sample holds the script's buttons of its retrace");
     check(g_host_samples == samples && g_host_same,
-          "V11 each host sample is the script controller at rest with its buttons");
+          "each host sample is the script controller at rest with its buttons");
     wpad_set_kpad_sink(NULL);
     g_expected_script = NULL;
     const double per_retrace = (double)samples / (double)(timers_retraces() - first);
@@ -891,7 +891,7 @@ static bool silent(const s16* block, u32 frames) {
     return true;
 }
 
-/** 7.4 path (a): the observed encoder's PCM is queued at an accepted send of its buffer and mixed into the output. */
+/** The observed encoder's PCM is queued at an accepted send of its buffer and mixed into the output. */
 static void test_speaker_tap(CPUState* cpu) {
     char dir[] = "/tmp/thawmere-wpad-test-XXXXXX";
     if (!mkdtemp(dir)) {
@@ -933,15 +933,15 @@ static void test_speaker_tap(CPUState* cpu) {
     wpad_retrace(2);
     memset(block, 0, sizeof(block));
     wpad_speaker_mix(block, MIX_FRAMES, MIX_RATE);
-    check(silent(block, MIX_FRAMES), "V25 mute empties the queue");
+    check(silent(block, MIX_FRAMES), "mute empties the queue");
     cpu->timebase += MS_TICKS * 100u;
     check(call(cpu, "WPADCanSendStreamData", 0, 0, 0) == 1 && call(cpu, "WPADIsSpeakerEnabled", 0, 0, 0) == 1,
-          "V25 muted, the game gets the same answers");
+          "muted, the game gets the same answers");
     encode_and_send(cpu);
     encode(cpu, 0);
     memset(block, 0, sizeof(block));
     wpad_speaker_mix(block, MIX_FRAMES, MIX_RATE);
-    check(silent(block, MIX_FRAMES), "V25 a muted packet is not played");
+    check(silent(block, MIX_FRAMES), "a muted packet is not played");
     check(call(cpu, "WPADControlSpeaker", 0, 3, 0) == 0, "unmute is accepted");
     wpad_retrace(3);
     cpu->timebase += MS_TICKS * 100u;
@@ -950,17 +950,17 @@ static void test_speaker_tap(CPUState* cpu) {
     wpad_force_connected(0, false, WPAD_DEV_NUNCHUK);
     memset(block, 0, sizeof(block));
     wpad_speaker_mix(block, MIX_FRAMES, MIX_RATE);
-    check(silent(block, MIX_FRAMES), "V25 a disconnect empties the queue");
+    check(silent(block, MIX_FRAMES), "a disconnect empties the queue");
     static char report[8192];
     report_text(report, sizeof(report));
     if (getenv("WPAD_TEST_VERBOSE"))
         fputs(report, stdout);
     char muted[64];
     snprintf(muted, sizeof(muted), "40 muted (40 non-zero, peak %d), 0 underruns", TAP_LEVEL);
-    check(strstr(report, muted) != NULL, "V25 the muted packet is counted with its level, no underrun");
+    check(strstr(report, muted) != NULL, "the muted packet is counted with its level, no underrun");
     check(strstr(report, "mute honoured") != NULL, "mute is honoured by default");
     check(strstr(report, "discarded (mute, off, disconnect)") != NULL && strstr(report, "320 samples queued") != NULL,
-          "V25 only unmuted packets are queued");
+          "only unmuted packets are queued");
     check(strstr(report, "10 encoder calls seen (1 without samples), 9 sends paired, 0 unpaired") != NULL,
           "a call without samples is counted apart");
     check(strstr(report, " 0 refused guest pointers") != NULL, "and is not a refused guest pointer");
@@ -1022,7 +1022,7 @@ static s32 probed(CPUState* cpu) {
     return (s32)mem_read32(cpu, FAKE_OUT);
 }
 
-/** F7: a channel follows the live devices: connect, extension change, disconnect, reconnect after WPADDisconnect. */
+/** A channel follows the live devices: connect, extension change, disconnect, reconnect after WPADDisconnect. */
 static void test_live(CPUState* cpu) {
     HostInput* in = start_native(cpu, NULL);
     call(cpu, "WPADSetConnectCallback", 0, FAKE_CONNECT_CB0, 0);
@@ -1033,9 +1033,9 @@ static void test_live(CPUState* cpu) {
           "a presented controller connects at the first sample");
     check(probed(cpu) == WPAD_DEV_NUNCHUK, "with a Nunchuk");
     host_input_pad_added(in, 7);
-    check(tick(cpu) == 0 && probed(cpu) == WPAD_DEV_NUNCHUK, "V21 adding a gamepad calls no extension callback");
+    check(tick(cpu) == 0 && probed(cpu) == WPAD_DEV_NUNCHUK, "adding a gamepad calls no extension callback");
     host_input_pad_removed(in, 7);
-    check(tick(cpu) == 0 && probed(cpu) == WPAD_DEV_NUNCHUK, "V21 nor does removing it");
+    check(tick(cpu) == 0 && probed(cpu) == WPAD_DEV_NUNCHUK, "nor does removing it");
 
     check(host_config_parse(&in->config, "[profile gamepad]\nextension = classic\n", NULL) == 0, "a Classic profile");
     host_input_pad_added(in, 7);
@@ -1080,7 +1080,7 @@ static void test_live(CPUState* cpu) {
     check(strstr(report, " 4 presses,") != NULL, "every press is counted, the Classic Controller's included");
 }
 
-/** V24: the motor reaches a gamepad unless rumble is off or a script drives the channel. */
+/** The motor reaches a gamepad unless rumble is off or a script drives the channel. */
 static void test_rumble(CPUState* cpu) {
     static char report[8192];
     const char* configs[] = {"", "[profile gamepad]\nrumble = off\n"};
@@ -1093,9 +1093,9 @@ static void test_rumble(CPUState* cpu) {
         call(cpu, "WPADControlMotor", 0, 1, 0);
         for (u32 n = 0; n < 5u; n++)
             tick(cpu);
-        check(host_input_pad_rumble(in, 0) == (i == 0), "V24 the gamepad rumbles by default, not with rumble off");
+        check(host_input_pad_rumble(in, 0) == (i == 0), "the gamepad rumbles by default, not with rumble off");
         report_text(report, sizeof(report));
-        check(strstr(report, " 5 motor-on samples") != NULL, "V24 the motor-on samples are the same with it off");
+        check(strstr(report, " 5 motor-on samples") != NULL, "the motor-on samples are the same with it off");
         call(cpu, "WPADDisconnect", 0, 0, 0);
         deliver(cpu);
         tick(cpu);
@@ -1110,10 +1110,10 @@ static void test_rumble(CPUState* cpu) {
     tick(cpu);
     report_text(report, sizeof(report));
     check(strstr(report, " 1 motor-on samples") != NULL && !host_input_pad_rumble(in, 0),
-          "V24 the script's motor never rumbles a gamepad");
+          "the script's motor never rumbles a gamepad");
 }
 
-/** 6.4: the mouse's pointer counts as given to the game only while every condition holds. */
+/** The mouse's pointer counts as given to the game only while every condition holds. */
 static void test_cursor(CPUState* cpu) {
     HostInput* in = start_native(cpu, NULL);
     host_input_set_live(in, true);
@@ -1137,20 +1137,20 @@ static void test_cursor(CPUState* cpu) {
     check(!wpad_mouse_pointer_shown(), "not on the script's channel");
 }
 
-/** V27: with an invalid script live devices drive channel 0 in the window mode; headless none connects. */
+/** With an invalid script live devices drive channel 0 in the window mode; headless none connects. */
 static void test_invalid_script(CPUState* cpu) {
     static char text[1024];
     int saved = capture_begin();
     HostInput* in = start_native(cpu, "zz");
     capture_end(saved, text, sizeof(text));
     check(strstr(text, "is not a script") && strstr(text, "live devices drive controller 1"),
-          "V27 the invalid script is reported");
-    check(!wpad_script_connect(), "V27 no script controller");
+          "the invalid script is reported");
+    check(!wpad_script_connect(), "no script controller");
     tick(cpu);
-    check(probed(cpu) == -1, "V27 headless no controller connects");
+    check(probed(cpu) == -1, "headless no controller connects");
     host_input_set_live(in, true);
     tick(cpu);
-    check(probed(cpu) == WPAD_DEV_NUNCHUK, "V27 in the window mode a live device drives channel 0");
+    check(probed(cpu) == WPAD_DEV_NUNCHUK, "in the window mode a live device drives channel 0");
 }
 
 /** Every invalid speaker setting is reported, empty values included. */

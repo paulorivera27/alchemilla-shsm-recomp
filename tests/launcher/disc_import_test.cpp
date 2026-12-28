@@ -11,7 +11,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-/** One entry of a made-up disc file table. */
+/** One entry of a synthetic disc file table. */
 std::string entry(bool folder, unsigned value, unsigned size) {
     std::string bytes(12, '\0');
     bytes[0] = folder ? 1 : 0;

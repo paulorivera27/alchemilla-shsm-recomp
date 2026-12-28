@@ -50,7 +50,7 @@ static u32 g_calls;
 static u32 g_failed;
 static u32 g_replaced_not_run;
 
-/** Fills a structure of halves halfwords with distinct made-up values. */
+/** Fills a structure of halves halfwords with distinct synthetic values. */
 static void counting_block(Case* c, u32 halves, u16 base) {
     c->count = halves;
     for (u32 i = 0; i < halves; i++)
@@ -252,7 +252,7 @@ static void run_words(CPUState* cpu, const char* name, u32 count, const u32* wor
     run_case(cpu, &c);
 }
 
-/** Runs a case that passes a pointer to a structure of made-up halfwords, with the first halfwords given. */
+/** Runs a case that passes a pointer to a structure of synthetic halfwords, with the first halfwords given. */
 static void run_block(CPUState* cpu, const char* name, u32 halves, u32 lead_count, const u16* lead) {
     char label[96] = "";
     Case c = {name, label, SHAPE_BLOCK, 0, {0}, {0}, 0.0f};

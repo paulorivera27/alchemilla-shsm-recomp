@@ -13,13 +13,13 @@
 #define AMPLITUDE 10000.0f
 #define SINE_HZ 500.0
 
-/** Fills a packet of made-up PCM: a sine of SINE_HZ at 6 kHz, continuing from sample index start. */
+/** Fills a packet of synthetic PCM: a sine of SINE_HZ at 6 kHz, continuing from sample index start. */
 static void sine_packet(int16_t* pcm, uint32_t start) {
     for (uint32_t i = 0; i < PACKET; i++)
         pcm[i] = (int16_t)lrint(AMPLITUDE * sin(2.0 * M_PI * SINE_HZ * (double)(start + i) / SPEAKER_RATE_HZ));
 }
 
-/** V9: made-up PCM queued through path (a) comes out of the mixer at the host rate with its frequency kept. */
+/** Synthetic PCM queued for the speaker comes out of the mixer at the host rate with its frequency kept. */
 static void test_sine(void) {
     Speaker sp;
     speaker_init(&sp, true, 100, SPEAKER_VOLUME_FULL);
@@ -41,7 +41,7 @@ static void test_sine(void) {
         speaker_mix(&sp, out + frames * 2u, BLOCK, OUT_RATE);
         frames += BLOCK;
     }
-    check(paired && sp.unpaired == 0, "V9 every send pairs with the encoder call of its buffer");
+    check(paired && sp.unpaired == 0, "every send pairs with the encoder call of its buffer");
     uint32_t crossings = 0;
     const uint32_t skip = OUT_RATE / 10u;
     for (uint32_t f = skip + 1u; f < frames; f++)
@@ -49,7 +49,7 @@ static void test_sine(void) {
             crossings++;
     const double seconds = (double)(frames - skip - 1u) / OUT_RATE;
     const double hz = crossings / 2.0 / seconds;
-    check(fabs(hz - SINE_HZ) <= SINE_HZ * 0.01, "V9 the frequency is kept within 1 %");
+    check(fabs(hz - SINE_HZ) <= SINE_HZ * 0.01, "the frequency is kept within 1 %");
     bool stereo = true;
     int16_t largest = 0;
     for (uint32_t f = 0; f < frames; f++) {
@@ -63,7 +63,7 @@ static void test_sine(void) {
     check(sp.q[0].played + sp.q[0].count == sp.q[0].queued, "every queued sample is played or still queued");
 }
 
-/** V25: mute, off and disconnect empty the queue and count; a muted send queues nothing; a 0-sample encoder call. */
+/** Mute, off and disconnect empty the queue and count; a muted send queues nothing; a 0-sample encoder call. */
 static void test_gating(void) {
     Speaker sp;
     int16_t pcm[PACKET];
@@ -76,33 +76,33 @@ static void test_gating(void) {
         speaker_queue(&sp, 0, pcm, PACKET);
     speaker_mix(&sp, block, BLOCK, OUT_RATE);
     const uint32_t waiting = sp.q[0].count;
-    check(sp.q[0].playing && waiting > 0, "V25 on and not muted, the queue plays");
+    check(sp.q[0].playing && waiting > 0, "on and not muted, the queue plays");
     speaker_command(&sp, 0, SPEAKER_COMMAND_MUTE);
-    check(sp.q[0].count == 0 && sp.q[0].discarded == waiting && !sp.q[0].playing, "V25 mute empties the queue");
+    check(sp.q[0].count == 0 && sp.q[0].discarded == waiting && !sp.q[0].playing, "mute empties the queue");
     speaker_command(&sp, 0, SPEAKER_COMMAND_PLAY);
     speaker_note_encode(&sp, BUFFER_A, pcm, PACKET);
     check(speaker_note_send(&sp, 0, BUFFER_A, PACKET / 2u) && sp.paired == 1,
-          "V25 a muted send pairs as an unmuted one; play leaves it muted");
-    check(sp.q[0].count == 0 && sp.q[0].muted_samples == PACKET, "V25 and queues nothing, counted as muted");
+          "a muted send pairs as an unmuted one; play leaves it muted");
+    check(sp.q[0].count == 0 && sp.q[0].muted_samples == PACKET, "and queues nothing, counted as muted");
     speaker_command(&sp, 0, SPEAKER_COMMAND_UNMUTE);
-    check(sp.q[0].count == 0, "V25 after unmute the muted samples are not played");
+    check(sp.q[0].count == 0, "after unmute the muted samples are not played");
     speaker_queue(&sp, 0, pcm, PACKET);
     memset(block, 0, sizeof(block));
     speaker_mix(&sp, block, BLOCK, OUT_RATE);
-    check(sp.q[0].count == PACKET && !sp.q[0].playing, "V25 and playback waits for the start amount again");
+    check(sp.q[0].count == PACKET && !sp.q[0].playing, "and playback waits for the start amount again");
     speaker_command(&sp, 0, SPEAKER_COMMAND_OFF);
-    check(sp.q[0].count == 0 && sp.q[0].discarded == waiting + PACKET, "V25 off empties the queue");
+    check(sp.q[0].count == 0 && sp.q[0].discarded == waiting + PACKET, "off empties the queue");
     speaker_command(&sp, 0, SPEAKER_COMMAND_MUTE);
     speaker_command(&sp, 0, SPEAKER_COMMAND_ON_ALIAS);
     speaker_queue(&sp, 0, pcm, PACKET);
     check(sp.q[0].count == PACKET, "on unmutes");
     speaker_disconnect(&sp, 0);
-    check(sp.q[0].count == 0 && sp.q[0].discarded == waiting + 2u * PACKET, "V25 a disconnect empties the queue");
+    check(sp.q[0].count == 0 && sp.q[0].discarded == waiting + 2u * PACKET, "a disconnect empties the queue");
     speaker_command(&sp, 0, SPEAKER_COMMAND_MUTE);
     speaker_disconnect(&sp, 0);
     speaker_queue(&sp, 0, pcm, PACKET);
     check(sp.q[0].count == PACKET, "a disconnect clears the mute");
-    check(sp.q[0].underruns == 0, "V25 none of these is an underrun");
+    check(sp.q[0].underruns == 0, "none of these is an underrun");
 
     speaker_init(&sp, true, 100, SPEAKER_VOLUME_FULL);
     speaker_note_encode(&sp, BUFFER_A, pcm, PACKET);

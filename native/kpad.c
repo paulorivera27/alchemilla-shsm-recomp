@@ -189,7 +189,7 @@ float kpad_map_trigger(double counts, double dead, double upper) {
     return (float)v;
 }
 
-/** Moves the acc vertical value of last towards the tilt of acc (5.3), with the follow rate f1. */
+/** Moves the acc vertical value of last towards the tilt of acc, with the follow rate f1. */
 static void follow_vertical(const float last[2], const float acc[3], float value, float f1, float out[2]) {
     out[0] = last[0];
     out[1] = last[1];
@@ -211,7 +211,7 @@ static void follow_vertical(const float last[2], const float acc[3], float value
     out[1] = (float)(ny / nl);
 }
 
-/** Moves pos towards the host position with the channel's pair and revise mode (5.4) into out. */
+/** Moves pos towards the host position with the channel's pair and revise mode into out. */
 static void smooth(const KpadChannel* c, const float pos[2], const float host[2], float out[2]) {
     const double dx = (double)host[0] - pos[0];
     const double dy = (double)host[1] - pos[1];

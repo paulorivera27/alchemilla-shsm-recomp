@@ -24,7 +24,7 @@ static void live(void* ctx, const int16_t* samples, uint32_t frames) {
     g_live_calls++;
 }
 
-/** Fills the buffer with made-up pairs (right first, as the audio interface plays them) and plays one period. */
+/** Fills the buffer with synthetic pairs (right first, as the audio interface plays them) and plays one period. */
 static void play(CPUState* cpu, int16_t base) {
     for (uint32_t i = 0; i < FRAMES; i++) {
         mem_write16(cpu, BUFFER + i * 4u, (u16)(int16_t)(base + (int16_t)(2 * i)));
@@ -51,44 +51,44 @@ int main(void) {
     if (!cpu_init(&cpu))
         return 2;
     char root[] = "fanout_test_XXXXXX";
-    check(mkdtemp(root) != NULL, "F0 temporary directory");
+    check(mkdtemp(root) != NULL, "temporary directory");
     char path[256];
     snprintf(path, sizeof(path), "%s/capture.wav", root);
 
     AudioSink* sink = audio_sink_for(&cpu);
     audio_sink_start(sink);
     play(&cpu, 100);
-    check(sink->output == NULL && sink->periods_sent == 1, "F1 with no output the period is counted and dropped");
+    check(sink->output == NULL && sink->periods_sent == 1, "with no output the period is counted and dropped");
 
     int marker = 0;
     audio_set_live(live, &marker);
     play(&cpu, 200);
-    check(g_live_calls == 1 && g_live_frames == FRAMES && g_live_ctx == &marker, "F2 live alone receives the block");
+    check(g_live_calls == 1 && g_live_frames == FRAMES && g_live_ctx == &marker, "live alone receives the block");
     check(g_live[0] == 201 && g_live[1] == 200 && g_live[14] == 215 && g_live[15] == 214,
-          "F3 live samples are left first in host order");
+          "live samples are left first in host order");
 
-    check(audio_sink_to_wav(root, path), "F4 a capture opens next to live output");
+    check(audio_sink_to_wav(root, path), "a capture opens next to live output");
     play(&cpu, 300);
-    check(g_live_calls == 2 && g_live_frames == 2u * FRAMES, "F5 live still receives with a capture open");
-    check(g_live[16] == 301 && g_live[17] == 300, "F6 the second block reaches live output in order");
+    check(g_live_calls == 2 && g_live_frames == 2u * FRAMES, "live still receives with a capture open");
+    check(g_live[16] == 301 && g_live[17] == 300, "the second block reaches live output in order");
 
     audio_set_live(NULL, &marker);
     play(&cpu, 400);
-    check(g_live_calls == 2, "F7 a removed live output receives nothing more");
+    check(g_live_calls == 2, "a removed live output receives nothing more");
     audio_set_live(live, &marker);
     play(&cpu, 500);
-    check(g_live_calls == 3 && g_live[32] == 501, "F8 live can be set again");
+    check(g_live_calls == 3 && g_live[32] == 501, "live can be set again");
 
     audio_sink_finish();
-    check(file_size(path) == 44 + 3 * (long)FRAMES * 4, "F9 the capture holds the three blocks played while open");
+    check(file_size(path) == 44 + 3 * (long)FRAMES * 4, "the capture holds the three blocks played while open");
     play(&cpu, 600);
-    check(g_live_calls == 4 && g_live[48] == 601, "F10 finishing the capture keeps live output");
+    check(g_live_calls == 4 && g_live[48] == 601, "finishing the capture keeps live output");
     const long size = file_size(path);
-    check(size == 44 + 3 * (long)FRAMES * 4, "F11 nothing reaches the closed capture");
+    check(size == 44 + 3 * (long)FRAMES * 4, "nothing reaches the closed capture");
 
     audio_set_live(NULL, NULL);
     play(&cpu, 700);
-    check(g_live_calls == 4 && sink->output == NULL, "F12 with both outputs gone the sink has no output");
+    check(g_live_calls == 4 && sink->output == NULL, "with both outputs gone the sink has no output");
 
     remove(path);
     rmdir(root);

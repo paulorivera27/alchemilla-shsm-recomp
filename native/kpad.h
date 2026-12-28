@@ -116,7 +116,7 @@ typedef struct KpadCore {
     uint64_t revise_other;
 } KpadCore;
 
-/** Returns the rest record of 5.6 for a channel with the given device type and data format. */
+/** Returns the rest record for a channel with the given device type and data format. */
 KpadStatus kpad_rest_status(uint32_t device_type, uint32_t format);
 
 /** Returns the data format native KPAD asks for with the pointer on: 2, 5 or 8 for device types 0, 1 and 2. */

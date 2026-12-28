@@ -40,20 +40,20 @@ static void test_load(const char* path) {
                      "  # indented comment\n"
                      "00004000 8\n"
                      "00005000 10 delta");
-    check(sym_map_load(&map, path), "L1 an existing file loads");
-    check(map.count == 3, "L2 comments, blank, short, non-hex and nameless lines are skipped");
-    check(sorted(&map), "L3 entries are sorted by address");
+    check(sym_map_load(&map, path), "an existing file loads");
+    check(map.count == 3, "comments, blank, short, non-hex and nameless lines are skipped");
+    check(sorted(&map), "entries are sorted by address");
     check(map.count == 3 && map.entries[0].address == 0x1000u && map.entries[0].size == 0x40u &&
               strcmp(map.entries[0].name, "alpha") == 0,
-          "L4 address, size and name are read as hex, hex and text");
-    check(sym_map_address_of(&map, "delta") == 0x5000u, "L5 a last line without a newline is read");
+          "address, size and name are read as hex, hex and text");
+    check(sym_map_address_of(&map, "delta") == 0x5000u, "a last line without a newline is read");
     sym_map_free(&map);
-    check(map.entries == NULL && map.count == 0 && map.capacity == 0, "L6 free leaves an empty map");
+    check(map.entries == NULL && map.count == 0 && map.capacity == 0, "free leaves an empty map");
 
     write_file(path, "00001000 10 first\n00001000 20 second\n");
     check(sym_map_load(&map, path) && map.count == 1 && strcmp(map.entries[0].name, "second") == 0 &&
               map.entries[0].size == 0x20u,
-          "L7 a repeated address keeps the later line");
+          "a repeated address keeps the later line");
     sym_map_free(&map);
 
     char longname[260];
@@ -64,44 +64,44 @@ static void test_load(const char* path) {
     write_file(path, text);
     check(sym_map_load(&map, path) && map.count == 2 && strlen(map.entries[0].name) == 95u &&
               strcmp(map.entries[1].name, "next") == 0,
-          "L8 a name is cut to the entry buffer and the next line still reads");
+          "a name is cut to the entry buffer and the next line still reads");
     sym_map_free(&map);
 
     write_file(path, "");
-    check(sym_map_load(&map, path) && map.count == 0 && map.entries == NULL, "L9 an empty file gives an empty map");
+    check(sym_map_load(&map, path) && map.count == 0 && map.entries == NULL, "an empty file gives an empty map");
     check(sym_map_lookup(&map, 0x1000u, NULL) == NULL && sym_map_address_of(&map, "x") == 0,
-          "L10 an empty map finds nothing");
+          "an empty map finds nothing");
     sym_map_free(&map);
 
     SymMap stale = {0};
     stale.count = 7;
-    check(!sym_map_load(&stale, "/nonexistent-thawmere-dir/missing.map"), "L11 a missing file fails");
-    check(stale.count == 0 && stale.entries == NULL, "L12 a failed load still starts from an empty map");
+    check(!sym_map_load(&stale, "/nonexistent-thawmere-dir/missing.map"), "a missing file fails");
+    check(stale.count == 0 && stale.entries == NULL, "a failed load still starts from an empty map");
 }
 
 /** Tests appending: replacement, removal, new entries and the failed open. */
 static void test_append(const char* path) {
     SymMap map;
     write_file(path, "00001000 10 one\n00002000 10 two\n00003000 10 three\n");
-    check(sym_map_load(&map, path), "A0 base map loads");
+    check(sym_map_load(&map, path), "base map loads");
 
     write_file(path, "00002000 30 two_renamed\n00004000 10 four\n");
-    check(sym_map_append(&map, path) && map.count == 4, "A1 append adds new entries and replaces by address");
+    check(sym_map_append(&map, path) && map.count == 4, "append adds new entries and replaces by address");
     check(sym_map_address_of(&map, "two") == 0 && sym_map_address_of(&map, "two_renamed") == 0x2000u &&
               map.entries[1].size == 0x30u,
-          "A2 a replaced entry takes the new name and size");
+          "a replaced entry takes the new name and size");
 
     write_file(path, "00001000 0 -\n00009000 0 -\n");
-    check(sym_map_append(&map, path) && map.count == 3, "A3 a dash removes an entry and ignores an unknown address");
-    check(sym_map_address_of(&map, "one") == 0 && sorted(&map), "A4 the removed name is gone and the order holds");
+    check(sym_map_append(&map, path) && map.count == 3, "a dash removes an entry and ignores an unknown address");
+    check(sym_map_address_of(&map, "one") == 0 && sorted(&map), "the removed name is gone and the order holds");
 
     write_file(path, "0000a000 10 late\n00000500 10 early\n");
     check(sym_map_append(&map, path) && sorted(&map) && map.entries[0].address == 0x500u,
-          "A5 appended entries are sorted into place");
+          "appended entries are sorted into place");
 
     const u32 before = map.count;
     check(!sym_map_append(&map, "/nonexistent-thawmere-dir/missing.map") && map.count == before,
-          "A6 a missing file fails and leaves the map unchanged");
+          "a missing file fails and leaves the map unchanged");
     sym_map_free(&map);
 }
 
@@ -109,37 +109,37 @@ static void test_append(const char* path) {
 static void test_lookup(const char* path) {
     SymMap map;
     write_file(path, "00001000 40 alpha\n00002000 0 open\n00003000 10 gamma\n");
-    check(sym_map_load(&map, path), "K0 map loads");
+    check(sym_map_load(&map, path), "map loads");
     u32 off = 99;
 
-    check(sym_map_lookup(&map, 0x0FFFu, &off) == NULL, "K1 an address below the first entry has no name");
-    check(strcmp(sym_map_lookup(&map, 0x1000u, &off), "alpha") == 0 && off == 0, "K2 the first byte is offset zero");
-    check(strcmp(sym_map_lookup(&map, 0x103Fu, &off), "alpha") == 0 && off == 0x3Fu, "K3 the last byte has its offset");
-    check(sym_map_lookup(&map, 0x1040u, &off) == NULL, "K4 the end of a sized entry is outside it");
+    check(sym_map_lookup(&map, 0x0FFFu, &off) == NULL, "an address below the first entry has no name");
+    check(strcmp(sym_map_lookup(&map, 0x1000u, &off), "alpha") == 0 && off == 0, "the first byte is offset zero");
+    check(strcmp(sym_map_lookup(&map, 0x103Fu, &off), "alpha") == 0 && off == 0x3Fu, "the last byte has its offset");
+    check(sym_map_lookup(&map, 0x1040u, &off) == NULL, "the end of a sized entry is outside it");
     check(strcmp(sym_map_lookup(&map, 0x2FFFu, &off), "open") == 0 && off == 0xFFFu,
-          "K5 an entry of size zero runs to the next entry");
-    check(strcmp(sym_map_lookup(&map, 0x3005u, NULL), "gamma") == 0, "K6 a null offset is accepted");
-    check(sym_map_lookup(&map, 0x3010u, NULL) == NULL, "K7 past the last sized entry has no name");
+          "an entry of size zero runs to the next entry");
+    check(strcmp(sym_map_lookup(&map, 0x3005u, NULL), "gamma") == 0, "a null offset is accepted");
+    check(sym_map_lookup(&map, 0x3010u, NULL) == NULL, "past the last sized entry has no name");
     check(sym_map_address_of(&map, "gamma") == 0x3000u && sym_map_address_of(&map, "missing") == 0,
-          "K8 address_of finds a name and returns zero for an unknown one");
-    check(sym_map_address_of(&map, "alph") == 0, "K9 address_of needs the whole name");
+          "address_of finds a name and returns zero for an unknown one");
+    check(sym_map_address_of(&map, "alph") == 0, "address_of needs the whole name");
     sym_map_free(&map);
 }
 
 /** Tests a map larger than the first allocation. */
 static void test_many(const char* path) {
     FILE* file = fopen(path, "w");
-    check(file != NULL, "M0 the map file can be written");
+    check(file != NULL, "the map file can be written");
     if (!file)
         return;
     for (u32 i = MANY; i > 0; i--)
         fprintf(file, "%08x 10 fn%u\n", 0x10000u + i * 0x20u, i);
     fclose(file);
     SymMap map;
-    check(sym_map_load(&map, path) && map.count == MANY, "M1 more entries than the first allocation all load");
+    check(sym_map_load(&map, path) && map.count == MANY, "more entries than the first allocation all load");
     check(sorted(&map) && sym_map_address_of(&map, "fn1") == 0x10020u &&
               sym_map_address_of(&map, "fn1500") == 0x10000u + MANY * 0x20u,
-          "M2 they are sorted and findable");
+          "they are sorted and findable");
     sym_map_free(&map);
 }
 

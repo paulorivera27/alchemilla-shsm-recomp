@@ -87,7 +87,7 @@ typedef struct RvlaxLayout {
 /**
  * Reads the descriptor of the voice structures: the geometry in guest memory (offsets are relative to the start of a
  * voice structure) and the run-time lists the glue needs. Nothing in it is known at build time; tracked source and
- * tests carry only made-up values. Parses "key = value" lines; '#' starts a comment and unknown keys are ignored.
+ * tests carry only synthetic values. Parses "key = value" lines; '#' starts a comment and unknown keys are ignored.
  * Required keys: voice_array_base, voice_stride, voice_count, index_word, priority_word, callback_word, context_word,
  * flag_word, param_area and param_variant (only L3 is accepted). Optional: reset_flag_word, link_a, link_b (a word
  * offset each), internal_words and reset_zero_words (lists of offsets), range_first and range_last (names bounding the

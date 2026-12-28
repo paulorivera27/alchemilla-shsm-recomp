@@ -24,7 +24,7 @@ extern "C" {
 #define HOST_DEVICE_DEFAULT 0xFFFFFFFFu
 
 /**
- * The gestures of the host layer. Those before HOST_GESTURE_COUNT add a made-up waveform to the acceleration of the
+ * The gestures of the host layer. Those before HOST_GESTURE_COUNT add a synthetic waveform to the acceleration of the
  * Remote, the Nunchuk or both and have settings; push, pull, left and right move both. The others are inputs without
  * settings that choose one of these four: shove by the Nunchuk stick, flick (not in scripts) by a quick mouse movement.
  */
@@ -140,7 +140,7 @@ typedef struct HostFlick {
 } HostFlick;
 
 /**
- * A profile of the bindings file (6.3) and its run-time state. roll_max_deg bounds the roll and the pitch, which never
+ * A profile of the bindings file and its run-time state. roll_max_deg bounds the roll and the pitch, which never
  * passes 90 degrees; roll_hold keeps both angles where they were left; tilt says that the mouse tilt input is held.
  */
 typedef struct HostProfile {
@@ -351,8 +351,8 @@ uint32_t host_config_load(HostConfig* config, const char* path, FILE* report);
 
 /**
  * Parses a script: the button steps of pad_parse_script, unchanged, and optional items "retrace:name=value" mixed in
- * (README). A text without '=' is parsed by pad_parse_script alone. Returns false and leaves script empty for an
- * invalid text.
+ * (docs/settings.md). A text without '=' is parsed by pad_parse_script alone. Returns false and leaves script empty for
+ * an invalid text.
  */
 bool host_script_parse(const char* text, HostScript* script);
 
@@ -436,7 +436,7 @@ void host_input_advance(HostInput* input, float dt);
 
 /**
  * Returns whether a live device presents a controller on channel, and through device_type its device type (that of the
- * active profile, 6.2). Changes nothing.
+ * active profile). Changes nothing.
  */
 bool host_input_presence(const HostInput* input, uint32_t channel, uint32_t* device_type);
 
@@ -446,7 +446,7 @@ bool host_input_presence(const HostInput* input, uint32_t channel, uint32_t* dev
  */
 void host_input_buttons_now(const HostInput* input, uint32_t channel, uint16_t* buttons, uint16_t* classic);
 
-/** Returns the name of channel's active profile (6.2), or NULL when no profile bound to it is present. */
+/** Returns the name of channel's active profile, or NULL when no profile bound to it is present. */
 const char* host_input_active_name(const HostInput* input, uint32_t channel);
 
 /** Returns whether the mouse is the pointer source of a present profile bound to channel. */

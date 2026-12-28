@@ -1657,7 +1657,7 @@ void host_input_advance(HostInput* input, float dt) {
     }
 }
 
-/** Returns the active profile of channel (6.2), or -1 when no profile bound to it is present. */
+/** Returns the active profile of channel, or -1 when no profile bound to it is present. */
 static int active_profile(const HostInput* input, uint32_t channel) {
     const HostConfig* c = &input->config;
     const int named = c->active[channel];

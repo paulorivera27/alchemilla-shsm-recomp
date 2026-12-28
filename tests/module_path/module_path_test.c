@@ -58,35 +58,34 @@ int main(void) {
     char out[4096];
     char path[2048];
 
-    check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_NONE,
-          "M1 nothing recorded: no module");
+    check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_NONE, "nothing recorded: no module");
 
     record(build, "modules", "build/m0/g.so\n");
     check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_UNOPTIMISED_FALLBACK &&
               strcmp(out, "/src/build/m0/g.so") == 0,
-          "M2 only level 0 recorded: it is the fallback, relative to the source tree");
+          "only level 0 recorded: it is the fallback, relative to the source tree");
 
     record(build, "modules-o3", "/abs/m3/g.so\n");
     check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_OPTIMISED &&
               strcmp(out, "/abs/m3/g.so") == 0,
-          "M3 both recorded: level 3 by default, an absolute path kept");
+          "both recorded: level 3 by default, an absolute path kept");
 
     forget(build, "modules");
     check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_OPTIMISED,
-          "M4 only level 3 recorded: level 3");
+          "only level 3 recorded: level 3");
 
     record(build, "modules-o3", "\n");
     record(build, "modules", "build/m0/g.so");
     check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_UNOPTIMISED_FALLBACK &&
               strcmp(out, "/src/build/m0/g.so") == 0,
-          "M5 an empty level 3 record falls back; a record without a newline is read");
+          "an empty level 3 record falls back; a record without a newline is read");
     check(module_default_path(build, "/src", "XYZW01", out, sizeof(out)) == MODULE_NONE,
-          "M6 another disc ID has no module");
+          "another disc ID has no module");
 
     record(build, "modules-o3", "/abs/m3/g.so \t\r\n");
     check(module_default_path(build, "/src", "ABCD01", out, sizeof(out)) == MODULE_OPTIMISED &&
               strcmp(out, "/abs/m3/g.so") == 0,
-          "M7 a CRLF line end and trailing blanks are dropped");
+          "a CRLF line end and trailing blanks are dropped");
 
     char* long_record = malloc(5001);
     memset(long_record, 'a', 5000);
@@ -95,31 +94,31 @@ int main(void) {
     free(long_record);
     char wide[8192];
     check(module_default_path(build, "/src", "ABCD01", wide, sizeof(wide)) == MODULE_UNOPTIMISED_FALLBACK,
-          "M8 a record longer than the reader's buffer counts as none, never a cut path");
+          "a record longer than the reader's buffer counts as none, never a cut path");
 
     char small[20];
     record(build, "modules-o3", "/abs/very/long/m3/g.so\n");
     check(module_default_path(build, "/src", "ABCD01", small, sizeof(small)) == MODULE_UNOPTIMISED_FALLBACK &&
               strcmp(small, "/src/build/m0/g.so") == 0,
-          "M9 a level 3 path that does not fit in out counts as none");
-    check(module_default_path(build, "/src", "ABCD01", small, 2) == MODULE_NONE, "M10 neither path fits: no module");
+          "a level 3 path that does not fit in out counts as none");
+    check(module_default_path(build, "/src", "ABCD01", small, 2) == MODULE_NONE, "neither path fits: no module");
 
     snprintf(path, sizeof(path), "%s/modules/ABCD01/manifest.txt", build);
     write_file(path, "disc_id=ABCD01\nflags=compile:-O0 -flto=thin -fno-fast-math link:-flto=thin\n");
     snprintf(path, sizeof(path), "%s/modules/ABCD01/g.so", build);
-    check(module_manifest_level(path) == 0, "L1 a level 0 manifest");
+    check(module_manifest_level(path) == 0, "a level 0 manifest");
     snprintf(path, sizeof(path), "%s/modules-o3/ABCD01/manifest.txt", build);
     write_file(path, "flags=compile:-O3\nbackend=c\n");
     snprintf(path, sizeof(path), "%s/modules-o3/ABCD01/g.so", build);
-    check(module_manifest_level(path) == 3, "L2 a level 3 manifest, flag at the line end");
+    check(module_manifest_level(path) == 3, "a level 3 manifest, flag at the line end");
     write_file(path, "");
     snprintf(path, sizeof(path), "%s/modules-o3/ABCD01/manifest.txt", build);
     write_file(path, "compiler=x -O3\nflags=compile:-Os link:-O2\n");
     snprintf(path, sizeof(path), "%s/modules-o3/ABCD01/g.so", build);
-    check(module_manifest_level(path) == -1, "L3 no -O0..-O3 compile flag: unknown (other lines and -Os ignored)");
+    check(module_manifest_level(path) == -1, "no -O0..-O3 compile flag: unknown (other lines and -Os ignored)");
     snprintf(path, sizeof(path), "%s/nowhere/g.so", build);
-    check(module_manifest_level(path) == -1, "L4 no manifest: unknown");
-    check(module_manifest_level("g-not-here.so") == -1, "L5 a bare file name looks in the current directory");
+    check(module_manifest_level(path) == -1, "no manifest: unknown");
+    check(module_manifest_level("g-not-here.so") == -1, "a bare file name looks in the current directory");
 
     const char* files[] = {"modules/ABCD01/manifest.txt", "modules-o3/ABCD01/manifest.txt", "modules-o3/ABCD01/g.so"};
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
@@ -134,7 +133,7 @@ int main(void) {
         rmdir(path);
     }
     if (rmdir(build) != 0)
-        check(false, "C1 the temporary directory is left empty");
+        check(false, "the temporary directory is left empty");
 
     return test_finish("module path: all checks passed");
 }

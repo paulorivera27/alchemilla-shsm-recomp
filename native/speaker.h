@@ -57,7 +57,7 @@ typedef struct SpeakerQueue {
     uint64_t underruns;
 } SpeakerQueue;
 
-/** The Remote speaker's host side (7.4 path (a)): taps, queues, gain and counts. */
+/** The Remote speaker's host side: taps, queues, gain and counts. */
 typedef struct Speaker {
     SpeakerTap taps[SPEAKER_TAPS];
     uint32_t tap_next;

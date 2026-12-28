@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/** @file Unit tests for the font read from the player's own game, with made-up letters. */
+/** @file Unit tests for the font read from the player's own game, with synthetic letters. */
 #include "disc_font.hpp"
 
 #include "scratch.hpp"

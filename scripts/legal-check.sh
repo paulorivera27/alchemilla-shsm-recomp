@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Legal guard: refuses commits that would add game data, game-derived output, keys, Claude configs or
+# Legal guard: refuses commits that would add game data, game-derived output, keys, local tool settings or
 # restricted names.
 #
 # Usage: scripts/legal-check.sh [--staged | --all | --history | --message FILE]
@@ -9,7 +9,7 @@
 #   --history  every (path, blob) pair in every commit and ref, plus all commit messages; run by .githooks/pre-push
 #   --message  a commit message file; run by .githooks/commit-msg
 #
-# Never overridable (hard): paths under private/, build/, modules/, dolrecomp-output/, Claude configs and key
+# Never overridable (hard): paths under private/, build/, modules/, dolrecomp-output/, local tool settings and key
 # files; restricted names in a path; disc, executable, archive, build-artifact and save extensions; ELF, RVZ, WIA,
 # WBFS, CISO, save state and Wii/GameCube disc magic; Git LFS pointers; PowerPC disassembly; key-looking strings.
 # Approvable: media extensions, binary content (a NUL byte or invalid UTF-8), large text, very long lines,
@@ -55,7 +55,7 @@ magic_at() {
 check_path() {
     local f=$1
     if printf '%s' "$f" | grep -q -i -E "$HARD_PATH_RE"; then
-        fail "$f" "path is never committable (private data, build output, Claude config or key file)"
+        fail "$f" "path is never committable (private data, build output, local tool settings or key file)"
         return 1
     fi
     if printf '%s' "$f" | grep -q -i -E "$NAME_PATH_RE"; then
@@ -252,7 +252,7 @@ case "$MODE" in
 esac
 
 if [ "$fails" -gt 0 ]; then
-    echo "legal-check: $fails problem(s). Nothing was committed. Ask the critic for a review before approving anything." >&2
+    echo "legal-check: $fails problem(s). Nothing was committed. Review every reported file before approving anything." >&2
     exit 1
 fi
 echo "legal-check ($MODE): clean"

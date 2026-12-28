@@ -106,7 +106,7 @@ template <typename Action> std::vector<std::string> lines_with(FILE* stream, con
     return found;
 }
 
-/** Returns the made-up address of a name. */
+/** Returns the synthetic address of a name. */
 u32 address_of(const char* name) {
     return sym_map_address_of(&g_map, name);
 }

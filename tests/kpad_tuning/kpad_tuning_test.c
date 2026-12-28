@@ -36,7 +36,7 @@ static void putf(uint32_t address, float value) {
     put32(address, bits);
 }
 
-/** Made-up values at made-up addresses. */
+/** Synthetic values at synthetic addresses. */
 static void fill_memory(void) {
     memset(g_mem, 0, sizeof(g_mem));
     putf(MEM_BASE + 0x00, 0.3f);
@@ -82,7 +82,7 @@ static void build_map(void) {
     }
 }
 
-static const char g_valid[] = "# made-up layout\n"
+static const char g_valid[] = "# synthetic layout\n"
                               "F1 = made_rate, f32\n"
                               "  N1=made_nun_lo,s32   # comment\n"
                               "N2 = made_nun_hi , s32\n"
@@ -96,7 +96,7 @@ static const char g_valid[] = "# made-up layout\n"
 
 static char g_report[REPORT_MAX];
 
-/** Runs the loader on text with the made-up map and memory; the report goes to g_report. */
+/** Runs the loader on text with the synthetic map and memory; the report goes to g_report. */
 static uint32_t load(KpadTuning* t, const char* text) {
     FILE* report = tmpfile();
     const uint32_t n = kpad_tuning_load(t, text, &g_map, read_mem, NULL, report);
@@ -280,7 +280,7 @@ static void test_files(void) {
     char generated[512];
     char verified[512];
     char rows[1024];
-    snprintf(rows, sizeof(rows), "# made-up verified map\n%08x 4 made_rate\n%08x 4 made_nun_lo\n%08x 4 made_nun_hi\n",
+    snprintf(rows, sizeof(rows), "# synthetic verified map\n%08x 4 made_rate\n%08x 4 made_nun_lo\n%08x 4 made_nun_hi\n",
              MEM_BASE + 0x00, MEM_BASE + 0x04, MEM_BASE + 0x08);
     char generated_rows[256];
     snprintf(generated_rows, sizeof(generated_rows), "%08x 4 made_cls_lo\n%08x 4 made_cls_hi\n%08x 8 made_hex\n",
