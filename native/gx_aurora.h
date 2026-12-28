@@ -24,7 +24,7 @@ GxFirstRun gx_aurora_first_run(bool (*stopped)(void));
 
 /**
  * Starts Aurora, unless gx_aurora_first_run has, and routes the write-gather pipe to its command decoder. The backend
- * comes from THAWMERE_GX_BACKEND (auto, vulkan, opengl or null; default auto); an unknown value falls back to auto.
+ * comes from THAWMERE_GX_BACKEND (auto, vulkan or null; default auto); an unknown value falls back to auto.
  * Guest memory is resolved for display lists, arrays and textures. THAWMERE_GX_SHOTS lists retrace numbers whose frames
  * are saved as PNG files in shot_dir; THAWMERE_GX_DUMP names a retrace whose frame's command bytes are written there. A
  * frame is presented when GXCopyDisp returns, or when a by-name GXCopyDisp already has the address, through

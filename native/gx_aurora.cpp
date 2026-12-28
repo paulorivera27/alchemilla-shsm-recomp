@@ -750,8 +750,6 @@ AuroraBackend backend_from_env() {
         return BACKEND_AUTO;
     if (std::strcmp(name, "vulkan") == 0)
         return BACKEND_VULKAN;
-    if (std::strcmp(name, "opengl") == 0)
-        return BACKEND_OPENGL;
     if (std::strcmp(name, "null") == 0)
         return BACKEND_NULL;
     std::fprintf(stderr, "[gx] unknown THAWMERE_GX_BACKEND \"%s\", using auto\n", name);
