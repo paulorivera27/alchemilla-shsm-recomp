@@ -20,7 +20,7 @@ class Placement:
 class Namer:
     """Collects names for addresses with evidence and resolves conflicts by evidence strength."""
 
-    STRENGTH = {'layout': 4, 'layout-resized': 3, 'order': 2, 'dsy': 1, 'anchor': 3, 'callgraph': 2}
+    STRENGTH = {'layout': 4, 'layout-resized': 3, 'order': 2, 'anchor': 3, 'callgraph': 2}
 
     def __init__(self):
         self.entries = {}
@@ -30,7 +30,7 @@ class Namer:
         """Records a name for addr; keeps the strongest claim and logs disagreements."""
         cur = self.entries.get(addr)
         claim = {'size': size, 'name': name, 'method': method, 'source': source, 'also': [],
-                 'confidence': confidence or ('high' if method in ('dsy', 'layout', 'layout-resized') else 'medium')}
+                 'confidence': confidence or ('high' if method in ('layout', 'layout-resized') else 'medium')}
         if cur is None:
             self.entries[addr] = claim
             return True
@@ -168,23 +168,19 @@ def order_fill(analysis, placements_by_obj):
     return results
 
 
-def name_from_placements(analysis, objects, namer, project_label, trusted=None, min_match=4):
+def name_from_placements(analysis, objects, namer, project_label, min_match=4):
     """Runs placement and order fill for one reference project and records names in namer.
 
-    An object's names are only recorded if the placement is strong enough to rule out a coincidental
-    base: at least min_match functions matched geometrically, or at least two matched with one of them
-    corroborated by a trusted anchor (a DSY-confirmed address). This prevents a small object from
-    seeding a whole library onto coincidentally sized game code.
+    An object's names are only recorded if at least min_match functions matched geometrically. This rules out a
+    coincidental base, which would seed a whole library onto game code of the same sizes.
     """
-    trusted = trusted or set()
     placements = place_objects(analysis, objects)
     by_obj = collections.defaultdict(list)
     for p in placements:
         by_obj[p.obj].append(p)
     report = []
     for obj, matched, extra, missing in order_fill(analysis, by_obj):
-        corroborated = any(a in trusted for a in matched.values())
-        if len(matched) < min_match and not (len(matched) >= 2 and corroborated):
+        if len(matched) < min_match:
             continue
         for i, a in matched.items():
             off, size, name = obj.funcs[i]

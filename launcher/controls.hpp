@@ -2,7 +2,7 @@
 /**
  * @file
  * The controls the Controls page shows and changes: the profiles "keyboard" and "gamepad" of the bindings file
- * (README, "Bindings file"). Only the lines of a changed setting or binding are touched; the rest of the file stays.
+ * (docs/controls.md). Only the lines of a changed setting or binding are touched; the rest of the file stays.
  */
 #pragma once
 

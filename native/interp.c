@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Adapted from the fallback interpreter of the chainbound project at 081d55b (same author, GPL-3.0-or-later).
+// Adapted from the fallback interpreter of an earlier project by the same author (GPL-3.0-or-later).
 #include "interp.h"
 
 #include "locked_cache.h"

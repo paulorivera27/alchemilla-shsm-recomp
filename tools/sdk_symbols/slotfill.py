@@ -78,7 +78,7 @@ def run(analysis, projects, namer, table_names=None, rounds=3):
         for addr, n in known.items():
             addr_by_name[n].append(addr)
         progressed = False
-        for name in all_names:
+        for name in sorted(all_names):
             if name in addr_by_name:
                 continue
             status, addr, detail = classify_name(analysis, known, projects_seqs, name_lib, addr_by_name, name)

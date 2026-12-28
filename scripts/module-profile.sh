@@ -66,7 +66,7 @@ print_flags() {
 # make_profile: builds the instrumented module, trains it and records the merged profile.
 make_profile() {
   [ -x "$PORT" ] || { echo "error: no $PORT (run scripts/build-linux.sh)" >&2; exit 1; }
-  [ -f "$TRAIN" ] || { echo "error: no training script $TRAIN (see README.md)" >&2; exit 1; }
+  [ -f "$TRAIN" ] || { echo "error: no training script $TRAIN (see docs/building.md)" >&2; exit 1; }
   profdata=$(clang --print-prog-name=llvm-profdata)
   "$profdata" --version >/dev/null || { echo "error: llvm-profdata does not run" >&2; exit 1; }
 

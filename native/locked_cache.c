@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Adapted from the locked cache of the chainbound project at 081d55b (same author, GPL-3.0-or-later).
+// Adapted from the locked cache of an earlier project by the same author (GPL-3.0-or-later).
 #include "locked_cache.h"
 
 #include "state_io.h"

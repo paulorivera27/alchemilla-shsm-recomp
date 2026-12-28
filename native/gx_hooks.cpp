@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Adapted from native/gx_aurora.cpp of the chainbound project at 7736b91 (same author, GPL-3.0-or-later),
+// Adapted from native/gx_aurora.cpp of an earlier project by the same author (GPL-3.0-or-later),
 // with the game-specific constants moved to a private layout file and the hook table limited to names in the verified
 // map. Holds the shadow comparison, the by-name mode, its check and the palette records.
 #include "gx_hooks.h"

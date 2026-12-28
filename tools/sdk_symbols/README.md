@@ -9,26 +9,24 @@ Pure Python standard library; no third-party packages.
 
 ## What it does
 
-`main.dol` ships with no symbols. The SDK is recompiled into the game but its function names are gone. This tool recovers them with three methods, strongest first:
+`main.dol` ships with no symbols: the SDK is compiled into the game, but the names of its functions are gone. This tool
+recovers them with two methods, strongest first:
 
-1. **dsy** (currently absent, awaiting a clean-room rewrite; the pipeline skips it when `dsy.py` is missing) — runs a signature-database opcode checksum
-   over every discovered function. Build-independent, so it matches across SDK build dates, but only where
-   a function's checksum is in the database. Demangled-C++ collisions and non-unique names are dropped.
-2. **layout** — places a reference decompilation's object files onto our DOL by voting on exact
-   (offset, size) agreements. A placement is only trusted with at least four matched functions, or two
-   with one corroborated by a dsy anchor, which rules out coincidental matches.
-3. **order** — within a single SDK library, aligns our function sizes against each decompilation's ordered
-   function list by longest common subsequence, voting across projects. Used to fill functions the two
-   stronger methods miss (whole objects that drifted between build dates, e.g. most of AX).
+1. **layout** — places a reference decompilation's object files onto the DOL by voting on exact
+   (offset, size) agreements. A placement is only trusted with at least four matched functions, which rules out
+   coincidental matches.
+2. **order** — within a single SDK library, aligns the function sizes against each decompilation's ordered
+   function list by longest common subsequence, voting across projects. Used to fill functions the
+   stronger method misses (whole objects that drifted between build dates, e.g. most of AX).
 
 A per-library cluster filter and name deduplication remove misplaced names, so every SDK name lands in the
 SDK code region and each name maps to a single address.
 
 ### Confidence
 
-Measured by a holdout against the geometric (layout) names:
+Measured by a holdout against the geometric (layout) names, before the last change of the methods:
 
-- **high** — dsy, layout, or order agreed by two or more decompilations: ~99% correct.
+- **high** — layout, or order agreed by two or more decompilations: ~99% correct.
 - **medium** — order from one decompilation, adjacent to a known anchor.
 - **low** — order from one decompilation, no adjacent anchor: ~91% correct; verify before relying on it.
 
@@ -47,8 +45,7 @@ somewhere outside the repo and point `--decomps` at the parent directory:
 | `wii-news-channel/config/HAGE` | [hotlandsoftware/wii-news-channel](https://github.com/hotlandsoftware/wii-news-channel) |
 | `xenoblade/config/jp` | a Xenoblade Chronicles decompilation |
 
-Any subset works; more projects give better `order` corroboration. `totaldb.dsy` comes from a Dolphin checkout
-Dolphin tree and needs no checkout.
+Any subset works; more projects give better `order` corroboration.
 
 ## Usage
 
@@ -67,12 +64,11 @@ DolRecomp consumes the map with `--map private/maps/DISCID.map`, which exposes e
 | File | Role |
 |---|---|
 | `ppcdol.py` | DOL loader, minimal Broadway decoder, function discovery and call graph |
-| `dsy.py` | (not in the tree) signature-database loader and checksum matcher |
 | `refmap.py` | reads decomp-toolkit `splits.txt` / `symbols.txt` |
 | `align.py` | object layout placement, order fill, and the name/confidence resolver |
 | `libalign.py` | per-library LCS alignment with cross-decomp voting |
 | `slotfill.py` | names a function when a decomp brackets it uniquely by size |
-| `declutter.py` | drops dsy collisions, mislocated libraries and duplicate names |
+| `declutter.py` | drops mislocated libraries and duplicate names |
 | `table.py` | the "Layer to cut" functions the coverage report tracks |
 | `pipeline.py` | runs the stages in order |
 | `build_map.py` | CLI entry point; writes the map and coverage report |

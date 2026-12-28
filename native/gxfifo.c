@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Adapted from the GX FIFO of the chainbound project at cc6ab72 (same author, GPL-3.0-or-later).
+// Adapted from the GX FIFO of an earlier project by the same author (GPL-3.0-or-later).
 #include "gxfifo.h"
 
 #include "state_io.h"
