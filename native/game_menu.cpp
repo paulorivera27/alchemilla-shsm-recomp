@@ -2,6 +2,7 @@
 #include "game_menu.hpp"
 
 #include "disc_font.hpp"
+#include "graphics_start.hpp"
 #include "importer.hpp"
 #include "menu_keys.hpp"
 #include "pad_keys.hpp"
@@ -51,6 +52,7 @@ class GameMenu : private PageHost {
 
     /** Loads the pages, hidden unless the menu waits for Play; false when they cannot be loaded. */
     bool load(Rml::Context& context) {
+        m_settings.offer("display.backend", launcher::detected_graphics());
         if (!m_pages.open(context))
             return false;
         m_pages.use_font(read_disc_font(game_paths(), find_game(game_paths())), false);

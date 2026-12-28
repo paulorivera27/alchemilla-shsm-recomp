@@ -138,6 +138,12 @@ class Settings {
     /** Moves to the next (direction 1) or previous (-1) value; false at the end of the list or when locked. */
     bool step(const Option& option, int direction);
 
+    /**
+     * Limits the values the option steps to; the others work on other computers only. A value chosen before stays until
+     * the player changes it.
+     */
+    void offer(std::string_view key, std::vector<std::string_view> values);
+
     /** Forgets the chosen values of the page's options, locked ones excepted. */
     void reset(Page page);
 
@@ -173,6 +179,7 @@ class Settings {
     bool m_unreadable = false;
     bool m_unsaved = false;
     std::map<std::string, std::string, std::less<>> m_values;
+    std::map<std::string, std::vector<std::string_view>, std::less<>> m_offered;
 };
 
 } // namespace launcher

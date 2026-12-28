@@ -2,6 +2,7 @@
 #include "gx_aurora.h"
 
 #include "game_menu.hpp"
+#include "graphics_start.hpp"
 #include "texture_pack.hpp"
 
 extern "C" {
@@ -743,19 +744,6 @@ void on_pipe(void*, const u8* data, u32 size) {
     g_bytes += size;
 }
 
-/** Maps THAWMERE_GX_BACKEND to an Aurora backend, auto for an unset or unknown value. */
-AuroraBackend backend_from_env() {
-    const char* name = std::getenv("THAWMERE_GX_BACKEND");
-    if (!name || !*name || std::strcmp(name, "auto") == 0)
-        return BACKEND_AUTO;
-    if (std::strcmp(name, "vulkan") == 0)
-        return BACKEND_VULKAN;
-    if (std::strcmp(name, "null") == 0)
-        return BACKEND_NULL;
-    std::fprintf(stderr, "[gx] unknown THAWMERE_GX_BACKEND \"%s\", using auto\n", name);
-    return BACKEND_AUTO;
-}
-
 /** Returns whether the menu is open, and then tells the player to close it first. */
 bool refused_by_menu() {
     if (!game_menu_open())
@@ -1222,7 +1210,6 @@ const char* present_mode_name() {
 bool open_window(std::optional<GameMenuStart> start) {
     AuroraConfig config{};
     config.appName = "Thawmere";
-    config.desiredBackend = backend_from_env();
     config.allowCpuAdapter = true;
     const PlayerWindowSize size = player_window_size();
     config.windowWidth = size.width;
@@ -1241,13 +1228,13 @@ bool open_window(std::optional<GameMenuStart> start) {
         config.enableRmlUi = true;
         config.resourcesPath = game_menu_resources();
     }
-    char arg0[] = "thawmere-native";
-    char* argv[] = {arg0, nullptr};
-    const AuroraInfo info = aurora_initialize(1, argv, &config);
-    if (!info.window) {
-        std::fprintf(stderr, "error: Aurora could not start\n");
+    const std::optional<AuroraInfo> started =
+        launcher::start_graphics(config, launcher::graphics_choice(std::getenv("THAWMERE_GX_BACKEND")));
+    if (!started) {
+        std::fprintf(stderr, "error: %s\n", launcher::kNoGraphics);
         return false;
     }
+    const AuroraInfo& info = *started;
     g_window = {true, false, info.backend, size, config.startFullscreen, config.maxTextureAnisotropy};
     g_window_size = config.startFullscreen ? size : PlayerWindowSize{info.windowSize.width, info.windowSize.height};
     g_window.menu = start && game_menu_load(aurora::rmlui::get_context(), info.window,

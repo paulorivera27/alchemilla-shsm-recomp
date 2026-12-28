@@ -7,6 +7,7 @@
 #include "backups.hpp"
 #include "disc_font.hpp"
 #include "game.hpp"
+#include "graphics_start.hpp"
 #include "importer.hpp"
 #include "pad_keys.hpp"
 #include "pages.hpp"
@@ -21,6 +22,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 
@@ -77,6 +79,9 @@ class Launcher : public PageHost {
 
     /** Shows the window until the player quits; returns the exit code. */
     int run(const std::filesystem::path& cache);
+
+    /** Returns whether run opened the window; Aurora then has to be shut down. */
+    bool has_window() const { return m_window != nullptr; }
 
   private:
     const GameFiles& game_files() override;
@@ -403,16 +408,21 @@ int Launcher::run(const std::filesystem::path& cache) {
     config.windowHeight = 720;
     config.logCallback = on_log;
     config.logLevel = LOG_WARNING;
-    char name[] = "thawmere-launcher";
-    char* arguments[] = {name, nullptr};
-    const AuroraInfo info = aurora_initialize(1, arguments, &config);
+    const AuroraBackend chosen = graphics_choice(m_settings.value(*find_option("display.backend")).c_str());
+    const std::optional<AuroraInfo> info = start_graphics(config, chosen == BACKEND_NULL ? BACKEND_AUTO : chosen);
+    if (!info) {
+        std::fprintf(stderr, "error: %s\n", kNoGraphics);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Thawmere", kNoGraphics, nullptr);
+        return 1;
+    }
+    m_window = info->window;
     Rml::Context* context = aurora::rmlui::get_context();
-    if (!info.window || !context) {
+    if (!context) {
         std::fprintf(stderr, "error: the window could not be opened\n");
         return 1;
     }
-    m_window = info.window;
     m_end_event = SDL_RegisterEvents(1);
+    m_settings.offer("display.backend", detected_graphics());
     if (!m_pages.open(*context)) {
         std::fprintf(stderr, "error: the pages in %s could not be loaded\n", config.resourcesPath);
         return 1;
@@ -480,6 +490,7 @@ int main(int argc, char** argv) {
         window = window || !launcher.run_sessions();
         if (window)
             code = launcher.run(cache);
+        window = launcher.has_window();
     }
     if (window)
         aurora_shutdown();

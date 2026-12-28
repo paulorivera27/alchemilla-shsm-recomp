@@ -6,7 +6,7 @@ A native Linux recompilation of a Wii game, built from your own disc
 
 ![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-4c6a92?style=flat-square)
 ![Platform: Linux x86-64](https://img.shields.io/badge/platform-Linux%20x86--64-4c6a92?style=flat-square)
-![Graphics: Vulkan](https://img.shields.io/badge/graphics-Vulkan-4c6a92?style=flat-square)
+![Graphics: Vulkan and OpenGL](https://img.shields.io/badge/graphics-Vulkan%20%7C%20OpenGL-4c6a92?style=flat-square)
 ![Language: C and C++](https://img.shields.io/badge/language-C%20%7C%20C%2B%2B-4c6a92?style=flat-square)
 ![Status: playable](https://img.shields.io/badge/status-playable-5f8a6b?style=flat-square)
 
@@ -85,7 +85,7 @@ native code.
 |---|---|---|
 | plays a sound | An emulated sound processor, or a stand-in for its program, mixes the voices | A native mixer produces the sound |
 | reads the controller | An emulated Bluetooth adapter talks to an emulated Wii Remote | Native code turns your mouse, keys or gamepad into the controller's state |
-| draws a frame | An emulated graphics chip reads the commands from the console's memory | Its graphics calls go to a native library, which turns them into Vulkan commands; commands the game writes itself are decoded the same way |
+| draws a frame | An emulated graphics chip reads the commands from the console's memory | Its graphics calls go to a native library, which turns them into Vulkan or OpenGL commands; commands the game writes itself are decoded the same way |
 | saves | The console's storage system is emulated | A native library writes files to a folder |
 | unpacks data or moves a character's mesh | The game's code does it, translated | Native versions of the same routines can do it |
 
@@ -137,7 +137,7 @@ original. The Original preset goes back to 480 lines and the game's own filterin
    a profile of your own play.
 3. **Replace.** The runner loads the library and answers the game's calls to the console's system libraries with native
    code.
-4. **Present.** Graphics go to Vulkan through Aurora; sound, input and the window go through SDL.
+4. **Present.** Graphics go to Vulkan or OpenGL through Aurora; sound, input and the window go through SDL.
 
 [Architecture](docs/architecture.md) describes the parts in more detail.
 
@@ -147,7 +147,7 @@ original. The Original preset goes back to 480 lines and the game's own filterin
 |---|---|
 | Game | Your own dump of the USA release (`.rvz`, `.wia`, `.iso`, `.wbfs`, `.ciso`, `.gcz` or `.nfs`) |
 | System | Linux on x86-64 |
-| Graphics | A graphics card with a working Vulkan driver; OpenGL is not supported |
+| Graphics | A graphics card with a Vulkan driver (preferred), or with OpenGL ES 3.1 and X11 or Xwayland |
 | Free space | 4.8 GB to import the disc image (the extracted game takes 3.7 GB), and about 3 GB for the source and the first build, 4 GB after the game module is rebuilt |
 | Tools | CMake 3.25 or newer, Ninja, clang, lld, pkg-config, curl, Git and Python 3 |
 | Libraries | SDL3, zlib-ng and others: see [Building](docs/building.md#dependencies) |
@@ -231,8 +231,9 @@ Yes, PNG and DDS packs with the file names Dolphin uses. [Launcher](docs/launche
 Only Linux on x86-64 is supported.
 
 **Does it run without Vulkan?**
-No. The graphics library can be built for other systems, but on Linux only its Vulkan output shows a picture with
-Thawmere; its OpenGL output was tried and does not work.
+It should. Thawmere looks for Vulkan and OpenGL at each start, takes Vulkan when it reaches your graphics card and
+OpenGL otherwise, and the Display page offers what it found. OpenGL is new and has been tried on one AMD card only; Vulkan is what is played and
+tested. OpenGL draws through X11, which on Wayland means Xwayland.
 
 **It does not start, or runs slowly. What now?**
 [Troubleshooting](docs/troubleshooting.md) lists common problems, where the logs are and what a report needs.

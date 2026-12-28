@@ -109,7 +109,7 @@ const std::vector<Option>& options() {
          "Graphics system",
          "How the game talks to your graphics card. Leave it on Automatic unless the game does not start.",
          "auto",
-         {{"auto", "Automatic"}, {"vulkan", "Vulkan"}}},
+         {{"auto", "Automatic"}, {"vulkan", "Vulkan"}, {"opengl", "OpenGL"}}},
         {"display.fps",
          "THAWMERE_FPS",
          Page::Display,
@@ -474,10 +474,19 @@ std::optional<std::string> Settings::neighbour(const Option& option, int directi
     }
     const auto at = std::find_if(option.choices.begin(), option.choices.end(),
                                  [&](const Choice& choice) { return choice.value == current; });
-    const std::ptrdiff_t next = at - option.choices.begin() + direction;
-    if (next < 0 || next >= static_cast<std::ptrdiff_t>(option.choices.size()))
-        return std::nullopt;
-    return std::string(option.choices[static_cast<size_t>(next)].value);
+    const auto offered = m_offered.find(option.key);
+    const std::ptrdiff_t count = static_cast<std::ptrdiff_t>(option.choices.size());
+    for (std::ptrdiff_t next = at - option.choices.begin() + direction; next >= 0 && next < count; next += direction) {
+        const std::string_view choice = option.choices[static_cast<size_t>(next)].value;
+        if (offered == m_offered.end() ||
+            std::find(offered->second.begin(), offered->second.end(), choice) != offered->second.end())
+            return std::string(choice);
+    }
+    return std::nullopt;
+}
+
+void Settings::offer(std::string_view key, std::vector<std::string_view> values) {
+    m_offered.insert_or_assign(std::string(key), std::move(values));
 }
 
 bool Settings::has_step(const Option& option, int direction) const {

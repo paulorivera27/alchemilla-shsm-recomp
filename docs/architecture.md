@@ -14,7 +14,7 @@ flowchart TD
     module -->|loaded at start| runner
     maps["Private map files"] --> runner
     files --> runner
-    runner --> aurora["Aurora: Vulkan"]
+    runner --> aurora["Aurora: Vulkan or OpenGL"]
     runner --> sdl["SDL3: window, sound, input"]
 ```
 

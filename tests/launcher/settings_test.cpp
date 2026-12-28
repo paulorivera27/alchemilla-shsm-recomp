@@ -133,6 +133,22 @@ void test_presets(const Scratch& scratch) {
     check(settings.value(option("graphics.gamma")) == "120", "Original leaves the gamma alone");
 }
 
+/** Only the graphics systems found on this computer are offered; a stored one that is not found stays until changed. */
+void test_offer(const Scratch& scratch) {
+    Settings settings(scratch / "none.ini");
+    const Option& backend = option("display.backend");
+    settings.offer("display.backend", {"auto", "opengl"});
+    check(settings.step(backend, 1) && settings.value(backend) == "opengl",
+          "a system that is not found is passed over");
+    check(!settings.has_step(backend, 1), "nothing after the last one found");
+    check(settings.step(backend, -1) && settings.value(backend) == "auto", "and back");
+    settings.choose(backend, "vulkan");
+    check(settings.value(backend) == "vulkan", "a stored system stays");
+    settings.offer("display.backend", {"auto"});
+    check(!settings.has_step(backend, 1), "no other system is offered");
+    check(settings.step(backend, -1) && settings.value(backend) == "auto", "Automatic is always there");
+}
+
 /** The slider's bar runs from the lowest value of the range to the highest. */
 void test_position(const Scratch& scratch) {
     Settings settings(scratch / "none.ini");
@@ -307,6 +323,7 @@ int main() {
     test_locked(scratch);
     test_presets(scratch);
     test_position(scratch);
+    test_offer(scratch);
     test_file(scratch);
     test_language(scratch);
     test_storage();
