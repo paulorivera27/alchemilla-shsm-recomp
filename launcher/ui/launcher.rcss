@@ -268,6 +268,7 @@ h1 {
     display: inline-block;
     padding: 11dp 26dp;
     margin-top: 8dp;
+    margin-right: 10dp;
     border-radius: 7dp;
     border: 1dp #ffffff24;
     background-color: #ffffff0f;
@@ -380,6 +381,7 @@ h3 {
 
 .copy .button {
     margin-top: 0;
+    margin-right: 0;
     margin-left: 8dp;
 }
 
@@ -409,10 +411,6 @@ h3 {
 
 .answers {
     margin-top: 14dp;
-}
-
-.answers .button {
-    margin-right: 10dp;
 }
 
 scrollbarvertical {

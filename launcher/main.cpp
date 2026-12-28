@@ -42,7 +42,8 @@
 namespace {
 
 constexpr const char* kStateVariable = "THAWMERE_STATE_LOAD";
-constexpr const char* kStorageBusy = "The game runs, or another program has its save folder open. Close it first.";
+constexpr const char* kStorageBusy =
+    "The game is running, or another program is using its save folder. Close it first.";
 
 using namespace launcher;
 
@@ -174,7 +175,7 @@ void Launcher::back_up() {
     if (refuse_while_running())
         return;
     if (save_disc().empty()) {
-        m_pages.notify("The game's files are missing, so its save is not known.");
+        m_pages.notify("The game's files are missing, so its save cannot be found.");
         return;
     }
     Backups backups = copies();
@@ -182,16 +183,16 @@ void Launcher::back_up() {
     m_pages.refresh();
     switch (result) {
     case BackupResult::Done:
-        m_pages.notify("The save was copied.");
+        m_pages.notify("Your save was backed up.");
         break;
     case BackupResult::NoSave:
         m_pages.notify("There is no save yet.");
         break;
     case BackupResult::Unchanged:
-        m_pages.notify("The save has not changed since your last copy.");
+        m_pages.notify("Your save has not changed since your last manual backup.");
         break;
     case BackupResult::Failed:
-        m_pages.ask("The save was not copied", backups.error(), {{"Close", {}}});
+        m_pages.ask("Your save could not be backed up", backups.error(), {{"Close", {}}});
         break;
     }
 }
@@ -200,16 +201,17 @@ void Launcher::restore(const std::string& name) {
     if (refuse_while_running())
         return;
     if (save_disc().empty()) {
-        m_pages.notify("The game's files are missing, so its save is not known.");
+        m_pages.notify("The game's files are missing, so its save cannot be found.");
         return;
     }
     Backups backups = copies();
     const bool restored = backups.restore(name, copies_to_keep()) == BackupResult::Done;
     m_pages.refresh();
     if (restored)
-        m_pages.notify("The copy is your save now.");
+        m_pages.notify("The backup was restored.");
     else
-        m_pages.ask("The copy was not restored", "Your save is as it was. " + backups.error(), {{"Close", {}}});
+        m_pages.ask("The backup could not be restored", "Your save has not changed. " + backups.error(),
+                    {{"Close", {}}});
 }
 
 void Launcher::load_state(const SavedState& state) {
@@ -232,7 +234,7 @@ void Launcher::play_from(const std::string& state) {
     if (!game_files().missing.empty()) {
         m_pages.refresh();
         if (!state.empty())
-            m_pages.notify("The game's files are missing; the Play page tells which.");
+            m_pages.notify("The game's files are missing. See the Play page.");
         return;
     }
     if (refuse_while_running())
@@ -240,7 +242,8 @@ void Launcher::play_from(const std::string& state) {
     if (back_up_session())
         start_game(state);
     else
-        m_pages.ask("The save could not be copied", "You can play without a copy of the present save.",
+        m_pages.ask("Your save could not be backed up",
+                    "You can still play, but without a backup of your current save.",
                     {{"Play anyway", [this, state] { start_game(state); }}, {"Cancel", {}}});
 }
 
@@ -281,21 +284,21 @@ bool Launcher::finish_session() {
         Backups backups = copies();
         std::string reason;
         if (!good_end)
-            reason = "The game did not close as it should.";
+            reason = "The game did not close properly.";
         else if (storage_busy())
             reason = kStorageBusy;
         else if (backups.restore(request.copy, copies_to_keep()) != BackupResult::Done)
             reason = backups.error();
         else if (!back_up_session())
-            m_problems.emplace_back("The save could not be copied", "The copy was restored and is your save now.");
+            m_problems.emplace_back("Your save could not be backed up", "The backup you chose was restored.");
         if (!reason.empty())
-            m_problems.emplace_back("The copy was not restored", "Your save is as it was. " + reason);
+            m_problems.emplace_back("The backup could not be restored", "Your save has not changed. " + reason);
     } else {
         if (!back_up_session())
-            m_problems.emplace_back("The save was not copied",
-                                    "The game has closed, but its save could not be backed up.");
+            m_problems.emplace_back("Your save could not be backed up",
+                                    "The game has closed. To try again, use Back up now on the Saves page.");
         if (request.kind == RequestKind::Restart && good_end && storage_busy())
-            m_problems.emplace_back("The game was not started again", kStorageBusy);
+            m_problems.emplace_back("The game could not be restarted", kStorageBusy);
     }
     return request.kind != RequestKind::None && good_end && m_problems.empty();
 }
@@ -306,7 +309,8 @@ bool Launcher::run_sessions() {
     if (!can_start || storage_busy())
         return false;
     if (!back_up_session()) {
-        m_problems.emplace_back("The save could not be copied", "You can play without a copy of the present save.");
+        m_problems.emplace_back("Your save could not be backed up",
+                                "You can still play, but without a backup of your current save.");
         return false;
     }
     do {

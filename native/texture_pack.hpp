@@ -11,4 +11,7 @@
  */
 std::string texture_pack_set(bool on);
 
+/** Returns whether the pack in use has a blank film grain, in whose place the game's own is drawn. */
+bool texture_pack_blank_grain();
+
 #endif

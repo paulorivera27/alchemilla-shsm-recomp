@@ -35,10 +35,10 @@ void test_table(const Scratch& scratch) {
 void test_problem() {
     check(disc_problem("AB1E23", {}).empty() && disc_problem("AB1E23", {"AB1E23"}).empty(), "the right disc");
     check(disc_problem("AB1P23", {"AB1E23"}).find("another region (AB1P23, European)") != std::string::npos, "region");
-    check(disc_problem("ZZ1E23", {"AB1E23"}).find("another game") != std::string::npos, "another game");
-    check(disc_problem("AB1E99", {"AB1E23"}).find("another edition") != std::string::npos, "another edition");
-    check(disc_problem("", {}).find("not a disc image") != std::string::npos, "no disc ID");
-    check(disc_problem("AB1E", {}).find("another game (AB1E)") != std::string::npos, "a short disc ID");
+    check(disc_problem("ZZ1E23", {"AB1E23"}).find("a different game") != std::string::npos, "another game");
+    check(disc_problem("AB1E99", {"AB1E23"}).find("different edition") != std::string::npos, "another edition");
+    check(disc_problem("", {}).find("not a readable disc image") != std::string::npos, "no disc ID");
+    check(disc_problem("AB1E", {}).find("a different game (AB1E)") != std::string::npos, "a short disc ID");
 }
 
 /** Images are found by their ending, in the order of the kinds. */

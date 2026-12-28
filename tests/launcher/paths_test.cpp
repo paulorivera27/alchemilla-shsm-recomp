@@ -32,6 +32,7 @@ void test_folders() {
     check(input_file() == "/home/player/.config/Thawmere/input.ini", "the controls below the home folder");
     check(storage_folder() == "/home/player/.local/share/Thawmere/nand", "the saves below the home folder");
     check(states_folder() == "/home/player/.local/share/Thawmere/states", "the save states below the home folder");
+    check(textures_folder() == "/home/player/.local/share/Thawmere/textures", "the texture pack below it too");
     check(copies_folder() == "/home/player/.local/share/Thawmere/backups", "the copies beside the saves");
 
     setenv("XDG_CONFIG_HOME", "config", 1);
@@ -57,6 +58,12 @@ void test_storage_variable() {
     check(storage_folder().empty() && copies_folder().empty(), "an empty variable means no saves");
 }
 
+void test_link() {
+    check(file_link("/a/b-c_1.d~") == "file:///a/b-c_1.d~", "a plain path stays as it is");
+    check(file_link("/a b/%#?") == "file:///a%20b/%25%23%3F", "special characters are encoded");
+    check(file_link("/\xC3\xA9") == "file:///%C3%A9", "and so is every byte of other letters");
+}
+
 void test_write() {
     const Scratch scratch;
     const fs::path file = scratch / "new/folder/file.txt";
@@ -79,6 +86,7 @@ void test_write() {
 int main() {
     test_folders();
     test_storage_variable();
+    test_link();
     test_write();
     return test_finish("launcher paths: ok");
 }

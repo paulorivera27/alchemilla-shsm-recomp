@@ -32,6 +32,8 @@ struct GameMenuActions {
      * the game may still be starting. Returns why that is refused, else an empty text.
      */
     std::function<std::string(const std::string& file, int slot, bool starting)> load_state;
+    /** Whether the texture pack in use has a blank film grain, so that the game's own is drawn. */
+    std::function<bool()> blank_grain;
     /** Ends the run. */
     std::function<void()> quit;
 };

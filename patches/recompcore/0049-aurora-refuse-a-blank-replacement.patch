@@ -1,0 +1,266 @@
+diff --git a/GXRuntime/graphics/aurora/include/aurora/texture.hpp b/GXRuntime/graphics/aurora/include/aurora/texture.hpp
+index cd32c87ae0..0168908796 100644
+--- a/GXRuntime/graphics/aurora/include/aurora/texture.hpp
++++ b/GXRuntime/graphics/aurora/include/aurora/texture.hpp
+@@ -59,6 +59,9 @@ void unregister_replacements(const ReplacementGroup& group);
+ void unregister_replacements(const ReplacementKey& key);
+ void clear_replacements();
+ 
++/** True when a blank picture of the directory loaded last was not used for a texture that refuses one. */
++bool blank_replacement_refused() noexcept;
++
+ ReplacementGroup load_replacement_directory(const std::filesystem::path& root, ReplacementOptions options = {});
+ void reload_replacement_directory(const std::filesystem::path& root, ReplacementGroup& group,
+                                   ReplacementOptions options = {});
+diff --git a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXTexture.cpp b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXTexture.cpp
+index 37ba24ac2e..7cef52c476 100644
+--- a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXTexture.cpp
++++ b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXTexture.cpp
+@@ -86,7 +86,7 @@ void emit_loaded_texobj_metadata(const GXTexObj_& obj, GXTexMapID id) {
+   GX_WRITE_U32(obj.height());
+   GX_WRITE_U32(obj.format());
+   GX_WRITE_U32(static_cast<u32>(obj.tlut));
+-  GX_WRITE_U8(static_cast<u8>(obj.has_mips()));
++  GX_WRITE_U8(static_cast<u8>((obj.has_mips() ? 1 : 0) | (obj.refuses_blank() ? 2 : 0)));
+   GX_WRITE_U32(obj.texObjId);
+   GX_WRITE_U32(obj.texDataVersion);
+ }
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/blank_image.hpp b/GXRuntime/graphics/aurora/lib/gfx/blank_image.hpp
+new file mode 100644
+index 0000000000..c0eb1c5fbb
+--- /dev/null
++++ b/GXRuntime/graphics/aurora/lib/gfx/blank_image.hpp
+@@ -0,0 +1,14 @@
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <span>
++
++namespace aurora::gfx {
++/** True when `texels` is one block of `blockSize` bytes repeated, as in a picture of a single colour. */
++inline bool is_blank_image(std::span<const uint8_t> texels, size_t blockSize) noexcept {
++  return blockSize != 0 && texels.size() >= blockSize &&
++         std::memcmp(texels.data(), texels.data() + blockSize, texels.size() - blockSize) == 0;
++}
++} // namespace aurora::gfx
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture.hpp b/GXRuntime/graphics/aurora/lib/gfx/texture.hpp
+index eb39dbebe4..09b98e6e00 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/texture.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/texture.hpp
+@@ -45,6 +45,8 @@ struct TextureRef {
+   u32 gxFormat;
+   bool hasArbitraryMips = false;
+   bool isReplacement = false;
++  /** For a replacement: its picture is the same block of texels all over. */
++  bool isBlank = false;
+ 
+   TextureRef(wgpu::Texture texture, wgpu::TextureView sampleTextureView, wgpu::TextureView attachmentTextureView,
+              wgpu::Extent3D size, wgpu::TextureFormat format, uint32_t mipCount, u32 gxFormat)
+@@ -119,6 +121,9 @@ struct GXTexObj_ {
+   // Custom flag for texture caching
+   bool no_cache() const noexcept { return (flags & 0x80) != 0; }
+   void set_no_cache(bool value) noexcept { flags = value ? flags | 0x80 : flags & ~0x80; }
++  /** True for an object that is not shown with a blank replacement; its texObjId must not be shared with one that is. */
++  bool refuses_blank() const noexcept { return (flags & 0x40) != 0; }
++  void set_refuses_blank(bool value) noexcept { flags = value ? flags | 0x40 : flags & ~0x40; }
+ 
+   // Hacky workaround for an instances where incremental IDs are used for GXCopyTex, but the copy tex was invalidated
+   // and the texture reference is still present.
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
+index 8a8215f08d..c4db6c5804 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
+@@ -1,4 +1,5 @@
+ #include "texture_replacement.hpp"
++#include "blank_image.hpp"
+ #include "texture_replacement_name.hpp"
+ 
+ #include "../fs_helper.hpp"
+@@ -129,6 +130,7 @@ std::vector<FinishedLoad> s_finishedLoads;
+ std::vector<std::thread> s_loadThreads;
+ bool s_loadStop = false;
+ std::atomic_bool s_loadsFinished = false;
++std::atomic_bool s_blankRefused = false;
+ 
+ absl::flat_hash_map<const GXTlutObj*, TlutMetadata> s_pendingTluts;
+ std::array<TlutMetadata, MaxTluts> s_loadedTluts{};
+@@ -556,6 +558,10 @@ aurora::gfx::TextureHandle create_converted_texture_handle(const aurora::texture
+                                                           wgpu::TextureView{}, size, replacement.format,
+                                                           replacement.mips, aurora::gfx::InvalidTextureFormat);
+   handle->isReplacement = true;
++  const auto baseSize = aurora::gfx::calc_texture_size(replacement.format, replacement.width, replacement.height, 1);
++  handle->isBlank = replacement.data.size() >= baseSize &&
++                    aurora::gfx::is_blank_image({replacement.data.data(), static_cast<size_t>(baseSize)},
++                                                aurora::gfx::calc_texture_size(replacement.format, 1, 1, 1));
+   aurora::gfx::write_texture(*handle, replacement.data);
+   return handle;
+ }
+@@ -1027,6 +1033,8 @@ void unregister_replacements(const ReplacementKey& key) {
+   clear_static_texture_cache();
+ }
+ 
++bool blank_replacement_refused() noexcept { return s_blankRefused; }
++
+ void clear_replacements() {
+   std::lock_guard lk(s_registryMutex);
+   clear_replacement_runtime_state_locked();
+@@ -1034,6 +1042,7 @@ void clear_replacements() {
+ }
+ 
+ ReplacementGroup load_replacement_directory(const std::filesystem::path& root, ReplacementOptions options) {
++  s_blankRefused = false;
+   ReplacementGroup group;
+   if (root.empty() || !ensure_directory(root)) {
+     return group;
+@@ -1154,11 +1163,9 @@ void load_tlut(const GXTlutObj* obj, uint32_t idx) noexcept {
+   };
+ }
+ 
+-std::optional<TextureHandle> find_replacement(const GXTexObj_& obj, const GXTlutObj_* tlut,
+-                                              LoadTicket* ticket) noexcept {
+-  ZoneScoped;
+-
+-  std::lock_guard lk(s_registryMutex);
++/** The replacement of a texture, blank or not. */
++static std::optional<TextureHandle> find_any_replacement_locked(const GXTexObj_& obj, const GXTlutObj_* tlut,
++                                                                LoadTicket* ticket) noexcept {
+   collect_finished_loads_locked();
+   if (s_entriesByKey.empty()) {
+     return std::nullopt;
+@@ -1185,6 +1192,19 @@ std::optional<TextureHandle> find_replacement(const GXTexObj_& obj, const GXTlut
+   return find_replacement_for_key_locked(*replacementKey, ticket);
+ }
+ 
++std::optional<TextureHandle> find_replacement(const GXTexObj_& obj, const GXTlutObj_* tlut,
++                                              LoadTicket* ticket) noexcept {
++  ZoneScoped;
++
++  std::lock_guard lk(s_registryMutex);
++  auto replacement = find_any_replacement_locked(obj, tlut, ticket);
++  if (replacement && *replacement && (*replacement)->isBlank && obj.refuses_blank()) {
++    s_blankRefused = true;
++    return std::nullopt;
++  }
++  return replacement;
++}
++
+ bool take_loads_finished() noexcept { return s_loadsFinished.exchange(false, std::memory_order_acq_rel); }
+ 
+ void dump_texture(const GXTexObj_& obj, const GXTlutObj_* tlut) noexcept {
+diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+index a450848bce..0a047d6508 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+@@ -2719,11 +2719,12 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+     pos += 4;
+     slot.tlut = static_cast<GXTlut>(read_u32(data + pos, bigEndian));
+     pos += 4;
+-    if (data[pos] != 0) {
++    if ((data[pos] & 1u) != 0) {
+       slot.flags |= 1u;
+     } else {
+       slot.flags &= ~1u;
+     }
++    slot.set_refuses_blank((data[pos] & 2u) != 0);
+     pos += 1;
+     slot.texObjId = read_u32(data + pos, bigEndian);
+     pos += 4;
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.cpp b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+index 02dc9d7ff4..f42a3eeed8 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -106,12 +106,13 @@ struct GuestTextureKey {
+   u32 mips = 0;
+   u32 format = 0;
+   bool lookupTable = false;
++  bool refusesBlank = false;
+ 
+   bool operator==(const GuestTextureKey&) const = default;
+   template <typename H>
+   friend H AbslHashValue(H h, const GuestTextureKey& key) {
+     return H::combine(std::move(h), key.texels, key.palette, key.width, key.height, key.mips, key.format,
+-                      key.lookupTable);
++                      key.lookupTable, key.refusesBlank);
+   }
+ };
+ 
+@@ -256,6 +257,7 @@ GuestTextureKey guest_texture_key(const GXTexObj_& obj, const GXTlutObj_* tlut)
+       .height = obj.height(),
+       .mips = obj.mip_count(),
+       .format = static_cast<u32>(obj.format()),
++      .refusesBlank = obj.refuses_blank(),
+   };
+   if (tlut != nullptr) {
+     key.palette = xxh3_hash_s(tlut->data, static_cast<size_t>(tlut->numEntries) * sizeof(u16),
+diff --git a/GXRuntime/graphics/aurora/tests/gx_fifo_test.cpp b/GXRuntime/graphics/aurora/tests/gx_fifo_test.cpp
+index cecf5882f5..11f6b356d6 100644
+--- a/GXRuntime/graphics/aurora/tests/gx_fifo_test.cpp
++++ b/GXRuntime/graphics/aurora/tests/gx_fifo_test.cpp
+@@ -1286,6 +1286,26 @@ TEST_F(GXFifoTest, LoadTexObj_EncodesSdkBpBurstAndAuroraMetadata) {
+   EXPECT_EQ(slot.texDataVersion, 1u);
+ }
+ 
++TEST_F(GXFifoTest, LoadTexObj_CarriesWhetherABlankReplacementIsRefused) {
++  alignas(32) u8 image[64]{};
++  GXTexObj obj{};
++  GXInitTexObj(&obj, image, 8, 8, GX_TF_RGB5A3, GX_REPEAT, GX_REPEAT, GX_FALSE);
++  reinterpret_cast<GXTexObj_&>(obj).set_refuses_blank(true);
++  GXLoadTexObj(&obj, GX_TEXMAP2);
++  auto bytes = capture_fifo();
++  reset_gx_state();
++  decode_fifo(bytes);
++  const auto& slot = gxState().loadedTextures[GX_TEXMAP2];
++  EXPECT_TRUE(slot.refuses_blank());
++  EXPECT_FALSE(slot.has_mips());
++
++  reinterpret_cast<GXTexObj_&>(obj).set_refuses_blank(false);
++  GXLoadTexObj(&obj, GX_TEXMAP2);
++  bytes = capture_fifo();
++  decode_fifo(bytes);
++  EXPECT_FALSE(slot.refuses_blank());
++}
++
+ TEST_F(GXFifoTest, LoadTexObjPcFormat_PreservesFullFormatMetadata) {
+   alignas(32) u8 image[64]{};
+   GXTexObj obj{};
+diff --git a/GXRuntime/graphics/aurora/tests/texture_replacement_name_test.cpp b/GXRuntime/graphics/aurora/tests/texture_replacement_name_test.cpp
+index 600abd569b..1fd7aa3898 100644
+--- a/GXRuntime/graphics/aurora/tests/texture_replacement_name_test.cpp
++++ b/GXRuntime/graphics/aurora/tests/texture_replacement_name_test.cpp
+@@ -1,7 +1,10 @@
++#include "gfx/blank_image.hpp"
+ #include "gfx/texture_replacement_name.hpp"
+ 
+ #include <gtest/gtest.h>
+ 
++#include <vector>
++
+ using namespace aurora::gfx::texture_replacement;
+ using aurora::texture::TextureSourceKey;
+ 
+@@ -47,3 +50,23 @@ TEST(TextureReplacementName, OtherFilesAreRefused) {
+     EXPECT_FALSE(parse_replacement_filename(name).has_value()) << name;
+   }
+ }
++
++TEST(TextureReplacementBlank, OnlyOneBlockRepeatedIsBlank) {
++  std::vector<uint8_t> texels;
++  for (int block = 0; block < 64; ++block) {
++    for (uint8_t byte = 0; byte < 16; ++byte) {
++      texels.push_back(byte);
++    }
++  }
++  EXPECT_TRUE(aurora::gfx::is_blank_image(texels, 16));
++  EXPECT_FALSE(aurora::gfx::is_blank_image(texels, 4));
++  texels.back() ^= 1;
++  EXPECT_FALSE(aurora::gfx::is_blank_image(texels, 16));
++}
++
++TEST(TextureReplacementBlank, NothingToCompareIsNotBlank) {
++  const std::vector<uint8_t> texels(8);
++  EXPECT_FALSE(aurora::gfx::is_blank_image(texels, 0));
++  EXPECT_FALSE(aurora::gfx::is_blank_image(texels, 16));
++  EXPECT_FALSE(aurora::gfx::is_blank_image({}, 16));
++}

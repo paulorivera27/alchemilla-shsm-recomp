@@ -62,14 +62,14 @@ const std::vector<Option>& options() {
          "THAWMERE_DISPLAY",
          Page::Display,
          "Display mode",
-         "How the game starts. F11 switches between the two while you play.",
+         "Whether the game starts in a window or in fullscreen. F11 switches between the two while you play.",
          "windowed",
          {{"windowed", "Windowed"}, {"fullscreen", "Borderless fullscreen"}}},
         {"display.window",
          "THAWMERE_WINDOW",
          Page::Display,
          "Window size",
-         "The size the window starts with, in the desktop's own units. A tiling desktop can choose another size.",
+         "The size of the window when the game starts. Your desktop may adjust it.",
          "1920x1080",
          {{"1280x720", "1280 x 720"},
           {"1600x900", "1600 x 900"},
@@ -81,18 +81,18 @@ const std::vector<Option>& options() {
          "THAWMERE_VSYNC",
          Page::Display,
          "VSync",
-         "Prevents torn pictures; the game does not get smoother or faster. On many systems pictures never tear, and "
-         "both choices look the same. On the others the game can stand still while its window is hidden, and the "
-         "display must refresh at least 59.94 times a second (a 60 Hz display does); Off avoids both where it can.",
+         "Prevents screen tearing. It does not make the game smoother or faster, and on many systems it makes no "
+         "difference. Use it with a display of 60 Hz or more. On some systems the game pauses while its window is "
+         "hidden.",
          "0",
          {{"0", "Off"}, {"1", "On"}},
          {},
-         "While on, the game can stand still when its window is hidden, on some systems"},
+         "With VSync on, the game may pause while its window is hidden"},
         {"display.aspect",
          "THAWMERE_ASPECT",
          Page::Display,
          "Aspect ratio",
-         "The shape of the picture. Automatic is 16:9, unless the save folder holds a console settings file that says "
+         "The shape of the picture. Automatic is 16:9, unless you brought over settings from your console that say "
          "otherwise.",
          "",
          {{"", "Automatic"}, {"16:9", "16:9"}, {"4:3", "4:3"}}},
@@ -100,15 +100,14 @@ const std::vector<Option>& options() {
          "THAWMERE_PICTURE_WIDTH",
          Page::Display,
          "Picture width",
-         "Full fills the whole width. The game's 3D proportions make the picture a little narrower, so that round "
-         "things are round.",
+         "Full fills the whole width. 3D proportions makes the picture slightly narrower, so that circles look round.",
          "720",
          {{"720", "Full"}, {"670", "3D proportions"}}},
         {"display.backend",
          "THAWMERE_GX_BACKEND",
          Page::Display,
-         "Graphics API",
-         "The system used to talk to the graphics card. Leave it on Automatic unless the game does not start.",
+         "Graphics system",
+         "How the game talks to your graphics card. Leave it on Automatic unless the game does not start.",
          "auto",
          {{"auto", "Automatic"}, {"vulkan", "Vulkan"}}},
         {"display.fps",
@@ -121,37 +120,38 @@ const std::vector<Option>& options() {
         {"graphics.resolution",
          "THAWMERE_RES",
          Page::Graphics,
-         "Render size",
-         "The number of lines the game is drawn with, whatever the size of the window. More lines give a sharper "
-         "picture, and finer shadows while Shadow resolution is Automatic, and need a faster graphics card.",
+         "Render resolution",
+         "The resolution the game is drawn at, whatever the size of the window. Higher is sharper, but needs a faster "
+         "graphics card. Shadows follow it while Shadow resolution is Automatic.",
          "1080p",
          {{"480p", "480p (original)"},
           {"720p", "720p"},
           {"1080p", "1080p"},
           {"1440p", "1440p"},
           {"2160p", "2160p (4K)"},
-          {"auto", "Size of the window"}}},
+          {"auto", "Same as window"}}},
         {"graphics.scaling",
          "THAWMERE_SCALING",
          Page::Graphics,
          "Output scaling",
-         "How the picture is fitted to the window. Area is cleaner when the render size is larger than the window.",
+         "How the picture is scaled to the window. Area looks cleaner when the render resolution is higher than the "
+         "window.",
          "smooth",
          {{"smooth", "Smooth"}, {"area", "Area"}}},
         {"graphics.filtering",
          "THAWMERE_ANISOTROPY",
          Page::Graphics,
          "Texture filtering",
-         "How sharp slanted surfaces such as floors stay. 4x is what the original game asks for.",
+         "Keeps floors and other slanted surfaces sharp in the distance. The original game uses 4x.",
          "16",
          {{"4", "4x (original)"}, {"8", "8x"}, {"16", "16x"}}},
         {"graphics.fov",
          "THAWMERE_FOV",
          Page::Graphics,
          "Field of view",
-         "How wide the camera sees; 100 is the original. More shows more of the scene and makes everything in it "
-         "smaller, the phone in the hand too, and things that were meant to stay out of sight can appear at the "
-         "edges, above all in cutscenes. A change is seen when the game goes on.",
+         "How wide the camera sees; 100 is the original. Higher values show more of the scene but make everything "
+         "smaller, including the phone in your hand, and can reveal things meant to stay off screen, especially in "
+         "cutscenes. You see the change when you return to the game.",
          "100",
          {},
          {80, 150, 5}},
@@ -159,32 +159,30 @@ const std::vector<Option>& options() {
          "THAWMERE_SHADOWS",
          Page::Graphics,
          "Shadow resolution",
-         "How finely shadows are drawn. Automatic follows the render size: 1152 at 1080p, 2304 at 2160p. More gives "
-         "sharper edges and needs more of the graphics card and its memory, above all with multisampling.",
+         "How detailed shadows are. Automatic follows the render resolution. Higher values give sharper edges, but "
+         "need a faster graphics card with more memory, especially with multisampling.",
          "auto",
          {{"auto", "Automatic"}, {"512", "512 (original)"}, {"1024", "1024"}, {"2048", "2048"}, {"4096", "4096"}}},
         {"graphics.msaa",
          "THAWMERE_MSAA",
          Page::Graphics,
          "Multisampling",
-         "Smooths the edges of objects while they are drawn (MSAA), and keeps fine detail. It needs more of the "
-         "graphics card. Screenshots show it too.",
+         "Smooths the edges of objects without losing fine detail. Needs a faster graphics card.",
          "off",
          {{"off", "Off"}, {"4x", "4x"}}},
         {"graphics.antialiasing",
          "THAWMERE_ANTIALIASING",
          Page::Graphics,
          "Anti-aliasing",
-         "Smooths jagged edges in the finished picture and softens fine detail slightly. A larger render size smooths "
-         "edges without that, but needs a faster graphics card.",
+         "Smooths jagged edges in the finished picture, but softens fine detail slightly. A higher render resolution "
+         "avoids the softening, but needs a faster graphics card.",
          "off",
          {{"off", "Off"}, {"fxaa", "FXAA"}}},
         {"graphics.sharpening",
          "THAWMERE_SHARPENING",
          Page::Graphics,
          "Sharpening",
-         "Brings out fine detail (CAS), least where the contrast is already high. It also makes the film grain "
-         "stronger. 0 is off.",
+         "Brings out fine detail. It also makes the film grain stronger. 0 is off.",
          "0",
          {},
          {0, 100, 10}},
@@ -192,7 +190,7 @@ const std::vector<Option>& options() {
          "THAWMERE_GAMMA",
          Page::Graphics,
          "Gamma",
-         "Above 100 dark places become brighter, below 100 darker. Black and white stay as they are.",
+         "Values above 100 brighten dark areas, and values below 100 darken them. Black and white stay the same.",
          "100",
          {},
          {50, 200, 5}},
@@ -200,8 +198,8 @@ const std::vector<Option>& options() {
          "THAWMERE_FILM_GRAIN",
          Page::Graphics,
          "Film grain",
-         "How much of the game's own film grain is shown; 100 is the original look. A change is seen when the game "
-         "goes on.",
+         "How strong the game's film grain is; 100 is the original look and 0 is off. You see the change when you "
+         "return to the game.",
          "100",
          {},
          {0, 100, 10}},
@@ -209,15 +207,15 @@ const std::vector<Option>& options() {
          "THAWMERE_TEXTURES",
          Page::Graphics,
          "Texture pack",
-         "Shows the pictures in the folder Thawmere/textures of your data folder (normally ~/.local/share) in place of "
-         "the game's own textures. They appear as they load.",
+         "Replaces the game's textures with the ones in your texture folder. Use the button below to open it. New "
+         "textures appear as they load.",
          "off",
          {{"off", "Off"}, {"on", "On"}}},
         {"audio.volume",
          "THAWMERE_VOLUME",
          Page::Audio,
          "Master volume",
-         "The volume of everything you hear, the Remote speaker included.",
+         "The volume of all sound, including the Remote speaker.",
          "100",
          {},
          {0, 100, 5}},
@@ -225,22 +223,22 @@ const std::vector<Option>& options() {
          "THAWMERE_SOUND",
          Page::Audio,
          "Sound mode",
-         "What the game is told about your speakers. Automatic is stereo, unless the save folder holds a console "
-         "settings file that says otherwise.",
+         "The kind of speakers you have. Automatic is stereo, unless you brought over settings from your console that "
+         "say otherwise.",
          "",
          {{"", "Automatic"}, {"stereo", "Stereo"}, {"mono", "Mono"}, {"surround", "Surround"}}},
         {"audio.remote_speaker",
          "THAWMERE_SPEAKER",
          Page::Audio,
          "Remote speaker",
-         "Plays the sounds of the controller's own speaker through your speakers.",
+         "Plays the sounds meant for the controller's built-in speaker through your speakers.",
          "1",
          {{"0", "Off"}, {"1", "On"}}},
         {"audio.remote_speaker_level",
          "THAWMERE_SPEAKER_GAIN",
          Page::Audio,
          "Remote speaker level",
-         "The volume of the controller's speaker compared with the rest.",
+         "How loud the Remote speaker is compared with the rest of the sound.",
          "100",
          {},
          {0, 200, 10}},
@@ -248,30 +246,32 @@ const std::vector<Option>& options() {
          "THAWMERE_SKIP_INTRO",
          Page::System,
          "Skip intro",
-         "Leaves out the warnings, the legal notice and the publisher's film at the start: the title comes after about "
-         "11 seconds. It needs the skip intro list of your game in private/maps.",
+         "Skips the warnings, the legal notice and the publisher's film, so the title screen appears after about 11 "
+         "seconds. Needs an extra setup file for your game.",
          "0",
          {{"0", "Off"}, {"1", "On"}}},
         {"system.language",
          "THAWMERE_LANGUAGE",
          Page::System,
          "Language",
-         "The language of the game's texts. Automatic is English, unless the save folder holds a console settings file "
-         "that says otherwise.",
+         "The language of the game's text. Automatic is English, unless you brought over settings from your console "
+         "that say otherwise.",
          "",
          {{"", "Automatic"}, {"english", "English"}, {"french", "French"}, {"spanish", "Spanish"}}},
         {"saves.backup",
          "",
          Page::Saves,
          "Automatic backups",
-         "Copies the save before the game starts and after it closes. An unchanged save makes no new copy.",
+         "Backs up your save before the game starts and after it closes. No backup is made if the save has not "
+         "changed.",
          "on",
          {{"off", "Off"}, {"on", "On"}}},
         {"saves.keep",
          "",
          Page::Saves,
-         "Copies to keep",
-         "The oldest automatic copies beyond this number are removed. Copies you make yourself always stay.",
+         "Backups to keep",
+         "How many automatic backups are kept; the oldest are deleted first. Backups you make yourself are never "
+         "deleted automatically.",
          "10",
          {{"5", "5"}, {"10", "10"}, {"20", "20"}, {"50", "50"}}},
     };
@@ -350,7 +350,7 @@ Settings::Settings(std::filesystem::path file) : m_file(std::move(file)) {
 
 std::string save_problem() {
     const std::string file = settings_file().string();
-    return file.empty() ? "There is no folder for the settings: neither XDG_CONFIG_HOME nor HOME names one."
+    return file.empty() ? "Your home folder could not be found, so settings cannot be saved."
                         : file + " cannot be written.";
 }
 

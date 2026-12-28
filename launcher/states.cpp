@@ -33,7 +33,7 @@ bool States::remove(const SavedState& state, std::string& reason) {
     std::error_code error;
     if (std::filesystem::remove(state.file, error))
         return true;
-    reason = error ? error.message() : "it is not there any more";
+    reason = error ? error.message() : "it no longer exists";
     return false;
 }
 

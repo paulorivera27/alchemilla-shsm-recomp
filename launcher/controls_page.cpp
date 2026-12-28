@@ -26,7 +26,7 @@ constexpr int kSpeedStep = 25;
 constexpr std::size_t kMostInputs = 8;
 
 constexpr std::array<const char*, 4> kLayoutNames = {"Standard", "Motions on the back", "Tilt on the back", "Custom"};
-constexpr std::array<const char*, 4> kPointerNames = {"Automatic", "Gamepad only", "Mouse only", "Set in the file"};
+constexpr std::array<const char*, 4> kPointerNames = {"Automatic", "Gamepad only", "Mouse only", "Custom"};
 
 /** The heading above a part of the list. */
 const char* heading(ActionGroup group) {
@@ -36,7 +36,7 @@ const char* heading(ActionGroup group) {
     case ActionGroup::Motions:
         return "Motions";
     default:
-        return "More motions (the game may never ask for the last ones)";
+        return "More motions (the game may not use all of them)";
     }
 }
 
@@ -46,15 +46,14 @@ const char* layout_help(Layout layout) {
     case Layout::Standard:
         return "For any gamepad. The right shoulder is the motion button.";
     case Layout::BackMotions:
-        return "Right back button: shove. Left back button held: motions, with the right stick to tilt, the right "
-               "shoulder to shake and the right back button to straighten. The right shoulder alone presses A and B "
-               "together, to take hold of things. Set the back buttons to the left and right stick click on the "
-               "gamepad.";
+        return "The right back button shoves. Hold the left back button for motions: the right stick tilts, the right "
+               "shoulder shakes and the right back button straightens the hand. The right shoulder alone presses A and "
+               "B together to grab things. On the gamepad, set the back buttons to left and right stick click.";
     case Layout::BackTilt:
-        return "The back buttons tilt the hand, and the right shoulder is the motion button. The back buttons must be "
-               "set to the left and right stick click on the gamepad.";
+        return "The back buttons tilt the hand, and the right shoulder is the motion button. On the gamepad, set the "
+               "back buttons to left and right stick click.";
     default:
-        return "Your own arrangement.";
+        return "Your own button layout.";
     }
 }
 
@@ -114,19 +113,19 @@ std::string ControlsPage::content() const {
 std::string ControlsPage::main_view() const {
     std::string text;
     if (m_controls.usable(Device::Gamepad))
-        text += row(kLayoutKey, "Gamepad arrangement", false) +
-                button("controls-gamepad", "Change the gamepad's buttons", "small") + "<div class=\"gap\"></div>";
+        text += row(kLayoutKey, "Gamepad layout", false) +
+                button("controls-gamepad", "Change gamepad buttons", "small") + "<div class=\"gap\"></div>";
     else
-        text += "<p class=\"soft\">Your file sets the gamepad up in a way this page cannot show.</p>";
+        text += "<p class=\"soft\">Your controls file has gamepad settings that this page cannot show.</p>";
     if (m_controls.usable(Device::Keyboard))
-        text += button("controls-keyboard", "Change the keys and mouse buttons", "small");
+        text += button("controls-keyboard", "Change keys and mouse buttons", "small");
     else
-        text += "<p class=\"soft\">Your file sets the keyboard up in a way this page cannot show.</p>";
+        text += "<p class=\"soft\">Your controls file has keyboard settings that this page cannot show.</p>";
     text += "<div class=\"gap\"></div>";
     if (m_controls.usable(Device::Gamepad) && m_controls.usable(Device::Keyboard))
-        text += row(kPointerKey, "Pointer", false) + row(kTiltKey, "A tilt of the hand", false);
+        text += row(kPointerKey, "Pointer", false) + row(kTiltKey, "Hand tilt", false);
     if (m_controls.usable(Device::Gamepad))
-        text += row(kSpeedKey, "Pointer speed of the stick", true) + row(kRumbleKey, "Rumble", false);
+        text += row(kSpeedKey, "Stick pointer speed", true) + row(kRumbleKey, "Rumble", false);
     return text + "<p class=\"soft path\">File: " + safe(m_controls.file().string()) + "</p>";
 }
 
@@ -175,13 +174,13 @@ std::string ControlsPage::help(const std::string& key) const {
     if (key == kLayoutKey)
         return layout_help(m_controls.layout());
     if (key == kPointerKey)
-        return "The pointer is the flashlight and the cursor. Automatic follows whichever of the mouse and the right "
-               "stick you really move. Gamepad only leaves the mouse out, Mouse only the stick.";
+        return "What moves the flashlight and the cursor. Automatic follows whichever you are using, the mouse or the "
+               "right stick.";
     if (key == kTiltKey)
-        return "Whether the hand stays turned when you let go of the tilt, which puzzles need, or springs back.";
+        return "Whether the hand stays tilted when you let go, which puzzles need, or springs back.";
     if (key == kSpeedKey)
-        return "How fast the stick moves the flashlight and the cursor.";
-    return "Whether the gamepad shakes when the controller of the game would.";
+        return "How fast the right stick moves the flashlight and the cursor.";
+    return "Whether the gamepad vibrates when the game rumbles the controller.";
 }
 
 void ControlsPage::update(Rml::Element* item, const std::string& key) const {
@@ -202,7 +201,7 @@ void ControlsPage::update(Rml::Element* item, const std::string& key) const {
         ends(pointer, 3);
     } else if (key == kTiltKey) {
         const std::optional<bool> stays = m_controls.tilt_stays();
-        value = !stays ? "Set in the file" : *stays ? "Stays" : "Springs back";
+        value = !stays ? "Custom" : *stays ? "Stays" : "Springs back";
         ends(!stays ? -1 : *stays ? 0 : 1, 2);
     } else if (key == kSpeedKey) {
         const int speed = m_controls.pointer_speed();
@@ -243,7 +242,7 @@ void ControlsPage::change(const std::string& key, int direction, bool wrap) {
             return;
         const Layout layout = static_cast<Layout>(*next);
         if (now == Layout::Custom)
-            m_host.ask("Replace your own buttons?", "The gamepad goes back to the arrangement you choose.",
+            m_host.ask("Replace your own buttons?", "The layout you choose replaces your own gamepad buttons.",
                        {{kLayoutNames[0], [this] { set_layout(Layout::Standard); }},
                         {kLayoutNames[1], [this] { set_layout(Layout::BackMotions); }},
                         {kLayoutNames[2], [this] { set_layout(Layout::BackTilt); }},
@@ -284,9 +283,9 @@ bool ControlsPage::activate(const std::string& action, const std::string& argume
     } else if (action == "controls-action") {
         choose(argument);
     } else if (action == "controls-reset") {
-        m_host.ask("Back to the defaults?", "Every button of this list goes back to where it was at first.",
+        m_host.ask("Back to the defaults?", "Every button in this list goes back to its default.",
                    {{"Back to the defaults",
-                     [this] { finish(m_controls.reset(device()), "The buttons are back to the defaults."); }},
+                     [this] { finish(m_controls.reset(device()), "The buttons are back to their defaults."); }},
                     {"Cancel", {}}});
     }
     return true;
@@ -302,8 +301,8 @@ void ControlsPage::choose(const std::string& target) {
         answers.push_back({"Remove", [this, target] { finish(m_controls.set_inputs(device(), target, {}), {}); }});
     }
     answers.push_back({"Cancel", {}});
-    m_host.ask(action_label(target), now.empty() ? "It has no button now." : "Now: " + names(now), std::move(answers),
-               true);
+    m_host.ask(action_label(target), now.empty() ? "Nothing is assigned yet." : "Now: " + names(now),
+               std::move(answers), true);
 }
 
 void ControlsPage::capture(const std::string& target, bool add) {
@@ -317,8 +316,8 @@ void ControlsPage::capture(const std::string& target, bool add) {
     const std::string motion = gamepad && target != kMotionButton ? motion_button() : std::string();
     std::string text = gamepad ? "Press the button on the gamepad." : "Press the key or the mouse button.";
     if (!motion.empty())
-        text += " For a pair, hold " + input_name(motion, m_style) + " and press the other one.";
-    m_host.show_prompt(action_label(target), text + " Escape or a few seconds without a press change nothing.");
+        text += " For a combination, hold " + input_name(motion, m_style) + " and press the other button.";
+    m_host.show_prompt(action_label(target), text + " Press Escape or wait a few seconds to cancel.");
     m_capture.start(device(), motion);
 }
 
@@ -334,7 +333,7 @@ void ControlsPage::tick() {
     if (state == CaptureState::Taken)
         captured(m_capture.input());
     else if (state == CaptureState::Refused)
-        m_host.notify(input_name(m_capture.input().text, m_style) + " has a use of its own. Choose another key.");
+        m_host.notify(input_name(m_capture.input().text, m_style) + " is reserved. Choose another key.");
     else
         m_host.notify("Nothing was changed.");
 }
@@ -362,8 +361,7 @@ void ControlsPage::captured(const Input& input) {
         return;
     }
     if (users.front() == kMotionButton) {
-        m_host.ask(name(input) + " is the motion button", "Give the motion button another place first.",
-                   {{"Close", {}}});
+        m_host.ask(name(input) + " is the motion button", "Choose another motion button first.", {{"Close", {}}});
         return;
     }
     std::string list;
@@ -377,7 +375,7 @@ void ControlsPage::captured(const Input& input) {
                                finish(m_controls.set_inputs(where, target, wanted), news);
                            }});
     answers.push_back({"Cancel", {}});
-    m_host.ask(name(input) + " is in use", "It is the button for: " + list + ".", std::move(answers), true);
+    m_host.ask(name(input) + " is already in use", "It is assigned to: " + list + ".", std::move(answers), true);
 }
 
 } // namespace launcher

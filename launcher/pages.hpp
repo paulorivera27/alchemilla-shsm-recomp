@@ -60,6 +60,8 @@ class PageHost {
     virtual void settings_changed() = 0;
     /** The bindings file has changed; a running game reads it again. */
     virtual void controls_changed() {}
+    /** True when the texture pack has a blank film grain and the game's own is drawn instead; only in the game. */
+    virtual bool blank_grain() const { return false; }
     virtual std::vector<SaveCopy> save_copies() = 0;
     virtual std::string copies_folder() = 0;
     virtual void back_up() = 0;
@@ -188,6 +190,7 @@ class Pages : private Rml::EventListener, private ControlsHost {
      * which asks before it does anything.
      */
     void refresh_states(const std::string& file);
+    void open_textures();
     void ask_restore(const std::string& name);
     void ask_save(int slot);
     void ask_load(const SavedState& state);

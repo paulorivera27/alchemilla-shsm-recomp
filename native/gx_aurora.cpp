@@ -1250,10 +1250,10 @@ bool open_window(std::optional<GameMenuStart> start) {
     }
     g_window = {true, false, info.backend, size, config.startFullscreen, config.maxTextureAnisotropy};
     g_window_size = config.startFullscreen ? size : PlayerWindowSize{info.windowSize.width, info.windowSize.height};
-    g_window.menu =
-        start &&
-        game_menu_load(aurora::rmlui::get_context(), info.window,
-                       {apply_option, host_sdl_reload, state_disc_id, save_state, load_state, stop_run}, *start);
+    g_window.menu = start && game_menu_load(aurora::rmlui::get_context(), info.window,
+                                            {apply_option, host_sdl_reload, state_disc_id, save_state, load_state,
+                                             texture_pack_blank_grain, stop_run},
+                                            *start);
     return true;
 }
 

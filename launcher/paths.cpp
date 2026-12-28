@@ -67,9 +67,28 @@ std::filesystem::path states_folder() {
     return data.empty() ? data : data / "states";
 }
 
+std::filesystem::path textures_folder() {
+    const std::filesystem::path data = user_folder("XDG_DATA_HOME", ".local/share");
+    return data.empty() ? data : data / "textures";
+}
+
 std::filesystem::path copies_folder() {
     const std::filesystem::path storage = storage_folder();
     return storage.empty() ? storage : storage.parent_path() / "backups";
+}
+
+std::string file_link(const std::filesystem::path& path) {
+    constexpr std::string_view plain = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/";
+    constexpr std::string_view digits = "0123456789ABCDEF";
+    std::string link = "file://";
+    for (const char letter : path.string()) {
+        const auto byte = static_cast<unsigned char>(letter);
+        if (plain.find(letter) != std::string_view::npos)
+            link += letter;
+        else
+            link += {'%', digits[byte >> 4], digits[byte & 15]};
+    }
+    return link;
 }
 
 bool write_file(const std::filesystem::path& path, std::string_view text, std::string& reason) {

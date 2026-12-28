@@ -29,24 +29,24 @@ The launcher lists what is missing instead of the Play button.
 
 | Message | What to do |
 |---|---|
-| "The game program is missing", "The compiled game is missing" | Run `scripts/build-linux.sh` |
-| "The game's maps are missing" | Put the named files in `private/maps/`; they are [not part of the disc or of this repository](running.md#files-the-runner-reads) |
+| "Thawmere is not completely set up", "The game has not been built for this computer yet" | Run `scripts/build-linux.sh` |
+| "Some setup files are missing" | Put the named files in `private/maps/`; they are [not part of the disc or of this repository](running.md#files-the-runner-reads) |
 | "The game's files are missing" or "incomplete" | Select your disc image on the Play page, or remove the folder the message names |
-| "There are several games in private/extracted" | Keep one of the folders it names |
+| "There is more than one game" | Keep one of the folders it names |
 | "The game is already running" | Close the other game, or the program that has the save folder open |
 
 If the window does not open at all, check that your graphics driver supports Vulkan.
 
 ## The game runs badly
 
-- **Low frame rate:** on the Graphics page, first switch Multisampling off, then lower Render size and set Shadow
+- **Low frame rate:** on the Graphics page, first switch Multisampling off, then lower Render resolution and set Shadow
   resolution to Automatic or 512. The FPS counter is on the Display page.
 - **A short hitch when you enter another area** is a known limit.
 - **The game stands still while its window is hidden:** switch VSync off.
 - **A texture pack is slow or runs out of memory:** the textures of a scene must fit in the graphics card's memory; use a
   smaller pack or switch the option off.
-- **The game ignores a setting:** the row says when a change counts from the next start, or when an environment variable
-  sets it.
+- **The game ignores a setting:** the row says when a change takes effect at the next start. "Set outside the launcher"
+  means that an [environment variable](settings.md) sets it.
 - **A button does nothing:** look at the Controls page; "Back to the defaults" there restores the original layout.
 
 ## The save

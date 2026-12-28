@@ -77,6 +77,7 @@ class GameMenu : private PageHost {
     void quit() override;
     void settings_changed() override;
     void controls_changed() override { m_actions.reload_controls(); }
+    bool blank_grain() const override { return m_actions.blank_grain(); }
     const GameFiles& game_files() override;
     std::string found_image() override { return find_image(game_paths()).string(); }
     void select_disc() override;
@@ -186,7 +187,7 @@ void GameMenu::save_state(int slot) {
 
 void GameMenu::restore(const std::string& name) {
     if (m_importing)
-        m_pages.notify("A copy can be restored once the game's files are there.");
+        m_pages.notify("You can restore a backup once the game's files are in place.");
     else
         end_with({RequestKind::Restore, name});
 }
@@ -257,7 +258,7 @@ void GameMenu::quit() {
         m_actions.quit();
         return;
     }
-    m_pages.ask("Quit the game?", "Everything since the last save in the game is lost.",
+    m_pages.ask("Quit the game?", "Everything since your last save in the game will be lost.",
                 {{"Quit", m_actions.quit}, {"Cancel", {}}});
 }
 

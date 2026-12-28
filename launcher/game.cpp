@@ -66,8 +66,8 @@ void check_derived_files(const GamePaths& paths, const std::string& disc_id, Gam
         module_default_path(paths.build.c_str(), paths.source.c_str(), disc_id.c_str(), module, sizeof(module)) ==
             MODULE_NONE ||
         !fs::is_regular_file(module, ignored))
-        files.missing.push_back({"The compiled game is missing.",
-                                 "It is built on this computer from the game's files: run scripts/build-linux.sh."});
+        files.missing.push_back(
+            {"The game has not been built for this computer yet.", "Follow \"Quick start\" in the README."});
     std::string names;
     for (const std::string_view kind : kMapKinds) {
         const std::string name = disc_id + "." + std::string(kind);
@@ -75,8 +75,8 @@ void check_derived_files(const GamePaths& paths, const std::string& disc_id, Gam
             names += (names.empty() ? "" : ", ") + (disc_id.empty() ? "*" + name : name);
     }
     if (!names.empty())
-        files.missing.push_back({"The game's maps are missing.",
-                                 "They belong in private/maps and do not come from the disc: " + names + "."});
+        files.missing.push_back(
+            {"Some setup files are missing.", "See \"What you need\" in the README. Missing: " + names + "."});
 }
 
 /** True when test holds for the /proc folder of one of the running processes. */
@@ -131,7 +131,7 @@ std::vector<std::string> known_discs(const GamePaths& paths) {
 GameFiles find_game(const GamePaths& paths) {
     GameFiles files;
     if (access(paths.runner.c_str(), X_OK) != 0)
-        files.missing.push_back({"The game program is missing.", "Run scripts/build-linux.sh."});
+        files.missing.push_back({"Thawmere is not completely set up.", "Follow \"Quick start\" in the README."});
     const std::vector<fs::path> games = extracted_games(paths.source);
     if (games.empty()) {
         files.needs_disc = true;
@@ -140,7 +140,8 @@ GameFiles find_game(const GamePaths& paths) {
         std::string names;
         for (const fs::path& game : games)
             names += (names.empty() ? "" : ", ") + game.filename().string();
-        files.missing.push_back({"There are several games in private/extracted.", "Keep one of them: " + names + "."});
+        files.missing.push_back(
+            {"There is more than one game.", "Keep only one of these folders in private/extracted: " + names + "."});
     } else {
         files.folder = games.front();
         files.disc_id = read_disc_id(files.folder);
@@ -151,8 +152,8 @@ GameFiles find_game(const GamePaths& paths) {
         if (files.needs_disc)
             files.missing.push_back({"The game's files are incomplete.", "Select the image of your own disc again."});
         else if (!complete)
-            files.missing.push_back(
-                {"The game's files are incomplete.", "Remove the folder private/extracted/" + name + "."});
+            files.missing.push_back({"The game's files are incomplete.", "Delete the folder private/extracted/" + name +
+                                                                             ", then select your disc image again."});
     }
     if (!files.disc_id.empty()) {
         check_derived_files(paths, files.disc_id, files);
@@ -242,7 +243,7 @@ bool Session::start(const fs::path& runner, const Environment& variables, std::s
     const int error = posix_spawn(&process, program.c_str(), &files, nullptr, arguments, environment.data());
     posix_spawn_file_actions_destroy(&files);
     if (error != 0) {
-        message = std::string("The game does not start: ") + std::strerror(error) + ".";
+        message = std::string("The game could not start: ") + std::strerror(error) + ".";
         return false;
     }
     m_process = process;
@@ -253,7 +254,7 @@ SessionEnd Session::wait() {
     int status = 0;
     while (waitpid(m_process, &status, 0) < 0) {
         if (errno != EINTR)
-            return {std::string("The end of the game was not seen: ") + std::strerror(errno) + ".", {}, {}};
+            return {std::string("The launcher lost track of the game: ") + std::strerror(errno) + ".", {}, {}};
     }
     m_process = -1;
     return read_end(status, m_log);
@@ -277,10 +278,12 @@ SessionEnd read_end(int status, const fs::path& log) {
     }
     if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
         return end;
-    if (WIFSIGNALED(status))
-        end.message = "The game crashed (" + std::string(strsignal(WTERMSIG(status))) + ").";
-    else
+    if (WIFSIGNALED(status)) {
+        std::fprintf(stderr, "the game was ended by signal %d (%s)\n", WTERMSIG(status), strsignal(WTERMSIG(status)));
+        end.message = "The game crashed.";
+    } else {
         end.message = "The game stopped because of a problem.";
+    }
     if (!errors.empty() && !WIFSIGNALED(status))
         end.log_lines.assign(errors.size() > kLinesShown ? errors.end() - kLinesShown : errors.begin(), errors.end());
     else

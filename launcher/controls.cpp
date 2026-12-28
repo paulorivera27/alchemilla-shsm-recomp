@@ -68,51 +68,51 @@ constexpr auto kSettings = std::to_array<std::string_view>({"pointer", "pointer_
 
 constexpr auto kActions = std::to_array<Action>({
     {kMotionButton, ActionGroup::Motions, "Motion button",
-     "Does nothing alone. Hold it and press the second button of a pair shown below. While it is held, "
-     "moving the right stick turns and tips the hand."},
+     "Does nothing by itself. Hold it and press the other button of a combination shown below. While you hold it, the "
+     "right stick turns and tilts your hand."},
     {"stick.up", ActionGroup::Buttons, "Walk forward", ""},
     {"stick.down", ActionGroup::Buttons, "Walk back", "With Run: turn around quickly."},
     {"stick.left", ActionGroup::Buttons, "Walk left", ""},
     {"stick.right", ActionGroup::Buttons, "Walk right", ""},
     {"a", ActionGroup::Buttons, "Confirm, use",
-     "The Remote's A. Held together with Look closer it takes hold of a thing."},
-    {"b", ActionGroup::Buttons, "Look closer", "The Remote's B. Hold it."},
-    {"z", ActionGroup::Buttons, "Run", "The Nunchuk's Z. Hold it."},
-    {"c", ActionGroup::Buttons, "Light a flare", "The Nunchuk's C."},
-    {"plus", ActionGroup::Buttons, "Flashlight on or off", "The Remote's +."},
-    {"minus", ActionGroup::Buttons, "Phone, go back", "The Remote's -."},
+     "The Remote's A button. Hold it together with Look closer to grab things."},
+    {"b", ActionGroup::Buttons, "Look closer", "The Remote's B button. Hold it."},
+    {"z", ActionGroup::Buttons, "Run", "The Nunchuk's Z button. Hold it."},
+    {"c", ActionGroup::Buttons, "Light a flare", "The Nunchuk's C button."},
+    {"plus", ActionGroup::Buttons, "Flashlight on or off", "The Remote's + button."},
+    {"minus", ActionGroup::Buttons, "Phone, go back", "The Remote's - button."},
     {"up", ActionGroup::Buttons, "Up, dial a number", "The Remote's directional pad."},
     {"down", ActionGroup::Buttons, "Down, look behind", "The Remote's directional pad."},
     {"left", ActionGroup::Buttons, "Left, map", "The Remote's directional pad."},
     {"right", ActionGroup::Buttons, "Right, camera", "The Remote's directional pad."},
-    {"one", ActionGroup::Buttons, "Pause", "The Remote's 1."},
-    {"two", ActionGroup::Buttons, "Delete", "The Remote's 2."},
+    {"one", ActionGroup::Buttons, "Pause", "The Remote's 1 button."},
+    {"two", ActionGroup::Buttons, "Delete", "The Remote's 2 button."},
     {"home", ActionGroup::Buttons, "HOME", "The Remote's HOME button."},
-    {"pointer.recenter", ActionGroup::Buttons, "Pointer to the middle", "For the pointer of the stick."},
+    {"pointer.recenter", ActionGroup::Buttons, "Center the pointer", "Only when the stick moves the pointer."},
     {"gesture.shove", ActionGroup::Motions, "Shove",
-     "Both hands thrust at once: throws off a pursuer that holds you. Push the walking stick or keys "
-     "towards the pursuer and press; without a direction it goes forward."},
+     "Throws off a pursuer that is holding you. Push the walking stick or keys towards the pursuer and press this; "
+     "without a direction, you shove forward."},
     {"gesture.flick", ActionGroup::Motions, "Shove with the mouse",
-     "The same shove: hold this and flick the mouse towards the pursuer."},
+     "The same shove with the mouse: hold this and flick the mouse towards the pursuer."},
     {"gesture.shake", ActionGroup::Motions, "Shake the left hand",
-     "Shakes the Nunchuk. Hold it while you run past something that can block the way behind you."},
+     "Shakes the Nunchuk. Hold it while you run past something you can knock over to block the way behind you."},
     {"roll.left", ActionGroup::Motions, "Tilt left",
-     "Turns the right hand like a key in a lock, for things that must be turned or tipped. Hold it."},
-    {"roll.right", ActionGroup::Motions, "Tilt right", "The same to the other side."},
+     "Turns your right hand like a key in a lock, for things you have to turn or tip over. Hold it."},
+    {"roll.right", ActionGroup::Motions, "Tilt right", "The same, to the other side."},
     {"tilt", ActionGroup::Motions, "Turn with the mouse",
-     "Hold this and move the mouse: sideways turns the right hand, up and down tips it. For things you hold in "
-     "the hand and want to see from all sides."},
-    {"roll.center", ActionGroup::Motions, "Straighten the hand", "Takes a tilt back."},
-    {"pitch.up", ActionGroup::Extra, "Tip up", "Raises the front of the right hand. Hold it."},
-    {"pitch.down", ActionGroup::Extra, "Tip down", "Lowers the front of the right hand. Hold it."},
-    {"gesture.push", ActionGroup::Extra, "Shove forward", "The shove in this direction, whatever the stick does."},
-    {"gesture.pull", ActionGroup::Extra, "Shove back", "The shove in this direction, whatever the stick does."},
-    {"gesture.left", ActionGroup::Extra, "Shove left", "The shove in this direction, whatever the stick does."},
-    {"gesture.right", ActionGroup::Extra, "Shove right", "The shove in this direction, whatever the stick does."},
-    {"gesture.twist", ActionGroup::Extra, "Quick twist", "The right hand turns and comes back by itself."},
-    {"gesture.down", ActionGroup::Extra, "Pull down", "The right hand jerks down."},
-    {"gesture.repeat", ActionGroup::Extra, "Back and forth", "The right hand moves to and fro. Hold it."},
-    {"gesture.grab", ActionGroup::Extra, "Pull close", "The right hand jerks towards you."},
+     "Hold this and move the mouse: sideways turns your right hand, up and down tilts it. Useful for looking at "
+     "objects from all sides."},
+    {"roll.center", ActionGroup::Motions, "Straighten the hand", "Turns the hand back to its normal position."},
+    {"pitch.up", ActionGroup::Extra, "Tilt up", "Raises the front of your right hand. Hold it."},
+    {"pitch.down", ActionGroup::Extra, "Tilt down", "Lowers the front of your right hand. Hold it."},
+    {"gesture.push", ActionGroup::Extra, "Shove forward", "Shoves in this direction, wherever the stick points."},
+    {"gesture.pull", ActionGroup::Extra, "Shove back", "Shoves in this direction, wherever the stick points."},
+    {"gesture.left", ActionGroup::Extra, "Shove left", "Shoves in this direction, wherever the stick points."},
+    {"gesture.right", ActionGroup::Extra, "Shove right", "Shoves in this direction, wherever the stick points."},
+    {"gesture.twist", ActionGroup::Extra, "Quick twist", "Quickly turns your right hand and back again."},
+    {"gesture.down", ActionGroup::Extra, "Pull down", "Moves your right hand down sharply."},
+    {"gesture.repeat", ActionGroup::Extra, "Back and forth", "Moves your right hand back and forth. Hold it."},
+    {"gesture.grab", ActionGroup::Extra, "Pull close", "Pulls your right hand towards you sharply."},
 });
 
 using Difference = std::pair<std::string_view, std::string_view>;
@@ -400,7 +400,7 @@ bool Controls::fail(std::string reason) {
 /** The text of the file, or of the one the game would write when there is none; empty with an error() on failure. */
 std::optional<std::string> Controls::read() {
     if (m_file.empty()) {
-        fail("There is no folder for the controls: neither XDG_CONFIG_HOME nor HOME names one.");
+        fail("Your home folder could not be found, so controls cannot be saved.");
         return std::nullopt;
     }
     std::error_code error;
@@ -416,7 +416,7 @@ std::optional<std::string> Controls::read() {
         return std::nullopt;
     }
     if (text.size() > kLargestFile || text.find('\0') != std::string::npos) {
-        fail(m_file.string() + " is not a file with controls.");
+        fail(m_file.string() + " is not a controls file.");
         return std::nullopt;
     }
     return text;
@@ -560,7 +560,8 @@ bool Controls::change(const std::vector<Edit>& edits) {
     const std::optional<std::string> present = read();
     if (present != m_text) {
         if (load())
-            fail(m_file.string() + " was changed by someone else and has been read again. Make your change once more.");
+            fail(m_file.string() +
+                 " was changed by another program and has been loaded again. Please repeat your change.");
         return false;
     }
     std::vector<std::string> lines = lines_of(m_text);
@@ -571,7 +572,7 @@ bool Controls::change(const std::vector<Edit>& edits) {
     for (const Edit& edit : edits) {
         const std::size_t index = static_cast<std::size_t>(edit.device);
         if (!usable(edit.device))
-            return fail(m_file.string() + " sets this device up in a way that can only be changed there.");
+            return fail(m_file.string() + " has settings for this device that can only be changed in the file itself.");
         edit_lines(lines, profile_name(edit.device), edit.key, edit.value);
         wanted[index][edit.key] = edit.value ? *edit.value : values(m_defaults.profiles[index])[edit.key];
     }
@@ -581,7 +582,7 @@ bool Controls::change(const std::vector<Edit>& edits) {
     HostConfig config;
     const std::uint32_t before = host_config_parse(&config, m_text.c_str(), nullptr);
     if (text.size() > kLargestFile || host_config_parse(&config, text.c_str(), nullptr) > before)
-        return fail("The change does not fit into " + m_file.string() + ".");
+        return fail("The change cannot be written into " + m_file.string() + ".");
     const HostConfig previous = m_config;
     m_config = config;
     for (const Device device : {Device::Keyboard, Device::Gamepad}) {
@@ -589,7 +590,7 @@ bool Controls::change(const std::vector<Edit>& edits) {
         if (found && values(*found) == wanted[static_cast<std::size_t>(device)])
             continue;
         m_config = previous;
-        return fail("The change does not fit into " + m_file.string() + ".");
+        return fail("The change cannot be written into " + m_file.string() + ".");
     }
     std::string reason;
     std::error_code error;
@@ -631,7 +632,7 @@ bool Controls::swap(Device device, std::string_view target, const std::vector<In
 
 bool Controls::set_layout(Layout layout) {
     if (layout == Layout::Custom)
-        return fail("This is no arrangement of its own.");
+        return fail("This layout cannot be chosen.");
     std::vector<Edit> edits;
     for (const std::string& key : binding_keys())
         edits.push_back({Device::Gamepad, key, std::nullopt});
@@ -642,7 +643,7 @@ bool Controls::set_layout(Layout layout) {
 
 bool Controls::set_pointer(PointerChoice choice) {
     if (choice == PointerChoice::Custom)
-        return fail("This is no choice of its own.");
+        return fail("This option cannot be chosen.");
     const auto part = [](Device device, bool off) {
         return Edit{device, "pointer", off ? std::optional<std::string>("none") : std::nullopt};
     };

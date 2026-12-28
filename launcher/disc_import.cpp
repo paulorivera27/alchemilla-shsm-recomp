@@ -118,19 +118,19 @@ fs::path find_image(const GamePaths& paths) {
 
 std::string disc_problem(const std::string& disc_id, const std::vector<std::string>& known) {
     if (disc_id.empty())
-        return "This file is not a disc image that can be read.";
+        return "This file is not a readable disc image.";
     if (!is_disc_id(disc_id))
-        return "This is the disc of another game (" + disc_id + ").";
+        return "This disc image is for a different game (" + disc_id + ").";
     if (known.empty() || std::find(known.begin(), known.end(), disc_id) != known.end())
         return {};
     std::string wanted;
-    std::string_view what = "This is the disc of another game";
+    std::string_view what = "This disc image is for a different game";
     for (const std::string& id : known) {
         wanted += (wanted.empty() ? "" : " or ") + described(id);
         if (id.compare(0, 4, disc_id, 0, 4) == 0)
-            what = "This is another edition of the game";
+            what = "This is a different edition of the game";
         else if (id.compare(0, 3, disc_id, 0, 3) == 0)
-            what = "This is the right game from another region";
+            what = "This is the right game, but from another region";
     }
     return std::string(what) + " (" + described(disc_id) + "). This computer is set up for " + wanted + ".";
 }

@@ -4,6 +4,7 @@
 #include "disc_font.hpp"
 #include "paths.hpp"
 
+#include <cstdio>
 #include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_init.h>
@@ -80,13 +81,15 @@ bool Importer::event(const SDL_Event& event) {
 void Importer::image_chosen(const SDL_Event& event) {
     const std::unique_ptr<std::string> text(static_cast<std::string*>(event.user.data1));
     m_choosing = false;
-    if (event.user.code != 0)
+    if (event.user.code != 0) {
+        std::fprintf(stderr, "the file window could not be opened: %s\n", text->c_str());
         m_pages.ask("The file window could not be opened",
-                    "Put your disc image in " + (m_paths.source / "private").string() + " and check again. (" + *text +
-                        ")",
+                    "Put your disc image in the folder " + (m_paths.source / "private").string() +
+                        ", then choose Check again.",
                     {{"Close", {}}});
-    else if (!text->empty())
+    } else if (!text->empty()) {
         m_host.import_disc(*text);
+    }
 }
 
 /** Shows how far the import is; the letters of a game that has just arrived freeze over the present ones. */

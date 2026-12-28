@@ -47,6 +47,8 @@ extern "C" {
 namespace {
 
 constexpr float kZMax = 16777215.0f;
+/** Marks the identity of a texture that refuses a blank replacement, so that it is not cached as one that takes it. */
+constexpr u32 kRefusesBlank = 0x80000000u;
 
 enum class Mode { Shadow, Check, ByName };
 
@@ -848,10 +850,18 @@ void expect_palette(CPUState* c) {
     g_palettes.erase(name);
 }
 
+/** The game's film grain: the part of its strength to draw, whether it is being drawn, and how often it was. */
+struct FilmGrain {
+    float strength = 1.f;
+    bool drawing = false;
+    u64 draws = 0;
+} g_film_grain;
+
 /**
  * Repacks a guest GXTexObj into Aurora's and loads it into texture map id. A colour-index texture whose palette name is
  * recorded gets the recorded register after Aurora's own registers; otherwise Aurora sends its register. A map id past
- * the last map is counted and nothing is sent.
+ * the last map is counted and nothing is sent. A blank picture of a texture pack does not stand in for the
+ * film grain, so that the grain setting has a grain to scale.
  */
 void load_texobj(u32 obj, u32 id) {
     if (id >= GX_MAX_TEXMAP) {
@@ -892,6 +902,11 @@ void load_texobj(u32 obj, u32 id) {
         t.texObjId = texture_identity(phys, t.image0, t.mFormat, size, data, &t.texDataVersion);
         if (!t.texObjId)
             t.set_no_cache(true);
+        if (g_film_grain.drawing) {
+            t.set_refuses_blank(true);
+            if (t.texObjId)
+                t.texObjId |= kRefusesBlank;
+        }
     }
     GXLoadTexObj(reinterpret_cast<GXTexObj*>(&t), static_cast<GXTexMapID>(id));
     if (recorded) {
@@ -899,13 +914,6 @@ void load_texobj(u32 obj, u32 id) {
         g_tlut_sent++;
     }
 }
-
-/** The game's film grain: the part of its strength to draw, whether it is being drawn, and how often it was. */
-struct FilmGrain {
-    float strength = 1.f;
-    bool drawing = false;
-    u64 draws = 0;
-} g_film_grain;
 
 #define H(name) static bool h_##name(CPUState* c)
 #define ENTER(name, cmp)                                                                                               \
@@ -1377,7 +1385,7 @@ void film_grain_drawn(CPUState*, void*) {
 /** Filter on the game's film_grain_draw, which gives the grain's strength as the alpha of its TEV colours. */
 bool hook_film_grain(CPUState* c) {
     g_film_grain.draws++;
-    g_film_grain.drawing = g_film_grain.strength < 1.f && hooks_after(c, film_grain_drawn, nullptr);
+    g_film_grain.drawing = hooks_after(c, film_grain_drawn, nullptr);
     return false;
 }
 

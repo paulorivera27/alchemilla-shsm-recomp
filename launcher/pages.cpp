@@ -10,11 +10,14 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
+#include <SDL3/SDL_error.h>
+#include <SDL3/SDL_misc.h>
 
 #include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <system_error>
 
 namespace launcher {
 
@@ -28,12 +31,12 @@ struct PageEntry {
 constexpr std::array<PageEntry, 7> kPages = {{
     {"Play", ""},
     {"Display", "The window and the shape of the picture."},
-    {"Graphics", "How the picture is drawn. A preset sets the three options below it; Original also undoes the changes "
-                 "to the picture except gamma."},
-    {"Audio", "What you hear."},
-    {"Controls", "What your buttons do. A change counts at once."},
-    {"System", "How the game starts, and what it is told about the console."},
-    {"Saves", "Save states, which keep a moment of the game, and copies of your save."},
+    {"Graphics", "The quality of the picture. A preset sets the first three options below; Original also resets the "
+                 "other picture options, except gamma."},
+    {"Audio", "Volume and speakers."},
+    {"Controls", "Buttons, keys and motions. Changes apply immediately."},
+    {"System", "Start-up and language."},
+    {"Saves", "Save states and backups of your save."},
 }};
 constexpr std::size_t kPlayPage = 0;
 constexpr std::size_t kDisplayPage = 1;
@@ -63,7 +66,7 @@ std::string size_text(std::uintmax_t bytes) {
 std::string state_row(int slot, const SavedState* state, bool can_save) {
     const std::string number = std::to_string(slot);
     std::string text = "<div class=\"copy\"><div class=\"slot\">Slot " + number +
-                       (state && state->previous ? ", before" : "") + "</div><div class=\"soft when\">" +
+                       (state && state->previous ? ", previous" : "") + "</div><div class=\"soft when\">" +
                        (state ? safe(state->time) : "Empty") + "</div><div class=\"soft size\">" +
                        (state ? size_text(state->bytes) : "") + "</div><div class=\"name\"></div>";
     if (can_save)
@@ -343,7 +346,7 @@ std::string Pages::import_page() const {
            (copying ? "Copying the game's files" : "Checking the disc image") + "</h3>" +
            (copying ? "<div class=\"bar wide\"><div class=\"fill\" id=\"import-fill\"></div></div>"
                       "<p class=\"soft\" id=\"import-text\"></p>"
-                    : "<p class=\"soft\">The first time, nodtool, which reads disc images, is downloaded.</p>") +
+                    : "<p class=\"soft\">The first time, a small tool that reads disc images is downloaded.</p>") +
            "</div>" + button("cancel-import", "Cancel");
 }
 
@@ -401,9 +404,11 @@ std::string Pages::play_page() {
     std::string text = button("play", "Play", "primary") + summary();
     if (!m_end.message.empty()) {
         text += "<div class=\"card bad\"><h3>" + safe(m_end.message) + "</h3>";
+        if (!m_end.log_lines.empty())
+            text += "<p class=\"soft\">Last messages of the game:</p>";
         for (const std::string& line : m_end.log_lines)
             text += "<p class=\"log\">" + safe(line) + "</p>";
-        text += "<p class=\"soft path\">Whole log: " + safe(m_log) + "</p></div>";
+        text += "<p class=\"soft path\">Full log, for your own use: " + safe(m_log) + "</p></div>";
     }
     return text;
 }
@@ -413,6 +418,8 @@ std::string Pages::options_page(Page page) {
     for (const Option& option : options())
         if (option.page == page)
             text += row(std::string(option.key), std::string(option.label), option.choices.empty());
+    if (page == Page::Graphics)
+        text += button("open-textures", "Open the texture folder", "small");
     text += button("reset", "Back to the defaults", "small", std::to_string(static_cast<int>(page)));
     const bool restart_helps = std::any_of(options().begin(), options().end(), [this, page](const Option& option) {
         return option.page == page && needs_restart(option);
@@ -428,7 +435,7 @@ std::string Pages::states_section() {
     const std::vector<SavedState> states = m_host.states().list();
     std::string text = "<div class=\"heading\">Save states</div>";
     if (states.empty() && !can_save)
-        return text + "<p class=\"soft\">There are none yet. F5 in the game saves one.</p>";
+        return text + "<p class=\"soft\">There are no save states yet. Press F5 in the game to make one.</p>";
     auto state = states.begin();
     for (int slot = 1; slot <= kStateSlots; slot++) {
         const bool used = state != states.end() && state->slot == slot && !state->previous;
@@ -443,24 +450,24 @@ std::string Pages::states_section() {
 }
 
 std::string Pages::saves_page() {
-    std::string text = states_section() + "<div class=\"heading\">Copies of the save</div>";
+    std::string text = states_section() + "<div class=\"heading\">Save backups</div>";
     for (const Option& option : options())
         if (option.page == Page::Saves)
             text += row(std::string(option.key), std::string(option.label), false);
     if (m_host.in_game() && !m_host.can_restart())
-        return text + "<p class=\"soft path\">The launcher shows the copies of the save.</p>";
+        return text + "<p class=\"soft path\">You can see the backups of your save in the launcher.</p>";
     if (!m_host.in_game_window())
         text += button("backup", "Back up now", "small");
     const std::vector<SaveCopy> copies = m_host.save_copies();
     if (copies.empty())
-        text += "<p class=\"soft\">There are no copies yet.</p>";
+        text += "<p class=\"soft\">There are no backups yet.</p>";
     for (const SaveCopy& copy : copies)
         text += "<div class=\"copy\"><div class=\"name\">" + safe(copy.time) + "</div><div class=\"soft kind\">" +
-                (copy.kind == CopyKind::Manual ? "made by you" : "automatic") + "</div><div class=\"soft size\">" +
+                (copy.kind == CopyKind::Manual ? "manual" : "automatic") + "</div><div class=\"soft size\">" +
                 size_text(copy.bytes) + "</div>" + button("restore", "Restore", "small", copy.name) + "</div>";
     const std::string folder = m_host.copies_folder();
     return text + "<p class=\"soft path\">" +
-           (folder.empty() ? "There is no save storage, so there is nothing to copy." : "Folder: " + safe(folder)) +
+           (folder.empty() ? "There is no save folder, so there is nothing to back up." : "Folder: " + safe(folder)) +
            "</p>";
 }
 
@@ -474,9 +481,11 @@ bool Pages::needs_restart(const Option& option) const {
 /** The short line below the option's label. */
 std::string Pages::option_note(const Option& option) const {
     if (Settings::is_locked(option))
-        return "Set by the variable " + std::string(option.variable);
+        return "Set outside the launcher, so it cannot be changed here";
     if (needs_restart(option))
-        return "A change counts from the next start of the game";
+        return "Takes effect the next time the game starts";
+    if (option.key == "graphics.grain" && m_host.blank_grain())
+        return "The texture pack's film grain is blank, so the game's own is used";
     return std::string(option.note);
 }
 
@@ -566,15 +575,17 @@ void Pages::activate(Rml::Element* item) {
         m_host.import_disc(argument);
     } else if (action == "cancel-import") {
         m_host.cancel_import();
+    } else if (action == "open-textures") {
+        open_textures();
     } else if (action == "check") {
         refresh();
     } else if (action == "reset") {
         m_settings.reset(static_cast<Page>(std::atoi(argument.c_str())));
         m_host.settings_changed();
         update_values();
-        notify("This page is back to the defaults.");
+        notify("The options on this page are back to their defaults.");
     } else if (action == "restart") {
-        ask("Restart the game?", "Everything since the last save in the game is lost.",
+        ask("Restart the game?", "Everything since your last save in the game will be lost.",
             {{"Restart", [this] { m_host.restart(); }}, {"Cancel", {}}});
     } else if (action == "save-state") {
         ask_save(std::atoi(argument.c_str()));
@@ -588,12 +599,29 @@ void Pages::activate(Rml::Element* item) {
                 return;
             }
         refresh_states(argument);
-        notify("This state is not there any more.");
+        notify("This save state no longer exists.");
     } else if (action == "backup") {
         m_host.back_up();
     } else if (action == "restore") {
         ask_restore(argument);
     }
+}
+
+/** Shows the folder of the texture pack, made when it is missing, in the player's file manager. */
+void Pages::open_textures() {
+    const std::filesystem::path folder = textures_folder();
+    if (folder.empty()) {
+        notify("There is no home folder to keep textures in.");
+        return;
+    }
+    std::error_code error;
+    std::filesystem::create_directories(folder, error);
+    if (error)
+        notify("The texture folder could not be created: " + folder.string());
+    else if (SDL_OpenURL(file_link(folder).c_str()))
+        notify("Opening " + folder.string());
+    else
+        notify("The texture folder could not be opened. You can find it here: " + folder.string());
 }
 
 /** Makes a copy the save, after a question. */
@@ -603,12 +631,12 @@ void Pages::ask_restore(const std::string& name) {
         std::find_if(copies.begin(), copies.end(), [&name](const SaveCopy& copy) { return copy.name == name; });
     if (chosen == copies.end()) {
         refresh();
-        notify("This copy is not there any more.");
+        notify("This backup no longer exists.");
         return;
     }
-    ask("Restore this copy?",
-        "Your save becomes the one of " + chosen->time + ". A copy of the present save is made first." +
-            (m_host.in_game() ? " The game starts again, and everything since its last save is lost." : ""),
+    ask("Restore this backup?",
+        "Your save will be replaced with the backup from " + chosen->time + ". Your current save is backed up first." +
+            (m_host.in_game() ? " The game restarts, and everything since your last save will be lost." : ""),
         {{"Restore", [this, name] { m_host.restore(name); }}, {"Cancel", {}}});
 }
 
@@ -621,8 +649,9 @@ void Pages::ask_save(int slot) {
         m_host.save_state(slot);
         return;
     }
-    ask("Save over this state?",
-        "The state of " + held->time + " stays as the one before, in place of an earlier one kept there.",
+    ask("Overwrite this save state?",
+        "The save state from " + held->time +
+            " is kept as the previous one, and any older one in this slot is replaced.",
         {{"Save", [this, slot] { m_host.save_state(slot); }}, {"Cancel", {}}});
 }
 
@@ -632,23 +661,22 @@ void Pages::ask_load(const SavedState& state) {
         m_host.load_state(state);
         return;
     }
-    ask("Load this state?",
-        "The game goes on from " + state.time +
-            ". What you did since your last save in the game or save state is lost.",
+    ask("Load this save state?",
+        "The game continues from " + state.time + ". Everything since your last save or save state will be lost.",
         {{"Load", [this, state] { m_host.load_state(state); }}, {"Cancel", {}}});
 }
 
 /** Asks before a state is deleted. */
 void Pages::ask_delete(const SavedState& state) {
-    ask("Delete this state?",
-        "The state of " + state.time + " in slot " + std::to_string(state.slot) +
-            (state.previous ? ", kept from before the last save there," : "") + " cannot be brought back.",
+    ask("Delete this save state?",
+        "The save state from " + state.time + " in slot " + std::to_string(state.slot) +
+            (state.previous ? " (previous)" : "") + " will be deleted for good.",
         {{"Delete",
           [this, state] {
               std::string reason;
               const bool removed = States::remove(state, reason);
               refresh_states(state.file.filename().string());
-              notify(removed ? "The state was deleted." : "The state was not deleted: " + reason + ".");
+              notify(removed ? "The save state was deleted." : "The save state could not be deleted: " + reason + ".");
           }},
          {"Cancel", {}}});
 }

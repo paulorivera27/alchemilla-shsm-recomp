@@ -32,8 +32,14 @@ std::filesystem::path storage_folder();
 /** The folder the runner keeps the save states in; empty when there is no user folder. */
 std::filesystem::path states_folder();
 
+/** The folder of the texture pack; empty when there is no user folder. */
+std::filesystem::path textures_folder();
+
 /** The folder with the copies of the save, beside the save storage; empty when there is no storage. */
 std::filesystem::path copies_folder();
+
+/** The address of a local file or folder as a link: file:// and the absolute path, its special characters encoded. */
+std::string file_link(const std::filesystem::path& path);
 
 /**
  * Writes text to a temporary file beside path and renames it, so that path always holds the old or the new text; the
