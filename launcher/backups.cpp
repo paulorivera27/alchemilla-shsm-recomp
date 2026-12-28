@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "backups.hpp"
 
+#include "clock.hpp"
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -148,9 +150,8 @@ bool read_name(const std::string& name, SaveCopy& copy) {
     const std::string_view kind = std::string_view(name).substr(kPrefixLength);
     if (moment < 0 || digits_at(name, kStampLength + 1, 2) < 0 || (kind != kAutomatic && kind != kManual))
         return false;
-    std::tm local{};
-    char text[32];
-    if (!localtime_r(&moment, &local) || std::strftime(text, sizeof(text), "%Y-%m-%d %H:%M:%S", &local) == 0)
+    const std::string text = local_time(moment);
+    if (text.empty())
         return false;
     copy.name = name;
     copy.kind = kind == kManual ? CopyKind::Manual : CopyKind::Automatic;

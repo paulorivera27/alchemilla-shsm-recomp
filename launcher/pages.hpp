@@ -13,6 +13,7 @@
 #include "game.hpp"
 #include "pad_keys.hpp"
 #include "settings.hpp"
+#include "states.hpp"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/Types.h>
@@ -63,6 +64,12 @@ class PageHost {
     virtual std::string copies_folder() = 0;
     virtual void back_up() = 0;
     virtual void restore(const std::string& name) = 0;
+    /** The save states of the game; empty when it is not known which game that is. */
+    virtual States states() = 0;
+    /** Goes on from this state, in the running game or in one started for it. */
+    virtual void load_state(const SavedState& state) = 0;
+    /** Saves a state to the slot and goes on with the game; only in the game. */
+    virtual void save_state(int /*slot*/) {}
 };
 
 class Pages : private Rml::EventListener, private ControlsHost {
@@ -94,6 +101,9 @@ class Pages : private Rml::EventListener, private ControlsHost {
      * page the focus goes to its button.
      */
     void enter_game();
+
+    /** Shows the save states, if that page is open, once it is known which game's they are. */
+    void game_known();
 
     /** Shows the pages again, from the Play page and without an open question. */
     void show();
@@ -153,7 +163,12 @@ class Pages : private Rml::EventListener, private ControlsHost {
     void show_help(Rml::Element* item);
     void answer(std::size_t index);
     void focus(Rml::Element* item);
+    /** Moves the focus to the item before or after. */
     void move(int direction);
+    /** Moves the focus in the page to the first item of the line above or below. */
+    void move_line(int direction);
+    /** Moves the focus to the item before or after in the same line; false when there is none. */
+    bool move_in_line(int direction);
     bool in_group(const char* group) const;
     Rml::ElementList items(const char* group) const;
     Rml::Element* focused_item() const;
@@ -167,6 +182,15 @@ class Pages : private Rml::EventListener, private ControlsHost {
     void update_import();
     std::string options_page(Page page);
     std::string saves_page();
+    std::string states_section();
+    /**
+     * Shows the page again after the state in file went away. The focus goes to Delete of the state nearest to it,
+     * which asks before it does anything.
+     */
+    void refresh_states(const std::string& file);
+    void ask_save(int slot);
+    void ask_load(const SavedState& state);
+    void ask_delete(const SavedState& state);
     std::string page_content(std::size_t index);
 
     Settings& m_settings;

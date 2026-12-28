@@ -29,6 +29,9 @@ std::filesystem::path input_file();
  */
 std::filesystem::path storage_folder();
 
+/** The folder the runner keeps the save states in; empty when there is no user folder. */
+std::filesystem::path states_folder();
+
 /** The folder with the copies of the save, beside the save storage; empty when there is no storage. */
 std::filesystem::path copies_folder();
 

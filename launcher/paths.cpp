@@ -62,6 +62,11 @@ std::filesystem::path storage_folder() {
     return data.empty() ? data : data / "nand";
 }
 
+std::filesystem::path states_folder() {
+    const std::filesystem::path data = user_folder("XDG_DATA_HOME", ".local/share");
+    return data.empty() ? data : data / "states";
+}
+
 std::filesystem::path copies_folder() {
     const std::filesystem::path storage = storage_folder();
     return storage.empty() ? storage : storage.parent_path() / "backups";

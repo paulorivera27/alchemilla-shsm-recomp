@@ -83,10 +83,11 @@ build/linux-x86_64/launcher/thawmere-launcher
 ```
 
 It starts the runner with the variables of the settings you changed. The game boots as from the disc and runs behind the
-pages Play, Display, Graphics, Audio, Controls, System and Saves, without input, until you choose Play; the launcher never loads a
-save state (it drops `THAWMERE_STATE_LOAD`). The pages work with the mouse, the keyboard (arrow keys, Enter, Escape,
-Page Up and Page Down) and a gamepad (directional pad or left stick, lower button, right button, shoulder buttons).
-"Quit the game" ends the launcher too.
+pages Play, Display, Graphics, Audio, Controls, System and Saves, without input, until you choose Play; the launcher
+loads a save state only when you choose one on the Saves page (it drops `THAWMERE_STATE_LOAD`). The pages work with the
+mouse, the keyboard (arrow keys, Enter, Escape, Page Up and Page Down) and a gamepad (directional pad or left stick,
+lower button, right button, shoulder buttons). Up and down go from line to line, left and right from button to button in
+a line, and Tab visits every button. "Quit the game" ends the launcher too.
 
 Without the game's files the same window shows the pages alone, with the import of the disc image on the Play page. Once
 the files are there, the game starts behind the pages in that window. Settings changed meanwhile count for it, except
@@ -122,6 +123,11 @@ another build of the runner.
   the game, puts the copy back and starts the game again; "Back up now" is only in the launcher's own window
   (`--window`). The launcher switches the menu on with `THAWMERE_MENU=start` (`1` from its own window), unless that
   variable is already set.
+- **Save states:** the Saves page lists the slots with the time of each state, and the state a slot held before
+  ("Slot 1, before"). Load goes on from a state: in the game, from the pages before you choose Play, and in the
+  launcher's own window, which starts the game for it. Delete removes its file. Save is there once you play, for each of
+  the nine slots. In the game, saving or loading a slot makes it the current one for F5 and F8; loading a state from
+  before does not. See "Save states" below.
 - **Controls:** the page changes the profiles `keyboard` and `gamepad` of the bindings file (`THAWMERE_INPUT`, else
   `input.ini`; see "Bindings file"), and a running game takes a change at once. "Motions on the back" and
   "Tilt on the back" are arrangements for a gamepad whose back buttons act as the stick clicks; the page says what they
@@ -303,10 +309,10 @@ Environment variables. Rows are grouped by area; the Details section after the t
 ### Save states
 
 A save state keeps the whole moment of a run, so the game can be resumed there at any time, also by a rebuilt runner or
-at another render size. In the window F5 saves to the current slot, F8 loads it and F6 goes to the next slot (1 to 9);
-a line in the bottom left corner tells what happened. A save keeps the state the slot held before as
-`<game ID>-<slot>-before.state`; to go back to it, name it in `THAWMERE_STATE_LOAD` or rename it to
-`<game ID>-<slot>.state`. These keys never reach the controller bindings.
+at another render size. In the window F5 saves to the current slot, F8 loads it and F6 goes to the next slot (1 to 9); a
+line in the bottom left corner tells what happened. The Saves page of the menu does the same with a list. A save keeps
+the state the slot held before as `<game ID>-<slot>-before.state`; to go back to it, load it on the Saves page or name
+it in `THAWMERE_STATE_LOAD`. These keys never reach the controller bindings.
 
 | Variable | Values | Effect |
 |---|---|---|

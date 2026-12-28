@@ -1013,6 +1013,19 @@ void apply_option(std::string_view key, const std::string& value) {
         realtime_set_volume(static_cast<uint32_t>(std::atoi(value.c_str())));
 }
 
+/** Saves a state to slot, which becomes the current one. Returns why that is refused, else an empty text. */
+std::string save_state(int slot) {
+    return state_request_save_slot(static_cast<uint32_t>(slot)) ? "" : state_last_notice();
+}
+
+/**
+ * Loads the state in file and makes slot the current one, unless it is 0; starting: the game may still be starting.
+ * Returns why that is refused, else an empty text.
+ */
+std::string load_state(const std::string& file, int slot, bool starting) {
+    return state_request_load_file(file.c_str(), static_cast<uint32_t>(slot), starting) ? "" : state_last_notice();
+}
+
 /** Moves a time on by held, unless it was never set. */
 void move_time(std::chrono::steady_clock::time_point& time, std::chrono::steady_clock::duration held) {
     if (time.time_since_epoch().count() != 0)
@@ -1237,8 +1250,10 @@ bool open_window(std::optional<GameMenuStart> start) {
     }
     g_window = {true, false, info.backend, size, config.startFullscreen, config.maxTextureAnisotropy};
     g_window_size = config.startFullscreen ? size : PlayerWindowSize{info.windowSize.width, info.windowSize.height};
-    g_window.menu = start && game_menu_load(aurora::rmlui::get_context(), info.window,
-                                            {apply_option, host_sdl_reload, stop_run}, *start);
+    g_window.menu =
+        start &&
+        game_menu_load(aurora::rmlui::get_context(), info.window,
+                       {apply_option, host_sdl_reload, state_disc_id, save_state, load_state, stop_run}, *start);
     return true;
 }
 

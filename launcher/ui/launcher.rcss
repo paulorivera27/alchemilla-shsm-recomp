@@ -355,10 +355,19 @@ h3 {
     display: flex;
     flex-direction: row;
     align-items: center;
+    max-width: 1100dp;
     padding: 6dp 10dp 6dp 16dp;
     margin-bottom: 4dp;
     border-radius: 7dp;
     background-color: #ffffff09;
+}
+
+.copy .slot {
+    width: 170dp;
+}
+
+.copy .when {
+    width: 210dp;
 }
 
 .copy .kind {
@@ -371,6 +380,7 @@ h3 {
 
 .copy .button {
     margin-top: 0;
+    margin-left: 8dp;
 }
 
 #shade {

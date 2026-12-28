@@ -41,6 +41,7 @@
 
 namespace {
 
+constexpr const char* kStateVariable = "THAWMERE_STATE_LOAD";
 constexpr const char* kStorageBusy = "The game runs, or another program has its save folder open. Close it first.";
 
 using namespace launcher;
@@ -78,7 +79,7 @@ class Launcher : public PageHost {
 
   private:
     const GameFiles& game_files() override;
-    void play() override;
+    void play() override { play_from({}); }
     std::string found_image() override { return find_image(m_paths).string(); }
     void select_disc() override { m_importer.select_disc(m_window); }
     void import_disc(const std::string& image) override;
@@ -90,6 +91,8 @@ class Launcher : public PageHost {
     std::string copies_folder() override { return copies().folder().string(); }
     void back_up() override;
     void restore(const std::string& name) override;
+    States states() override { return States(states_folder(), save_disc()); }
+    void load_state(const SavedState& state) override;
 
     std::string save_disc() const;
     Backups copies();
@@ -97,10 +100,11 @@ class Launcher : public PageHost {
     bool storage_busy();
     bool refuse_while_running();
     bool back_up_session();
-    bool start_session(std::string_view menu);
+    bool start_session(std::string_view menu, const std::string& state = {});
+    void play_from(const std::string& state);
     bool finish_session();
     void show_problems();
-    void start_game();
+    void start_game(const std::string& state);
     void game_ended();
     void handle(const AuroraEvent& event);
     void wait_for_event() const;
@@ -208,6 +212,10 @@ void Launcher::restore(const std::string& name) {
         m_pages.ask("The copy was not restored", "Your save is as it was. " + backups.error(), {{"Close", {}}});
 }
 
+void Launcher::load_state(const SavedState& state) {
+    play_from(state.file.string());
+}
+
 /** Makes the automatic copy before or after a session; false when it failed, with the question left to the caller. */
 bool Launcher::back_up_session() {
     if (m_settings.value(*find_option("saves.backup")) != "on")
@@ -219,25 +227,33 @@ bool Launcher::back_up_session() {
     return false;
 }
 
-void Launcher::play() {
+/** Starts the game, from the save state in the file state unless that is empty. */
+void Launcher::play_from(const std::string& state) {
     if (!game_files().missing.empty()) {
         m_pages.refresh();
+        if (!state.empty())
+            m_pages.notify("The game's files are missing; the Play page tells which.");
         return;
     }
     if (refuse_while_running())
         return;
     if (back_up_session())
-        start_game();
+        start_game(state);
     else
         m_pages.ask("The save could not be copied", "You can play without a copy of the present save.",
-                    {{"Play anyway", [this] { start_game(); }}, {"Cancel", {}}});
+                    {{"Play anyway", [this, state] { start_game(state); }}, {"Cancel", {}}});
 }
 
-/** Starts the game with this kind of menu (THAWMERE_MENU); a failure is kept as the end of the session. */
-bool Launcher::start_session(std::string_view menu) {
+/**
+ * Starts the game with this kind of menu (THAWMERE_MENU), from the save state in the file state unless that is empty; a
+ * failure is kept as the end of the session.
+ */
+bool Launcher::start_session(std::string_view menu, const std::string& state) {
     take_request(m_request_file);
     Environment variables = m_settings.session_environment(menu);
     variables.emplace_back(kRequestVariable, m_request_file.string());
+    if (!state.empty())
+        variables.emplace_back(kStateVariable, state);
     m_end = {};
     return m_session.start(m_paths.runner, variables, m_end.message);
 }
@@ -313,8 +329,8 @@ void Launcher::show_problems() {
     m_problems.clear();
 }
 
-void Launcher::start_game() {
-    if (!start_session("1")) {
+void Launcher::start_game(const std::string& state) {
+    if (!start_session("1", state)) {
         show_problems();
         return;
     }
@@ -334,7 +350,7 @@ void Launcher::game_ended() {
     m_waiter.join();
     m_playing = false;
     if (finish_session()) {
-        start_game();
+        start_game({});
         if (m_playing)
             return;
     } else if (m_end.message.empty() && m_problems.empty()) {
@@ -426,8 +442,8 @@ bool take_lock(const std::filesystem::path& file) {
 } // namespace
 
 /**
- * --window opens the launcher's own window at once. Every game starts from its own boot, so an inherited save state is
- * not passed on.
+ * --window opens the launcher's own window at once. A game starts from a save state only when the player chose one on
+ * the Saves page, so an inherited one is dropped.
  */
 int main(int argc, char** argv) {
     GamePaths paths{THAWMERE_SOURCE_DIR, THAWMERE_BUILD_DIR, THAWMERE_BUILD_DIR "/native/thawmere-native"};
@@ -442,7 +458,7 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    unsetenv("THAWMERE_STATE_LOAD");
+    unsetenv(kStateVariable);
     const std::filesystem::path cache = user_folder("XDG_CACHE_HOME", ".cache") / "launcher";
     std::error_code error;
     std::filesystem::create_directories(cache, error);

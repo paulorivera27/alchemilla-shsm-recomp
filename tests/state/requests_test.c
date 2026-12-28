@@ -336,9 +336,52 @@ static void test_long_path(void) {
     unsetenv("THAWMERE_STATE_LOAD");
 }
 
+/** A file is loaded and a slot saved by number, patiently or not; a refusal keeps the current slot. */
+static void test_load_file(void) {
+    char path[PATH_MAX_TEST];
+    state_path(path, "ABCD01-1.state");
+    set_values(1, 1, 1);
+    CHECK(state_request_load_file(path, 0, false));
+    CHECK(g_state_wanted);
+    CHECK(!state_request_load_file(path, 7, false));
+    CHECK(strcmp(g_notice, "a load is still waiting") == 0);
+    CHECK(!state_request_save_slot(7));
+    CHECK(strcmp(state_last_notice(), "a load is still waiting") == 0);
+    run_frames(1);
+    CHECK(!g_state_wanted);
+    CHECK(values_are(13, 14, 15));
+    set_values(1, 1, 1);
+    g_refuse_last_module = true;
+    CHECK(state_request_load_file(path, 0, true));
+    run_frames(1);
+    CHECK(g_state_wanted);
+    run_frames(30);
+    CHECK(!g_state_wanted);
+    CHECK(values_are(13, 14, 15));
+    state_path(path, "ABCD01-7.state");
+    CHECK(!state_request_load_file(path, 7, false));
+    CHECK(!g_state_wanted);
+    CHECK(strncmp(state_last_notice(), "cannot load ABCD01-7.state", 26) == 0);
+    state_request_save();
+    run_frames(1);
+    CHECK(access(path, F_OK) != 0);
+    CHECK(state_request_save_slot(7));
+    run_frames(1);
+    CHECK(access(path, F_OK) == 0);
+    unlink(path);
+    char other[PATH_MAX_TEST];
+    state_path(other, "ABCD01-1.state");
+    CHECK(state_request_load_file(other, 0, false));
+    run_frames(1);
+    state_request_save();
+    run_frames(1);
+    CHECK(access(path, F_OK) == 0);
+}
+
 /** Removes the files and folders the test made. */
 static void clean_up(void) {
-    static const char* const files[] = {"ABCD01-1.state", "ABCD01-1-before.state", "other.state", "timed.state"};
+    static const char* const files[] = {"ABCD01-1.state", "ABCD01-1-before.state", "other.state",
+                                        "timed.state",    "ABCD01-2.state",        "ABCD01-7.state"};
     char path[PATH_MAX_TEST];
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
         state_path(path, files[i]);
@@ -365,6 +408,7 @@ int main(void) {
     test_timed_save();
     test_empty_slot();
     test_at_start();
+    test_load_file();
     test_long_path();
     clean_up();
     return test_finish("state requests test: all checks passed");

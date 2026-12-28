@@ -27,7 +27,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#define SLOTS 9u
 #define PATH_SIZE 4400
 #define FRAMES_PATIENT 120u
 #define FRAMES_MAX 600u
@@ -57,6 +56,7 @@ bool g_state_wanted;
 static char g_disc_id[8];
 static void (*g_runner_state)(StateIo* io);
 static u32 g_slot = 1;
+static char g_notice[PATH_SIZE + 128];
 static Request g_save;
 static Request g_timed_save;
 static Request g_load;
@@ -70,6 +70,7 @@ static u64 g_loads;
 static void tell(const char* text) {
     printf("[state] %s\n", text);
     fflush(stdout);
+    snprintf(g_notice, sizeof(g_notice), "%s", text);
     gx_aurora_notice(text);
 }
 
@@ -154,12 +155,18 @@ void state_init(const char* disc_id, void (*runner_state)(StateIo* io)) {
     read_settings();
 }
 
+/** Returns whether no load and no save to a slot is waiting; tells the player when one is. */
+static bool may_request(void) {
+    if (!g_load.wanted && !g_save.wanted)
+        return true;
+    tell(g_load.wanted ? "a load is still waiting" : "a save is still waiting");
+    return false;
+}
+
 /** Starts a request for the current slot unless a load or a save to a slot is waiting; returns whether it started. */
 static bool request_slot(Request* request) {
-    if (g_load.wanted || g_save.wanted) {
-        tell(g_load.wanted ? "a load is still waiting" : "a save is still waiting");
+    if (!may_request())
         return false;
-    }
     *request = (Request){.wanted = true, .in_slot = true};
     if (!slot_path(request->path)) {
         tell("no folder for save states: HOME is not set");
@@ -178,8 +185,45 @@ void state_request_load(void) {
         read_load();
 }
 
+/** Makes slot the current one if there is such a slot. */
+static void select_slot(uint32_t slot) {
+    if (slot >= 1u && slot <= STATE_SLOTS)
+        g_slot = slot;
+}
+
+bool state_request_save_slot(uint32_t slot) {
+    const u32 before = g_slot;
+    select_slot(slot);
+    if (request_slot(&g_save))
+        return true;
+    g_slot = before;
+    return false;
+}
+
+bool state_request_load_file(const char* path, uint32_t slot, bool patient) {
+    if (!may_request())
+        return false;
+    g_load = (Request){.wanted = true, .at_start = patient};
+    if (set_path(&g_load, "state", path))
+        read_load();
+    else
+        tell("cannot load the state: its path is too long");
+    refresh_wanted();
+    if (g_load.wanted)
+        select_slot(slot);
+    return g_load.wanted;
+}
+
+const char* state_last_notice(void) {
+    return g_notice;
+}
+
+const char* state_disc_id(void) {
+    return g_disc_id;
+}
+
 void state_next_slot(void) {
-    g_slot = g_slot % SLOTS + 1u;
+    g_slot = g_slot % STATE_SLOTS + 1u;
     char text[32];
     snprintf(text, sizeof(text), "state slot %u", g_slot);
     tell(text);

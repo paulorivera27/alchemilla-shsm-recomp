@@ -33,10 +33,11 @@ constexpr std::array<PageEntry, 7> kPages = {{
     {"Audio", "What you hear."},
     {"Controls", "What your buttons do. A change counts at once."},
     {"System", "What the game is told about the console."},
-    {"Saves", "Copies of your save."},
+    {"Saves", "Save states, which keep a moment of the game, and copies of your save."},
 }};
 constexpr std::size_t kPlayPage = 0;
 constexpr std::size_t kControlsPage = 4;
+constexpr std::size_t kSavesPage = 6;
 constexpr const char* kPresetKey = "preset";
 constexpr const char* kTabs = "#tabs";
 constexpr const char* kContent = "#content";
@@ -52,6 +53,28 @@ std::string size_text(std::uintmax_t bytes) {
     else
         std::snprintf(text, sizeof(text), "%.2f GB", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
     return text;
+}
+
+/** The row of a slot with its state, nullptr for an empty one, and what can be done with it. */
+std::string state_row(int slot, const SavedState* state, bool can_save) {
+    const std::string number = std::to_string(slot);
+    std::string text = "<div class=\"copy\"><div class=\"slot\">Slot " + number +
+                       (state && state->previous ? ", before" : "") + "</div><div class=\"soft when\">" +
+                       (state ? safe(state->time) : "Empty") + "</div><div class=\"soft size\">" +
+                       (state ? size_text(state->bytes) : "") + "</div><div class=\"name\"></div>";
+    if (can_save)
+        text += button("save-state", "Save", "small", number);
+    if (state) {
+        const std::string file = state->file.filename().string();
+        text += button("load-state", "Load", "small", file) + button("delete-state", "Delete", "small", file);
+    }
+    return text + "</div>";
+}
+
+/** The line of buttons that item is in, or item itself when it has a line of its own. */
+Rml::Element* line_of(Rml::Element* item) {
+    Rml::Element* parent = item->GetParentNode();
+    return parent && parent->IsClassSet("copy") ? parent : item;
 }
 
 /** The item at or above element, or nullptr. */
@@ -244,6 +267,29 @@ void Pages::refresh() {
     focus(after.empty() ? items(kTabs)[m_page] : after[std::min(position, after.size() - 1)]);
 }
 
+void Pages::refresh_states(const std::string& file) {
+    const auto buttons_of_states = [this] {
+        Rml::ElementList buttons = items(kContent);
+        std::erase_if(buttons, [](Rml::Element* item) {
+            return item->GetAttribute<Rml::String>("action", "") != "delete-state";
+        });
+        return buttons;
+    };
+    const Rml::ElementList before = buttons_of_states();
+    const auto at = std::find_if(before.begin(), before.end(), [&file](Rml::Element* item) {
+        return item->GetAttribute<Rml::String>("argument", "") == file;
+    });
+    const std::size_t position = static_cast<std::size_t>(at - before.begin());
+    refresh();
+    const Rml::ElementList after = buttons_of_states();
+    focus(after.empty() ? items(kTabs)[m_page] : after[std::min(position, after.size() - 1)]);
+}
+
+void Pages::game_known() {
+    if (m_page == kSavesPage)
+        refresh();
+}
+
 std::string Pages::page_content(std::size_t index) {
     switch (index) {
     case 0:
@@ -370,8 +416,30 @@ std::string Pages::options_page(Page page) {
     return restart_helps && m_host.can_restart() ? text + button("restart", "Restart the game", "small") : text;
 }
 
+/** The slots with their states: all of them in the game, where a state can be saved, else those that hold one. */
+std::string Pages::states_section() {
+    if (!m_host.states().known())
+        return {};
+    const bool can_save = m_host.in_game() && !m_host.waiting();
+    const std::vector<SavedState> states = m_host.states().list();
+    std::string text = "<div class=\"heading\">Save states</div>";
+    if (states.empty() && !can_save)
+        return text + "<p class=\"soft\">There are none yet. F5 in the game saves one.</p>";
+    auto state = states.begin();
+    for (int slot = 1; slot <= kStateSlots; slot++) {
+        const bool used = state != states.end() && state->slot == slot && !state->previous;
+        if (used)
+            text += state_row(slot, &*state++, can_save);
+        else if (can_save)
+            text += state_row(slot, nullptr, true);
+        if (state != states.end() && state->slot == slot)
+            text += state_row(slot, &*state++, false);
+    }
+    return text;
+}
+
 std::string Pages::saves_page() {
-    std::string text;
+    std::string text = states_section() + "<div class=\"heading\">Copies of the save</div>";
     for (const Option& option : options())
         if (option.page == Page::Saves)
             text += row(std::string(option.key), std::string(option.label), false);
@@ -379,7 +447,6 @@ std::string Pages::saves_page() {
         return text + "<p class=\"soft path\">The launcher shows the copies of the save.</p>";
     if (!m_host.in_game_window())
         text += button("backup", "Back up now", "small");
-    text += "<div class=\"heading\">Copies</div>";
     const std::vector<SaveCopy> copies = m_host.save_copies();
     if (copies.empty())
         text += "<p class=\"soft\">There are no copies yet.</p>";
@@ -505,6 +572,19 @@ void Pages::activate(Rml::Element* item) {
     } else if (action == "restart") {
         ask("Restart the game?", "Everything since the last save in the game is lost.",
             {{"Restart", [this] { m_host.restart(); }}, {"Cancel", {}}});
+    } else if (action == "save-state") {
+        ask_save(std::atoi(argument.c_str()));
+    } else if (action == "load-state" || action == "delete-state") {
+        for (const SavedState& state : m_host.states().list())
+            if (state.file.filename() == argument) {
+                if (action == "load-state")
+                    ask_load(state);
+                else
+                    ask_delete(state);
+                return;
+            }
+        refresh_states(argument);
+        notify("This state is not there any more.");
     } else if (action == "backup") {
         m_host.back_up();
     } else if (action == "restore") {
@@ -517,6 +597,47 @@ void Pages::activate(Rml::Element* item) {
                 (m_host.in_game() ? " The game starts again, and everything since its last save is lost." : ""),
             {{"Restore", [this, argument] { m_host.restore(argument); }}, {"Cancel", {}}});
     }
+}
+
+/** Saves a state to the slot, after a question when it holds one. */
+void Pages::ask_save(int slot) {
+    const std::vector<SavedState> states = m_host.states().list();
+    const auto held = std::find_if(states.begin(), states.end(),
+                                   [slot](const SavedState& state) { return state.slot == slot && !state.previous; });
+    if (held == states.end()) {
+        m_host.save_state(slot);
+        return;
+    }
+    ask("Save over this state?",
+        "The state of " + held->time + " stays as the one before, in place of an earlier one kept there.",
+        {{"Save", [this, slot] { m_host.save_state(slot); }}, {"Cancel", {}}});
+}
+
+/** Loads a state, after a question when that ends a game in progress. */
+void Pages::ask_load(const SavedState& state) {
+    if (!m_host.in_game() || m_host.waiting()) {
+        m_host.load_state(state);
+        return;
+    }
+    ask("Load this state?",
+        "The game goes on from " + state.time +
+            ". What you did since your last save in the game or save state is lost.",
+        {{"Load", [this, state] { m_host.load_state(state); }}, {"Cancel", {}}});
+}
+
+/** Asks before a state is deleted. */
+void Pages::ask_delete(const SavedState& state) {
+    ask("Delete this state?",
+        "The state of " + state.time + " in slot " + std::to_string(state.slot) +
+            (state.previous ? ", kept from before the last save there," : "") + " cannot be brought back.",
+        {{"Delete",
+          [this, state] {
+              std::string reason;
+              const bool removed = States::remove(state, reason);
+              refresh_states(state.file.filename().string());
+              notify(removed ? "The state was deleted." : "The state was not deleted: " + reason + ".");
+          }},
+         {"Cancel", {}}});
 }
 
 void Pages::ask(const std::string& title, const std::string& text, std::vector<Answer> answers, bool first) {
@@ -610,6 +731,36 @@ void Pages::move(int direction) {
         activate(item);
 }
 
+void Pages::move_line(int direction) {
+    const Rml::ElementList list = items(kContent);
+    const auto at = std::find(list.begin(), list.end(), focused_item());
+    if (at == list.end()) {
+        move(direction);
+        return;
+    }
+    const auto on_line = [](Rml::Element* line) {
+        return [line](Rml::Element* item) { return line_of(item) == line; };
+    };
+    const auto first = std::find_if(list.begin(), list.end(), on_line(line_of(*at)));
+    const auto next = std::find_if_not(at, list.end(), on_line(line_of(*at)));
+    if (direction > 0 && next != list.end())
+        focus(*next);
+    else if (direction < 0 && first != list.begin())
+        focus(*std::find_if(list.begin(), list.end(), on_line(line_of(*(first - 1)))));
+}
+
+bool Pages::move_in_line(int direction) {
+    const Rml::ElementList list = items(kContent);
+    const auto at = std::find(list.begin(), list.end(), focused_item());
+    if (at == list.end() || (direction < 0 ? at == list.begin() : at + 1 == list.end()))
+        return false;
+    Rml::Element* next = *(at + direction);
+    if (line_of(next) != line_of(*at))
+        return false;
+    focus(next);
+    return true;
+}
+
 void Pages::press(PageKey key) {
     if (m_controls.capturing())
         return;
@@ -619,17 +770,20 @@ void Pages::press(PageKey key) {
     const bool is_row = inside && item->HasAttribute("option");
     switch (key) {
     case PageKey::Up:
-        move(-1);
+    case PageKey::Down: {
+        const int direction = key == PageKey::Down ? 1 : -1;
+        if (inside)
+            move_line(direction);
+        else
+            move(direction);
         break;
-    case PageKey::Down:
-        move(1);
-        break;
+    }
     case PageKey::Left:
         if (asking)
             move(-1);
         else if (is_row)
             change(item, -1, false);
-        else if (inside)
+        else if (inside && !move_in_line(-1))
             focus(items(kTabs)[m_page]);
         break;
     case PageKey::Right:
@@ -637,7 +791,9 @@ void Pages::press(PageKey key) {
             move(1);
         } else if (is_row) {
             change(item, 1, false);
-        } else if (!inside) {
+        } else if (inside) {
+            move_in_line(1);
+        } else {
             const Rml::ElementList content = items(kContent);
             if (!content.empty())
                 focus(content.front());
@@ -680,8 +836,11 @@ void Pages::ProcessEvent(Rml::Event& event) {
     if (event.GetId() == Rml::EventId::Keydown) {
         const auto pressed = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
         const bool shift = event.GetParameter<int>("shift_key", 0) != 0;
-        const PageKey key = pressed == Rml::Input::KI_TAB ? (shift ? PageKey::Up : PageKey::Down) : key_of(pressed);
-        if (key != PageKey::None) {
+        const PageKey key = key_of(pressed);
+        if (pressed == Rml::Input::KI_TAB) {
+            event.StopPropagation();
+            move(shift ? -1 : 1);
+        } else if (key != PageKey::None) {
             event.StopPropagation();
             press(key);
         }

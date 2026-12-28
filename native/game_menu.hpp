@@ -23,6 +23,15 @@ struct GameMenuActions {
     std::function<void(std::string_view key, const std::string& value)> apply;
     /** Reads the bindings file again and puts it into force. */
     std::function<void()> reload_controls;
+    /** The game that runs; empty while that is not known yet. */
+    std::function<std::string()> disc_id;
+    /** Saves a state to the slot once the game goes on. Returns why that is refused, else an empty text. */
+    std::function<std::string(int slot)> save_state;
+    /**
+     * Loads the state in file once the game goes on and makes slot the current one, unless it is 0. starting tells that
+     * the game may still be starting. Returns why that is refused, else an empty text.
+     */
+    std::function<std::string(const std::string& file, int slot, bool starting)> load_state;
     /** Ends the run. */
     std::function<void()> quit;
 };

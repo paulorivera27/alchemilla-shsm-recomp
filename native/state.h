@@ -8,6 +8,9 @@
 extern "C" {
 #endif
 
+/** The number of slots; they count from 1. */
+#define STATE_SLOTS 9
+
 /** True while a save or a load is asked for; the run loop then calls state_poll between two steps. */
 extern bool g_state_wanted;
 
@@ -16,7 +19,8 @@ extern bool g_state_wanted;
  * THAWMERE_STATE_LOAD, a state file to go on from once the game has started its libraries, and THAWMERE_STATE_SAVE,
  * "retrace:file", a state to save at the first quiet moment from that retrace on.
  *
- * States are files in $XDG_DATA_HOME/Thawmere/states (else ~/.local/share/Thawmere/states), one per slot, 1 to 9. A
+ * States are files in $XDG_DATA_HOME/Thawmere/states (else ~/.local/share/Thawmere/states): <game ID>-<slot>.state, and
+ * <game ID>-<slot>-before.state for the one the slot held before. launcher/states.hpp lists them by these names. A
  * state holds the console's memory and the state of every native library; it holds no save files, which stay as they
  * are.
  */
@@ -33,6 +37,25 @@ void state_request_load(void);
 
 /** Goes to the next slot, 1 after 9, and shows its number. */
 void state_next_slot(void);
+
+/**
+ * As state_request_save, but to this slot, which becomes the current one. Returns false, and keeps the slot, when it is
+ * refused.
+ */
+bool state_request_save_slot(uint32_t slot);
+
+/**
+ * Asks for a load from the file at path and makes slot the current one, unless it is 0. A patient load goes on trying
+ * while the game is still starting, as THAWMERE_STATE_LOAD does. Returns false, and keeps the slot, when the file
+ * cannot be used or while another load or a save to a slot waits.
+ */
+bool state_request_load_file(const char* path, uint32_t slot, bool patient);
+
+/** The last text shown to the player about a state; empty before the first. */
+const char* state_last_notice(void);
+
+/** The game the states belong to; empty before state_init. */
+const char* state_disc_id(void);
 
 /**
  * Carries out what is asked for when the moment is quiet: nothing runs or waits that a state cannot hold. It tries

@@ -9,6 +9,7 @@
 #include "paths.hpp"
 #include "request.hpp"
 #include "settings.hpp"
+#include "state.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
@@ -24,6 +25,8 @@
 namespace {
 
 using namespace launcher;
+
+static_assert(kStateSlots == STATE_SLOTS);
 
 /** Where the runner finds the game when no other folder is given; the runner itself is this program. */
 GamePaths game_paths() {
@@ -86,6 +89,9 @@ class GameMenu : private PageHost {
     bool can_restart() const override { return !m_importing && !m_request_file.empty(); }
     void restart() override { end_with({RequestKind::Restart, {}}); }
     void restore(const std::string& name) override;
+    States states() override { return States(states_folder(), m_actions.disc_id()); }
+    void load_state(const SavedState& state) override;
+    void save_state(int slot) override;
 
     void take(MenuStep step);
     void end_with(const Request& request);
@@ -110,6 +116,8 @@ class GameMenu : private PageHost {
     bool m_importing;
     /** True until the first Play of a menu that was open from the start. */
     bool m_waiting;
+    /** True once the pages have been told that the game is known. */
+    bool m_game_known = false;
     /** True while the pages handle a key of the gamepad. */
     bool m_gamepad = false;
 };
@@ -160,6 +168,22 @@ void GameMenu::end_import() {
         set_open(false);
 }
 
+void GameMenu::load_state(const SavedState& state) {
+    const std::string problem = m_actions.load_state(state.file.string(), state.previous ? 0 : state.slot, m_waiting);
+    if (problem.empty())
+        play();
+    else
+        m_pages.notify(problem);
+}
+
+void GameMenu::save_state(int slot) {
+    const std::string problem = m_actions.save_state(slot);
+    if (problem.empty())
+        set_open(false);
+    else
+        m_pages.notify(problem);
+}
+
 void GameMenu::restore(const std::string& name) {
     if (m_importing)
         m_pages.notify("A copy can be restored once the game's files are there.");
@@ -188,6 +212,10 @@ bool GameMenu::event(const SDL_Event& event) {
 }
 
 bool GameMenu::repeat() {
+    if (!m_game_known && !m_actions.disc_id().empty()) {
+        m_game_known = true;
+        m_pages.game_known();
+    }
     m_pages.press(m_pad.repeat(SDL_GetTicks()));
     m_pages.tick();
     return m_pad.held();
