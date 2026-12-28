@@ -27,7 +27,8 @@ static void check_switch(bool (*option)(void), const char* name, const char* sta
                          const char* what) {
     const char* const off[] = {NULL, "", standard, " ", "2", "-1", "01", "on", "true", "AREA", "Fullscreen", "area "};
     for (size_t i = 0; i < COUNT(off); i++)
-        check(!switch_of(option, name, off[i]), what);
+        if (!off[i] || strcmp(off[i], chosen) != 0)
+            check(!switch_of(option, name, off[i]), what);
     check(switch_of(option, name, chosen), what);
     set(name, NULL);
 }
@@ -107,6 +108,8 @@ static void read_all(void) {
     (void)player_area_scaling();
     (void)player_edge_smoothing();
     (void)player_multisampling();
+    (void)player_texture_pack();
+    (void)player_texture_dumps();
     (void)player_sharpening();
     (void)player_gamma();
     (void)player_film_grain();
@@ -131,6 +134,8 @@ int main(void) {
         {"THAWMERE_VOLUME", "50"},
         {"THAWMERE_ANTIALIASING", "fxaa"},
         {"THAWMERE_MSAA", "4x"},
+        {"THAWMERE_TEXTURES", "on"},
+        {"THAWMERE_TEXTURE_DUMPS", "1"},
         {"THAWMERE_SHARPENING", "50"},
         {"THAWMERE_GAMMA", "120"},
         {"THAWMERE_FILM_GRAIN", "50"},
@@ -149,6 +154,8 @@ int main(void) {
     check_switch(player_fps_counter, "THAWMERE_FPS", "0", "1", "D4 no counter unless 1");
     check_switch(player_edge_smoothing, "THAWMERE_ANTIALIASING", "off", "fxaa", "D5 no edge smoothing unless fxaa");
     check_switch(player_multisampling, "THAWMERE_MSAA", "off", "4x", "D6 one sample unless 4x");
+    check_switch(player_texture_pack, "THAWMERE_TEXTURES", "off", "on", "D7 no texture pack unless on");
+    check_switch(player_texture_dumps, "THAWMERE_TEXTURE_DUMPS", "0", "1", "D8 no texture dumps unless 1");
 
     check(menu_is(NULL, PLAYER_MENU_OFF) && menu_is("", PLAYER_MENU_OFF) && menu_is("0", PLAYER_MENU_OFF),
           "M1 no menu");

@@ -115,12 +115,12 @@ another build of the runner.
   `launcher/disc_font.hpp` and `launcher/disc_sound.hpp` describe them.
 - **Menu in the game:** Escape or a gamepad's Guide button pauses the game and shows the same pages over it; Resume,
   Escape, Guide or the gamepad's right button go on with the game. Display mode, VSync, the FPS counter, render size,
-  output scaling, field of view, multisampling, anti-aliasing, sharpening, gamma, film grain and the volume change at
-  once. The other settings of the game are saved and count from its next start, which their rows say; "Restart the game"
-  on their page does that. Those of the Saves page count when the game ends. F11 also changes the display mode shown
-  there, which is saved with the next change. "Restore" on the Saves page closes the game, puts the copy back and starts
-  the game again; "Back up now" is only in the launcher's own window (`--window`). The launcher switches the menu on
-  with `THAWMERE_MENU=start` (`1` from its own window), unless that variable is already set.
+  output scaling, field of view, multisampling, anti-aliasing, sharpening, gamma, film grain, the texture pack and the
+  volume change at once. The other settings of the game are saved and count from its next start, which their rows say;
+  "Restart the game" on their page does that. Those of the Saves page count when the game ends. F11 also changes the
+  display mode shown there, which is saved with the next change. "Restore" on the Saves page closes the game, puts the
+  copy back and starts the game again; "Back up now" is only in the launcher's own window (`--window`). The launcher
+  switches the menu on with `THAWMERE_MENU=start` (`1` from its own window), unless that variable is already set.
 - **Controls:** the page changes the profiles `keyboard` and `gamepad` of the bindings file (`THAWMERE_INPUT`, else
   `input.ini`; see "Bindings file"), and a running game takes a change at once. "Motions on the back" and
   "Tilt on the back" are arrangements for a gamepad whose back buttons act as the stick clicks; the page says what they
@@ -134,9 +134,21 @@ another build of the runner.
 - The settings are in `$XDG_CONFIG_HOME/Thawmere/settings.ini` (else `~/.config/Thawmere/settings.ini`). A value that is
   not valid is reported on stderr and the default used. The controller bindings stay in `input.ini`.
 - The presets of the Graphics page set the render size, the output scaling and the texture filtering, nothing else,
-  except that Original also switches multisampling, anti-aliasing and sharpening off, shows all of the film grain and
-  sets the field of view back to 100: Original 480p, smooth, 4x; Standard (the default) 1080p, smooth, 16x; High 1440p,
-  area, 16x; Ultra 2160p, area, 16x.
+  except that Original also switches multisampling, anti-aliasing, sharpening and the texture pack off, shows all of the
+  film grain and sets the field of view back to 100: Original 480p, smooth, 4x; Standard (the default) 1080p, smooth,
+  16x; High 1440p, area, 16x; Ultra 2160p, area, 16x.
+- **Texture pack:** with the option on, pictures in the folder `$XDG_DATA_HOME/Thawmere/textures` (else
+  `~/.local/share/Thawmere/textures`, made the first time) are shown in place of the game's own textures. Subfolders and
+  links to folders count too. The files are PNG or DDS and have the names Dolphin gives its texture dumps,
+  `tex1_<width>x<height>_<hash>_<format>`, with `_m` after the size or not, and for a texture with a palette a second
+  hash before the format; the size is that of the original, the picture can be larger. The smaller versions of a texture
+  for surfaces far away are in the same DDS file or in files with `_mip1`, `_mip2` and so on after the name; without
+  them a large picture can flicker in the distance. The files are read while the game runs: until one is ready the
+  original is shown. Where a file cannot be used the original stays, and up to 20 such files are reported on stderr. The
+  textures of a scene must fit in the memory of the graphics card. Switching the option off and on reads the folder
+  again. Textures the game draws itself while it runs, and movies, stay as they are. The game reads parts of its picture
+  back, so with other textures small random things, such as where a snowflake is, can differ. No pack is part of this
+  repository.
 - The runner's output goes to `$XDG_STATE_HOME/Thawmere/game.log` (else `~/.local/state/Thawmere/game.log`); the log of
   the run before is kept as `game.log.previous`.
 - **Backups:** the game's save folder is copied before the game starts and after it closes, unless it has not changed
@@ -256,8 +268,8 @@ Environment variables. Rows are grouped by area; the Details section after the t
   `THAWMERE_GX_BYNAME` is a switch whose default depends on the mode (see Details).
 - `THAWMERE_GX`, `THAWMERE_ASPECT`, `THAWMERE_PICTURE_WIDTH`, `THAWMERE_PACE`, `THAWMERE_RES` and the settings of the
   Window table, `THAWMERE_ANISOTROPY`, `THAWMERE_SCALING`, `THAWMERE_FOV`, `THAWMERE_MSAA`, `THAWMERE_ANTIALIASING`,
-  `THAWMERE_SHARPENING`, `THAWMERE_GAMMA`, `THAWMERE_FILM_GRAIN` and `THAWMERE_VOLUME` list their values: any
-  other value is reported and the default is used.
+  `THAWMERE_SHARPENING`, `THAWMERE_GAMMA`, `THAWMERE_FILM_GRAIN`, `THAWMERE_TEXTURES`, `THAWMERE_TEXTURE_DUMPS` and
+  `THAWMERE_VOLUME` list their values: any other value is reported and the default is used.
 - `THAWMERE_LANGUAGE`, `THAWMERE_SOUND` and `THAWMERE_SCREENSAVER` take one of their listed words exactly, in lower
   case: any other value is reported and ignored, so the stored setting (see Details, `SYSCONF`) is used if it holds a
   valid one, else the default.
@@ -405,6 +417,8 @@ picture width.
 | `THAWMERE_SHARPENING` | `0` to `100` | With `THAWMERE_GX=aurora`: contrast adaptive sharpening at the window's size, in percent (default `0`, off); it also makes the film grain stronger |
 | `THAWMERE_GAMMA` | `50` to `200` | With `THAWMERE_GX=aurora`: a gamma exponent times 100 (default `100`, unchanged): each colour from 0 to 1 is raised to 100 divided by this number, so above 100 dark places become brighter, below 100 darker; black and white stay |
 | `THAWMERE_FILM_GRAIN` | `0` to `100` | With `THAWMERE_GX=aurora` in the by-name mode: how much of the game's own film grain is drawn, in percent (default `100`, the original). Screenshots show it too. It needs the function name `film_grain_draw` in the verified map; without it the grain keeps its strength and the start says so |
+| `THAWMERE_TEXTURES` | `off\|on` | With `THAWMERE_GX=aurora`: `on` shows the pictures of the texture pack folder in place of the game's own textures (default `off`); see "Texture pack" |
+| `THAWMERE_TEXTURE_DUMPS` | `0\|1` | With `THAWMERE_GX=aurora`: `1` writes each texture that stays in use for half a second to `$XDG_DATA_HOME/Thawmere/texture_dumps` (else `~/.local/share/Thawmere/texture_dumps`) as a DDS file with the name its replacement needs, to start a texture pack from (default `0`). They are the original's own pictures: keep them to yourself, and do not put them in this repository |
 
 ### Pacing
 

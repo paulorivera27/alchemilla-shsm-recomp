@@ -60,6 +60,12 @@ bool player_area_scaling(void);
 /** THAWMERE_MSAA: true for 4x, false for off (the default). */
 bool player_multisampling(void);
 
+/** THAWMERE_TEXTURES: true for on, false for off (the default). */
+bool player_texture_pack(void);
+
+/** THAWMERE_TEXTURE_DUMPS: true for 1, false for 0 (the default). */
+bool player_texture_dumps(void);
+
 /** THAWMERE_ANTIALIASING: true for fxaa, false for off (the default). */
 bool player_edge_smoothing(void);
 

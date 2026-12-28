@@ -100,6 +100,14 @@ bool player_multisampling(void) {
     return read_choice("THAWMERE_MSAA", "off", "4x");
 }
 
+bool player_texture_pack(void) {
+    return read_choice("THAWMERE_TEXTURES", "off", "on");
+}
+
+bool player_texture_dumps(void) {
+    return read_choice("THAWMERE_TEXTURE_DUMPS", "0", "1");
+}
+
 bool player_edge_smoothing(void) {
     return read_choice("THAWMERE_ANTIALIASING", "off", "fxaa");
 }

@@ -2,6 +2,7 @@
 #include "gx_aurora.h"
 
 #include "game_menu.hpp"
+#include "texture_pack.hpp"
 
 extern "C" {
 #include "dvd.h"
@@ -974,6 +975,13 @@ void set_finish(const AuroraPictureFinish& finish) {
     aurora_set_picture_finish(&g_finish);
 }
 
+/** Switches the texture pack on or off and tells the player. */
+void set_texture_pack(bool on) {
+    const std::string text = texture_pack_set(on);
+    std::printf("[gx] %s\n", text.c_str());
+    gx_aurora_notice(text.c_str());
+}
+
 /** Puts an option of the menu that applies at once into force; the values are those of the launcher's settings. */
 void apply_option(std::string_view key, const std::string& value) {
     std::printf("[menu] %.*s = %s\n", static_cast<int>(key.size()), key.data(), value.c_str());
@@ -989,6 +997,8 @@ void apply_option(std::string_view key, const std::string& value) {
         VISetFrameBufferScale(picture_scale_of(value.c_str()));
     else if (key == "graphics.msaa")
         aurora_set_msaa(value == "4x" ? 4 : 1);
+    else if (key == "graphics.pack")
+        set_texture_pack(value == "on");
     else if (key == "graphics.antialiasing")
         set_finish({value == "fxaa", g_finish.sharpness, g_finish.gamma});
     else if (key == "graphics.sharpening")
@@ -1208,6 +1218,7 @@ bool open_window(std::optional<GameMenuStart> start) {
     config.vsync = player_vsync();
     config.maxTextureAnisotropy = player_anisotropy();
     config.msaa = player_multisampling() ? 4 : 1;
+    config.allowTextureDumps = player_texture_dumps();
     config.logCallback = on_log;
     config.logLevel = LOG_WARNING;
     config.mem1Size = 0;
@@ -1299,6 +1310,8 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
                 static_cast<float>(player_gamma()) / 100.f});
     gx_hooks_set_film_grain(static_cast<float>(player_film_grain()) / 100.f);
     camera_set_view_scale(static_cast<float>(player_field_of_view()) / 100.f);
+    if (player_texture_pack())
+        set_texture_pack(true);
     g_fps.shown = player_fps_counter();
     const bool wide = sc_aspect_wide();
     picture_init(wide);

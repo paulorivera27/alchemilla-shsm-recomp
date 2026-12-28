@@ -19,10 +19,10 @@ namespace {
 constexpr std::string_view kLastWindowKey = "display.last_window";
 constexpr std::string_view kMenuVariable = "THAWMERE_MENU";
 constexpr std::string_view kFromSettingsVariable = "THAWMERE_MENU_OPTIONS";
-constexpr std::array<std::string_view, 12> kAtOnce = {"display.mode",          "display.vsync",       "display.fps",
-                                                      "graphics.scaling",      "graphics.resolution", "graphics.msaa",
-                                                      "graphics.antialiasing", "graphics.sharpening", "graphics.gamma",
-                                                      "graphics.grain",        "graphics.fov",        "audio.volume"};
+constexpr std::array<std::string_view, 13> kAtOnce = {
+    "display.mode",        "display.vsync",  "display.fps",    "graphics.scaling", "graphics.resolution",
+    "graphics.msaa",       "graphics.gamma", "graphics.grain", "graphics.fov",     "graphics.antialiasing",
+    "graphics.sharpening", "graphics.pack",  "audio.volume"};
 constexpr std::array<std::string_view, 3> kNewWindow = {"display.window", "display.backend", "graphics.filtering"};
 
 /** Reads text as a whole decimal number. */
@@ -197,6 +197,14 @@ const std::vector<Option>& options() {
          "100",
          {},
          {0, 100, 10}},
+        {"graphics.pack",
+         "THAWMERE_TEXTURES",
+         Page::Graphics,
+         "Texture pack",
+         "Shows the pictures in the folder Thawmere/textures of your data folder (normally ~/.local/share) in place of "
+         "the game's own textures. They appear as they load.",
+         "off",
+         {{"off", "Off"}, {"on", "On"}}},
         {"audio.volume",
          "THAWMERE_VOLUME",
          Page::Audio,
@@ -280,7 +288,8 @@ const std::vector<Preset>& presets() {
           {"graphics.msaa", "off"},
           {"graphics.antialiasing", "off"},
           {"graphics.sharpening", "0"},
-          {"graphics.grain", "100"}}},
+          {"graphics.grain", "100"},
+          {"graphics.pack", "off"}}},
         {"standard",
          "Standard",
          {{"graphics.resolution", "1080p"}, {"graphics.scaling", "smooth"}, {"graphics.filtering", "16"}}},
