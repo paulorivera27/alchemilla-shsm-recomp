@@ -1,0 +1,67 @@
+# Troubleshooting
+
+## Where to look first
+
+| File | Contents |
+|---|---|
+| `~/.local/state/Thawmere/game.log` | Output of the last game started from the launcher; `game.log.previous` is the one before |
+| `~/.local/state/Thawmere/disc.log` | Output of the last disc import |
+| `~/.config/Thawmere/settings.ini` | The settings of the menu |
+| `~/.config/Thawmere/input.ini` | The controls |
+| `~/.local/share/Thawmere/` | Save storage (`nand`), save states (`states`), copies of the save (`backups`) and texture packs (`textures`) |
+
+With `XDG_STATE_HOME`, `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, the files are in the folder `Thawmere` there.
+
+## The build
+
+| Problem | What to do |
+|---|---|
+| "no disc image in private/" | Put your dump in `private/`, or pass its path to `scripts/extract-disc.sh` |
+| "is not a readable disc image" | The file is damaged or not one of the kinds listed in [Building](building.md#other-scripts) |
+| `nodtool` cannot be downloaded | Install it yourself and name it in `NODTOOL` |
+| CMake does not find a library | Install the packages under [Dependencies](building.md#dependencies) |
+| The submodule folder is empty | `git submodule update --init --recursive` |
+| The first build takes too long | `MODULES=0 scripts/build-linux.sh` makes a slower game module in less time |
+
+## The game does not start
+
+The launcher lists what is missing instead of the Play button.
+
+| Message | What to do |
+|---|---|
+| "The game program is missing", "The compiled game is missing" | Run `scripts/build-linux.sh` |
+| "The game's maps are missing" | Put the named files in `private/maps/`; they are [not part of the disc or of this repository](running.md#files-the-runner-reads) |
+| "The game's files are missing" or "incomplete" | Select your disc image on the Play page, or remove the folder the message names |
+| "There are several games in private/extracted" | Keep one of the folders it names |
+| "The game is already running" | Close the other game, or the program that has the save folder open |
+
+If the window does not open at all, check that your graphics driver supports Vulkan.
+
+## The game runs badly
+
+- **Low frame rate:** on the Graphics page, first switch Multisampling off, then lower Render size and set Shadow
+  resolution to Automatic or 512. The FPS counter is on the Display page.
+- **A short hitch when you enter another area** is a known limit.
+- **The game stands still while its window is hidden:** switch VSync off.
+- **A texture pack is slow or runs out of memory:** the textures of a scene must fit in the graphics card's memory; use a
+  smaller pack or switch the option off.
+- **The game ignores a setting:** the row says when a change counts from the next start, or when an environment variable
+  sets it.
+- **A button does nothing:** look at the Controls page; "Back to the defaults" there restores the original layout.
+
+## The save
+
+The launcher copies the save before and after each session, unless Automatic backups is off. "Restore" on the Saves page brings a copy back and keeps a
+copy of the present save first.
+
+## Reporting a problem
+
+Say what you did, what happened and what you expected, and add:
+
+- the commit you built (`git rev-parse --short HEAD`), your distribution, graphics card and driver version
+- the settings that differ from the defaults
+- the message the launcher shows, and the lines of `game.log` that start with `error:` or `stop reason`
+
+**Never attach** the whole `game.log`, disc images, extracted files, map files, save states, game modules, pictures or sound of the game.
+They contain the game's own data; the log holds
+addresses and text of the game.

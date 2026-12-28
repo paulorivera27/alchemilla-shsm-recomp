@@ -1,4 +1,21 @@
+<div align="center">
+
 # Thawmere
+
+A native Linux recompilation of a Wii game, built from your own disc
+
+![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-4c6a92?style=flat-square)
+![Platform: Linux x86-64](https://img.shields.io/badge/platform-Linux%20x86--64-4c6a92?style=flat-square)
+![Graphics: Vulkan](https://img.shields.io/badge/graphics-Vulkan-4c6a92?style=flat-square)
+![Language: C and C++](https://img.shields.io/badge/language-C%20%7C%20C%2B%2B-4c6a92?style=flat-square)
+![Status: playable](https://img.shields.io/badge/status-playable-5f8a6b?style=flat-square)
+
+[Quick start](#quick-start) · [Status](#status) · [Controls](#controls) · [FAQ](#faq) ·
+[Troubleshooting](docs/troubleshooting.md) · [Documentation](#documentation)
+
+</div>
+
+---
 
 **Thawmere runs *Silent Hill: Shattered Memories* (Wii) as a native Linux program.** It is a static recompilation: the
 game's PowerPC code is translated to C ahead of time, compiled for your processor, and linked with native replacements
@@ -12,11 +29,11 @@ today.
 > encryption key in it. You need a copy of the game that you dumped from a disc you own.
 
 > [!NOTE]
-> **Status: playable, in development.** The game starts, saves, loads and plays with mouse and keyboard or a gamepad. A
-> disc image alone is not enough to build it today: see [What you need](#what-you-need).
+> **A disc image alone is not enough to build it today.** See [What you need](#what-you-need).
 
 ## Contents
 
+- [Status](#status)
 - [What makes it different](#what-makes-it-different)
 - [Features](#features)
 - [How it works](#how-it-works)
@@ -24,12 +41,38 @@ today.
 - [Quick start](#quick-start)
 - [Controls](#controls)
 - [Known limits](#known-limits)
+- [FAQ](#faq)
 - [Documentation](#documentation)
 - [Repository layout](#repository-layout)
+- [Contributing](#contributing)
 - [Use of AI tools](#use-of-ai-tools)
 - [Legal](#legal)
 - [Credits](#credits)
 - [License](#license)
+
+## Status
+
+Playable, in development.
+
+| | |
+|---|---|
+| ✅ Start and play | The game starts and can be played in 3D from its menu on |
+| ✅ Picture | Up to 4K, with the options under [Features](#features) |
+| ✅ Sound | Music, voices, effects and the Wii Remote's speaker |
+| ✅ Controls | Mouse and keyboard, or a gamepad |
+| ✅ Saves | The game's own saves, save states and automatic copies |
+| ❌ Real Wii Remotes, motion sensors of a gamepad | Not supported |
+| ❌ Other releases of the game, other systems | Not supported |
+
+It is developed on this computer. These are not minimum requirements; other hardware has not been tried.
+
+| | |
+|---|---|
+| Processor | AMD Ryzen 7 7800X3D |
+| Memory | 32 GB |
+| Graphics | AMD Radeon RX 580 with 8 GB of memory, Mesa's Vulkan driver |
+| System | Arch Linux, Wayland (Hyprland) |
+| Controls | Mouse and keyboard, 8BitDo gamepad |
 
 ## What makes it different
 
@@ -159,6 +202,37 @@ and the format of the bindings file, is in [Controls](docs/controls.md).
 - With VSync on, some graphics drivers stop the game while its window is hidden.
 - With multisampling on, small details, such as where a character looks, can differ from the original.
 
+## FAQ
+
+**Is it an emulator?**
+No. The game's code is translated and compiled before you play, and most of the console's system libraries are replaced
+with native code. Its operating system library is mostly the game's own code, recompiled, and a few parts still follow
+the hardware; see [What makes it different](#what-makes-it-different).
+
+**Is it a decompilation?**
+No. The game's source code is not reconstructed. The translated code is made for the compiler, not for people to read.
+
+**Where do I get the game?**
+From a disc you own. This project does not provide the game or links to it.
+
+**Why do I have to build it myself?**
+The compiled game module contains the game's code, so it cannot be shared. Your computer makes it from your disc.
+
+**Which release of the game works?**
+Only the USA release.
+
+**Where are my saves and settings?**
+Saves are in `~/.local/share/Thawmere` and settings in `~/.config/Thawmere`. A new build leaves both alone.
+
+**Can I use texture packs?**
+Yes, PNG and DDS packs with the file names Dolphin uses. [Launcher](docs/launcher.md) says where they go.
+
+**Will it run on Windows, macOS or a handheld?**
+Only Linux on x86-64 is supported.
+
+**It does not start, or runs slowly. What now?**
+[Troubleshooting](docs/troubleshooting.md) lists common problems, where the logs are and what a report needs.
+
 ## Documentation
 
 | Page | Contents |
@@ -168,6 +242,7 @@ and the format of the bindings file, is in [Controls](docs/controls.md).
 | [Launcher](docs/launcher.md) | The menu, disc import, save states, backups, texture packs |
 | [Controls](docs/controls.md) | Default layouts and the bindings file |
 | [Settings](docs/settings.md) | Every environment variable |
+| [Troubleshooting](docs/troubleshooting.md) | Common problems, logs, how to report one |
 | [Running the game directly](docs/running.md) | Command line, files the runner reads and their formats |
 | [Reuse and provenance](REUSE.md) | Origin and licence of the code |
 
@@ -183,6 +258,11 @@ and the format of the bindings file, is in [Controls](docs/controls.md).
 | `scripts/` | Build, tests, disc extraction and the commit guard |
 | `tests/` | Unit tests on synthetic data |
 | `docs/` | Documentation |
+
+## Contributing
+
+Reports and changes are welcome. [Contributing](CONTRIBUTING.md) has the rules; the first one is that no data of the
+game may be part of them.
 
 ## Use of AI tools
 
