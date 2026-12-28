@@ -25,6 +25,8 @@ target_link_libraries(thawmere-launcher-logic PUBLIC ${AURORA_SDL3_TARGET} PRIVA
 
 add_library(thawmere-pages STATIC controls_page.cpp frost.cpp graphics_start.cpp importer.cpp pages.cpp rml.cpp)
 target_link_libraries(thawmere-pages PUBLIC thawmere-launcher-logic aurora::core PRIVATE dawn::webgpu_dawn)
+target_include_directories(thawmere-pages PRIVATE
+  "${CMAKE_SOURCE_DIR}/lib/ModernGekko/vendor/dolphin/GXRuntime/graphics/aurora/lib")
 
 add_executable(thawmere-launcher main.cpp)
 target_link_libraries(thawmere-launcher PRIVATE thawmere-pages aurora::core aurora::gx aurora::vi)

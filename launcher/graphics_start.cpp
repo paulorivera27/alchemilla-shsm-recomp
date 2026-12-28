@@ -4,6 +4,7 @@
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_video.h>
+#include <webgpu/egl_procs.hpp>
 #include <webgpu/webgpu_cpp.h>
 
 #include <algorithm>
@@ -80,7 +81,11 @@ Renderer probe(wgpu::BackendType type) {
     const wgpu::Instance instance = wgpu::CreateInstance(&descriptor);
     if (!instance)
         return Renderer::None;
+    dawn::native::opengl::RequestAdapterOptionsGetGLProc egl;
+    egl.getProc = type == wgpu::BackendType::OpenGLES ? aurora::webgpu::egl_loader() : nullptr;
+    egl.display = nullptr;
     const wgpu::RequestAdapterOptions options{
+        .nextInChain = egl.getProc ? &egl : nullptr,
         .featureLevel = wgpu::FeatureLevel::Compatibility,
         .powerPreference = wgpu::PowerPreference::HighPerformance,
         .backendType = type,

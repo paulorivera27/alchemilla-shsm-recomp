@@ -52,6 +52,13 @@ apply_set() {
   set -- "$ROOT"/patches/"$dir"/*.patch
   [ -f "$1" ] || return 0
   total=$#
+  for patch in "$@"; do
+    if ! grep -q -e '^--- a/' -e '^+++ b/' "$patch" ||
+       grep -e '^diff --git ' "$patch" | grep -qv '^diff --git a/.* b/'; then
+      echo "patches/$dir/$(basename "$patch"): paths must start with a/ and b/ (see tools/re/make_patch.sh)" >&2
+      exit 1
+    fi
+  done
   files=$(sed -n -e 's|^+++ b/||p' -e 's|^--- a/||p' "$@" | sort -u)
   done_count=-1
   for count in "$total" 0 $(seq $((total - 1)) -1 1); do
