@@ -122,6 +122,7 @@ static void read_all(void) {
     (void)player_film_grain();
     (void)player_field_of_view();
     (void)player_fps_counter();
+    (void)player_skip_intro();
     (void)player_menu();
     (void)player_volume();
 }
@@ -131,23 +132,12 @@ int main(void) {
         const char* name;
         const char* good;
     } options[] = {
-        {"THAWMERE_DISPLAY", "fullscreen"},
-        {"THAWMERE_WINDOW", "1280x720"},
-        {"THAWMERE_VSYNC", "1"},
-        {"THAWMERE_ANISOTROPY", "8"},
-        {"THAWMERE_SCALING", "area"},
-        {"THAWMERE_FPS", "1"},
-        {"THAWMERE_MENU", "start"},
-        {"THAWMERE_VOLUME", "50"},
-        {"THAWMERE_ANTIALIASING", "fxaa"},
-        {"THAWMERE_MSAA", "4x"},
-        {"THAWMERE_TEXTURES", "on"},
-        {"THAWMERE_SHADOWS", "2048"},
-        {"THAWMERE_TEXTURE_DUMPS", "1"},
-        {"THAWMERE_SHARPENING", "50"},
-        {"THAWMERE_GAMMA", "120"},
-        {"THAWMERE_FILM_GRAIN", "50"},
-        {"THAWMERE_FOV", "120"},
+        {"THAWMERE_DISPLAY", "fullscreen"}, {"THAWMERE_WINDOW", "1280x720"}, {"THAWMERE_VSYNC", "1"},
+        {"THAWMERE_ANISOTROPY", "8"},       {"THAWMERE_SCALING", "area"},    {"THAWMERE_FPS", "1"},
+        {"THAWMERE_SKIP_INTRO", "1"},       {"THAWMERE_MENU", "start"},      {"THAWMERE_VOLUME", "50"},
+        {"THAWMERE_ANTIALIASING", "fxaa"},  {"THAWMERE_MSAA", "4x"},         {"THAWMERE_TEXTURES", "on"},
+        {"THAWMERE_SHADOWS", "2048"},       {"THAWMERE_TEXTURE_DUMPS", "1"}, {"THAWMERE_SHARPENING", "50"},
+        {"THAWMERE_GAMMA", "120"},          {"THAWMERE_FILM_GRAIN", "50"},   {"THAWMERE_FOV", "120"},
     };
     for (size_t i = 0; i < COUNT(options); i++) {
         check(reports(read_all, options[i].name, "bad"), "E1 a value not listed is reported with its variable");
@@ -164,6 +154,8 @@ int main(void) {
     check_switch(player_multisampling, "THAWMERE_MSAA", "off", "4x", "D6 one sample unless 4x");
     check_switch(player_texture_pack, "THAWMERE_TEXTURES", "off", "on", "D7 no texture pack unless on");
     check_switch(player_texture_dumps, "THAWMERE_TEXTURE_DUMPS", "0", "1", "D8 no texture dumps unless 1");
+
+    check_switch(player_skip_intro, "THAWMERE_SKIP_INTRO", "0", "1", "D9 the intro stays unless 1");
 
     check(menu_is(NULL, PLAYER_MENU_OFF) && menu_is("", PLAYER_MENU_OFF) && menu_is("0", PLAYER_MENU_OFF),
           "M1 no menu");

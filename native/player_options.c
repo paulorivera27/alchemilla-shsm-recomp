@@ -143,6 +143,10 @@ uint32_t player_film_grain(void) {
     return read_range("THAWMERE_FILM_GRAIN", 0, 100, 100);
 }
 
+bool player_skip_intro(void) {
+    return read_choice("THAWMERE_SKIP_INTRO", "0", "1");
+}
+
 bool player_fps_counter(void) {
     return read_choice("THAWMERE_FPS", "0", "1");
 }

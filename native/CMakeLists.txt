@@ -51,6 +51,7 @@ add_executable(thawmere-native
   rvlax_hooks.c
   rvlax_layout.c
   sc.c
+  skip_intro.c
   sym_map.c
   system.c
   threads.c
@@ -151,6 +152,7 @@ thawmere_add_test(gx CORE gx/gx_test.c)
 thawmere_add_test(gx-sync CORE gx/sync_test.c gx_sync.c gxfifo.c)
 thawmere_add_test(locked-cache CORE locked_cache/locked_cache_test.c locked_cache.c)
 thawmere_add_test(mesh CORE mesh/mesh_test.c mesh.c mesh_layout.c)
+thawmere_add_test(skip-intro skip_intro/skip_intro_test.c skip_intro.c)
 thawmere_add_test(stm CORE stm/stm_test.c stm.c)
 thawmere_add_test(report CORE system/report_test.c system.c)
 thawmere_add_test(gx-shadow gx_shadow/shadow_test.cpp gx_shadow.cpp)

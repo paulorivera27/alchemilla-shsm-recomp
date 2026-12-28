@@ -84,6 +84,9 @@ uint32_t player_field_of_view(void);
 /** THAWMERE_FILM_GRAIN: 0 to 100 percent of the game's own film grain; default 100. */
 uint32_t player_film_grain(void);
 
+/** THAWMERE_SKIP_INTRO: 0 or 1; default off. */
+bool player_skip_intro(void);
+
 /** THAWMERE_FPS: 0 or 1; default off. */
 bool player_fps_counter(void);
 

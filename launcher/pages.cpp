@@ -32,7 +32,7 @@ constexpr std::array<PageEntry, 7> kPages = {{
                  "to the picture except gamma."},
     {"Audio", "What you hear."},
     {"Controls", "What your buttons do. A change counts at once."},
-    {"System", "What the game is told about the console."},
+    {"System", "How the game starts, and what it is told about the console."},
     {"Saves", "Save states, which keep a moment of the game, and copies of your save."},
 }};
 constexpr std::size_t kPlayPage = 0;

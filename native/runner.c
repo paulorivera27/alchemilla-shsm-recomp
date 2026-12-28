@@ -30,6 +30,7 @@
 #include "realtime.h"
 #include "rvlax_hooks.h"
 #include "sc.h"
+#include "skip_intro.h"
 #include "state.h"
 #include "stm.h"
 #include "sym_map.h"
@@ -570,6 +571,19 @@ static const char* layout_path_or_default(const char* given, char* buffer, size_
     return buffer;
 }
 
+/** Leaves out the screens before the title when THAWMERE_SKIP_INTRO asks for it. */
+static void skip_intro(CPUState* cpu, const char* disc_id) {
+    if (!player_skip_intro())
+        return;
+    char path[4400];
+    char error[128];
+    const char* list = layout_path_or_default(NULL, path, sizeof(path), disc_id, "skip-intro");
+    if (skip_intro_apply(cpu, list, error, sizeof(error)))
+        printf("skip intro    : on\n");
+    else
+        fprintf(stderr, "THAWMERE_SKIP_INTRO: %s cannot be used: %s; the intro stays\n", list, error);
+}
+
 /**
  * Stops the start-up after cpu_init succeeded: closes any window and capture, releases the disc files, the symbol map,
  * the module (when handle is set), MEM2 and the CPU, whichever exist so far, and returns code.
@@ -818,6 +832,7 @@ int main(int argc, char** argv) {
     events_set_runner(guest_call);
     events_set_scheduler(sym_map_address_of(&g_rt.map, "__OSReschedule"),
                          sym_map_address_of(&g_rt.map, "OSLoadContext"));
+    skip_intro(&cpu, boot.disc_id);
     hooks_add_skips(getenv("THAWMERE_SKIP"));
     hooks_add_watches(getenv("THAWMERE_WATCH"));
     hooks_enable_log(getenv("THAWMERE_CALLS") != NULL);

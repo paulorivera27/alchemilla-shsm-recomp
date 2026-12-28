@@ -218,6 +218,13 @@ Without options the runner takes these. `<disc ID>` is the game's disc ID.
 | Graphics layout descriptor | `private/maps/<disc ID>.gx-layout` | none | Required with `THAWMERE_GX=shadow` and with `THAWMERE_GX=aurora` (the native video library needs its three render mode keys, and the by-name mode more); the headless run does not read it |
 | Controller tuning layout | `private/maps/<disc ID>.kpad-layout` | `--kpad-layout` | Read when the controller library starts; format below |
 | Mesh layout | `private/maps/<disc ID>.mesh-layout` | `--mesh-layout` | Needed for native vertex skinning; without a valid one the game skins its meshes and the report says why; format below |
+| Skip intro list | `private/maps/<disc ID>.skip-intro` | none | Read with `THAWMERE_SKIP_INTRO=1`; format below |
+
+### Skip intro list
+
+`THAWMERE_SKIP_INTRO` changes a few words of the loaded game before it starts. Each line is `address expected value`,
+in hexadecimal; `#` starts a comment. Every address must be a multiple of 4 in main memory (MEM1) and hold its expected
+word. On any fault nothing is changed, the intro stays, and stderr names the line.
 
 ### Controller tuning layout
 
@@ -411,6 +418,7 @@ picture width.
 | `THAWMERE_GX_DRAWLOG_COPY` | `<n>` | With `THAWMERE_GX_DRAWLOG`: the shot of the logged frame shows texture copy `n` of the log, counted from 0, as it is at the end of that frame, instead of the picture. Only RGBA8 colour copies can be shown; for any other copy, with the decode thread on (`THAWMERE_GX_THREAD=on`), for a logged frame at which no `THAWMERE_GX_SHOTS` shot is due, for a number past the frame's last copy, and for a value without `THAWMERE_GX_DRAWLOG`, a line is printed and the shot is the normal picture |
 | `THAWMERE_HITCH` | `<ms>` | Writes one `[hitch]` line to stderr for every frame that takes longer than `ms` milliseconds, measured from the end of one present to the end of the next, with the game's retraces signalled since the previous present (a count, not wall time) and the end time in seconds of the monotonic clock (the clock of `perf record -k CLOCK_MONOTONIC`). The frame time is split into the time between presents (the game, less the sleeps and waits that follow), the pacing and audio-queue sleeps, (with the decode thread) its waits at syncs, locked-cache DMA and window events, the decode (with the decode thread: the wait for it at the present) and the rest of the present. Then come the interval's disc reads and bytes, the pipelines Aurora finished building in it and those still queued, and the frame's draws, textures created, texture upload bytes and guest texel bytes hashed (left out, with the frame marked skipped, when no frame could be opened). The run report adds the count and the longest frame. 0 or unset is off; a value that is not a number, or over 60000, is reported and ignored |
 | `THAWMERE_ASPECT` | `16:9\|4:3` | The console's aspect setting reported to the game; when it is unset or empty the stored setting (see Details, `SYSCONF`) is used if it holds a valid one, else `16:9`; with `THAWMERE_GX=aurora` the picture keeps this aspect ratio, centred in the window, unless `THAWMERE_PICTURE_WIDTH` narrows it |
+| `THAWMERE_SKIP_INTRO` | `0\|1` | `1` leaves out the warnings, the legal notice and the publisher's film at the start, so the title comes after about 11 seconds instead of 52; the film into the title stays. Needs the skip intro list (see "Files the runner reads"); default `0` |
 | `THAWMERE_LANGUAGE` | `japanese\|english\|german\|french\|spanish\|italian\|dutch\|simplified-chinese\|traditional-chinese\|korean` | The console's language setting reported to the game; when it is unset or empty the stored setting (see Details, `SYSCONF`) is used if it holds a valid one, else `english`. A game follows it only as far as it has texts for that language; the launcher offers `english`, `french` and `spanish` |
 | `THAWMERE_SOUND` | `mono\|stereo\|surround` | The console's sound mode setting reported to the game; when it is unset or empty the stored setting is used if it holds a valid one, else `stereo` |
 | `THAWMERE_SCREENSAVER` | `on\|off` | The console's screen saver setting reported to the game; when it is unset or empty the stored setting is used if it holds a valid one, else `off`. It is reported at the end of a run and does not change the picture in the window |
