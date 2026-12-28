@@ -109,6 +109,7 @@ void test_presets(const Scratch& scratch) {
     check(settings.value(option("display.aspect")) == "4:3", "a preset leaves the aspect alone");
     settings.choose(option("graphics.scaling"), "smooth");
     check(settings.current_preset() == nullptr, "any other combination is custom");
+    settings.choose(option("graphics.msaa"), "4x");
     settings.choose(option("graphics.antialiasing"), "fxaa");
     settings.choose(option("graphics.sharpening"), "50");
     settings.choose(option("graphics.grain"), "0");
@@ -117,8 +118,10 @@ void test_presets(const Scratch& scratch) {
     settings.apply(*std::find_if(presets().begin(), presets().end(), [](const Preset& p) { return p.name == "high"; }));
     check(settings.value(option("graphics.antialiasing")) == "fxaa", "High leaves anti-aliasing alone");
     check(settings.value(option("graphics.fov")) == "125", "High leaves the field of view alone");
+    check(settings.value(option("graphics.msaa")) == "4x", "High leaves multisampling alone");
     settings.apply(presets().front());
-    check(settings.value(option("graphics.antialiasing")) == "off" &&
+    check(settings.value(option("graphics.msaa")) == "off" &&
+              settings.value(option("graphics.antialiasing")) == "off" &&
               settings.value(option("graphics.sharpening")) == "0" &&
               settings.value(option("graphics.grain")) == "100" && settings.value(option("graphics.fov")) == "100",
           "Original undoes what changes the look");
@@ -283,7 +286,7 @@ void test_session(const Scratch& scratch) {
         new_window += needs_new_window(entry);
     }
     check(new_window == 3, "each option that needs a new window exists");
-    check(at_once == 11, "each option that applies at once exists");
+    check(at_once == 12, "each option that applies at once exists");
 }
 
 } // namespace

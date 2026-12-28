@@ -57,6 +57,9 @@ uint16_t player_anisotropy(void);
 /** THAWMERE_SCALING: true for area, false for smooth (the default). */
 bool player_area_scaling(void);
 
+/** THAWMERE_MSAA: true for 4x, false for off (the default). */
+bool player_multisampling(void);
+
 /** THAWMERE_ANTIALIASING: true for fxaa, false for off (the default). */
 bool player_edge_smoothing(void);
 

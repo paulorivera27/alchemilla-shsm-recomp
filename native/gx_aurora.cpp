@@ -987,6 +987,8 @@ void apply_option(std::string_view key, const std::string& value) {
         aurora_set_resampler(value == "area" ? SAMPLER_AREA : SAMPLER_BILINEAR);
     else if (key == "graphics.resolution")
         VISetFrameBufferScale(picture_scale_of(value.c_str()));
+    else if (key == "graphics.msaa")
+        aurora_set_msaa(value == "4x" ? 4 : 1);
     else if (key == "graphics.antialiasing")
         set_finish({value == "fxaa", g_finish.sharpness, g_finish.gamma});
     else if (key == "graphics.sharpening")
@@ -1205,6 +1207,7 @@ bool open_window(std::optional<GameMenuStart> start) {
     config.startFullscreen = player_fullscreen();
     config.vsync = player_vsync();
     config.maxTextureAnisotropy = player_anisotropy();
+    config.msaa = player_multisampling() ? 4 : 1;
     config.logCallback = on_log;
     config.logLevel = LOG_WARNING;
     config.mem1Size = 0;

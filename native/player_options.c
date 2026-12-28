@@ -96,6 +96,10 @@ bool player_area_scaling(void) {
     return read_choice("THAWMERE_SCALING", "smooth", "area");
 }
 
+bool player_multisampling(void) {
+    return read_choice("THAWMERE_MSAA", "off", "4x");
+}
+
 bool player_edge_smoothing(void) {
     return read_choice("THAWMERE_ANTIALIASING", "off", "fxaa");
 }
