@@ -34,6 +34,9 @@
 #define FLICK_DISTANCE 0.08f
 #define FLICK_WINDOW_US 250000u
 #define FLICK_REST_US 120000u
+#define TAKE_DISTANCE 0.05f
+#define TAKE_ROUNDING 1e-5f
+#define TAKE_WINDOW_US 250000u
 #define CONFIG_LINE_MAX 512u
 #define CONFIG_FILE_MAX 65536u
 #define INPUTS_PER_LINE 8u
@@ -1319,9 +1322,35 @@ void host_input_mouse_button(HostInput* input, HostMouseButton button, bool down
     latch_presses(input);
 }
 
+/** Forgets the mouse's movement so far. */
+static void clear_mouse_sum(HostInput* input) {
+    input->mouse_sum[0] = input->mouse_sum[1] = 0;
+}
+
+/**
+ * Adds a mouse movement of (dx, dy) picture heights to the net movement, which starts anew TAKE_WINDOW_US after its
+ * first part; far enough, the mouse takes the pointer.
+ */
+static void move_mouse(HostInput* input, float dx, float dy) {
+    float* sum = input->mouse_sum;
+    if (input->clock_us - input->mouse_since_us >= TAKE_WINDOW_US)
+        clear_mouse_sum(input);
+    if (sum[0] == 0 && sum[1] == 0)
+        input->mouse_since_us = input->clock_us;
+    sum[0] += dx;
+    sum[1] += dy;
+    if (sqrtf(sum[0] * sum[0] + sum[1] * sum[1]) < TAKE_DISTANCE - TAKE_ROUNDING)
+        return;
+    input->mouse_stamp = ++input->stamp;
+    clear_mouse_sum(input);
+}
+
 void host_input_mouse_move(HostInput* input, float x, float y, float left, float top, float width, float height) {
     const bool sized = width > 0 && height > 0;
-    input->mouse_stamp = ++input->stamp;
+    const bool moved = sized && input->mouse_known;
+    const float dx = moved ? (x - input->mouse_at[0]) / height : 0;
+    const float dy = moved ? (y - input->mouse_at[1]) / height : 0;
+    bool flicking = false;
     input->mouse_on = sized && x >= left && x < left + width && y >= top && y < top + height;
     if (input->mouse_on) {
         input->mouse_pos[0] = (x - left) / width * 2.0f * POINTER_RANGE - POINTER_RANGE;
@@ -1330,15 +1359,77 @@ void host_input_mouse_move(HostInput* input, float x, float y, float left, float
     for (uint32_t pi = 0; pi < input->config.profile_count; pi++) {
         HostProfile* p = &input->config.profiles[pi];
         p->flick.holding = p->flick.held;
-        if (sized && input->mouse_known)
-            move_flick(input, p, (x - input->mouse_at[0]) / height, (y - input->mouse_at[1]) / height);
+        flicking = flicking || p->flick.held;
+        if (moved)
+            move_flick(input, p, dx, dy);
     }
+    if (moved && !flicking)
+        move_mouse(input, dx, dy);
     input->mouse_known = sized;
-    if (!sized)
+    if (!sized) {
+        clear_mouse_sum(input);
         return;
+    }
     input->mouse_at[0] = x;
     input->mouse_at[1] = y;
     input->mouse_moved_us = input->clock_us;
+}
+
+/** Returns whether the pointer of a profile comes from a stick. */
+static bool points_by_stick(const HostProfile* p) {
+    return p->pointer == HOST_POINTER_RSTICK || p->pointer == HOST_POINTER_LSTICK;
+}
+
+/** Forgets the press of a binding. */
+static void clear_press(HostBind* b) {
+    b->down = b->under_layer = b->was_on = false;
+}
+
+/** Sets the run-time state of a profile to that of a start. */
+static void clear_profile_state(HostProfile* p) {
+    clear_press(&p->layer);
+    for (uint32_t i = 0; i < p->bind_count; i++)
+        clear_press(&p->binds[i]);
+    p->stick_used = false;
+    p->stick_pointer[0] = p->stick_pointer[1] = 0;
+    p->stick_stamp = 0;
+    memset(&p->flick, 0, sizeof(p->flick));
+}
+
+/** Forgets which gesture inputs of the live channels are held, so that one still held is a press. */
+static void clear_held_gestures(HostInput* input) {
+    for (uint32_t ch = input->script_valid ? 1u : 0u; ch < HOST_CHANNELS; ch++)
+        for (uint32_t g = 0; g < HOST_GESTURE_INPUTS; g++)
+            input->ch[ch].gestures[g].held = false;
+}
+
+/** The stick pointer of a profile, kept while its configuration is replaced. */
+typedef struct KeptStick {
+    bool used;
+    float pos[2];
+    uint64_t stamp;
+} KeptStick;
+
+void host_input_set_config(HostInput* input, const HostConfig* config) {
+    KeptStick kept[HOST_PROFILES_MAX] = {0};
+    for (uint32_t i = 0; i < config->profile_count; i++) {
+        const int before = find_profile(&input->config, config->profiles[i].name);
+        if (before < 0 || !points_by_stick(&config->profiles[i]) || !points_by_stick(&input->config.profiles[before]))
+            continue;
+        const HostProfile* p = &input->config.profiles[before];
+        kept[i] = (KeptStick){p->stick_used, {p->stick_pointer[0], p->stick_pointer[1]}, p->stick_stamp};
+    }
+    input->config = *config;
+    for (uint32_t i = 0; i < input->config.profile_count; i++) {
+        HostProfile* p = &input->config.profiles[i];
+        clear_profile_state(p);
+        p->stick_used = kept[i].used;
+        p->stick_pointer[0] = kept[i].pos[0];
+        p->stick_pointer[1] = kept[i].pos[1];
+        p->stick_stamp = kept[i].stamp;
+    }
+    clear_held_gestures(input);
+    latch_presses(input);
 }
 
 int32_t host_input_pad_slot(const HostInput* input, uint32_t id) {
@@ -1770,7 +1861,7 @@ static void move_roll(HostChannel* c, const RollRequest* r, float dt) {
     c->roll = fmaxf(-max, fminf(max, c->roll));
 }
 
-/** One pointer candidate: on screen or not, its position, when it last moved and its filter. */
+/** One pointer candidate: on screen or not, its position, when it last took the pointer and its filter. */
 typedef struct PointerCandidate {
     bool on;
     float pos[2];
@@ -1783,7 +1874,7 @@ static bool pointer_held(const HostInput* input, const HostProfile* p) {
     if (!layer_held(input, p))
         return false;
     const HostBind stick = {.source = SRC_PAD_STICK, .code = p->pointer == HOST_POINTER_RSTICK};
-    return (p->pointer == HOST_POINTER_RSTICK || p->pointer == HOST_POINTER_LSTICK) && has_layered(p, &stick);
+    return points_by_stick(p) && has_layered(p, &stick);
 }
 
 /**
@@ -1889,7 +1980,7 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
             if (p->flick.holding)
                 cand = (PointerCandidate){m->on, {m->pos[0], m->pos[1]}, m->stamp, p->direct};
             has = true;
-        } else if (p->pointer == HOST_POINTER_RSTICK || p->pointer == HOST_POINTER_LSTICK) {
+        } else if (points_by_stick(p)) {
             has = stick_pointer(input, p, &cand);
         }
         if (has && (!have_pointer || cand.stamp > best.stamp || (cand.stamp == best.stamp && cand.on && !best.on))) {

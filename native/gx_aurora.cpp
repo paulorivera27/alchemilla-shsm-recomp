@@ -1180,8 +1180,9 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
         return false;
     }
     g_open = true;
-    const bool loaded = menu != PLAYER_MENU_OFF && game_menu_load(aurora::rmlui::get_context(),
-                                                                  {apply_option, stop_run}, menu == PLAYER_MENU_START);
+    const bool loaded =
+        menu != PLAYER_MENU_OFF && game_menu_load(aurora::rmlui::get_context(),
+                                                  {apply_option, host_sdl_reload, stop_run}, menu == PLAYER_MENU_START);
     if (!(loaded && menu == PLAYER_MENU_ON) && g_menu_test.pictures > 0) {
         std::fprintf(stderr, "[gx] THAWMERE_MENU_TEST needs the menu (THAWMERE_MENU=1); ignored\n");
         g_menu_test = {};

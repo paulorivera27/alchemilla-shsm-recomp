@@ -513,6 +513,53 @@ static void test_away_log(void) {
     unsetenv("THAWMERE_INPUT_LOG");
 }
 
+/** Returns where the game's pointer is; its on state goes to on. */
+static float pointer_x(bool* on) {
+    KpadHostSample sample = {0};
+    host_input_advance(&g_input, 0.01f);
+    host_input_sample(&g_input, 0, &sample);
+    *on = sample.pointer;
+    return sample.pos[0];
+}
+
+/** The menu's way of taking the input away and back leaves the pointer with the stick; a new file counts at once. */
+static void test_reload(const char* path) {
+    remove(path);
+    g_listed[0] = 3;
+    g_listed_count = 1;
+    g_open[3] = true;
+    host_input_init(&g_input, NULL);
+    host_sdl_reload();
+    check(access(path, F_OK) != 0, "nothing is read before the start");
+    host_sdl_start();
+    motion(0, WINDOW_H / 2.0f);
+    move_axis(SDL_GAMEPAD_AXIS_RIGHTX, 32767);
+    bool on = false;
+    for (u32 i = 0; i < 20; i++)
+        pointer_x(&on);
+    move_axis(SDL_GAMEPAD_AXIS_RIGHTX, 0);
+    const float place = pointer_x(&on);
+    check(on && place > 0.1f, "the stick has the pointer");
+    host_sdl_set_away(true);
+    host_sdl_set_away(false);
+    check(pointer_x(&on) == place && on, "opening and closing the menu leaves it there");
+    host_sdl_set_away(true);
+    FILE* file = fopen(path, "w");
+    if (!file)
+        return;
+    fputs("[profile gamepad]\npointer = none\nz = pad:south\na = none\n", file);
+    fclose(file);
+    host_sdl_reload();
+    host_sdl_set_away(false);
+    check(pointer_x(&on) == -1.0f && on, "without the stick the mouse has the pointer");
+    hold(true);
+    uint16_t buttons = 0, classic = 0;
+    host_input_buttons_now(&g_input, 0, &buttons, &classic);
+    check((buttons & 0x2000u) != 0, "a new binding counts");
+    hold(false);
+    host_sdl_stop();
+}
+
 int main(void) {
     char dir[] = "/tmp/thawmere-host-sdl-XXXXXX";
     if (!mkdtemp(dir))
@@ -530,6 +577,7 @@ int main(void) {
     test_away();
     test_away_sticks();
     test_away_log();
+    test_reload(path);
     remove(path);
     rmdir(dir);
     return test_finish("host sdl test passed");

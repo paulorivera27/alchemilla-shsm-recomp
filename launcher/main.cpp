@@ -404,6 +404,8 @@ void Launcher::handle(const AuroraEvent& event) {
             image_chosen(event.sdl);
         else if (event.sdl.type == m_import_event)
             show_import();
+        else if (!m_playing && m_pages.event(event.sdl))
+            m_pad.clear();
         else if (!m_playing)
             m_pages.press(m_pad.event(event.sdl, SDL_GetTicks()));
     }
@@ -490,6 +492,7 @@ int Launcher::run(const std::filesystem::path& cache) {
         for (const AuroraEvent* event = aurora_update(); event && event->type != AURORA_NONE; event++)
             handle(*event);
         m_pages.press(m_pad.repeat(SDL_GetTicks()));
+        m_pages.tick();
         if (aurora_begin_frame()) {
             aurora_end_frame();
             wait_for_event();

@@ -61,6 +61,7 @@ class GameMenu : private PageHost {
     void play() override;
     void quit() override;
     void settings_changed() override;
+    void controls_changed() override { m_actions.reload_controls(); }
     const GameFiles& game_files() override { return m_files; }
     std::string found_image() override { return {}; }
     void select_disc() override {}
@@ -106,6 +107,10 @@ void GameMenu::take(MenuStep step) {
 }
 
 bool GameMenu::event(const SDL_Event& event) {
+    if (m_open && m_pages.event(event)) {
+        m_pad.clear();
+        return true;
+    }
     if (MenuKeys::owns(event)) {
         take(m_keys.press(event, m_open));
         return true;
@@ -121,6 +126,7 @@ bool GameMenu::event(const SDL_Event& event) {
 
 bool GameMenu::repeat() {
     m_pages.press(m_pad.repeat(SDL_GetTicks()));
+    m_pages.tick();
     return m_pad.held();
 }
 

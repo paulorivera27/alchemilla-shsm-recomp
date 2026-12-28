@@ -1,22 +1,26 @@
-# The launcher: thawmere-launcher-logic (settings, backups, reading the disc image and its font and sound, starting the
-# game), thawmere-pages (the pages, also used by the menu in the game) and the program thawmere-launcher.
+# The launcher: thawmere-launcher-logic (settings, controls, backups, reading the disc image and its font and sound,
+# starting the game), thawmere-pages (the pages, also used by the menu in the game) and the program thawmere-launcher.
 add_library(thawmere-launcher-logic STATIC
   backups.cpp
+  controls.cpp
   disc_data.cpp
   disc_font.cpp
   disc_import.cpp
   disc_sound.cpp
   game.cpp
+  input_capture.cpp
   outline_font.cpp
   pad_keys.cpp
   paths.cpp
   request.cpp
   settings.cpp
-  "${CMAKE_SOURCE_DIR}/native/module_path.c")
+  "${CMAKE_SOURCE_DIR}/native/host_input.c"
+  "${CMAKE_SOURCE_DIR}/native/module_path.c"
+  "${CMAKE_SOURCE_DIR}/native/pad_script.c")
 find_package(zlib-ng 2.1 CONFIG REQUIRED)
 target_link_libraries(thawmere-launcher-logic PUBLIC ${AURORA_SDL3_TARGET} PRIVATE zlib-ng::zlib)
 
-add_library(thawmere-pages STATIC frost.cpp pages.cpp)
+add_library(thawmere-pages STATIC controls_page.cpp frost.cpp pages.cpp rml.cpp)
 target_link_libraries(thawmere-pages PUBLIC thawmere-launcher-logic aurora::core)
 
 add_executable(thawmere-launcher main.cpp)
@@ -31,7 +35,7 @@ foreach(target thawmere-launcher-logic thawmere-pages thawmere-launcher)
   target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/native")
 endforeach()
 
-foreach(name settings backups game disc_font disc_import disc_sound pad_keys request)
+foreach(name settings backups controls game disc_font disc_import disc_sound input_capture pad_keys request)
   string(REPLACE "_" "-" suffix ${name})
   set(target thawmere-launcher-${suffix}-test)
   add_executable(${target} EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/tests/launcher/${name}_test.cpp")

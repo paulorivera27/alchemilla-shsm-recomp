@@ -133,18 +133,23 @@ static bool read_log_switch(void) {
     return text && strcmp(text, "1") == 0;
 }
 
-void host_sdl_start(void) {
-    HostInput* input = wpad_host_input();
+/** Reads the bindings file into config, writing the defaults when there is none, and tells stderr about it. */
+static void read_bindings(HostConfig* config) {
     char path[PATH_SIZE];
-    HostConfig config;
     if (host_sdl_bindings_path(path, sizeof(path))) {
         fprintf(stderr, "[input] bindings file %s\n", path);
-        const uint32_t problems = host_config_load(&config, path, stderr);
+        const uint32_t problems = host_config_load(config, path, stderr);
         fprintf(stderr, "[input] bindings read, %u problem%s\n", problems, problems == 1u ? "" : "s");
     } else {
-        host_config_defaults(&config);
+        host_config_defaults(config);
         fprintf(stderr, "[input] no bindings file; default bindings\n");
     }
+}
+
+void host_sdl_start(void) {
+    HostInput* input = wpad_host_input();
+    HostConfig config;
+    read_bindings(&config);
     g_log_input = read_log_switch();
     g_mouse_pending = false;
     input->config = config;
@@ -161,6 +166,14 @@ void host_sdl_start(void) {
     SDL_free(ids);
     host_input_set_live(input, true);
     g_started = true;
+}
+
+void host_sdl_reload(void) {
+    if (!g_started)
+        return;
+    HostConfig config;
+    read_bindings(&config);
+    host_input_set_config(wpad_host_input(), &config);
 }
 
 /** Maps an SDL gamepad button to the host layer's, or returns HOST_PAD_BUTTON_COUNT. */

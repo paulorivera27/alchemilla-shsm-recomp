@@ -158,6 +158,7 @@ h1 {
     flex-direction: row;
     align-items: center;
     min-height: 50dp;
+    max-width: 1100dp;
     padding: 6dp 10dp 6dp 16dp;
     margin-bottom: 6dp;
     border-radius: 7dp;
@@ -181,6 +182,19 @@ h1 {
 .note {
     font-size: 13dp;
     color: #d9b36c;
+}
+
+.hint {
+    font-size: 13dp;
+    line-height: 1.35;
+    color: #8396a3;
+}
+
+.keys {
+    width: 250dp;
+    margin-left: 20dp;
+    text-align: right;
+    color: #8fd0e6;
 }
 
 .bar {

@@ -83,7 +83,7 @@ build/linux-x86_64/launcher/thawmere-launcher
 ```
 
 It starts the runner with the variables of the settings you changed. The game boots as from the disc and runs behind the
-pages Play, Display, Graphics, Audio, System and Saves, without input, until you choose Play; the launcher never loads a
+pages Play, Display, Graphics, Audio, Controls, System and Saves, without input, until you choose Play; the launcher never loads a
 save state (it drops `THAWMERE_STATE_LOAD`). The pages work with the mouse, the keyboard (arrow keys, Enter, Escape,
 Page Up and Page Down) and a gamepad (directional pad or left stick, lower button, right button, shoulder buttons).
 "Quit the game" ends the launcher too.
@@ -115,7 +115,15 @@ starts another build of the runner.
   closes the game, puts the copy back and starts the game again; "Back up now" is only in the launcher's own window
   (`--window`). The launcher switches the menu on with `THAWMERE_MENU=start` (`1` from its own window), unless that
   variable is already set.
-- Each setting stands for one variable of the tables below. A variable that is already set in the environment wins and
+- **Controls:** the page changes the profiles `keyboard` and `gamepad` of the bindings file (`THAWMERE_INPUT`, else
+  `input.ini`; see "Bindings file"), and a running game takes a change at once. "Motions on the back" and
+  "Tilt on the back" are arrangements for a gamepad whose back buttons act as the stick clicks; the page says what they
+  do. The two lists name what each button does; select
+  a line to change, add or remove its button, and a button in use offers a swap. On a gamepad a button pressed with the
+  motion button held becomes a pair. Pointer: Automatic, Gamepad only (`pointer = none` for the keyboard profile) or
+  Mouse only (the same for the gamepad profile). Only the lines of a change are written; the rest of the file stays, and
+  a value equal to the default has no line. A profile with another device or extension can only be changed in the file.
+- Each setting of the other pages stands for one variable of the tables below. A variable that is already set in the environment wins and
   is shown as such. A setting you never changed sets no variable, so the runner's default counts.
 - The settings are in `$XDG_CONFIG_HOME/Thawmere/settings.ini` (else `~/.config/Thawmere/settings.ini`). A value that is
   not valid is reported on stderr and the default used. The controller bindings stay in `input.ini`.
@@ -456,7 +464,8 @@ picture width.
 **Bindings file (`THAWMERE_INPUT`)**
 
 - Read in the window mode only; headless runs never read or write it. When it does not exist it is written there first,
-  with every default as a comment; an existing file is never rewritten. The path used is printed to stderr at start.
+  with every default as a comment. The runner never rewrites an existing file; the menu's Controls page changes single
+  lines of it, and the running game then reads it again. The path used is printed to stderr at each reading.
 - An invalid line is reported once with its line number and ignored as a whole: what it would have set keeps the value
   an earlier valid line of the same section gave it, or stays at its default when there is none. The game always starts.
   This holds for every setting, binding, `[gestures]` and `[active]` line; one bad or empty input makes a whole binding
@@ -552,12 +561,14 @@ picture width.
   channel is invalid). While the named profile's device is absent the default rule applies, with one line on stderr each
   time that begins. A change of the active profile that changes the extension is an attach or detach. Devices of the
   other profiles bound to the controller still drive the Wii Remote's buttons, pointer and gestures; their inputs for an
-  extension not presented are ignored and counted in the report. Buttons of all devices combine, the most recently moved
-  pointer wins, gestures add.
+  extension not presented are ignored and counted in the report. Buttons of all devices combine, the pointer that was taken
+  last counts, gestures add. A stick takes the pointer whenever it moves it and with recenter; the mouse takes it from a
+  stick only by a net movement of 0.05 picture heights within 0.25 s, so a touch of the mouse, or the mouse leaving the
+  window and coming back, changes nothing.
 - Pointer: the game picture's rectangle maps to -1..1 on both axes (x to the right, y downwards; the screen edges the
   game uses are not measured yet); outside it the pointer is off. A stick pointer is off until its stick is first pushed
-  past the dead zone or recenter is pressed; it then stays on at its last position until another pointer source moves. It
-  moves at `pointer_speed` and stays inside -1..1.
+  past the dead zone or recenter is pressed; it then stays on at its last position until another pointer source takes the
+  pointer. It moves at `pointer_speed` and stays inside -1..1.
 - The system cursor is hidden while it is over the picture, the mouse is the pointer of a profile whose device is there,
   its controller is connected, not scripted, and the game has its pointer on; otherwise it shows.
 - Gestures add a made-up waveform to the acceleration (pointing axis, sideways axis, gravity axis; Nunchuk for the

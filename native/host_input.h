@@ -112,7 +112,7 @@ typedef struct HostBind {
     char key[HOST_NAME_MAX];
 } HostBind;
 
-/** A held mouse pointer: on the picture or not, the position there and when it last moved. */
+/** A held mouse pointer: on the picture or not, the position there and when the mouse last took the pointer. */
 typedef struct HostMousePointer {
     bool on;
     float pos[2];
@@ -235,7 +235,10 @@ typedef struct HostChannel {
     bool named_absent;
 } HostChannel;
 
-/** The host input layer: configuration, device state, the script and every channel. */
+/**
+ * The host input layer: configuration, device state, the script and every channel. mouse_stamp is when the mouse last
+ * took the pointer by a real movement; mouse_sum is its net movement in picture heights since mouse_since_us.
+ */
 typedef struct HostInput {
     HostConfig config;
     bool live;
@@ -248,6 +251,8 @@ typedef struct HostInput {
     bool mouse_known;
     float mouse_at[2];
     uint64_t mouse_moved_us;
+    float mouse_sum[2];
+    uint64_t mouse_since_us;
     uint64_t clock_us;
     uint64_t stamp;
     HostPad pads[HOST_PADS];
@@ -315,6 +320,14 @@ uint32_t host_script_device(const HostScript* script, uint64_t retrace, uint32_t
 /** Resets input to no devices, no script and config. */
 void host_input_init(HostInput* input, const HostConfig* config);
 
+/**
+ * Replaces the whole configuration while the game runs, from the next sample on; config must not be NULL, and its
+ * run-time state is ignored. The devices, the script, the clock and the channels' state stay, and so does the stick
+ * pointer of a profile that has the same name and a stick as its pointer source in both configurations. Everything else
+ * of a profile starts anew: a flick ends, and an input held now counts as pressed now. Release every input first.
+ */
+void host_input_set_config(HostInput* input, const HostConfig* config);
+
 /** Sets the script that drives channel 1 (index 0); NULL or an invalid text clears it. Returns whether it is valid. */
 bool host_input_set_script(HostInput* input, const char* text);
 
@@ -334,7 +347,9 @@ void host_input_mouse_button(HostInput* input, HostMouseButton button, bool down
  * The mouse moved to (x, y) in window units; the game picture is the rectangle at (left, top) of size width x height.
  * Inside it the pointer is on, mapped linearly to -1..1 on both axes (x to the right, y downwards); outside it is off.
  * A picture without a size means that the mouse left the window: the pointer is off, and the way to the position of the
- * next call is no movement.
+ * next call is no movement. Position and state follow every call, but the mouse takes the pointer from a stick only by
+ * a net movement of 0.05 picture heights within 0.25 s, outside the picture too; a movement with a flick held does not
+ * count.
  */
 void host_input_mouse_move(HostInput* input, float x, float y, float left, float top, float width, float height);
 
@@ -351,9 +366,9 @@ void host_input_pad_button(HostInput* input, uint32_t id, HostPadButton button, 
 void host_input_pad_axis(HostInput* input, uint32_t id, HostPadAxis axis, float value);
 
 /**
- * Starts a sampling period of dt seconds; call once per period before the channels are sampled. The clock of the mouse
- * flick runs by dt. A channel not sampled in the period before was disconnected: its running and waiting push, pull,
- * left or right end, the next one may start at once, and its roll angle is 0.
+ * Starts a sampling period of dt seconds; call once per period before the channels are sampled. The clock of the
+ * mouse's movements runs by dt. A channel not sampled in the period before was disconnected: its running and waiting
+ * push, pull, left or right end, the next one may start at once, and its roll angle is 0.
  */
 void host_input_advance(HostInput* input, float dt);
 

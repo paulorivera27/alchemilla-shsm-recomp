@@ -20,6 +20,8 @@ class Context;
 struct GameMenuActions {
     /** Puts the new value of an option that applies at once (launcher::applies_at_once) into force; key names it. */
     std::function<void(std::string_view key, const std::string& value)> apply;
+    /** Reads the bindings file again and puts it into force. */
+    std::function<void()> reload_controls;
     /** Ends the run. */
     std::function<void()> quit;
 };
@@ -40,11 +42,14 @@ void game_menu_unload();
  * Handles an event: the press of Escape or of a gamepad's Guide button opens the menu, Guide closes it, and Escape goes
  * back in it; neither closes a menu that waits for Play. While it is open a gamepad's other keys work the pages. The
  * keyboard and the mouse reach the pages through Aurora. Returns whether the event belongs to Escape or Guide, repeats
- * and releases included. Does nothing without a loaded menu.
+ * and releases included, or to a page that waits for a button. Does nothing without a loaded menu.
  */
 bool game_menu_event(const SDL_Event& event);
 
-/** Repeats a direction held on a gamepad; returns whether one is held. Call it for every picture of the open menu. */
+/**
+ * Repeats a direction held on a gamepad and ends a wait for a button; returns whether a direction is held. Call it for
+ * every picture of the open menu.
+ */
 bool game_menu_repeat();
 
 /** Opens or closes the menu; does nothing without a loaded menu. */

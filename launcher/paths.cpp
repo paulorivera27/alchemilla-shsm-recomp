@@ -42,6 +42,14 @@ std::filesystem::path settings_file() {
     return folder.empty() ? folder : folder / "settings.ini";
 }
 
+std::filesystem::path input_file() {
+    const char* set = std::getenv("THAWMERE_INPUT");
+    if (set && *set)
+        return set;
+    const std::filesystem::path folder = user_folder("XDG_CONFIG_HOME", ".config");
+    return folder.empty() ? folder : folder / "input.ini";
+}
+
 std::filesystem::path storage_folder() {
     const char* set = std::getenv("THAWMERE_NAND");
     if (set) {

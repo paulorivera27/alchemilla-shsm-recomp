@@ -2,13 +2,14 @@
 #include "pages.hpp"
 
 #include "frost.hpp"
+#include "paths.hpp"
+#include "rml.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
-#include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
 #include <array>
@@ -24,39 +25,21 @@ struct PageEntry {
     const char* intro;
 };
 
-constexpr std::array<PageEntry, 6> kPages = {{
+constexpr std::array<PageEntry, 7> kPages = {{
     {"Play", ""},
     {"Display", "The window and the shape of the picture."},
     {"Graphics", "How the picture is drawn. A preset sets the three options below it."},
     {"Audio", "What you hear."},
+    {"Controls", "What your buttons do. A change counts at once."},
     {"System", "What the game is told about the console."},
     {"Saves", "Copies of your save."},
 }};
 constexpr std::size_t kPlayPage = 0;
+constexpr std::size_t kControlsPage = 4;
 constexpr const char* kPresetKey = "preset";
 constexpr const char* kTabs = "#tabs";
 constexpr const char* kContent = "#content";
 constexpr const char* kQuestion = "#question";
-
-/** Text made safe for a document. */
-std::string safe(const std::string& text) {
-    return Rml::StringUtilities::EncodeRml(text);
-}
-
-/** A button of the page: action names what activate() does. */
-std::string button(const std::string& action, const std::string& label, const std::string& style = "",
-                   const std::string& argument = "") {
-    return "<div class=\"item button " + style + "\" action=\"" + action + "\" argument=\"" + safe(argument) + "\">" +
-           safe(label) + "</div>";
-}
-
-/** An option's row; the value is filled in by update_value(). */
-std::string row(const std::string& key, const std::string& label, bool has_bar) {
-    return "<div class=\"item row\" option=\"" + key + "\"><div class=\"name\">" + safe(label) +
-           "<div class=\"note\"></div></div>" + (has_bar ? "<div class=\"bar\"><div class=\"fill\"></div></div>" : "") +
-           "<div class=\"stepper\"><div class=\"arrow less\">&lt;</div><div class=\"value\"></div>"
-           "<div class=\"arrow more\">&gt;</div></div></div>";
-}
 
 /** A size in the unit that suits it. */
 std::string size_text(std::uintmax_t bytes) {
@@ -105,7 +88,8 @@ PageKey key_of(Rml::Input::KeyIdentifier key) {
 
 } // namespace
 
-Pages::Pages(Settings& settings, PageHost& host) : m_settings(settings), m_host(host) {}
+Pages::Pages(Settings& settings, PageHost& host)
+    : m_settings(settings), m_host(host), m_controls(input_file(), *this) {}
 
 Pages::~Pages() {
     if (!m_document)
@@ -160,7 +144,7 @@ void Pages::show() {
         answer(m_answers.size() - 1);
     m_shown = true;
     m_document->Show();
-    show_page(kPlayPage);
+    open_page(kPlayPage);
     const Rml::ElementList content = items(kContent);
     focus(content.empty() ? items(kTabs).front() : content.front());
 }
@@ -199,6 +183,8 @@ void Pages::show_help(Rml::Element* item) {
         const std::string key = item->GetAttribute<Rml::String>("option", "");
         if (const Option* option = find_option(key))
             text = option->help;
+        else if (ControlsPage::owns(key))
+            text = m_controls.help(key);
         else if (key == kPresetKey)
             text = "Original looks like the console, Standard is the default. High and Ultra need a faster graphics "
                    "card.";
@@ -208,6 +194,13 @@ void Pages::show_help(Rml::Element* item) {
 
 void Pages::notify(const std::string& text) {
     m_document->GetElementById("help")->SetInnerRML("<span class=\"news\">" + safe(text) + "</span>");
+}
+
+/** Shows a page from its beginning. */
+void Pages::open_page(std::size_t index) {
+    if (index == kControlsPage)
+        m_controls.open();
+    show_page(index);
 }
 
 void Pages::show_page(std::size_t index) {
@@ -247,7 +240,9 @@ std::string Pages::page_content(std::size_t index) {
         return row(kPresetKey, "Preset", false) + "<div class=\"gap\"></div>" + options_page(Page::Graphics);
     case 3:
         return options_page(Page::Audio);
-    case 4:
+    case kControlsPage:
+        return m_controls.content();
+    case 5:
         return options_page(Page::System);
     default:
         return saves_page();
@@ -406,6 +401,10 @@ void Pages::update_values() {
 
 void Pages::update_value(Rml::Element* item) {
     const std::string key = item->GetAttribute<Rml::String>("option", "");
+    if (ControlsPage::owns(key)) {
+        m_controls.update(item, key);
+        return;
+    }
     std::string label;
     if (const Option* option = find_option(key)) {
         label = m_settings.label(*option);
@@ -428,6 +427,10 @@ void Pages::update_value(Rml::Element* item) {
 
 void Pages::change(Rml::Element* item, int direction, bool wrap) {
     const std::string key = item->GetAttribute<Rml::String>("option", "");
+    if (ControlsPage::owns(key)) {
+        m_controls.change(key, direction, wrap);
+        return;
+    }
     bool changed = false;
     if (const Option* option = find_option(key)) {
         changed = m_settings.step(*option, direction);
@@ -461,8 +464,10 @@ void Pages::activate(Rml::Element* item) {
     }
     const std::string action = item->GetAttribute<Rml::String>("action", "");
     const std::string argument = item->GetAttribute<Rml::String>("argument", "");
+    if (m_controls.activate(action, argument))
+        return;
     if (action == "page") {
-        show_page(static_cast<std::size_t>(std::atoi(argument.c_str())));
+        open_page(static_cast<std::size_t>(std::atoi(argument.c_str())));
     } else if (action == "answer") {
         answer(static_cast<std::size_t>(std::atoi(argument.c_str())));
     } else if (action == "play") {
@@ -499,19 +504,62 @@ void Pages::activate(Rml::Element* item) {
     }
 }
 
-void Pages::ask(const std::string& title, const std::string& text, std::vector<Answer> answers) {
-    if (m_answers.empty()) {
-        const Rml::ElementList content = items(kContent);
-        const auto at = std::find(content.begin(), content.end(), focused_item());
-        m_before_question = at == content.end() ? -1 : at - content.begin();
-    }
+void Pages::ask(const std::string& title, const std::string& text, std::vector<Answer> answers, bool first) {
+    if (m_answers.empty())
+        keep_focus();
     m_answers = std::move(answers);
     std::string content = "<h3>" + safe(title) + "</h3><p>" + safe(text) + "</p><div class=\"answers\">";
     for (std::size_t i = 0; i < m_answers.size(); i++)
         content += button("answer", m_answers[i].label, "small", std::to_string(i));
     m_document->GetElementById("question")->SetInnerRML(content + "</div>");
     m_document->GetElementById("shade")->SetClass("shown", true);
-    focus(items(kQuestion).back());
+    focus(first ? items(kQuestion).front() : items(kQuestion).back());
+}
+
+/** Notes which item of the page has the focus, before something is shown over the page. */
+void Pages::keep_focus() {
+    const Rml::ElementList content = items(kContent);
+    const auto at = std::find(content.begin(), content.end(), focused_item());
+    m_before_question = at == content.end() ? -1 : at - content.begin();
+}
+
+/** Gives the focus back to the item noted by keep_focus(). */
+void Pages::restore_focus() {
+    const Rml::ElementList content = items(kContent);
+    const bool in_content = m_before_question >= 0 && m_before_question < static_cast<std::ptrdiff_t>(content.size());
+    focus(in_content ? content[static_cast<std::size_t>(m_before_question)] : items(kTabs)[m_page]);
+}
+
+void Pages::show_prompt(const std::string& title, const std::string& text) {
+    if (!title.empty())
+        keep_focus();
+    const std::string content = "<h3>" + safe(title) + "</h3><p>" + safe(text) + "</p>";
+    m_document->GetElementById("question")->SetInnerRML(title.empty() ? "" : content);
+    m_document->GetElementById("shade")->SetClass("shown", !title.empty());
+    if (title.empty())
+        restore_focus();
+}
+
+void Pages::rebuild(bool new_view) {
+    if (!new_view) {
+        refresh();
+        return;
+    }
+    show_page(m_page);
+    const Rml::ElementList content = items(kContent);
+    focus(content.empty() ? items(kTabs)[m_page] : content.front());
+}
+
+void Pages::controls_changed() {
+    m_host.controls_changed();
+}
+
+bool Pages::event(const SDL_Event& event) {
+    return m_controls.event(event);
+}
+
+void Pages::tick() {
+    m_controls.tick();
 }
 
 void Pages::answer(std::size_t index) {
@@ -521,9 +569,7 @@ void Pages::answer(std::size_t index) {
     m_answers.clear();
     m_document->GetElementById("shade")->SetClass("shown", false);
     m_document->GetElementById("question")->SetInnerRML("");
-    const Rml::ElementList content = items(kContent);
-    const bool in_content = m_before_question >= 0 && m_before_question < static_cast<std::ptrdiff_t>(content.size());
-    focus(in_content ? content[static_cast<std::size_t>(m_before_question)] : items(kTabs)[m_page]);
+    restore_focus();
     if (action)
         action();
 }
@@ -550,6 +596,8 @@ void Pages::move(int direction) {
 }
 
 void Pages::press(PageKey key) {
+    if (m_controls.capturing())
+        return;
     Rml::Element* item = focused_item();
     const bool asking = !m_answers.empty();
     const bool inside = !asking && in_group(kContent);
@@ -589,6 +637,8 @@ void Pages::press(PageKey key) {
     case PageKey::Back:
         if (asking)
             answer(m_answers.size() - 1);
+        else if (m_page == kControlsPage && m_controls.back())
+            break;
         else if (m_host.in_game())
             m_host.leave();
         else if (inside)
@@ -599,7 +649,7 @@ void Pages::press(PageKey key) {
         if (asking)
             break;
         const std::size_t step = key == PageKey::NextPage ? 1 : kPages.size() - 1;
-        show_page((m_page + step) % kPages.size());
+        open_page((m_page + step) % kPages.size());
         focus(items(kTabs)[m_page]);
         break;
     }
@@ -609,7 +659,7 @@ void Pages::press(PageKey key) {
 }
 
 void Pages::ProcessEvent(Rml::Event& event) {
-    if (!m_shown)
+    if (!m_shown || m_controls.capturing())
         return;
     Rml::Element* target = event.GetTargetElement();
     if (event.GetId() == Rml::EventId::Keydown) {

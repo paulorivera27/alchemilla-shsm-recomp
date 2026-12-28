@@ -1053,7 +1053,7 @@ static void test_comma_key(void) {
     check(s.buttons == 0x0800u, "and so does the keypad's");
 }
 
-/** Pointer mapping, the most recently moved pointer, stick velocity and recenter. */
+/** Pointer mapping, the pointer taken last, stick velocity and recenter. */
 static void test_pointer(void) {
     HostInput in;
     host_input_init(&in, NULL);
@@ -1086,7 +1086,7 @@ static void test_pointer(void) {
     host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.0f);
     host_input_mouse_move(&in, 500, 150, 100, 0, 800, 600);
     host_input_sample(&in, 0, &s);
-    check(near(s.pos[0], 0) && near(s.pos[1], -0.5f), "the most recently moved pointer wins (the mouse)");
+    check(near(s.pos[0], 0) && near(s.pos[1], -0.5f), "the pointer taken last counts (the mouse)");
     host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
     host_input_sample(&in, 0, &s);
     check(s.pointer && near(s.pos[0], 0) && near(s.pos[1], 0), "recenter puts the stick pointer at (0, 0) and wins");
@@ -2186,6 +2186,445 @@ static void test_flick(void) {
     check(whole_motion(&in, HOST_GESTURE_LEFT), "V33 the movement after it counts");
 }
 
+/** Lets 0.3 s pass, so that no earlier mouse movement counts any more, and returns the last sample. */
+static KpadHostSample pause_mouse(HostInput* in) {
+    return periods(in, 30);
+}
+
+/** Starts both default profiles with a pad and the mouse at (800, 500), and moves the stick pointer to (0.1, 0). */
+static void start_both(HostInput* in) {
+    start_pad(in, NULL);
+    mouse_to(in, 800, 500);
+    host_input_pad_axis(in, PAD_ID, HOST_PAD_RIGHTX, 0.5f);
+    periods(in, 10);
+    host_input_pad_axis(in, PAD_ID, HOST_PAD_RIGHTX, 0);
+    pause_mouse(in);
+}
+
+/** Returns whether the pointer is on at (x, y) in the next sample. */
+static bool points_at(HostInput* in, float x, float y) {
+    const KpadHostSample s = period(in);
+    return s.pointer && near(s.pos[0], x) && near(s.pos[1], y);
+}
+
+/** V35: what gives the mouse the pointer. */
+static void test_mouse_takes(void) {
+    static const float ways[][2] = {{50, 0}, {-50, 0}, {0, 50}, {0, -50}, {30, 40}, {-40, 30}};
+    HostInput in;
+    start_pad(&in, NULL);
+    check(!period(&in).pointer, "V35 no position, no pointer");
+    mouse_to(&in, 1200, 250);
+    check(points_at(&in, 0.5f, -0.5f), "V35 before the stick is used a single position turns the pointer on");
+    mouse_to(&in, 1201, 250);
+    check(points_at(&in, 0.50125f, -0.5f), "V35 and it follows without a threshold");
+
+    start_both(&in);
+    check(points_at(&in, 0.1f, 0), "V35 the stick took the pointer");
+    mouse_to(&in, 840, 500);
+    check(points_at(&in, 0.1f, 0), "V35 a movement of 0.04 leaves it there");
+    pause_mouse(&in);
+    mouse_to(&in, 840, 549);
+    check(points_at(&in, 0.1f, 0), "V35 one of 0.049 too");
+    pause_mouse(&in);
+    bool stays = true;
+    for (int i = 1; i <= 40; i++) {
+        mouse_to(&in, 840.0f - 10.0f * (float)i, 549);
+        for (int k = 0; k < 7; k++)
+            stays = points_at(&in, 0.1f, 0) && stays;
+    }
+    check(stays, "V35 many of 0.01 at 0.07 s leave it there");
+    pause_mouse(&in);
+    for (int i = 0; i < 40; i++) {
+        mouse_to(&in, i % 2 ? 440 : 480, 549);
+        stays = points_at(&in, 0.1f, 0) && stays;
+    }
+    check(stays, "V35 a wobble leaves it there");
+
+    for (size_t i = 0; i < sizeof(ways) / sizeof(ways[0]); i++) {
+        const float x = 800 + ways[i][0];
+        const float y = 500 + ways[i][1];
+        start_both(&in);
+        mouse_to(&in, x, y);
+        check(points_at(&in, x / 800 - 1, y / 500 - 1), "V35 0.05 in one event gives it to the mouse where it is");
+        start_both(&in);
+        for (int k = 1; k <= 5; k++) {
+            mouse_to(&in, 800 + ways[i][0] * (float)k / 5, 500 + ways[i][1] * (float)k / 5);
+            check(k == 5 || points_at(&in, 0.1f, 0), "V35 not before the sum reaches 0.05");
+            periods(&in, k == 5 ? 1 : 4);
+        }
+        check(points_at(&in, x / 800 - 1, y / 500 - 1), "V35 0.05 in several events within 0.25 s gives it too");
+    }
+
+    for (int late = 0; late < 2; late++) {
+        start_both(&in);
+        mouse_to(&in, 830, 500);
+        periods(&in, 24 + late);
+        mouse_to(&in, 860, 500);
+        check(points_at(&in, late ? 0.1f : 0.075f, 0), "V35 the movement counts within 0.25 s, not later");
+    }
+
+    start_both(&in);
+    mouse_to(&in, 800, 1020);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.5f);
+    period(&in);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
+    check(pause_mouse(&in).pointer, "V35 the stick has it again, the mouse outside the picture");
+    mouse_to(&in, 840, 1020);
+    check(period(&in).pointer, "V35 0.04 outside the picture leaves it with the stick");
+    pause_mouse(&in);
+    mouse_to(&in, 890, 1020);
+    check(!period(&in).pointer, "V35 0.05 outside the picture takes it, and it is off");
+
+    start_both(&in);
+    mouse_to(&in, 900, 500);
+    check(points_at(&in, 0.125f, 0), "V35 the mouse has it");
+    mouse_to(&in, 900, 1001);
+    check(!period(&in).pointer, "V35 leaving the picture turns the mouse's pointer off, the stick does not get it");
+    host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
+    check(!period(&in).pointer, "V35 nor when it leaves the window");
+}
+
+/** V35: what leaves the pointer with the stick, and how the stick takes it back. */
+static void test_stick_keeps(void) {
+    HostInput in;
+    start_pad(&in, NULL);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.5f);
+    periods(&in, 10);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
+    mouse_to(&in, 100, 900);
+    check(points_at(&in, 0.1f, 0), "V35 the first position known leaves the pointer with the stick");
+    mouse_to(&in, 100, 900);
+    mouse_to(&in, 100, 900);
+    check(points_at(&in, 0.1f, 0), "V35 so does a repeated position");
+    host_input_mouse_button(&in, HOST_MOUSE_LEFT, true);
+    check(points_at(&in, 0.1f, 0), "V35 and a mouse button");
+    host_input_mouse_button(&in, HOST_MOUSE_LEFT, false);
+    host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
+    check(points_at(&in, 0.1f, 0), "V35 and the mouse leaving the window");
+    mouse_to(&in, 1500, 100);
+    check(points_at(&in, 0.1f, 0), "V35 and coming back elsewhere");
+    pause_mouse(&in);
+    mouse_to(&in, 1540, 100);
+    host_input_mouse_move(&in, -1, -1, 0, 0, 0, 0);
+    mouse_to(&in, 1540, 100);
+    mouse_to(&in, 1580, 100);
+    check(points_at(&in, 0.1f, 0), "V35 movements before and after an absence do not add up");
+
+    start_both(&in);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, 0.5f);
+    host_input_key(&in, "W", true);
+    const KpadHostSample before = period(&in);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, 0);
+    host_input_key(&in, "W", false);
+    host_input_mouse_move(&in, -1.0f, -1.0f, 0, 0, 0, 0);
+    check(points_at(&in, before.pos[0], before.pos[1]), "V35 the input taken away leaves the stick pointer on");
+    mouse_to(&in, 800, 500);
+    check(before.pointer && points_at(&in, before.pos[0], before.pos[1]), "V35 and given back, at its place");
+
+    start_both(&in);
+    mouse_to(&in, 1200, 500);
+    check(points_at(&in, 0.5f, 0), "V35 the mouse has it");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0.5f);
+    check(points_at(&in, 0.11f, 0), "V35 the stick takes it back with its next movement");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
+    mouse_to(&in, 1201, 500);
+    check(points_at(&in, 0.11f, 0), "V35 and a small movement right after does not take it again");
+    mouse_to(&in, 800, 500);
+    check(points_at(&in, 0, 0), "V35 a real one does");
+    mouse_to(&in, 1200, 500);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
+    check(points_at(&in, 0, 0), "V35 recenter takes it back, at the centre");
+
+    start_both(&in);
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 1200, 500);
+    check(points_at(&in, 0.1f, 0) && in.ch[0].fired_by[HOST_GESTURE_RIGHT] == 1,
+          "V35 a flick with the stick in possession leaves the pointer there");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
+    mouse_to(&in, 1201, 500);
+    check(points_at(&in, 0.1f, 0), "V35 also after its release");
+    mouse_to(&in, 1300, 500);
+    check(points_at(&in, 0.625f, 0), "V35 until the mouse really moves");
+}
+
+/** Replaces the configuration of in by the bindings file text. */
+static void set_text(HostInput* in, const char* text) {
+    HostConfig c;
+    check(host_config_parse(&c, text, NULL) == 0, "the new configuration is valid");
+    host_input_set_config(in, &c);
+}
+
+/** V36: every kind of setting acts from the next sample. */
+static void test_set_config_acts(void) {
+    HostInput in;
+    start_pad(&in, NULL);
+    period(&in);
+    set_text(&in,
+             "[profile keyboard]\na = key:J\n[profile gamepad]\npointer_speed = 2\nrumble = off\nroll = pad:leftx\n"
+             "roll_hold = off\n[gestures]\npush.peak = 3\npush.samples = 10\n");
+    check(in.pads[0].connected, "V36 the pads stay");
+    host_input_key(&in, "Space", true);
+    check(period(&in).buttons == 0, "V36 the old binding is gone");
+    host_input_key(&in, "J", true);
+    check(period(&in).buttons == 0x0800u, "V36 the new one acts");
+    host_input_key(&in, "J", false);
+    host_input_key(&in, "Space", false);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
+    check(points_at(&in, 0.04f, 0), "V36 the pointer speed");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
+    host_input_set_motor(&in, 0, true);
+    check(!host_input_pad_rumble(&in, 0), "V36 rumble off");
+    set_text(&in, "");
+    check(host_input_pad_rumble(&in, 0), "V36 rumble on, the motor kept running");
+    set_text(&in,
+             "[profile gamepad]\nroll = pad:leftx\nroll_hold = off\n[gestures]\npush.peak = 3\npush.samples = 10\n");
+    host_input_key(&in, "F", true);
+    KpadHostSample s = period(&in);
+    check(is_motion(&s, HOST_GESTURE_PUSH, 3.0, 0, 10, 2), "V36 the settings of a gesture");
+    host_input_key(&in, "F", false);
+    periods(&in, 20);
+    check(near(turn_by_stick(&in, 1.0f, 1), HALF_PI) && period(&in).roll < HALF_PI,
+          "V36 with roll hold off the stick sets the angle and it returns");
+    set_text(&in, "");
+    turn_by_key(&in, "]", 20);
+    const float kept = period(&in).roll;
+    check(kept > 0.3f && periods(&in, 20).roll == kept, "V36 with it on the angle stays");
+    set_text(&in, "[profile keyboard]\nroll_max = 10\n[profile gamepad]\nroll_max = 5\n");
+    check(near(period(&in).roll, DEG(10)), "V36 a smaller roll maximum brings a held angle to it");
+
+    start_pad(&in, NULL);
+    mouse_to(&in, 1200, 500);
+    period(&in);
+    set_text(&in, "[profile keyboard]\npointer = none\n");
+    check(!period(&in).pointer && !host_input_mouse_pointer(&in, 0), "V36 the pointer source: the mouse is none now");
+    uint32_t type = 99;
+    set_text(&in, "[profile gamepad]\nextension = none\n");
+    check(host_input_presence(&in, 0, &type) && type == KPAD_DEV_CORE, "V36 the extension of the active profile");
+    set_text(&in, "[active]\n1 = keyboard\n");
+    check(strcmp(host_input_active_name(&in, 0), "keyboard") == 0, "V36 the active profile");
+}
+
+/** V36: what outlives a new configuration, and what does not. */
+static void test_set_config_keeps(void) {
+    HostInput in;
+    start_both(&in);
+    turn_by_key(&in, "]", 20);
+    const float angle = period(&in).roll;
+    set_text(&in, "[profile other]\ndevice = keyboard\nchannel = 2\n[profile keyboard]\na = key:J\n"
+                  "[profile gamepad]\npointer = lstick\n");
+    KpadHostSample s = period(&in);
+    check(angle > 0.3f && s.roll == angle && periods(&in, 50).roll == angle, "V36 a held angle stays held");
+    check(s.pointer && near(s.pos[0], 0.1f) && s.pos[1] == 0, "V36 the stick pointer stays, on another stick too");
+    mouse_to(&in, 840, 500);
+    check(points_at(&in, 0.1f, 0), "V36 and the stick still has the pointer");
+    pause_mouse(&in);
+    mouse_to(&in, 1200, 500);
+    check(points_at(&in, 0.5f, 0), "V36 the mouse has it");
+    set_text(&in, "");
+    check(points_at(&in, 0.5f, 0), "V36 the pointer's age stays: the mouse still has it");
+    set_text(&in, "[profile keyboard]\npointer = none\n");
+    check(points_at(&in, 0.1f, 0), "V36 without the mouse it is the stick's again, at its place");
+
+    start_both(&in);
+    set_text(&in, "[profile gamepad]\npointer = mouse\n");
+    check(points_at(&in, 0, 0), "V36 mouse as the only source has the pointer at once");
+    set_text(&in, "[profile keyboard]\npointer = none\n");
+    check(!period(&in).pointer, "V36 a source that is newly a stick is unused, its old pointer is gone");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
+    check(points_at(&in, 0.02f, 0), "V36 and starts at the centre");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
+
+    set_text(&in, "[profile keyboard]\npointer = none\n[profile gamepad]\npointer = mouse\n");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, true);
+    period(&in);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSTICK, false);
+    set_text(&in, "[profile keyboard]\npointer = none\n");
+    check(!period(&in).pointer, "V36 also when recenter was pressed with the mouse as its source");
+
+    start_both(&in);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, -0.5f);
+    periods(&in, 5);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTY, 0);
+    HostConfig swapped;
+    host_config_defaults(&swapped);
+    const HostProfile first = swapped.profiles[0];
+    swapped.profiles[0] = swapped.profiles[1];
+    swapped.profiles[1] = first;
+    host_input_set_config(&in, &swapped);
+    check(points_at(&in, 0.1f, -0.05f), "V36 the stick pointer follows the profile's name, on both axes");
+
+    start_both(&in);
+    set_text(&in, "[profile keyboard]\npointer = none\n[profile gamepad]\nchannel = 2\n[profile renamed]\n"
+                  "device = gamepad\n");
+    check(!period(&in).pointer, "V36 a profile of another name does not get the stick pointer");
+
+    start_pad(&in, NULL);
+    period(&in);
+    tap(&in, "R");
+    set_text(&in, "[profile keyboard]\na = key:J\n");
+    bool runs = true;
+    for (uint32_t i = 1; i < 20u; i++) {
+        s = period(&in);
+        runs = is_motion(&s, HOST_GESTURE_PULL, 2.0, i, 20, 2) && runs;
+    }
+    check(runs, "V36 a running gesture goes on");
+    s = tap(&in, "Z");
+    runs = still(&s);
+    set_text(&in, "");
+    runs = all_still(&in, 49) && runs;
+    check(runs && whole_motion(&in, HOST_GESTURE_LEFT), "V36 the 70 samples and a waiting gesture stay");
+    check(in.ch[0].gestures_fired == 2, "V36 the counters stay");
+}
+
+/** V36: flicks and inputs held at the call, and run-time state in the new configuration. */
+static void test_set_config_held(void) {
+    HostInput in;
+    start_mouse(&in, "");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 1200, 500);
+    check(points_at(&in, 0, 0), "V36 a flick holds the pointer");
+    set_text(&in, "[profile keyboard]\ngesture.flick = none\n");
+    check(points_at(&in, 0.5f, 0), "V36 it ends");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
+    set_text(&in, "");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 800, 500);
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, false);
+    check(points_at(&in, 0.5f, 0), "V36 a released flick waits for a mouse event");
+    set_text(&in, "");
+    check(points_at(&in, 0, 0), "V36 and ends too");
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    mouse_to(&in, 1200, 500);
+    set_text(&in, "");
+    mouse_to(&in, 400, 500);
+    check(points_at(&in, 0.5f, 0), "V36 its input still held is a new flick from the mouse's present position");
+
+    start_pad(&in, NULL);
+    host_input_key(&in, "F", true);
+    host_input_key(&in, "J", true);
+    host_input_key(&in, "Backspace", true);
+    check(whole_motion(&in, HOST_GESTURE_PUSH) && all_still(&in, 60), "V36 a held key gives one push");
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
+    periods(&in, 20);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
+    set_text(&in, "[profile keyboard]\ngesture.shove = none\ngesture.pull = key:F\nb = key:J\n"
+                  "[profile gamepad]\npointer.recenter = pad:rstick, key:Backspace\n");
+    KpadHostSample s = period(&in);
+    check(is_motion(&s, HOST_GESTURE_PULL, 2.0, 0, 20, 2) && s.buttons == 0x0400u,
+          "V36 a held input is pressed at the call, with its new meaning");
+    check(s.pointer && s.pos[0] == 0, "V36 recenter too");
+    periods(&in, 80);
+    set_text(&in, "[profile keyboard]\ngesture.pull = key:F\ngesture.shove = none\n");
+    check(whole_motion(&in, HOST_GESTURE_PULL) && all_still(&in, 80), "V36 with the same meaning too, and once");
+
+    start_pad(&in, NULL);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, true);
+    const bool base = (period(&in).buttons & 0x0800u) != 0;
+    HostConfig copy = in.config;
+    host_input_set_config(&in, &copy);
+    check(base && !(period(&in).buttons & 0x0800u) && held_gestures(&in) != 0,
+          "V36 a button held with the layer is pressed under the layer at the call");
+
+    set_text(&in, "[profile gamepad]\npointer.recenter = pad:south\n");
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, false);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_RSHOULDER, false);
+    host_input_pad_button(&in, PAD_ID, HOST_PAD_SOUTH, true);
+    period(&in);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 1.0f);
+    const bool away = points_at(&in, 0.02f, 0);
+    host_input_pad_axis(&in, PAD_ID, HOST_PAD_RIGHTX, 0);
+    copy = in.config;
+    host_input_set_config(&in, &copy);
+    check(away && points_at(&in, 0, 0), "V36 a held recenter is pressed again, also with a used configuration");
+
+    start_pad(&in, NULL);
+    check(host_input_set_script(&in, "1:gesture=push"), "a script holds a gesture");
+    for (int i = 0; i < 80; i++)
+        host_input_script_sample(&in, 1, 0, &s);
+    set_text(&in, "");
+    host_input_script_sample(&in, 1, 0, &s);
+    check(still(&s) && in.ch[0].gestures_fired == 1, "V36 the script's held gesture is no new press");
+
+    start_both(&in);
+    host_input_key(&in, "Space", true);
+    host_input_mouse_button(&in, HOST_MOUSE_MIDDLE, true);
+    period(&in);
+    HostConfig used = in.config;
+    used.profiles[0].layer.was_on = true;
+    for (uint32_t i = 0; i < used.profiles[0].bind_count; i++)
+        used.profiles[0].binds[i].was_on = used.profiles[0].binds[i].under_layer = true;
+    start_pad(&in, NULL);
+    mouse_to(&in, 1200, 500);
+    host_input_set_config(&in, &used);
+    s = period(&in);
+    check(s.buttons == 0 && s.pointer && near(s.pos[0], 0.5f),
+          "V36 run-time state in the new configuration is ignored");
+    host_input_key(&in, "F", true);
+    s = period(&in);
+    check(is_motion(&s, HOST_GESTURE_PUSH, 2.0, 0, 20, 2), "V36 and its presses are forgotten");
+}
+
+/** Gives in the made-up input of period i: stick pointer, mouse, keys, layer and gestures, all released at times. */
+static void made_up_events(HostInput* in, int i) {
+    static const char* const keys[] = {"F", "R", "Z", "W", "]", "[", "Space", "\\", "V", "T"};
+    const int phase = i % 100;
+    const char* key = keys[i / 100 % 10];
+    if (phase == 5)
+        host_input_key(in, key, true);
+    if (phase == 25)
+        host_input_key(in, key, false);
+    if (phase == 10)
+        host_input_pad_axis(in, PAD_ID, HOST_PAD_RIGHTX, i / 100 % 2 ? 0.7f : -0.6f);
+    if (phase == 30)
+        host_input_pad_axis(in, PAD_ID, HOST_PAD_RIGHTX, 0);
+    if (phase == 12)
+        host_input_pad_button(in, PAD_ID, HOST_PAD_RSHOULDER, true);
+    if (phase == 14)
+        host_input_pad_button(in, PAD_ID, HOST_PAD_WEST, true);
+    if (phase == 18)
+        host_input_pad_button(in, PAD_ID, HOST_PAD_WEST, false);
+    if (phase == 20)
+        host_input_pad_button(in, PAD_ID, HOST_PAD_RSHOULDER, false);
+    if (phase >= 50 && phase < 60)
+        mouse_to(in, 600.0f + (float)(phase * (i / 100 % 7)), 400.0f + (float)phase);
+    if (phase == 62)
+        host_input_mouse_button(in, HOST_MOUSE_MIDDLE, true);
+    if (phase == 63)
+        mouse_to(in, 500, 300.0f + (float)(i / 100 % 5) * 90.0f);
+    if (phase == 66)
+        host_input_mouse_button(in, HOST_MOUSE_MIDDLE, false);
+    if (phase == 67)
+        mouse_to(in, 510, 300);
+}
+
+/** V36: an equal configuration given while nothing is held changes no sample. */
+static void test_set_config_equal(void) {
+    HostInput plain, replaced;
+    HostConfig fresh;
+    host_config_defaults(&fresh);
+    start_pad(&plain, NULL);
+    start_pad(&replaced, NULL);
+    bool same = true, pointer = false, roll = false, motion = false;
+    for (int i = 0; i < 6000; i++) {
+        made_up_events(&plain, i);
+        made_up_events(&replaced, i);
+        const int phase = i % 100;
+        if (phase == 2 || phase == 32 || phase == 45 || phase == 55 || phase == 68 || phase == 90) {
+            const HostConfig copy = replaced.config;
+            host_input_set_config(&replaced, i / 100 % 2 ? &copy : &fresh);
+        }
+        const KpadHostSample a = period(&plain);
+        const KpadHostSample b = period(&replaced);
+        same = same && memcmp(&a, &b, sizeof(a)) == 0;
+        pointer = pointer || a.pointer;
+        roll = roll || a.roll != 0;
+        motion = motion || !still(&a);
+    }
+    check(same && pointer && roll && motion && plain.ch[0].gestures_fired == replaced.ch[0].gestures_fired,
+          "V36 an equal configuration changes no sample");
+}
+
 /** V34: the default bindings, a file from before, and the report line. */
 static void test_push_defaults(void) {
     HostConfig c;
@@ -2298,6 +2737,12 @@ int main(void) {
     test_motion_interval();
     test_motion_queue();
     test_flick();
+    test_mouse_takes();
+    test_stick_keeps();
+    test_set_config_acts();
+    test_set_config_keeps();
+    test_set_config_held();
+    test_set_config_equal();
     test_push_defaults();
     test_script_seek();
     return test_finish("host input test passed");

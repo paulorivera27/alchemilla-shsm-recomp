@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * @file
- * The pages of the launcher and of the menu in the game: Play, Display, Graphics, Audio, System and Saves. They show
- * the settings and tell a PageHost what the player asks for; they know neither the window nor how the game is started.
+ * The pages of the launcher and of the menu in the game: Play, Display, Graphics, Audio, Controls, System and Saves.
+ * They show the settings and tell a PageHost what the player asks for; they know neither the window nor how the game is
+ * started.
  */
 #pragma once
 
 #include "backups.hpp"
+#include "controls_page.hpp"
 #include "disc_import.hpp"
 #include "game.hpp"
 #include "pad_keys.hpp"
@@ -53,19 +55,15 @@ class PageHost {
     virtual ImportState import_state() = 0;
     virtual void quit() = 0;
     virtual void settings_changed() = 0;
+    /** The bindings file has changed; a running game reads it again. */
+    virtual void controls_changed() {}
     virtual std::vector<SaveCopy> save_copies() = 0;
     virtual std::string copies_folder() = 0;
     virtual void back_up() = 0;
     virtual void restore(const std::string& name) = 0;
 };
 
-/** One button of a question; action runs after the question has closed. */
-struct Answer {
-    std::string label;
-    std::function<void()> action;
-};
-
-class Pages : private Rml::EventListener {
+class Pages : private Rml::EventListener, private ControlsHost {
   public:
     /** settings and host must outlive the pages. */
     Pages(Settings& settings, PageHost& host);
@@ -95,6 +93,15 @@ class Pages : private Rml::EventListener {
     /** Handles a key of the gamepad or the keyboard. */
     void press(PageKey key);
 
+    /**
+     * Takes every event of the window before anyone else; returns true when the pages wait for a button and the event
+     * belongs to that.
+     */
+    bool event(const SDL_Event& event);
+
+    /** Goes on with what waits for time to pass; call it for every picture. */
+    void tick();
+
     /** Builds the page in view again, after something it shows has changed. */
     void refresh();
 
@@ -105,17 +112,28 @@ class Pages : private Rml::EventListener {
     void show_import();
 
     /** Shows a line at the bottom of the window until the next action. */
-    void notify(const std::string& text);
+    void notify(const std::string& text) override;
 
     /** Shows the end of the last session on the Play page; an empty message removes it. */
     void show_end(const SessionEnd& end, const std::string& log);
 
-    /** Asks a question over the page. The last answer is also the one for going back. */
-    void ask(const std::string& title, const std::string& text, std::vector<Answer> answers);
+    /**
+     * Asks a question over the page. The last answer is also the one for going back, and the one with the focus unless
+     * first is set.
+     */
+    void ask(const std::string& title, const std::string& text, std::vector<Answer> answers,
+             bool first = false) override;
 
   private:
     void ProcessEvent(Rml::Event& event) override;
 
+    void show_prompt(const std::string& title, const std::string& text) override;
+    void rebuild(bool new_view) override;
+    void controls_changed() override;
+
+    void keep_focus();
+    void restore_focus();
+    void open_page(std::size_t index);
     void show_page(std::size_t index);
     void activate(Rml::Element* item);
     void change(Rml::Element* item, int direction, bool wrap);
@@ -142,6 +160,7 @@ class Pages : private Rml::EventListener {
 
     Settings& m_settings;
     PageHost& m_host;
+    ControlsPage m_controls;
     Rml::ElementDocument* m_document = nullptr;
     bool m_shown = false;
     std::size_t m_page = 0;
@@ -149,7 +168,7 @@ class Pages : private Rml::EventListener {
     SessionEnd m_end;
     std::string m_log;
     std::vector<Answer> m_answers;
-    /** The item of the page that had the focus before the question, counted from 0; -1 for the page's tab. */
+    /** The item of the page that had the focus before a question or a prompt, counted from 0; -1 for the page's tab. */
     std::ptrdiff_t m_before_question = -1;
 };
 
