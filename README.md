@@ -136,8 +136,8 @@ another build of the runner.
   motion button held becomes a pair. Pointer: Automatic, Gamepad only (`pointer = none` for the keyboard profile) or
   Mouse only (the same for the gamepad profile). Only the lines of a change are written; the rest of the file stays, and
   a value equal to the default has no line. A profile with another device or extension can only be changed in the file.
-- Each setting of the other pages stands for one variable of the tables below. A variable that is already set in the environment wins and
-  is shown as such. A setting you never changed sets no variable, so the runner's default counts.
+- Each setting of the other pages stands for one variable of the tables below. A variable that is already set in the
+  environment wins and is shown as such. A setting you never changed sets no variable, so the runner's default counts.
 - The settings are in `$XDG_CONFIG_HOME/Thawmere/settings.ini` (else `~/.config/Thawmere/settings.ini`). A value that is
   not valid is reported on stderr and the default used. The controller bindings stay in `input.ini`.
 - The presets of the Graphics page set the render size, the output scaling and the texture filtering, nothing else,
@@ -283,7 +283,8 @@ Environment variables. Rows are grouped by area; the Details section after the t
 - `THAWMERE_GX`, `THAWMERE_ASPECT`, `THAWMERE_PICTURE_WIDTH`, `THAWMERE_PACE`, `THAWMERE_RES` and the settings of the
   Window table, `THAWMERE_ANISOTROPY`, `THAWMERE_SCALING`, `THAWMERE_FOV`, `THAWMERE_SHADOWS`, `THAWMERE_MSAA`,
   `THAWMERE_ANTIALIASING`, `THAWMERE_SHARPENING`, `THAWMERE_GAMMA`, `THAWMERE_FILM_GRAIN`, `THAWMERE_TEXTURES`,
-  `THAWMERE_TEXTURE_DUMPS` and `THAWMERE_VOLUME` list their values: any other value is reported and the default is used.
+  `THAWMERE_TEXTURE_DUMPS`, `THAWMERE_VOLUME`, `THAWMERE_SKIP_INTRO` and `THAWMERE_MENU` list their values: any other
+  value is reported and the default is used.
 - `THAWMERE_LANGUAGE`, `THAWMERE_SOUND` and `THAWMERE_SCREENSAVER` take one of their listed words exactly, in lower
   case: any other value is reported and ignored, so the stored setting (see Details, `SYSCONF`) is used if it holds a
   valid one, else the default.
@@ -423,7 +424,7 @@ picture width.
 | `THAWMERE_SOUND` | `mono\|stereo\|surround` | The console's sound mode setting reported to the game; when it is unset or empty the stored setting is used if it holds a valid one, else `stereo` |
 | `THAWMERE_SCREENSAVER` | `on\|off` | The console's screen saver setting reported to the game; when it is unset or empty the stored setting is used if it holds a valid one, else `off`. It is reported at the end of a run and does not change the picture in the window |
 | `THAWMERE_PICTURE_WIDTH` | `640` to `720` | With `THAWMERE_GX=aurora`: how much of the console's 720-sample line the picture fills (default `720`, the whole width of the aspect ratio). A smaller number makes the picture narrower in proportion to its height, in a 16:9 window with bars at the sides; the mouse pointer follows it. A game can draw its 3D scene for a line that is not filled; with that number its shapes have their right proportions |
-| `THAWMERE_RES` | `auto`, `native`, `2x` to `8x`, `480p` to `3840p` | Render size with `THAWMERE_GX=aurora` (default `1080p`, whatever the window's size; a larger size such as `1440p` or `2160p` (4K) also gives the game's shadows more detail and needs a faster graphics card; `auto` renders at the window's size): `native` is the game's own 640x480, `2x` to `8x` are multiples of native (`1x` is native), `480p` to `3840p` are a line count, such as `1080p`; the picture is then scaled to the window |
+| `THAWMERE_RES` | `auto`, `native`, `2x` to `8x`, `480p` to `3840p` | Render size with `THAWMERE_GX=aurora` (default `1080p`, whatever the window's size; a larger size such as `1440p` or `2160p` (4K) needs a faster graphics card, and also gives the game's shadows more detail while `THAWMERE_SHADOWS` is `auto`; `auto` renders at the window's size): `native` is the game's own 640x480, `2x` to `8x` are multiples of native (`1x` is native), `480p` to `3840p` are a line count, such as `1080p`; the picture is then scaled to the window |
 | `THAWMERE_ANISOTROPY` | `16`, `8` or `4` | With `THAWMERE_GX=aurora`: how sharp slanted surfaces stay where the game asks for its highest texture filtering, in samples (default `16`), and half as many where it asks for the middle level; `4` is what the game asks for |
 | `THAWMERE_SCALING` | `smooth\|area` | With `THAWMERE_GX=aurora`: how the picture is scaled to the window: `smooth` (the default) blends the nearest pixels, `area` averages every pixel a window pixel covers, which is cleaner when the render size is larger than the window |
 | `THAWMERE_FOV` | `80` to `150` | With `THAWMERE_GX=aurora`: how wide the game's scene camera sees, in percent of the original (default `100`), at every zoom: the width of the view, not its angle. A wide view makes everything in the scene smaller, the phone in the hand and papers to read too; what the game draws over the picture, such as prompts and subtitles, keeps its size. Screenshots show it too. It needs the function name `camera_set_view` in the verified map; without it the view stays as it is and the start says so |

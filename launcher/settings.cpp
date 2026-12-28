@@ -123,7 +123,7 @@ const std::vector<Option>& options() {
          Page::Graphics,
          "Render size",
          "The number of lines the game is drawn with, whatever the size of the window. More lines give a sharper "
-         "picture and finer shadows, and need a faster graphics card.",
+         "picture, and finer shadows while Shadow resolution is Automatic, and need a faster graphics card.",
          "1080p",
          {{"480p", "480p (original)"},
           {"720p", "720p"},
