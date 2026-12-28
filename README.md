@@ -577,10 +577,11 @@ picture width.
   pointer. It moves at `pointer_speed` and stays inside -1..1.
 - The system cursor is hidden while it is over the picture, the mouse is the pointer of a profile whose device is there,
   its controller is connected, not scripted, and the game has its pointer on; otherwise it shows.
-- Gestures add a made-up waveform to the acceleration (pointing axis, sideways axis, gravity axis; Nunchuk for the
-  shake): one-shot gestures run once per press, `repeat` and `shake` run while held, `twist` turns the roll. Settings in
-  `[gestures]`: `<gesture>.peak` (g, radians for twist), `.samples` (1-400) and `.hz` (0.5-30); `shove` and `flick` have
-  none.
+- Gestures add a made-up waveform to the acceleration (pointing axis, sideways axis, gravity axis; the shake moves the
+  Nunchuk alone, on all three): one-shot gestures run once per press, `repeat` and `shake` run while held, `twist` turns
+  the roll. Settings in `[gestures]`: `<gesture>.peak` (g, radians for twist), `.samples` (1-400) and `.hz` (0.5-30);
+  `shove` and `flick` have none. The defaults of `shake.peak` and `shake.hz` suit the game:
+  lower values are a weaker shake, and a higher peak can pass for a push.
 - `push`, `pull`, `left` and `right` move the Wii Remote and the Nunchuk together: in the place tested, the game answered
   only when both made the motion (without a Nunchuk the Wii Remote alone moves). `pull` and `left` were answered there.
   `right` (it mirrors `left`), a push to the front and the other gestures are not checked in the game.

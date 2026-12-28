@@ -1768,7 +1768,7 @@ static void test_other_gestures(void) {
     static const struct {
         const char* key;
         uint32_t samples;
-    } others[] = {{"V", 20}, {"T", 20}, {"G", 45}, {"C", 45}, {"Tab", 30}};
+    } others[] = {{"V", 20}, {"T", 20}, {"G", 45}, {"Tab", 30}};
     for (uint32_t k = 0; k < sizeof(others) / sizeof(others[0]); k++) {
         HostInput in;
         start_keyboard(&in, "");
@@ -1780,10 +1780,9 @@ static void test_other_gestures(void) {
             const double turn = 2 * 3.14159265358979 * i * 0.01;
             const float down = (float)(k == 0 ? 2.0 * once : k == 2 ? 1.5 * sin(4 * turn) : 0);
             const float back = (float)(k == 1 ? -2.0 * once : 0);
-            const float shake = (float)(k == 3 ? 1.5 * sin(6 * turn) : 0);
-            const float roll = (float)(k == 4 ? 0.8 * once : 0);
+            const float roll = (float)(k == 3 ? 0.8 * once : 0);
             good = good && near(s.acc[0], sinf(roll)) && near(s.acc[1], down - cosf(roll)) && near(s.acc[2], back) &&
-                   s.ext_acc[0] == 0 && near(s.ext_acc[1], shake - 1.0f) && s.ext_acc[2] == 0 && near(s.roll, roll);
+                   s.ext_acc[0] == 0 && s.ext_acc[1] == -1.0f && s.ext_acc[2] == 0 && near(s.roll, roll);
         }
         check(good, "V30 the other gestures give the samples they gave before");
         host_input_key(&in, others[k].key, false);
@@ -1797,6 +1796,79 @@ static void test_other_gestures(void) {
     const KpadHostSample s = period(&in);
     check(s.acc[2] < -0.5f && s.ext_acc[2] < -0.5f && s.acc[1] > -0.8f && s.ext_acc[1] == -1.0f,
           "V30 another gesture adds to a running pull, on the Remote alone");
+}
+
+/** Returns whether s is at rest except for sample i of a Nunchuk shake of peak and hz at 100 samples per second. */
+static bool is_shake(const KpadHostSample* s, double peak, double hz, int i) {
+    const double a = 2 * 3.14159265358979 * hz * i * 0.01;
+    KpadHostSample rest = *s;
+    memset(rest.ext_acc, 0, sizeof(rest.ext_acc));
+    rest.ext_acc[1] = -1.0f;
+    return is_rest(&rest, 0) && near(s->ext_acc[0], (float)(peak * sin(a))) &&
+           near(s->ext_acc[1], (float)(peak * (0.775 + 0.175 * cos(2 * a)) - 1)) &&
+           near(s->ext_acc[2], (float)(0.7 * peak * cos(a)));
+}
+
+/** V37: the waveform of the Nunchuk shake, its start, its end and its settings. */
+static void test_shake_wave(void) {
+    static const struct {
+        const char* text;
+        double peak, hz;
+    } cases[] = {{"", 2.0, 6.0}, {"[gestures]\nshake.peak = 1.2\nshake.hz = 2.5\nshake.samples = 3\n", 1.2, 2.5}};
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        HostInput in;
+        start_keyboard(&in, cases[k].text);
+        for (int press = 0; press < 2; press++) {
+            host_input_key(&in, "C", true);
+            bool good = true;
+            for (int i = 0; i < 53; i++) {
+                const KpadHostSample s = period(&in);
+                good = is_shake(&s, cases[k].peak, cases[k].hz, i) && good;
+            }
+            check(good, "V37 held, the Nunchuk alone follows the waveform, each press from t = 0");
+            host_input_key(&in, "C", false);
+            const KpadHostSample s = period(&in);
+            check(is_rest(&s, 0), "V37 the first sample after the release is at rest");
+        }
+    }
+    HostInput in;
+    KpadHostSample s;
+    start_keyboard(&in, "[profile keyboard]\nextension = none\n");
+    host_input_key(&in, "C", true);
+    check(all_still(&in, 40), "V37 without a Nunchuk nothing moves");
+    host_input_init(&in, NULL);
+    check(host_input_set_script(&in, "0:ext=none,1:gesture=shake"), "a script shakes without a Nunchuk");
+    bool rest = true;
+    for (uint64_t i = 1; i <= 40; i++) {
+        host_input_advance(&in, DT);
+        host_input_script_sample(&in, i, 0, &s);
+        rest = is_rest(&s, 0) && rest;
+    }
+    check(rest, "V37 nor in a script");
+}
+
+/** V37: at the defaults every held sample is strong enough and no axis goes too far, whatever the sampling rate. */
+static void test_shake_strength(void) {
+    static const int rates[] = {60, 100, 200};
+    for (size_t k = 0; k < sizeof(rates) / sizeof(rates[0]); k++) {
+        HostInput in;
+        start_keyboard(&in, "");
+        host_input_key(&in, "C", true);
+        const float peak = in.config.gestures[HOST_GESTURE_SHAKE].peak;
+        bool strong = true, bounded = true;
+        for (int i = 0; i < 2 * rates[k]; i++) {
+            KpadHostSample s;
+            host_input_advance(&in, 1.0f / (float)rates[k]);
+            host_input_sample(&in, 0, &s);
+            const float* e = s.ext_acc;
+            const float up = e[1] + 1.0f;
+            strong = strong && fabsf(e[0]) + fabsf(up) + fabsf(e[2]) >= (1.0f + 0.775f - 0.175f) * peak - EPS;
+            bounded = bounded && fabsf(e[0]) <= peak + EPS && fabsf(e[2]) <= 0.7f * peak + EPS &&
+                      up >= (0.775f - 0.175f) * peak - EPS && up <= (0.775f + 0.175f) * peak + EPS;
+        }
+        check(strong, "V37 every held sample has at least the waveform's least sum over the three axes");
+        check(bounded, "V37 every axis stays within the waveform's range");
+    }
 }
 
 /** Returns the gesture that a shove with the Nunchuk stick at (x, y) of a gamepad starts, HOST_GESTURE_COUNT for none.
@@ -2733,6 +2805,8 @@ int main(void) {
     test_roll_hold_file();
     test_both_hands();
     test_other_gestures();
+    test_shake_wave();
+    test_shake_strength();
     test_shove();
     test_motion_interval();
     test_motion_queue();

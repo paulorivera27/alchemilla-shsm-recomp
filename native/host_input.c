@@ -29,6 +29,9 @@
 #define GESTURE_HZ_MIN 0.5f
 #define GESTURE_HZ_MAX 30.0f
 #define SIDEWAYS_FORWARD 0.75f
+#define SHAKE_GRAVITY 0.775f
+#define SHAKE_GRAVITY_SWING 0.175f
+#define SHAKE_FORWARD 0.7f
 #define SHOVE_DEFLECTION 0.3f
 #define MOTION_INTERVAL 70u
 #define FLICK_DISTANCE 0.08f
@@ -423,7 +426,7 @@ static void gesture_defaults(HostGestureSetting* g) {
         g[i] = (HostGestureSetting){2.0f, 20u, 4.0f};
     g[HOST_GESTURE_LEFT].peak = g[HOST_GESTURE_RIGHT].peak = 2.6f;
     g[HOST_GESTURE_REPEAT] = (HostGestureSetting){1.5f, 20u, 4.0f};
-    g[HOST_GESTURE_SHAKE] = (HostGestureSetting){1.5f, 20u, 6.0f};
+    g[HOST_GESTURE_SHAKE] = (HostGestureSetting){2.0f, 20u, 6.0f};
     g[HOST_GESTURE_TWIST] = (HostGestureSetting){0.8f, 30u, 4.0f};
 }
 
@@ -1704,6 +1707,13 @@ static void run_motion(HostChannel* c, const HostGestureSetting* settings, uint3
         m->running = false;
 }
 
+/** Adds the Nunchuk shake at angle a of its turn to acc: strong at every moment, on all three axes. */
+static void add_shake(float acc[3], float peak, float a) {
+    acc[0] += peak * sinf(a);
+    acc[1] += peak * (SHAKE_GRAVITY + SHAKE_GRAVITY_SWING * cosf(2.0f * a));
+    acc[2] += SHAKE_FORWARD * peak * cosf(a);
+}
+
 /**
  * Runs the gestures of channel for one sample with the held state of each gesture binding: a one-shot gesture runs its
  * waveform once per press, the repeated motion and the Nunchuk shake run while held. nunchuk is whether the channel
@@ -1713,7 +1723,6 @@ static float run_gestures(HostInput* input, uint32_t channel, const bool held[HO
                           KpadHostSample* out) {
     HostChannel* c = &input->ch[channel];
     float* acc = out->acc;
-    float* ext_acc = out->ext_acc;
     float twist = 0;
     uint32_t pressed = c->flicks;
     c->flicks = 0;
@@ -1749,7 +1758,8 @@ static float run_gestures(HostInput* input, uint32_t channel, const bool held[HO
             acc[1] += s->peak * sinf(2.0f * PI_F * s->hz * t);
             break;
         case HOST_GESTURE_SHAKE:
-            ext_acc[1] += s->peak * sinf(2.0f * PI_F * s->hz * t);
+            if (nunchuk)
+                add_shake(out->ext_acc, s->peak, 2.0f * PI_F * s->hz * t);
             break;
         case HOST_GESTURE_TWIST:
             twist += s->peak * impulse(run->step, n);
