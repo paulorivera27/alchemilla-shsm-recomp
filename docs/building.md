@@ -61,3 +61,22 @@ synthetic data and need no game files.
 `scripts/install-hooks.sh` makes every commit and push run `scripts/legal-check.sh`, which refuses game data, output
 derived from the game, keys and restricted names. The build installs it too. `tests/legal-check/selftest.sh` proves that
 it rejects what it should.
+
+## Static analysis and sanitizers
+
+`.clang-tidy` holds the checks for the code in `native/` and `launcher/`:
+
+```sh
+ninja -C build/linux-x86_64 -t compdb > /tmp/compile_commands.json
+clang-tidy -p /tmp native/boot.c
+```
+
+The unit tests also run with the address and undefined behaviour sanitizers, in a build directory of their own:
+
+```sh
+FLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize=vptr,alignment"
+cmake -S . -B build/sanitize -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DBUILD_TESTING=OFF \
+  -DGAME_DISC_ID=<disc id> -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS"
+cmake --build build/sanitize --target thawmere-tests
+ctest --test-dir build/sanitize -L thawmere --output-on-failure
+```

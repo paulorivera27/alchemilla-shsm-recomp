@@ -270,184 +270,242 @@ uint32_t RegFile::vertex_size(uint8_t fmt) const {
 
 namespace {
 
-/** Records a command that is cut off by the end of the stream or names data past it, and returns its start. */
-size_t truncated(size_t pos, uint8_t cmd, ParseResult* out) {
-    if (out) {
-        out->truncated++;
-        out->truncated_opcode = cmd;
-    }
-    return pos;
-}
-
-/** Records a command the parser cannot size, and returns its start. */
-size_t unknown(size_t pos, uint8_t cmd, uint16_t sub, ParseResult* out) {
-    if (out) {
-        out->unknown++;
-        out->unknown_opcode = cmd;
-        out->unknown_sub = sub;
-    }
-    return pos;
-}
-
-/** parse at a display-list nesting depth; calls past kMaxListDepth are counted and not followed. */
-size_t parse_at(const uint8_t* data, size_t size, RegFile& file, const char* who, bool stop_at_draw, ResolveFn resolve,
-                HostToPhysFn to_phys, ParseResult* out, uint32_t depth) {
+/** A command stream while it is parsed; the settings are those of parse. */
+struct Stream {
+    const uint8_t* data;
+    size_t size;
+    RegFile& file;
+    const char* who;
+    bool stop_at_draw;
+    ResolveFn resolve;
+    HostToPhysFn to_phys;
+    ParseResult* out;
+    uint32_t depth;
     size_t pos = 0;
-    while (pos < size) {
-        const uint8_t cmd = data[pos];
-        const size_t left = size - pos;
-        if (cmd == kNop || cmd == kInvalidateVtx) {
-            pos++;
-            continue;
-        }
-        if (cmd == kLoadCp) {
-            if (left < 6)
-                return truncated(pos, cmd, out);
-            file.cp_write(data[pos + 1], be32(data + pos + 2), who);
-            if (out && vertex_format_reg(data[pos + 1])) {
-                if (depth)
-                    out->vertex_format_in_lists++;
-                else
-                    out->vertex_format_at.push_back(pos);
-            }
-            pos += 6;
-            continue;
-        }
-        if (cmd == kLoadXf) {
-            if (left < 5)
-                return truncated(pos, cmd, out);
-            const uint32_t header = be32(data + pos + 1);
-            const size_t count = (header >> 16) + 1u;
-            const uint32_t addr = header & 0xFFFFu;
-            if (left - 5 < count * 4)
-                return truncated(pos, cmd, out);
-            for (size_t i = 0; i < count; i++)
-                file.xf_write(addr + static_cast<uint32_t>(i), be32(data + pos + 5 + i * 4), who);
-            pos += 5 + count * 4;
-            continue;
-        }
-        if (cmd == 0x20 || cmd == 0x28 || cmd == 0x30 || cmd == 0x38) {
-            if (left < 5)
-                return truncated(pos, cmd, out);
-            pos += 5;
-            continue;
-        }
-        if (cmd == kLoadBp) {
-            if (left < 5)
-                return truncated(pos, cmd, out);
-            const uint32_t raw = be32(data + pos + 1);
-            file.bp_write(raw, who);
-            if ((raw >> 24) == 0x52 && out) {
-                out->copies++;
-                out->copy_list.push_back(file.copy_at(file.bp[0x52]));
-            }
-            pos += 5;
-            continue;
-        }
-        if (cmd == kCallDl) {
-            if (left < 9)
-                return truncated(pos, cmd, out);
-            const uint32_t addr = be32(data + pos + 1);
-            const uint32_t len = be32(data + pos + 5);
-            pos += 9;
-            if (out)
-                out->display_lists++;
-            if (depth >= kMaxListDepth) {
-                if (out)
-                    out->lists_too_deep++;
-                continue;
-            }
-            const uint8_t* dl = resolve ? resolve(addr, len) : nullptr;
-            if (dl)
-                parse_at(dl, len, file, who, false, resolve, to_phys, out, depth + 1);
-            continue;
-        }
-        if (cmd == kAurora) {
-            if (left < 3)
-                return truncated(pos, cmd, out);
-            const uint16_t sub = be16(data + pos + 1);
-            const uint8_t* p = data + pos + 3;
-            const size_t avail = left - 3;
-            if (sub == 0x40) {
-                if (avail < 5)
-                    return truncated(pos, cmd, out);
-                if (stop_at_draw) {
-                    if (out) {
-                        out->draw = true;
-                        out->draw_cmd = p[0];
-                        out->draw_count = 0xFFFF;
-                        out->draw_at = pos;
-                    }
-                    return pos + 8;
-                }
-                if (avail - 5 < be32(p + 1))
-                    return truncated(pos, cmd, out);
-                pos += 3 + 5 + be32(p + 1);
-                continue;
-            }
-            if (sub == 0x41) {
-                if (avail < 7)
-                    return truncated(pos, cmd, out);
-                const size_t vertices = static_cast<size_t>(be16(p + 1)) * file.vertex_size(p[0] & 7u);
-                const size_t indices = static_cast<size_t>(be32(p + 3)) * 2u;
-                if (avail - 7 < indices || avail - 7 - indices < vertices)
-                    return truncated(pos, cmd, out);
-                pos += 3 + 7 + indices + vertices;
-                continue;
-            }
-            const long payload = aurora_payload(sub, p, avail);
-            if (payload < 0)
-                return unknown(pos, cmd, sub, out);
-            if (static_cast<size_t>(payload) > avail)
-                return truncated(pos, cmd, out);
-            if (sub >= 0x10 && sub <= 0x1F && to_phys) {
-                const void* host = reinterpret_cast<const void*>(static_cast<uintptr_t>(be64(p)));
-                file.cp_write(static_cast<uint8_t>(0xA0 | (sub & 0xF)), to_phys(host), who);
-            } else if (sub == 0x36) {
-                file.ext_copy_dst = true;
-                file.ext_dst_width = be32(p);
-                file.ext_dst_height = be32(p + 4);
-                file.ext_dst_format = be32(p + 8);
-            } else if (sub == 0x37 && to_phys) {
-                file.ext_copy_dest = true;
-                file.ext_dest = to_phys(reinterpret_cast<const void*>(static_cast<uintptr_t>(be64(p))));
-            } else if (sub == 0x35) {
-                const uint32_t left_px = be32(p), top = be32(p + 4), wd = be32(p + 8), ht = be32(p + 12);
-                file.bp_write(0x49u << 24 | (top & 0x3FF) << 10 | (left_px & 0x3FF), who);
-                file.bp_write(0x4Au << 24 | ((ht - 1) & 0x3FF) << 10 | ((wd - 1) & 0x3FF), who);
-            }
-            pos += 3 + static_cast<size_t>(payload);
-            continue;
-        }
-        if (cmd >= 0x80) {
-            if (left < 3)
-                return truncated(pos, cmd, out);
-            const uint16_t count = be16(data + pos + 1);
-            if (stop_at_draw) {
-                if (out) {
-                    out->draw = true;
-                    out->draw_cmd = cmd;
-                    out->draw_count = count;
-                    out->draw_at = pos;
-                }
-                return pos + 3;
-            }
-            const size_t vertices = static_cast<size_t>(count) * file.vertex_size(cmd & 7u);
-            if (left - 3 < vertices)
-                return truncated(pos, cmd, out);
-            pos += 3 + vertices;
-            continue;
-        }
-        return unknown(pos, cmd, 0, out);
+
+    /** The command at the position. */
+    uint8_t cmd() const { return data[pos]; }
+    /** Bytes from the position to the end. */
+    size_t left() const { return size - pos; }
+};
+
+/** Records a command that is cut off by the end of the stream or names data past it. Returns false. */
+bool truncated(const Stream& s) {
+    if (s.out) {
+        s.out->truncated++;
+        s.out->truncated_opcode = s.cmd();
     }
-    return pos;
+    return false;
+}
+
+/** Records a command the parser cannot size. Returns false. */
+bool unknown(const Stream& s, uint16_t sub) {
+    if (s.out) {
+        s.out->unknown++;
+        s.out->unknown_opcode = s.cmd();
+        s.out->unknown_sub = sub;
+    }
+    return false;
+}
+
+size_t parse_stream(Stream s);
+
+/** Each parse function below handles the command at the position and moves past it; false ends the parse there. */
+bool parse_cp(Stream& s) {
+    if (s.left() < 6)
+        return truncated(s);
+    s.file.cp_write(s.data[s.pos + 1], be32(s.data + s.pos + 2), s.who);
+    if (s.out && vertex_format_reg(s.data[s.pos + 1])) {
+        if (s.depth)
+            s.out->vertex_format_in_lists++;
+        else
+            s.out->vertex_format_at.push_back(s.pos);
+    }
+    s.pos += 6;
+    return true;
+}
+
+bool parse_xf(Stream& s) {
+    if (s.left() < 5)
+        return truncated(s);
+    const uint32_t header = be32(s.data + s.pos + 1);
+    const size_t count = (header >> 16) + 1u;
+    const uint32_t addr = header & 0xFFFFu;
+    if (s.left() - 5 < count * 4)
+        return truncated(s);
+    for (size_t i = 0; i < count; i++)
+        s.file.xf_write(addr + static_cast<uint32_t>(i), be32(s.data + s.pos + 5 + i * 4), s.who);
+    s.pos += 5 + count * 4;
+    return true;
+}
+
+bool parse_bp(Stream& s) {
+    if (s.left() < 5)
+        return truncated(s);
+    const uint32_t raw = be32(s.data + s.pos + 1);
+    s.file.bp_write(raw, s.who);
+    if ((raw >> 24) == 0x52 && s.out) {
+        s.out->copies++;
+        s.out->copy_list.push_back(s.file.copy_at(s.file.bp[0x52]));
+    }
+    s.pos += 5;
+    return true;
+}
+
+/** A display list is parsed in place; calls past kMaxListDepth are counted and not followed. */
+bool parse_list_call(Stream& s) {
+    if (s.left() < 9)
+        return truncated(s);
+    const uint32_t addr = be32(s.data + s.pos + 1);
+    const uint32_t len = be32(s.data + s.pos + 5);
+    s.pos += 9;
+    if (s.out)
+        s.out->display_lists++;
+    if (s.depth >= kMaxListDepth) {
+        if (s.out)
+            s.out->lists_too_deep++;
+        return true;
+    }
+    const uint8_t* dl = s.resolve ? s.resolve(addr, len) : nullptr;
+    if (dl)
+        parse_stream({dl, len, s.file, s.who, false, s.resolve, s.to_phys, s.out, s.depth + 1});
+    return true;
+}
+
+bool parse_draw(Stream& s) {
+    if (s.left() < 3)
+        return truncated(s);
+    const uint16_t count = be16(s.data + s.pos + 1);
+    if (s.stop_at_draw) {
+        if (s.out) {
+            s.out->draw = true;
+            s.out->draw_cmd = s.cmd();
+            s.out->draw_count = count;
+            s.out->draw_at = s.pos;
+        }
+        s.pos += 3;
+        return false;
+    }
+    const size_t vertices = static_cast<size_t>(count) * s.file.vertex_size(s.cmd() & 7u);
+    if (s.left() - 3 < vertices)
+        return truncated(s);
+    s.pos += 3 + vertices;
+    return true;
+}
+
+/** Aurora's draw with a byte count; p and avail are the bytes after its sub-command. */
+bool parse_sized_draw(Stream& s, const uint8_t* p, size_t avail) {
+    if (avail < 5)
+        return truncated(s);
+    if (s.stop_at_draw) {
+        if (s.out) {
+            s.out->draw = true;
+            s.out->draw_cmd = p[0];
+            s.out->draw_count = 0xFFFF;
+            s.out->draw_at = s.pos;
+        }
+        s.pos += 8;
+        return false;
+    }
+    if (avail - 5 < be32(p + 1))
+        return truncated(s);
+    s.pos += 3 + 5 + be32(p + 1);
+    return true;
+}
+
+/** Aurora's draw with indices; p and avail are the bytes after its sub-command. */
+bool parse_indexed_draw(Stream& s, const uint8_t* p, size_t avail) {
+    if (avail < 7)
+        return truncated(s);
+    const size_t vertices = static_cast<size_t>(be16(p + 1)) * s.file.vertex_size(p[0] & 7u);
+    const size_t indices = static_cast<size_t>(be32(p + 3)) * 2u;
+    if (avail - 7 < indices || avail - 7 - indices < vertices)
+        return truncated(s);
+    s.pos += 3 + 7 + indices + vertices;
+    return true;
+}
+
+/** Records what Aurora's state command sub with the payload p sets in the registers. */
+void apply_aurora(Stream& s, uint16_t sub, const uint8_t* p) {
+    if (sub >= 0x10 && sub <= 0x1F && s.to_phys) {
+        const void* host = reinterpret_cast<const void*>(static_cast<uintptr_t>(be64(p)));
+        s.file.cp_write(static_cast<uint8_t>(0xA0 | (sub & 0xF)), s.to_phys(host), s.who);
+    } else if (sub == 0x36) {
+        s.file.ext_copy_dst = true;
+        s.file.ext_dst_width = be32(p);
+        s.file.ext_dst_height = be32(p + 4);
+        s.file.ext_dst_format = be32(p + 8);
+    } else if (sub == 0x37 && s.to_phys) {
+        s.file.ext_copy_dest = true;
+        s.file.ext_dest = s.to_phys(reinterpret_cast<const void*>(static_cast<uintptr_t>(be64(p))));
+    } else if (sub == 0x35) {
+        const uint32_t left_px = be32(p), top = be32(p + 4), wd = be32(p + 8), ht = be32(p + 12);
+        s.file.bp_write(0x49u << 24 | (top & 0x3FF) << 10 | (left_px & 0x3FF), s.who);
+        s.file.bp_write(0x4Au << 24 | ((ht - 1) & 0x3FF) << 10 | ((wd - 1) & 0x3FF), s.who);
+    }
+}
+
+bool parse_aurora(Stream& s) {
+    if (s.left() < 3)
+        return truncated(s);
+    const uint16_t sub = be16(s.data + s.pos + 1);
+    const uint8_t* p = s.data + s.pos + 3;
+    const size_t avail = s.left() - 3;
+    if (sub == 0x40)
+        return parse_sized_draw(s, p, avail);
+    if (sub == 0x41)
+        return parse_indexed_draw(s, p, avail);
+    const long payload = aurora_payload(sub, p, avail);
+    if (payload < 0)
+        return unknown(s, sub);
+    if (static_cast<size_t>(payload) > avail)
+        return truncated(s);
+    apply_aurora(s, sub, p);
+    s.pos += 3 + static_cast<size_t>(payload);
+    return true;
+}
+
+bool parse_command(Stream& s) {
+    const uint8_t cmd = s.cmd();
+    switch (cmd) {
+    case kNop:
+    case kInvalidateVtx:
+        s.pos++;
+        return true;
+    case kLoadCp:
+        return parse_cp(s);
+    case kLoadXf:
+        return parse_xf(s);
+    case 0x20:
+    case 0x28:
+    case 0x30:
+    case 0x38:
+        if (s.left() < 5)
+            return truncated(s);
+        s.pos += 5;
+        return true;
+    case kLoadBp:
+        return parse_bp(s);
+    case kCallDl:
+        return parse_list_call(s);
+    case kAurora:
+        return parse_aurora(s);
+    default:
+        return cmd >= 0x80 ? parse_draw(s) : unknown(s, 0);
+    }
+}
+
+/** Parses s to its end or to the command that ends the parse. Returns the position reached. */
+size_t parse_stream(Stream s) {
+    while (s.pos < s.size && parse_command(s)) {}
+    return s.pos;
 }
 
 } // namespace
 
 size_t parse(const uint8_t* data, size_t size, RegFile& file, const char* who, bool stop_at_draw, ResolveFn resolve,
              HostToPhysFn to_phys, ParseResult* out) {
-    return parse_at(data, size, file, who, stop_at_draw, resolve, to_phys, out, 0);
+    return parse_stream({data, size, file, who, stop_at_draw, resolve, to_phys, out, 0});
 }
 
 void Comparator::note(const std::string& key, uint32_t gv, bool gvalid, const char* gby, uint32_t av, bool avalid,

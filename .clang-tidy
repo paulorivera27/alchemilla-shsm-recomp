@@ -1,0 +1,21 @@
+# Use: clang-tidy -p <folder with compile_commands.json> <file>
+Checks: >
+  -*,
+  bugprone-*,
+  clang-analyzer-*,
+  performance-*,
+  readability-function-cognitive-complexity,
+  -bugprone-assignment-in-if-condition,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-multi-level-implicit-pointer-conversion,
+  -bugprone-narrowing-conversions,
+  -bugprone-reserved-identifier,
+  -bugprone-signed-bitwise,
+  -clang-analyzer-optin.performance.Padding,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -performance-enum-size,
+  -performance-no-int-to-ptr
+HeaderFilterRegex: '/(native|launcher)/[^/]*$'
+CheckOptions:
+  readability-function-cognitive-complexity.Threshold: 60

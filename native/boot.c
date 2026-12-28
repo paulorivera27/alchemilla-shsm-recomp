@@ -2,6 +2,7 @@
 // The low-memory field names and the order they are filled in follow src/boot.c of GXRuntime (GPL-3.0-or-later).
 #include "boot.h"
 
+#include "host_file.h"
 #include "ios_info.h"
 
 #include <stdio.h>
@@ -75,27 +76,13 @@ static void put32(CPUState* cpu, u32 address, u32 value) {
     write_be32(cpu->ram + (address - MEM1_BASE), value);
 }
 
-/** Reads a whole file under dir into a malloc'd buffer, or returns NULL. */
+/** Reads a whole file under dir into a malloc'd buffer, or returns NULL after saying so. */
 static u8* read_file(const char* dir, const char* name, size_t* size) {
     char path[4096];
     snprintf(path, sizeof(path), "%s/%s", dir, name);
-    FILE* file = fopen(path, "rb");
-    if (!file) {
-        fprintf(stderr, "error: cannot open %s\n", path);
-        return NULL;
-    }
-    fseek(file, 0, SEEK_END);
-    const long length = ftell(file);
-    fseek(file, 0, SEEK_SET);
-    u8* data = length > 0 ? (u8*)malloc((size_t)length) : NULL;
-    if (data && fread(data, 1, (size_t)length, file) != (size_t)length) {
-        free(data);
-        data = NULL;
-    }
-    fclose(file);
+    u8* data = host_file_read(path, MEM1_SIZE, size);
     if (!data)
         fprintf(stderr, "error: cannot read %s\n", path);
-    *size = data ? (size_t)length : 0u;
     return data;
 }
 

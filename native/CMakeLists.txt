@@ -22,6 +22,7 @@ add_executable(thawmere-native
   gx_sync.c
   gxfifo.c
   hooks.c
+  host_file.c
   inflate_hooks.c
   interp.c
   ios_info.c
@@ -87,6 +88,7 @@ set(THAWMERE_RUNNER_CORE
   events.c
   gx.c
   hooks.c
+  host_file.c
   ios_info.c
   state_io.c
   sym_map.c
@@ -132,6 +134,7 @@ function(thawmere_add_test name)
 endfunction()
 
 thawmere_add_test(dvd CORE dvd/read_test.c)
+thawmere_add_test(host-file host_file/host_file_test.c host_file.c)
 thawmere_add_test(nand CORE nand/nand_test.c nand.c sc.c)
 thawmere_add_test(sc CORE sc/sc_test.c sc.c nand.c)
 thawmere_add_test(pad CORE pad/pad_test.c pad_script.c)

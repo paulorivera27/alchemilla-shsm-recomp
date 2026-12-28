@@ -38,7 +38,9 @@
 #include "vi.h"
 #include "wpad.h"
 
+#include <ctype.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <glob.h>
 #include <inttypes.h>
 #include <signal.h>
@@ -57,6 +59,7 @@
 #define VECTOR_AREA_END 0x00003000u
 #define GUEST_CALL_STEPS_MAX 50000000ull
 #define QUIET_SKIPS_MAX 100000u
+#define PATH_SIZE 4400u
 
 typedef struct MmioSite {
     u32 ea;
@@ -97,6 +100,34 @@ typedef struct Runtime {
     bool confirm_idle;
     bool game_stopped;
 } Runtime;
+
+/** What the command line asks for; a path that was not given is NULL. */
+typedef struct Options {
+    const char* game;
+    const char* module;
+    const char* map;
+    const char* verified_map;
+    const char* ax_layout;
+    const char* kpad_layout;
+    const char* mesh_layout;
+    u64 limit;
+    u64 retraces;
+    bool limit_given;
+    bool retraces_given;
+} Options;
+
+/** The graphics mode THAWMERE_GX asks for. */
+typedef enum GraphicsMode { GRAPHICS_NONE, GRAPHICS_AURORA, GRAPHICS_SHADOW } GraphicsMode;
+
+/** The private files a run reads, from the command line or at their default places. */
+typedef struct RunFiles {
+    char map[PATH_SIZE];
+    char verified_map[PATH_SIZE];
+    char ax_layout[PATH_SIZE];
+    char gx_layout[PATH_SIZE];
+    char kpad_layout[PATH_SIZE];
+    char mesh_layout[PATH_SIZE];
+} RunFiles;
 
 static Runtime g_rt;
 static CPUState* g_cpu;
@@ -557,38 +588,39 @@ static bool start_native_vi(CPUState* cpu, const char* layout_path, const char* 
     return started;
 }
 
-/**
- * Returns given, the path from the command line, or when it is NULL the default path of the disc's layout file with the
- * extension kind, written to buffer.
- */
-static const char* layout_path_or_default(const char* given, char* buffer, size_t size, const char* disc_id,
-                                          const char* kind) {
+/** Writes given, or when it is NULL the default path of the disc's private file with the extension kind, to out. */
+static void private_file(char out[PATH_SIZE], const char* given, const char* disc_id, const char* kind) {
     if (given)
-        return given;
-    snprintf(buffer, size, THAWMERE_SOURCE_DIR "/private/maps/%s.%s", disc_id, kind);
-    return buffer;
+        snprintf(out, PATH_SIZE, "%s", given);
+    else
+        snprintf(out, PATH_SIZE, THAWMERE_SOURCE_DIR "/private/maps/%s.%s", disc_id, kind);
+}
+
+/** Fills files for the game disc_id. */
+static void find_files(RunFiles* files, const Options* options, const char* disc_id) {
+    private_file(files->map, options->map, disc_id, "map");
+    private_file(files->verified_map, options->verified_map, disc_id, "verified.map");
+    private_file(files->ax_layout, options->ax_layout, disc_id, "ax-layout");
+    private_file(files->gx_layout, NULL, disc_id, "gx-layout");
+    private_file(files->kpad_layout, options->kpad_layout, disc_id, "kpad-layout");
+    private_file(files->mesh_layout, options->mesh_layout, disc_id, "mesh-layout");
 }
 
 /** Leaves out the screens before the title when THAWMERE_SKIP_INTRO asks for it. */
 static void skip_intro(CPUState* cpu, const char* disc_id) {
     if (!player_skip_intro())
         return;
-    char path[4400];
+    char list[PATH_SIZE];
     char error[128];
-    const char* list = layout_path_or_default(NULL, path, sizeof(path), disc_id, "skip-intro");
+    private_file(list, NULL, disc_id, "skip-intro");
     if (skip_intro_apply(cpu, list, error, sizeof(error)))
         printf("skip intro    : on\n");
     else
         fprintf(stderr, "THAWMERE_SKIP_INTRO: %s cannot be used: %s; the intro stays\n", list, error);
 }
 
-/**
- * Stops the start-up after cpu_init succeeded: closes any window and capture, releases the disc files, the symbol map,
- * the module (when handle is set), MEM2 and the CPU, whichever exist so far, and returns code.
- */
-static int stop_before_run(CPUState* cpu, void* handle, int code) {
-    gx_aurora_shutdown();
-    audio_sink_finish();
+/** Releases the disc files, the symbol map, the module (when handle is set), MEM2 and the CPU. */
+static void release(CPUState* cpu, void* handle) {
     dvd_shutdown();
     nand_shutdown();
     sym_map_free(&g_rt.map);
@@ -596,133 +628,130 @@ static int stop_before_run(CPUState* cpu, void* handle, int code) {
         dlclose(handle);
     free(cpu->exram);
     cpu_free(cpu);
+}
+
+/** Stops the start-up after cpu_init succeeded: closes any window and capture, releases the rest and returns code. */
+static int stop_before_run(CPUState* cpu, void* handle, int code) {
+    gx_aurora_shutdown();
+    audio_sink_finish();
+    release(cpu, handle);
     return code;
 }
 
-int main(int argc, char** argv) {
-    const char* game_arg = NULL;
-    const char* module_arg = NULL;
-    const char* map_arg = NULL;
-    const char* verified_arg = NULL;
-    const char* ax_layout_arg = NULL;
-    const char* kpad_layout_arg = NULL;
-    const char* mesh_layout_arg = NULL;
-    u64 given_limit = 0;
-    u64 retrace_limit = UINT64_MAX;
-    bool limit_given = false;
-    bool retraces_given = false;
+/** Parses a whole text as an unsigned number, decimal or hexadecimal with 0x. Returns false otherwise. */
+static bool parse_count(const char* text, u64* out) {
+    const bool hex = text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
+    const char* digits = hex ? text + 2 : text;
+    if (hex ? !isxdigit((unsigned char)*digits) : !isdigit((unsigned char)*digits))
+        return false;
+    char* end = NULL;
+    errno = 0;
+    const unsigned long long value = strtoull(digits, &end, hex ? 16 : 10);
+    if (*end || errno)
+        return false;
+    *out = value;
+    return true;
+}
 
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--game") == 0 && i + 1 < argc)
-            game_arg = argv[++i];
-        else if (strcmp(argv[i], "--module") == 0 && i + 1 < argc)
-            module_arg = argv[++i];
-        else if (strcmp(argv[i], "--map") == 0 && i + 1 < argc)
-            map_arg = argv[++i];
-        else if (strcmp(argv[i], "--verified-map") == 0 && i + 1 < argc)
-            verified_arg = argv[++i];
-        else if (strcmp(argv[i], "--ax-layout") == 0 && i + 1 < argc)
-            ax_layout_arg = argv[++i];
-        else if (strcmp(argv[i], "--kpad-layout") == 0 && i + 1 < argc)
-            kpad_layout_arg = argv[++i];
-        else if (strcmp(argv[i], "--mesh-layout") == 0 && i + 1 < argc)
-            mesh_layout_arg = argv[++i];
-        else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc) {
-            given_limit = strtoull(argv[++i], NULL, 0);
-            limit_given = true;
-        } else if (strcmp(argv[i], "--retraces") == 0 && i + 1 < argc) {
-            retrace_limit = strtoull(argv[++i], NULL, 0);
-            retraces_given = true;
-        } else {
+/** Reads the command line into options. Returns false, with the reason or the usage on stderr, when it is wrong. */
+static bool parse_options(int argc, char** argv, Options* options) {
+    const struct {
+        const char* name;
+        const char** path;
+    } paths[] = {
+        {"--game", &options->game},
+        {"--module", &options->module},
+        {"--map", &options->map},
+        {"--verified-map", &options->verified_map},
+        {"--ax-layout", &options->ax_layout},
+        {"--kpad-layout", &options->kpad_layout},
+        {"--mesh-layout", &options->mesh_layout},
+    };
+    const struct {
+        const char* name;
+        u64* count;
+        bool* given;
+    } counts[] = {
+        {"--limit", &options->limit, &options->limit_given},
+        {"--retraces", &options->retraces, &options->retraces_given},
+    };
+    *options = (Options){.retraces = UINT64_MAX};
+    for (int i = 1; i < argc; i += 2) {
+        const char* value = i + 1 < argc ? argv[i + 1] : NULL;
+        bool known = false;
+        for (size_t k = 0; value && k < sizeof(paths) / sizeof(paths[0]); k++) {
+            if (strcmp(argv[i], paths[k].name) == 0) {
+                *paths[k].path = value;
+                known = true;
+            }
+        }
+        for (size_t k = 0; value && k < sizeof(counts) / sizeof(counts[0]); k++) {
+            if (strcmp(argv[i], counts[k].name) != 0)
+                continue;
+            if (!parse_count(value, counts[k].count)) {
+                fprintf(stderr, "error: %s %s is not a number\n", argv[i], value);
+                return false;
+            }
+            *counts[k].given = true;
+            known = true;
+        }
+        if (!known) {
             fprintf(stderr,
                     "usage: %s [--game <extracted dir>] [--module <g*_recomp.so>] [--map FILE] "
                     "[--verified-map FILE] [--ax-layout FILE] [--kpad-layout FILE] [--mesh-layout FILE] "
                     "[--limit N] [--retraces N]\n",
                     argv[0]);
-            return 2;
+            return false;
         }
     }
-    setvbuf(stdout, NULL, _IOLBF, 0);
+    return true;
+}
 
-    signal(SIGINT, on_signal);
-    signal(SIGTERM, on_signal);
-    signal(SIGHUP, on_signal);
-    const char* gx_mode = getenv("THAWMERE_GX");
-    const bool gx_aurora = gx_mode && strcmp(gx_mode, "aurora") == 0;
-    if (gx_aurora && !game_arg) {
-        const GxFirstRun first = gx_aurora_first_run(is_interrupted);
-        if (first != GX_FIRST_RUN_GO_ON) {
-            gx_aurora_shutdown();
-            return first == GX_FIRST_RUN_ENDED ? 0 : 1;
-        }
-    }
-
-    char game_dir[4096];
-    if (game_arg) {
-        snprintf(game_dir, sizeof(game_dir), "%s", game_arg);
-    } else if (!default_game(game_dir, sizeof(game_dir))) {
-        fprintf(stderr, "error: pass --game <extracted dir> (the folder with sys/ and files/)\n");
-        gx_aurora_shutdown();
-        return 2;
-    }
-
-    CPUState cpu;
-    if (!cpu_init(&cpu)) {
-        gx_aurora_shutdown();
-        return 1;
-    }
-    cpu.exram = (u8*)calloc(1, BOOT_MEM2_SIZE);
-    if (!cpu.exram) {
+/** Loads the game's executable, the boot data and the disc index into cpu. Returns false after saying why. */
+static bool load_game(CPUState* cpu, const char* game_dir, DolLayout* layout, BootInfo* boot) {
+    cpu->exram = (u8*)calloc(1, BOOT_MEM2_SIZE);
+    if (!cpu->exram) {
         fprintf(stderr, "error: cannot allocate MEM2\n");
-        return stop_before_run(&cpu, NULL, 1);
+        return false;
     }
-    cpu.exram_size = BOOT_MEM2_SIZE;
-
-    char dol_path[4200];
+    cpu->exram_size = BOOT_MEM2_SIZE;
+    char dol_path[PATH_SIZE];
     snprintf(dol_path, sizeof(dol_path), "%s/sys/main.dol", game_dir);
-    DolLayout layout;
-    BootInfo boot;
-    if (!dol_load_into_ram(&cpu, dol_path, &layout) || !boot_setup(&cpu, game_dir, &layout, &boot) ||
-        !dvd_init(game_dir))
-        return stop_before_run(&cpu, NULL, 1);
-    if (!events_init(&cpu)) {
+    if (!dol_load_into_ram(cpu, dol_path, layout) || !boot_setup(cpu, game_dir, layout, boot) || !dvd_init(game_dir))
+        return false;
+    if (!events_init(cpu)) {
         fprintf(stderr, "error: no room in the MEM1 arena for the interrupt context\n");
-        return stop_before_run(&cpu, NULL, 1);
+        return false;
     }
-    printf("game %s: IOS%u, entry %08x, FST %08x (%u bytes)\n", boot.disc_id, boot.ios, layout.entry_point,
-           boot.fst_address, boot.fst_size);
+    printf("game %s: IOS%u, entry %08x, FST %08x (%u bytes)\n", boot->disc_id, boot->ios, layout->entry_point,
+           boot->fst_address, boot->fst_size);
+    return true;
+}
 
-    char path[4400];
-    if (!map_arg) {
-        snprintf(path, sizeof(path), THAWMERE_SOURCE_DIR "/private/maps/%s.map", boot.disc_id);
-        map_arg = path;
-    }
-    if (sym_map_load(&g_rt.map, map_arg))
-        printf("loaded %u symbols from %s\n", g_rt.map.count, map_arg);
+/** Loads the symbol map and adds the verified one; a missing file leaves its symbols out. */
+static void load_maps(const RunFiles* files) {
+    if (sym_map_load(&g_rt.map, files->map))
+        printf("loaded %u symbols from %s\n", g_rt.map.count, files->map);
     else
         memset(&g_rt.map, 0, sizeof(g_rt.map));
-    char verified_path[4400];
-    if (!verified_arg) {
-        snprintf(verified_path, sizeof(verified_path), THAWMERE_SOURCE_DIR "/private/maps/%s.verified.map",
-                 boot.disc_id);
-        verified_arg = verified_path;
-    }
-    if (sym_map_append(&g_rt.map, verified_arg))
-        printf("applied the verified symbols from %s (%u symbols in all)\n", verified_arg, g_rt.map.count);
+    if (sym_map_append(&g_rt.map, files->verified_map))
+        printf("applied the verified symbols from %s (%u symbols in all)\n", files->verified_map, g_rt.map.count);
+}
 
-    char module_path[4400];
-    if (module_arg) {
-        snprintf(module_path, sizeof(module_path), "%s", module_arg);
+/** Loads the module given or the default one of disc_id. Returns 0, or the exit code after saying why it cannot. */
+static int load_game_module(const char* given, const char* disc_id, void** handle) {
+    char module_path[PATH_SIZE];
+    if (given) {
+        snprintf(module_path, sizeof(module_path), "%s", given);
     } else {
-        const ModuleChoice choice = module_default_path(THAWMERE_BUILD_DIR, THAWMERE_SOURCE_DIR, boot.disc_id,
-                                                        module_path, sizeof(module_path));
+        const ModuleChoice choice =
+            module_default_path(THAWMERE_BUILD_DIR, THAWMERE_SOURCE_DIR, disc_id, module_path, sizeof(module_path));
         if (choice == MODULE_NONE) {
-            fprintf(stderr, "error: no built module for %s; run scripts/build-linux.sh or pass --module\n",
-                    boot.disc_id);
-            return stop_before_run(&cpu, NULL, 2);
+            fprintf(stderr, "error: no built module for %s; run scripts/build-linux.sh or pass --module\n", disc_id);
+            return 2;
         }
         if (choice == MODULE_UNOPTIMISED_FALLBACK)
-            fprintf(stderr, "no optimised module for %s; using the level 0 module (slower)\n", boot.disc_id);
+            fprintf(stderr, "no optimised module for %s; using the level 0 module (slower)\n", disc_id);
         printf("default module: %s\n",
                choice == MODULE_OPTIMISED ? "optimised (level 3)" : "level 0 (no optimised module built)");
     }
@@ -731,132 +760,135 @@ int main(int argc, char** argv) {
         printf("module level: unknown (no level in the module's manifest)\n");
     else
         printf("module level: %d\n", module_level);
-    void* handle = NULL;
-    g_rt.module = load_module(&handle, module_path);
+    g_rt.module = load_module(handle, module_path);
     if (!g_rt.module)
-        return stop_before_run(&cpu, NULL, 1);
-    if (strncmp(g_rt.module->game_id, boot.disc_id, 6) != 0) {
+        return 1;
+    if (strncmp(g_rt.module->game_id, disc_id, 6) != 0) {
         fprintf(stderr, "error: module %s was built for %.6s, the game is %s\n", module_path, g_rt.module->game_id,
-                boot.disc_id);
-        return stop_before_run(&cpu, handle, 1);
+                disc_id);
+        return 1;
     }
     printf("loaded module %s (%u code ranges)\n", module_path, g_rt.module->num_code_ranges);
+    return 0;
+}
 
-    const char* trace = getenv("THAWMERE_TRACE");
-    g_rt.trace_budget = trace ? strtoull(trace, NULL, 0) : 0;
+/**
+ * Replaces the sound, system, disc, storage and arithmetic libraries by name. gx_stand_ins also registers the graphics
+ * stand-ins of a run whose graphics library is not replaced. Returns false after saying why it cannot.
+ */
+static bool start_libraries(CPUState* cpu, const RunFiles* files, const char* disc_id, GraphicsMode mode,
+                            bool gx_stand_ins, bool play_session) {
     hooks_init(&g_rt.map);
     os_hooks_init(&g_rt.map);
-    char layout_path[4400];
-    if (!ax_layout_arg) {
-        snprintf(layout_path, sizeof(layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.ax-layout", boot.disc_id);
-        ax_layout_arg = layout_path;
-    }
     if (getenv("THAWMERE_RVLAX"))
         fprintf(stderr, "THAWMERE_RVLAX is no longer a setting (the native audio library is always on); ignored\n");
-    if (!rvlax_hooks_init(&cpu, &g_rt.map, ax_layout_arg)) {
+    if (!rvlax_hooks_init(cpu, &g_rt.map, files->ax_layout)) {
         fprintf(stderr, "error: the native audio library cannot start (reason above); stopping\n");
-        return stop_before_run(&cpu, handle, 2);
+        return false;
     }
     if (!ai_hooks_init(&g_rt.map)) {
         fprintf(stderr, "error: the native AI library cannot start (reason above); stopping\n");
-        return stop_before_run(&cpu, handle, 2);
+        return false;
     }
     const char* capture = getenv("THAWMERE_AUDIO_SINK_FILE");
     if (capture)
         audio_sink_to_wav(THAWMERE_SOURCE_DIR "/private", capture);
-    const bool gx_byname = gx_aurora && gx_byname_requested(true);
-    const bool play_session = nand_play_session(gx_aurora, limit_given || retraces_given);
-    nand_setup(boot.disc_id, play_session);
-    const char* pace = getenv("THAWMERE_PACE");
-    if (!gx_aurora && pace && *pace)
-        fprintf(stderr, "THAWMERE_PACE needs THAWMERE_GX=aurora; ignored\n");
-    char gx_layout_path[4400];
-    snprintf(gx_layout_path, sizeof(gx_layout_path), THAWMERE_SOURCE_DIR "/private/maps/%s.gx-layout", boot.disc_id);
-    if (!gx_byname)
+    nand_setup(disc_id, play_session);
+    if (gx_stand_ins)
         gx_hooks_init(&g_rt.map);
-    if (gx_aurora && !gx_byname)
+    if (gx_stand_ins && mode == GRAPHICS_AURORA)
         gx_hooks_count_sync_calls(&g_rt.map);
     system_hooks_init(&g_rt.map);
     if (!stm_hooks_init(&g_rt.map, stop_for_game)) {
         fprintf(stderr, "error: the power and reset functions cannot be replaced (reason above); stopping\n");
-        return stop_before_run(&cpu, handle, 2);
+        return false;
     }
     sc_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     nand_hooks_init(&g_rt.map);
     inflate_hooks_init(&g_rt.map, getenv("THAWMERE_ZLIB"));
-    char mesh_layout_path[4400];
-    mesh_hooks_init(&g_rt.map, layout_path_or_default(mesh_layout_arg, mesh_layout_path, sizeof(mesh_layout_path),
-                                                      boot.disc_id, "mesh-layout"));
-    char kpad_layout_path[4400];
-    kpad_layout_arg = layout_path_or_default(kpad_layout_arg, kpad_layout_path, sizeof(kpad_layout_path), boot.disc_id,
-                                             "kpad-layout");
+    mesh_hooks_init(&g_rt.map, files->mesh_layout);
+    return true;
+}
+
+/** Replaces the controller libraries by name. Returns false after saying why it cannot. */
+static bool start_controllers(CPUState* cpu, const RunFiles* files) {
     const WpadMode wpad_mode = wpad_game_kpad_requested() ? WPAD_MODE_GAME_KPAD : WPAD_MODE_NATIVE_KPAD;
     wpad_report_ignored_settings(wpad_mode);
     if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"), wpad_mode))
-        return stop_before_run(&cpu, handle, 2);
+        return false;
     if (wpad_mode == WPAD_MODE_NATIVE_KPAD) {
-        if (!kpad_hooks_init(&cpu, &g_rt.map, verified_arg, kpad_layout_arg))
-            return stop_before_run(&cpu, handle, 2);
-        wpad_speaker_tap_init(&g_rt.map, verified_arg);
+        if (!kpad_hooks_init(cpu, &g_rt.map, files->verified_map, files->kpad_layout))
+            return false;
+        wpad_speaker_tap_init(&g_rt.map, files->verified_map);
     }
+    return true;
+}
+
+/** Starts the video timing and the graphics of mode. Returns false after saying why it cannot. */
+static bool start_graphics(CPUState* cpu, const RunFiles* files, GraphicsMode mode, bool byname) {
     timers_hooks_init(&g_rt.map);
-    if (gx_aurora) {
-        if (!start_native_vi(&cpu, gx_layout_path, verified_arg))
-            return stop_before_run(&cpu, handle, 1);
-    } else {
+    if (mode != GRAPHICS_AURORA) {
         timers_watch_vi_init(&g_rt.map);
+        return mode != GRAPHICS_SHADOW || gx_shadow_init(cpu, &g_rt.map, files->verified_map, files->gx_layout);
     }
-    if (gx_aurora) {
-        camera_hooks_init(&g_rt.map, verified_arg);
-        if ((gx_byname && !gx_byname_init(&cpu, &g_rt.map, verified_arg, gx_layout_path)) ||
-            !gx_aurora_init(&cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots", is_interrupted))
-            return stop_before_run(&cpu, handle, 1);
-        realtime_start();
-        host_sdl_start();
-        timers_set_retrace_observer(window_retrace);
-    } else if (gx_mode && strcmp(gx_mode, "shadow") == 0) {
-        if (!gx_shadow_init(&cpu, &g_rt.map, verified_arg, gx_layout_path))
-            return stop_before_run(&cpu, handle, 1);
-    } else {
-        if (gx_mode && *gx_mode)
-            fprintf(stderr, "THAWMERE_GX=%s is not a mode (use aurora or shadow); running headless\n", gx_mode);
-        if (gx_byname_requested(false))
-            fprintf(stderr, "THAWMERE_GX_BYNAME needs THAWMERE_GX=aurora or shadow; ignored\n");
-    }
-    events_set_runner(guest_call);
-    events_set_scheduler(sym_map_address_of(&g_rt.map, "__OSReschedule"),
-                         sym_map_address_of(&g_rt.map, "OSLoadContext"));
-    skip_intro(&cpu, boot.disc_id);
+    if (!start_native_vi(cpu, files->gx_layout, files->verified_map))
+        return false;
+    camera_hooks_init(&g_rt.map, files->verified_map);
+    if ((byname && !gx_byname_init(cpu, &g_rt.map, files->verified_map, files->gx_layout)) ||
+        !gx_aurora_init(cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots", is_interrupted))
+        return false;
+    realtime_start();
+    host_sdl_start();
+    timers_set_retrace_observer(window_retrace);
+    return true;
+}
+
+/** Returns the graphics mode of the run and reports the settings that have no effect in it. */
+static GraphicsMode graphics_mode(void) {
+    const char* text = getenv("THAWMERE_GX");
+    if (text && strcmp(text, "aurora") == 0)
+        return GRAPHICS_AURORA;
+    const char* pace = getenv("THAWMERE_PACE");
+    if (pace && *pace)
+        fprintf(stderr, "THAWMERE_PACE needs THAWMERE_GX=aurora; ignored\n");
+    if (text && strcmp(text, "shadow") == 0)
+        return GRAPHICS_SHADOW;
+    if (text && *text)
+        fprintf(stderr, "THAWMERE_GX=%s is not a mode (use aurora or shadow); running headless\n", text);
+    if (gx_byname_requested(false))
+        fprintf(stderr, "THAWMERE_GX_BYNAME needs THAWMERE_GX=aurora or shadow; ignored\n");
+    return GRAPHICS_NONE;
+}
+
+/** Applies the diagnostic settings of the hooks. */
+static void start_diagnostics(void) {
     hooks_add_skips(getenv("THAWMERE_SKIP"));
     hooks_add_watches(getenv("THAWMERE_WATCH"));
     hooks_enable_log(getenv("THAWMERE_CALLS") != NULL);
     const char* tail = getenv("THAWMERE_TAIL");
     hooks_enable_tail(tail ? (u32)strtoul(tail, NULL, 0) : 0u);
+}
 
-    cpu.external_read = external_read;
-    cpu.external_write = external_write;
-    cpu.external_user_data = &cpu;
-    cpu.host_call = hooks_dispatch;
+/** Connects cpu to the runner's memory, call and instruction handlers and sets it to the entry point. */
+static void connect_cpu(CPUState* cpu, u32 entry_point) {
+    cpu->external_read = external_read;
+    cpu->external_write = external_write;
+    cpu->external_user_data = cpu;
+    cpu->host_call = hooks_dispatch;
     hooks_set_module(g_rt.module->dispatch);
-    cpu.instruction_fallback = interp_instruction;
-    cpu.spr_read = interp_spr_read;
-    cpu.spr_write = interp_spr_write;
-    cpu.cache_control = interp_cache_control;
-    cpu.pc = layout.entry_point;
+    cpu->instruction_fallback = interp_instruction;
+    cpu->spr_read = interp_spr_read;
+    cpu->spr_write = interp_spr_write;
+    cpu->cache_control = interp_cache_control;
+    cpu->pc = entry_point;
     if (g_rt.module->on_state_loaded)
-        g_rt.module->on_state_loaded(&cpu);
+        g_rt.module->on_state_loaded(cpu);
+}
 
-    g_rt.dispatch_limit = player_dispatch_limit(limit_given ? &given_limit : NULL, retraces_given, play_session);
-    if (g_rt.dispatch_limit == UINT64_MAX)
-        printf("running from %08x (no dispatch limit)\n", cpu.pc);
-    else
-        printf("running from %08x (limit %" PRIu64 " dispatches)\n", cpu.pc, g_rt.dispatch_limit);
-    g_rt.retrace_limit = retrace_limit;
-    g_cpu = &cpu;
-    state_init(boot.disc_id, runner_state);
-    const RunStop stop = run(&cpu);
-    report(&cpu, stop);
+/** Prints the report of every part of the run and closes the capture, the window and the sound. */
+static void finish_run(CPUState* cpu, RunStop stop) {
+    report(cpu, stop);
     system_report();
     stm_report();
     sc_report();
@@ -872,7 +904,7 @@ int main(int argc, char** argv) {
     inflate_hooks_report();
     mesh_hooks_report();
     camera_hooks_report();
-    threads_report(&cpu, &g_rt.map);
+    threads_report(cpu, &g_rt.map);
     hooks_report(&g_rt.map);
     hooks_report_tail(&g_rt.map);
     gx_aurora_report();
@@ -883,13 +915,79 @@ int main(int argc, char** argv) {
     host_sdl_stop();
     realtime_stop();
     gx_aurora_shutdown();
-    peek(&cpu, getenv("THAWMERE_PEEK"));
+    peek(cpu, getenv("THAWMERE_PEEK"));
+}
 
-    dvd_shutdown();
-    nand_shutdown();
-    sym_map_free(&g_rt.map);
-    dlclose(handle);
-    free(cpu.exram);
-    cpu_free(&cpu);
+int main(int argc, char** argv) {
+    Options options;
+    if (!parse_options(argc, argv, &options))
+        return 2;
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    signal(SIGINT, on_signal);
+    signal(SIGTERM, on_signal);
+    signal(SIGHUP, on_signal);
+
+    const GraphicsMode mode = graphics_mode();
+    if (mode == GRAPHICS_AURORA && !options.game) {
+        const GxFirstRun first = gx_aurora_first_run(is_interrupted);
+        if (first != GX_FIRST_RUN_GO_ON) {
+            gx_aurora_shutdown();
+            return first == GX_FIRST_RUN_ENDED ? 0 : 1;
+        }
+    }
+    char game_dir[4096];
+    if (options.game) {
+        snprintf(game_dir, sizeof(game_dir), "%s", options.game);
+    } else if (!default_game(game_dir, sizeof(game_dir))) {
+        fprintf(stderr, "error: pass --game <extracted dir> (the folder with sys/ and files/)\n");
+        gx_aurora_shutdown();
+        return 2;
+    }
+
+    CPUState cpu;
+    if (!cpu_init(&cpu)) {
+        gx_aurora_shutdown();
+        return 1;
+    }
+    DolLayout layout;
+    BootInfo boot;
+    void* handle = NULL;
+    if (!load_game(&cpu, game_dir, &layout, &boot))
+        return stop_before_run(&cpu, NULL, 1);
+    static RunFiles files;
+    find_files(&files, &options, boot.disc_id);
+    load_maps(&files);
+    const int problem = load_game_module(options.module, boot.disc_id, &handle);
+    if (problem)
+        return stop_before_run(&cpu, handle, problem);
+
+    const bool limited = options.limit_given || options.retraces_given;
+    const bool play_session = nand_play_session(mode == GRAPHICS_AURORA, limited);
+    const bool byname = mode == GRAPHICS_AURORA && gx_byname_requested(true);
+    const char* trace = getenv("THAWMERE_TRACE");
+    g_rt.trace_budget = trace ? strtoull(trace, NULL, 0) : 0;
+    if (!start_libraries(&cpu, &files, boot.disc_id, mode, !byname, play_session) || !start_controllers(&cpu, &files))
+        return stop_before_run(&cpu, handle, 2);
+    if (!start_graphics(&cpu, &files, mode, byname))
+        return stop_before_run(&cpu, handle, 1);
+    events_set_runner(guest_call);
+    events_set_scheduler(sym_map_address_of(&g_rt.map, "__OSReschedule"),
+                         sym_map_address_of(&g_rt.map, "OSLoadContext"));
+    skip_intro(&cpu, boot.disc_id);
+    start_diagnostics();
+    connect_cpu(&cpu, layout.entry_point);
+
+    g_rt.dispatch_limit =
+        player_dispatch_limit(options.limit_given ? &options.limit : NULL, options.retraces_given, play_session);
+    if (g_rt.dispatch_limit == UINT64_MAX)
+        printf("running from %08x (no dispatch limit)\n", cpu.pc);
+    else
+        printf("running from %08x (limit %" PRIu64 " dispatches)\n", cpu.pc, g_rt.dispatch_limit);
+    g_rt.retrace_limit = options.retraces;
+    g_cpu = &cpu;
+    state_init(boot.disc_id, runner_state);
+    const RunStop stop = run(&cpu);
+    finish_run(&cpu, stop);
+    release(&cpu, handle);
     return stop == STOP_IDLE || stop == STOP_SIGNAL || stop == STOP_GAME ? 0 : 1;
 }

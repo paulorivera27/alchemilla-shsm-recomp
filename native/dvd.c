@@ -8,6 +8,7 @@
 
 #include "events.h"
 #include "hooks.h"
+#include "host_file.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -75,27 +76,6 @@ static char* copy_string(const char* s) {
     if (out)
         memcpy(out, s, n);
     return out;
-}
-
-/** Reads a whole non-empty file into a malloc'd buffer, or returns NULL. */
-static u8* read_file(const char* path, u32* out_size) {
-    FILE* f = fopen(path, "rb");
-    if (!f)
-        return NULL;
-    u8* data = NULL;
-    if (fseeko(f, 0, SEEK_END) == 0) {
-        const off_t size = ftello(f);
-        if (size > 0 && size <= (off_t)READ_FILE_MAX && fseeko(f, 0, SEEK_SET) == 0)
-            data = (u8*)malloc((size_t)size);
-        if (data && fread(data, 1, (size_t)size, f) != (size_t)size) {
-            free(data);
-            data = NULL;
-        }
-        if (data)
-            *out_size = (u32)size;
-    }
-    fclose(f);
-    return data;
 }
 
 static u64 file_size(const char* path) {
@@ -213,10 +193,10 @@ bool dvd_init(const char* game_dir) {
     char* boot_path = sys_dir ? join(sys_dir, "boot.bin") : NULL;
     char* fst_path = sys_dir ? join(sys_dir, "fst.bin") : NULL;
 
-    u32 boot_size = 0;
-    u32 fst_size = 0;
-    u8* boot = boot_path ? read_file(boot_path, &boot_size) : NULL;
-    u8* fst = fst_path ? read_file(fst_path, &fst_size) : NULL;
+    size_t boot_size = 0;
+    size_t fst_size = 0;
+    u8* boot = boot_path ? host_file_read(boot_path, READ_FILE_MAX, &boot_size) : NULL;
+    u8* fst = fst_path ? host_file_read(fst_path, READ_FILE_MAX, &fst_size) : NULL;
     const bool ok = files_dir && boot && fst && boot_size >= BOOT_MIN_SIZE && fst_size >= FST_ENTRY_SIZE;
     if (!ok) {
         fprintf(stderr, "error: cannot read sys/boot.bin and sys/fst.bin under %s\n", game_dir);
@@ -229,7 +209,7 @@ bool dvd_init(const char* game_dir) {
         char* dol = join(sys_dir, "main.dol");
         add_region((u64)read_be32(boot + BOOT_DOL_OFFSET) << 2, dol ? file_size(dol) : 0, dol);
         add_region((u64)read_be32(boot + BOOT_FST_OFFSET) << 2, fst_size, copy_string(fst_path));
-        index_fst(fst, fst_size, files_dir);
+        index_fst(fst, (u32)fst_size, files_dir);
         qsort(g_regions, g_region_count, sizeof(*g_regions), region_compare);
         resolve_overlaps();
         printf("disc: %u regions indexed from %s\n", g_region_count, game_dir);

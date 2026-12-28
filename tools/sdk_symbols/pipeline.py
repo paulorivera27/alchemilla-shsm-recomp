@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Builds the SDK symbol map for main.dol from decompilation layouts and library alignment."""
-import collections
 import os
 
 import align

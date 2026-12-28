@@ -248,5 +248,6 @@ int main(void) {
     test_same_sections();
     test_events(&cpu);
     test_timers_not_started();
+    cpu_free(&cpu);
     return test_finish("state test: all checks passed");
 }

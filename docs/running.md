@@ -17,8 +17,8 @@ build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*
 | `--ax-layout FILE` | The audio layout descriptor |
 | `--kpad-layout FILE` | The controller tuning layout |
 | `--mesh-layout FILE` | The mesh layout |
-| `--limit N` | Dispatch limit after which the run stops (default 200000000; none in a play session, which a window run with `THAWMERE_NAND` set also is when nothing else rules it out); giving it also rules out a play session (see `THAWMERE_NAND` in [Settings](settings.md)) |
-| `--retraces N` | Stops the run at the N-th signalled retrace, so runs of different module builds end at the same retrace; without `--limit` there is then no dispatch limit. Giving it also rules out a play session (see `THAWMERE_NAND` in [Settings](settings.md)) |
+| `--limit N` | Dispatch limit (decimal, or hexadecimal with `0x`; anything else ends the start with exit status 2) after which the run stops (default 200000000; none in a play session, which a window run with `THAWMERE_NAND` set also is when nothing else rules it out); giving it also rules out a play session (see `THAWMERE_NAND` in [Settings](settings.md)) |
+| `--retraces N` | Stops the run at the N-th signalled retrace (same number forms as `--limit`), so runs of different module builds end at the same retrace; without `--limit` there is then no dispatch limit. Giving it also rules out a play session (see `THAWMERE_NAND` in [Settings](settings.md)) |
 
 The run is headless unless `THAWMERE_GX=aurora` is set, and prints a report when it stops: stop reason, call stack and
 every hardware register access by device. Ctrl-C, `SIGTERM` and `SIGHUP` (a closed terminal) stop the run and print the
