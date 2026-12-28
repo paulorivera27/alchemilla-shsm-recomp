@@ -1177,6 +1177,33 @@ static void test_speaker_settings(CPUState* cpu) {
     }
 }
 
+/** Every invalid setting and the pad script are reported once at the start, in a fixed order. */
+static void test_start_reports(void) {
+    static const char* const names[] = {"THAWMERE_WPAD_LOG",     "THAWMERE_WPAD_RATE", "THAWMERE_WPAD_DEVICE",
+                                        "THAWMERE_WPAD_STATUS",  "THAWMERE_SPEAKER",   "THAWMERE_SPEAKER_MUTE",
+                                        "THAWMERE_SPEAKER_GAIN", "THAWMERE_WPAD_REST"};
+    static const char* const order[] = {
+        "THAWMERE_WPAD_LOG=bad ",     "THAWMERE_WPAD_RATE=bad ",    "THAWMERE_WPAD_DEVICE=bad ",
+        "THAWMERE_WPAD_STATUS=bad ",  "THAWMERE_PAD=bad ",          "THAWMERE_SPEAKER=bad ",
+        "THAWMERE_SPEAKER_MUTE=bad ", "THAWMERE_SPEAKER_GAIN=bad ", "THAWMERE_WPAD_REST=bad "};
+    static char text[4096];
+    for (u32 i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        setenv(names[i], "bad", 1);
+    const int saved = capture_begin();
+    start("bad");
+    capture_end(saved, text, sizeof(text));
+    const char* p = text;
+    bool ordered = true;
+    for (u32 i = 0; i < sizeof(order) / sizeof(order[0]) && ordered; i++) {
+        ordered = strncmp(p, order[i], strlen(order[i])) == 0;
+        const char* end = strchr(p, '\n');
+        p = end ? end + 1 : p + strlen(p);
+    }
+    check(ordered && !*p, "each invalid setting gives one line, in order");
+    for (u32 i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        unsetenv(names[i]);
+}
+
 /** 8: the live evidence lines on stderr. */
 static void test_evidence(CPUState* cpu) {
     static char text[4096];
@@ -1531,6 +1558,7 @@ int main(void) {
     test_cursor(&cpu);
     test_invalid_script(&cpu);
     test_speaker_settings(&cpu);
+    test_start_reports();
     test_evidence(&cpu);
     test_state(&cpu);
     test_state_speaker(&cpu);

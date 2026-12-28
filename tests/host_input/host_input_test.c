@@ -518,6 +518,40 @@ static void test_line_reports(void) {
           "a line outside any section, one without '=' and an unknown key give one report line each");
 }
 
+/** The exact report of refused section headers and [active] lines, in the order of the file, then of the check. */
+static void test_section_reports(void) {
+    HostConfig c;
+    char reported[2048];
+    check(parse_reported(&c,
+                         "[gestures\n[gestures] x\n[ nosuch ]\n[profile a b]\n[profile ]\n"
+                         "[profile p3]\r\n[profile p4]\n[profile p5]\n[profile p6]\n[profile p7]\n[profile p8]\n"
+                         "[ profile  p9 ]\n[profile p3]\n[active]\n5 = p3\n2 = p3\n1 = p4\n1 = default\n"
+                         "1 = nosuch\n[profile p8]\nextension = classic\n",
+                         reported, sizeof(reported)) == 11 &&
+              c.profile_count == HOST_PROFILES_MAX && c.active[0] == -1 && c.active[1] == -1,
+          "refused section headers and active lines are counted");
+    check(strcmp(reported, "[input] bindings line 1: not a section header: [gestures; line ignored\n"
+                           "[input] bindings line 2: not a section header: [gestures] x; line ignored\n"
+                           "[input] bindings line 3: unknown section: nosuch; line ignored\n"
+                           "[input] bindings line 4: unknown section: profile a b; line ignored\n"
+                           "[input] bindings line 5: unknown section: profile; line ignored\n"
+                           "[input] bindings line 12: more than 8 profiles: p9; line ignored\n"
+                           "[input] bindings line 13: a second section for the profile: p3; line ignored\n"
+                           "[input] bindings line 20: a second section for the profile: p8; line ignored\n"
+                           "[input] bindings line 15: not a channel 1 to 4: 5; line ignored\n"
+                           "[input] bindings line 16: no profile of that name bound to the channel: p3; line ignored\n"
+                           "[input] bindings line 19: no profile of that name bound to the channel: nosuch; line "
+                           "ignored\n") == 0,
+          "each with its line, reason and text");
+    check(parse_reported(&c,
+                         "[profile gamepad]\nextension = classic\n[profile new]\ndevice = gamepad\n"
+                         "extension = classic\n",
+                         reported, sizeof(reported)) == 0 &&
+              strcmp(reported, "[input] a gamepad profile selects the Classic Controller; this game has no Classic "
+                               "Controller support\n") == 0,
+          "two gamepad profiles with the Classic Controller give one notice, which is no problem");
+}
+
 /** A binding line refused for the binding limit leaves every binding of the profile as it was. */
 static void test_binding_limit(void) {
     static const char* const full[] = {"a", "b", "one", "two", "plus", "minus", "home", "up", "down"};
@@ -3525,6 +3559,7 @@ int main(void) {
     test_invalid_after_valid();
     test_items_and_numbers();
     test_line_reports();
+    test_section_reports();
     test_binding_limit();
     test_long_lines();
     test_written_file();

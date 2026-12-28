@@ -745,9 +745,164 @@ static uint32_t out_of_memory(FILE* report) {
     return 1;
 }
 
+/** The state of one reading of the bindings file: where it reports, the lines kept and the section it is in. */
+typedef struct ConfigReader {
+    HostConfig* config;
+    FILE* report;
+    uint32_t problems;
+    ConfigLine* lines;
+    uint32_t count;
+    int section;
+    int profile;
+    bool profile_seen[HOST_PROFILES_MAX];
+} ConfigReader;
+
+/** Enters the section of the profile called name, added when it is new; a repeated or surplus one is reported. */
+static void enter_profile(ConfigReader* r, uint32_t number, const char* name) {
+    HostConfig* config = r->config;
+    r->profile = find_profile(config, name);
+    if (r->profile >= 0 && r->profile_seen[r->profile]) {
+        complain(r->report, &r->problems, number, "a second section for the profile", name);
+        return;
+    }
+    if (r->profile < 0 && config->profile_count == HOST_PROFILES_MAX) {
+        complain(r->report, &r->problems, number, "more than 8 profiles", name);
+        return;
+    }
+    if (r->profile < 0) {
+        r->profile = (int)config->profile_count++;
+        profile_defaults(&config->profiles[r->profile], name, HOST_DEVICE_KEYBOARD);
+    }
+    r->profile_seen[r->profile] = true;
+    r->section = SECTION_PROFILE;
+}
+
+/** Enters the section named by the header line s; the lines of an invalid one are skipped. */
+static void enter_section(ConfigReader* r, uint32_t number, char* s) {
+    char* close = strchr(s, ']');
+    char* inner = close && !close[1] ? (*close = 0, trim(s + 1)) : NULL;
+    r->section = SECTION_SKIP;
+    if (!inner)
+        complain(r->report, &r->problems, number, "not a section header", s);
+    else if (strcmp(inner, "gestures") == 0)
+        r->section = SECTION_GESTURES;
+    else if (strcmp(inner, "active") == 0)
+        r->section = SECTION_ACTIVE;
+    else if (strncmp(inner, "profile ", 8) == 0 && valid_profile_name(trim(inner + 8)))
+        enter_profile(r, number, trim(inner + 8));
+    else
+        complain(r->report, &r->problems, number, "unknown section", inner);
+}
+
+/** Keeps the "key = value" line s of the current section, or reports it. */
+static void keep_line(ConfigReader* r, uint32_t number, char* s) {
+    if (strlen(s) >= CONFIG_LINE_MAX) {
+        char what[64];
+        snprintf(what, sizeof(what), "longer than %u characters", CONFIG_LINE_MAX - 1u);
+        complain(r->report, &r->problems, number, what, NULL);
+        return;
+    }
+    char* eq = strchr(s, '=');
+    if (!eq || r->section == SECTION_NONE) {
+        complain(r->report, &r->problems, number, eq ? "a setting outside any section" : "not a key = value line", s);
+        return;
+    }
+    *eq = 0;
+    r->lines[r->count++] = (ConfigLine){
+        .number = number, .section = r->section, .profile = r->profile, .key = trim(s), .value = trim(eq + 1)};
+}
+
+/** Splits text in place into the sections and the lines kept of them; blank lines and comments are left out. */
+static void read_config_lines(ConfigReader* r, char* text) {
+    uint32_t number = 0;
+    char* next = NULL;
+    for (char* raw = text; raw; raw = next) {
+        next = strchr(raw, '\n');
+        if (next)
+            *next++ = 0;
+        number++;
+        char* s = trim(raw);
+        if (!*s || *s == '#' || *s == ';')
+            continue;
+        if (*s == '[')
+            enter_section(r, number, s);
+        else if (r->section != SECTION_SKIP)
+            keep_line(r, number, s);
+    }
+}
+
+/** Returns whether l is a line of the section of the profile with this index. */
+static bool is_profile_line(const ConfigLine* l, uint32_t index) {
+    return l->section == SECTION_PROFILE && l->profile == (int)index;
+}
+
+/** Applies the settings of a profile's section, then the defaults that depend on them: extension, pointer, bindings. */
+static void apply_profile_settings(ConfigReader* r, uint32_t index) {
+    HostProfile* p = &r->config->profiles[index];
+    bool pointer_set = false;
+    bool extension_set = false;
+    for (uint32_t i = 0; i < r->count; i++) {
+        const ConfigLine* l = &r->lines[i];
+        if (!is_profile_line(l, index) || !apply_profile_setting(p, l, r->report, &r->problems))
+            continue;
+        if (strcmp(l->key, "pointer") == 0 && find_name(g_pointer_names, 4, l->value) >= 0)
+            pointer_set = true;
+        if (strcmp(l->key, "extension") == 0 && find_name(g_extension_names, 3, l->value) >= 0)
+            extension_set = true;
+    }
+    if (!extension_set)
+        p->extension = KPAD_DEV_NUNCHUK;
+    if (!pointer_set)
+        p->pointer = default_pointer(p->device, p->extension);
+    default_binds(p);
+}
+
+/** Applies the rumble and binding lines of a profile's section, over its default bindings. */
+static void apply_profile_bindings(ConfigReader* r, uint32_t index) {
+    HostProfile* p = &r->config->profiles[index];
+    for (uint32_t i = 0; i < r->count; i++) {
+        const ConfigLine* l = &r->lines[i];
+        if (!is_profile_line(l, index))
+            continue;
+        if (strcmp(l->key, "rumble") == 0)
+            apply_rumble(p, l, r->report, &r->problems);
+        else if (!is_setting(l->key))
+            apply_binding(p, l, r->report, &r->problems);
+    }
+}
+
+/** Applies an [active] line "<channel> = <profile|default>". */
+static void apply_active(HostConfig* config, const ConfigLine* l, FILE* report, uint32_t* problems) {
+    uint32_t ch = 0;
+    if (!parse_uint(l->key, 1, HOST_CHANNELS, &ch)) {
+        complain(report, problems, l->number, "not a channel 1 to 4", l->key);
+        return;
+    }
+    if (strcmp(l->value, "default") == 0) {
+        config->active[ch - 1u] = -1;
+        return;
+    }
+    const int pi = find_profile(config, l->value);
+    if (pi < 0 || config->profiles[pi].channel != ch - 1u)
+        complain(report, problems, l->number, "no profile of that name bound to the channel", l->value);
+    else
+        config->active[ch - 1u] = pi;
+}
+
+/** Reports once when a gamepad profile selects the Classic Controller. */
+static void report_classic(const HostConfig* config, FILE* report) {
+    for (uint32_t pi = 0; pi < config->profile_count && report; pi++) {
+        const HostProfile* p = &config->profiles[pi];
+        if (p->device == HOST_DEVICE_GAMEPAD && p->extension == KPAD_DEV_CLASSIC) {
+            fprintf(report, "[input] a gamepad profile selects the Classic Controller; this game has no Classic "
+                            "Controller support\n");
+            return;
+        }
+    }
+}
+
 uint32_t host_config_parse(HostConfig* config, const char* text, FILE* report) {
     host_config_defaults(config);
-    uint32_t problems = 0;
     const size_t size = text ? strlen(text) : 0;
     char* copy = malloc(size + 1u);
     ConfigLine* lines = calloc(size / 2u + 2u, sizeof(ConfigLine));
@@ -757,134 +912,24 @@ uint32_t host_config_parse(HostConfig* config, const char* text, FILE* report) {
         return out_of_memory(report);
     }
     memcpy(copy, text ? text : "", size + 1u);
-    uint32_t count = 0;
-    int section = SECTION_NONE;
-    int profile = -1;
-    bool profile_seen[HOST_PROFILES_MAX] = {false};
-    uint32_t number = 0;
-    char* save = NULL;
-    for (char* raw = copy; raw; raw = save) {
-        save = strchr(raw, '\n');
-        if (save)
-            *save++ = 0;
-        number++;
-        char* s = trim(raw);
-        if (!*s || *s == '#' || *s == ';')
-            continue;
-        if (*s == '[') {
-            char* close = strchr(s, ']');
-            char* inner = close && !close[1] ? (*close = 0, trim(s + 1)) : NULL;
-            section = SECTION_SKIP;
-            if (!inner) {
-                complain(report, &problems, number, "not a section header", s);
-            } else if (strcmp(inner, "gestures") == 0) {
-                section = SECTION_GESTURES;
-            } else if (strcmp(inner, "active") == 0) {
-                section = SECTION_ACTIVE;
-            } else if (strncmp(inner, "profile ", 8) == 0 && valid_profile_name(trim(inner + 8))) {
-                const char* name = trim(inner + 8);
-                profile = find_profile(config, name);
-                if (profile >= 0 && profile_seen[profile]) {
-                    complain(report, &problems, number, "a second section for the profile", name);
-                } else if (profile < 0 && config->profile_count == HOST_PROFILES_MAX) {
-                    complain(report, &problems, number, "more than 8 profiles", name);
-                } else {
-                    if (profile < 0) {
-                        profile = (int)config->profile_count++;
-                        profile_defaults(&config->profiles[profile], name, HOST_DEVICE_KEYBOARD);
-                    }
-                    profile_seen[profile] = true;
-                    section = SECTION_PROFILE;
-                }
-            } else {
-                complain(report, &problems, number, "unknown section", inner);
-            }
-            continue;
-        }
-        if (section == SECTION_SKIP)
-            continue;
-        if (strlen(s) >= CONFIG_LINE_MAX) {
-            char what[64];
-            snprintf(what, sizeof(what), "longer than %u characters", CONFIG_LINE_MAX - 1u);
-            complain(report, &problems, number, what, NULL);
-            continue;
-        }
-        char* eq = strchr(s, '=');
-        if (!eq || section == SECTION_NONE) {
-            complain(report, &problems, number, eq ? "a setting outside any section" : "not a key = value line", s);
-            continue;
-        }
-        *eq = 0;
-        ConfigLine* l = &lines[count++];
-        l->number = number;
-        l->section = section;
-        l->profile = profile;
-        l->key = trim(s);
-        l->value = trim(eq + 1);
-    }
+    ConfigReader r = {.config = config, .report = report, .lines = lines, .section = SECTION_NONE, .profile = -1};
+    read_config_lines(&r, copy);
     for (uint32_t pi = 0; pi < config->profile_count; pi++) {
-        if (!profile_seen[pi])
+        if (!r.profile_seen[pi])
             continue;
-        HostProfile* p = &config->profiles[pi];
-        bool pointer_set = false;
-        bool extension_set = false;
-        for (uint32_t i = 0; i < count; i++) {
-            const ConfigLine* l = &lines[i];
-            if (l->section != SECTION_PROFILE || l->profile != (int)pi ||
-                !apply_profile_setting(p, l, report, &problems))
-                continue;
-            if (strcmp(l->key, "pointer") == 0 && find_name(g_pointer_names, 4, l->value) >= 0)
-                pointer_set = true;
-            if (strcmp(l->key, "extension") == 0 && find_name(g_extension_names, 3, l->value) >= 0)
-                extension_set = true;
-        }
-        if (!extension_set)
-            p->extension = KPAD_DEV_NUNCHUK;
-        if (!pointer_set)
-            p->pointer = default_pointer(p->device, p->extension);
-        default_binds(p);
-        for (uint32_t i = 0; i < count; i++) {
-            const ConfigLine* l = &lines[i];
-            if (l->section != SECTION_PROFILE || l->profile != (int)pi)
-                continue;
-            if (strcmp(l->key, "rumble") == 0)
-                apply_rumble(p, l, report, &problems);
-            else if (!is_setting(l->key))
-                apply_binding(p, l, report, &problems);
-        }
+        apply_profile_settings(&r, pi);
+        apply_profile_bindings(&r, pi);
     }
-    for (uint32_t i = 0; i < count; i++) {
-        const ConfigLine* l = &lines[i];
-        if (l->section == SECTION_GESTURES) {
-            apply_gesture(config, l, report, &problems);
-        } else if (l->section == SECTION_ACTIVE) {
-            uint32_t ch = 0;
-            if (!parse_uint(l->key, 1, HOST_CHANNELS, &ch)) {
-                complain(report, &problems, l->number, "not a channel 1 to 4", l->key);
-                continue;
-            }
-            if (strcmp(l->value, "default") == 0) {
-                config->active[ch - 1u] = -1;
-                continue;
-            }
-            const int pi = find_profile(config, l->value);
-            if (pi < 0 || config->profiles[pi].channel != ch - 1u)
-                complain(report, &problems, l->number, "no profile of that name bound to the channel", l->value);
-            else
-                config->active[ch - 1u] = pi;
-        }
+    for (uint32_t i = 0; i < r.count; i++) {
+        if (lines[i].section == SECTION_GESTURES)
+            apply_gesture(config, &lines[i], report, &r.problems);
+        else if (lines[i].section == SECTION_ACTIVE)
+            apply_active(config, &lines[i], report, &r.problems);
     }
-    for (uint32_t pi = 0; pi < config->profile_count && report; pi++) {
-        const HostProfile* p = &config->profiles[pi];
-        if (p->device == HOST_DEVICE_GAMEPAD && p->extension == KPAD_DEV_CLASSIC) {
-            fprintf(report, "[input] a gamepad profile selects the Classic Controller; this game has no Classic "
-                            "Controller support\n");
-            break;
-        }
-    }
+    report_classic(config, report);
     free(lines);
     free(copy);
-    return problems;
+    return r.problems;
 }
 
 bool host_binding_text(const HostProfile* profile, const char* key, char* out, size_t size) {
@@ -2127,6 +2172,130 @@ static bool stick_pointer(HostInput* input, HostProfile* p, PointerCandidate* ca
     return p->stick_used;
 }
 
+/** What the present profiles of a channel give together in one sample, besides the buttons. */
+typedef struct SampleMix {
+    float sticks[STICKS][2];
+    float triggers[2];
+    bool held[HOST_GESTURE_INPUTS];
+    HandRequest hand;
+    PointerCandidate pointer;
+    bool has_pointer;
+} SampleMix;
+
+/** Puts the stick pointer of profile p at the center and lets it take the pointer, unless the layer holds it. */
+static void recenter_pointer(HostInput* input, HostProfile* p) {
+    if (pointer_held(input, p))
+        return;
+    p->stick_pointer[0] = p->stick_pointer[1] = 0;
+    p->stick_stamp = ++input->stamp;
+    p->stick_used = true;
+}
+
+/** Adds binding b of profile p, whose input gives v and the stick position xy, to the buttons of out and to mix. */
+static void add_binding(HostInput* input, HostProfile* p, const HostBind* b, float v, const float xy[2], SampleMix* mix,
+                        KpadHostSample* out) {
+    const Target* t = &g_targets[b->target];
+    const bool on = v > BUTTON_ON;
+    switch (t->kind) {
+    case TK_BUTTON:
+        if (on && t->part == PART_CLASSIC)
+            out->classic_buttons |= t->bit;
+        else if (on)
+            out->buttons |= t->bit;
+        break;
+    case TK_STICK:
+        mix->sticks[t->index][0] += xy[0];
+        mix->sticks[t->index][1] += xy[1];
+        break;
+    case TK_STICK_DIR:
+        if (on)
+            mix->sticks[t->index][t->bit >= DIR_LEFT ? 0 : 1] += t->bit == DIR_UP || t->bit == DIR_RIGHT ? 1.0f : -1.0f;
+        break;
+    case TK_TRIGGER: {
+        const float level = b->source == SRC_PAD_AXIS ? v : on ? 1.0f : 0.0f;
+        if (level > mix->triggers[t->index])
+            mix->triggers[t->index] = level;
+        break;
+    }
+    case TK_GESTURE:
+        mix->held[t->index] = mix->held[t->index] || on;
+        break;
+    case TK_RECENTER:
+        if (on && !b->was_on)
+            recenter_pointer(input, p);
+        break;
+    default:
+        break;
+    }
+}
+
+/**
+ * Adds the bindings of profile p to the buttons of out and to mix, and notes which are on. A binding of a part device
+ * does not present adds nothing and is counted as ignored when it goes on.
+ */
+static void add_bindings(HostInput* input, HostChannel* c, HostProfile* p, uint32_t device, SampleMix* mix,
+                         KpadHostSample* out) {
+    for (uint32_t i = 0; i < p->bind_count; i++) {
+        HostBind* b = &p->binds[i];
+        float xy[2];
+        float v = source_value(input, p, b, xy);
+        if (!bind_active(input, p, b))
+            v = xy[0] = xy[1] = 0;
+        const bool on = v > BUTTON_ON;
+        if (part_presented(g_targets[b->target].part, device))
+            add_binding(input, p, b, v, xy, mix, out);
+        else if (on && !b->was_on)
+            c->ignored++;
+        b->was_on = on;
+    }
+}
+
+/** Gives the pointer of profile p, from the mouse or a stick, through cand. Returns false when it has none. */
+static bool profile_pointer(HostInput* input, HostProfile* p, PointerCandidate* cand) {
+    if (p->pointer == HOST_POINTER_MOUSE) {
+        const HostMousePointer* m = &p->hold.pointer;
+        if (p->hold.active)
+            *cand = (PointerCandidate){m->on, {m->pos[0], m->pos[1]}, m->stamp, p->direct};
+        else
+            *cand = (PointerCandidate){
+                input->mouse_on, {input->mouse_pos[0], input->mouse_pos[1]}, input->mouse_stamp, p->direct};
+        return true;
+    }
+    return points_by_stick(p) && stick_pointer(input, p, cand);
+}
+
+/** Keeps in mix the pointer that was taken last, that of profile p or the one so far; on a tie one on screen wins. */
+static void add_pointer(HostInput* input, HostProfile* p, SampleMix* mix) {
+    PointerCandidate cand = {false, {0, 0}, 0, false};
+    if (!profile_pointer(input, p, &cand))
+        return;
+    const PointerCandidate* best = &mix->pointer;
+    if (!mix->has_pointer || cand.stamp > best->stamp || (cand.stamp == best->stamp && cand.on && !best->on)) {
+        mix->pointer = cand;
+        mix->has_pointer = true;
+    }
+}
+
+/** Writes the sticks, the triggers and the pointer of mix to out, for a channel that presents device. */
+static void write_mix(const SampleMix* mix, uint32_t device, KpadHostSample* out) {
+    out->stick[0] = unit(mix->sticks[STICK_NUNCHUK][0]);
+    out->stick[1] = unit(mix->sticks[STICK_NUNCHUK][1]);
+    for (uint32_t i = 0; i < 2u; i++) {
+        const float trigger = mix->triggers[i];
+        out->classic_left[i] = unit(mix->sticks[STICK_CLASSIC_LEFT][i]);
+        out->classic_right[i] = unit(mix->sticks[STICK_CLASSIC_RIGHT][i]);
+        out->classic_trigger[i] = trigger < 0 ? 0 : trigger > 1.0f ? 1.0f : trigger;
+    }
+    if (device == KPAD_DEV_CLASSIC)
+        out->classic_buttons |= trigger_buttons(out->classic_trigger[0], out->classic_trigger[1]);
+    if (mix->has_pointer && mix->pointer.on) {
+        out->pointer = true;
+        out->pos[0] = mix->pointer.pos[0];
+        out->pos[1] = mix->pointer.pos[1];
+        out->direct = mix->pointer.direct;
+    }
+}
+
 void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) {
     rest_sample(out);
     if (channel >= HOST_CHANNELS)
@@ -2137,103 +2306,18 @@ void host_input_sample(HostInput* input, uint32_t channel, KpadHostSample* out) 
     uint32_t device = 0;
     if (!host_input_presence(input, channel, &device))
         clear_disconnected(c);
-    float sticks[STICKS][2] = {{0}};
-    float triggers[2] = {0};
-    HandRequest hand = {0};
-    bool held[HOST_GESTURE_INPUTS] = {false};
-    PointerCandidate best = {false, {0, 0}, 0, false};
-    bool have_pointer = false;
+    SampleMix mix = {0};
     for (uint32_t pi = 0; pi < input->config.profile_count; pi++) {
         HostProfile* p = &input->config.profiles[pi];
         if (p->channel != channel || !profile_present(input, p))
             continue;
-        add_hand_request(input, p, &hand);
-        for (uint32_t i = 0; i < p->bind_count; i++) {
-            HostBind* b = &p->binds[i];
-            const Target* t = &g_targets[b->target];
-            float xy[2];
-            float v = source_value(input, p, b, xy);
-            if (!bind_active(input, p, b))
-                v = xy[0] = xy[1] = 0;
-            const bool on = v > BUTTON_ON;
-            const bool presented = part_presented(t->part, device);
-            if (!presented) {
-                if (on && !b->was_on)
-                    c->ignored++;
-                b->was_on = on;
-                continue;
-            }
-            switch (t->kind) {
-            case TK_BUTTON:
-                if (on && t->part == PART_CLASSIC)
-                    out->classic_buttons |= t->bit;
-                else if (on)
-                    out->buttons |= t->bit;
-                break;
-            case TK_STICK:
-                sticks[t->index][0] += xy[0];
-                sticks[t->index][1] += xy[1];
-                break;
-            case TK_STICK_DIR:
-                if (on)
-                    sticks[t->index][t->bit >= DIR_LEFT ? 0 : 1] +=
-                        t->bit == DIR_UP || t->bit == DIR_RIGHT ? 1.0f : -1.0f;
-                break;
-            case TK_TRIGGER: {
-                const float level = b->source == SRC_PAD_AXIS ? v : on ? 1.0f : 0.0f;
-                if (level > triggers[t->index])
-                    triggers[t->index] = level;
-                break;
-            }
-            case TK_GESTURE:
-                held[t->index] = held[t->index] || on;
-                break;
-            case TK_RECENTER:
-                if (on && !b->was_on && !pointer_held(input, p)) {
-                    p->stick_pointer[0] = p->stick_pointer[1] = 0;
-                    p->stick_stamp = ++input->stamp;
-                    p->stick_used = true;
-                }
-                break;
-            default:
-                break;
-            }
-            b->was_on = on;
-        }
-        PointerCandidate cand = {false, {0, 0}, 0, false};
-        bool has = false;
-        if (p->pointer == HOST_POINTER_MOUSE) {
-            const HostMousePointer* m = &p->hold.pointer;
-            cand = (PointerCandidate){
-                input->mouse_on, {input->mouse_pos[0], input->mouse_pos[1]}, input->mouse_stamp, p->direct};
-            if (p->hold.active)
-                cand = (PointerCandidate){m->on, {m->pos[0], m->pos[1]}, m->stamp, p->direct};
-            has = true;
-        } else if (points_by_stick(p)) {
-            has = stick_pointer(input, p, &cand);
-        }
-        if (has && (!have_pointer || cand.stamp > best.stamp || (cand.stamp == best.stamp && cand.on && !best.on))) {
-            best = cand;
-            have_pointer = true;
-        }
+        add_hand_request(input, p, &mix.hand);
+        add_bindings(input, c, p, device, &mix, out);
+        add_pointer(input, p, &mix);
     }
-    out->stick[0] = unit(sticks[STICK_NUNCHUK][0]);
-    out->stick[1] = unit(sticks[STICK_NUNCHUK][1]);
-    for (uint32_t i = 0; i < 2u; i++) {
-        out->classic_left[i] = unit(sticks[STICK_CLASSIC_LEFT][i]);
-        out->classic_right[i] = unit(sticks[STICK_CLASSIC_RIGHT][i]);
-        out->classic_trigger[i] = triggers[i] < 0 ? 0 : triggers[i] > 1.0f ? 1.0f : triggers[i];
-    }
-    if (device == KPAD_DEV_CLASSIC)
-        out->classic_buttons |= trigger_buttons(out->classic_trigger[0], out->classic_trigger[1]);
-    if (have_pointer && best.on) {
-        out->pointer = true;
-        out->pos[0] = best.pos[0];
-        out->pos[1] = best.pos[1];
-        out->direct = best.direct;
-    }
-    move_hand(c, &hand, input->dt);
-    const GestureEffect gestures = run_gestures(input, channel, held, device == KPAD_DEV_NUNCHUK, out);
+    write_mix(&mix, device, out);
+    move_hand(c, &mix.hand, input->dt);
+    const GestureEffect gestures = run_gestures(input, channel, mix.held, device == KPAD_DEV_NUNCHUK, out);
     apply_angles(out, c->angles[HOST_ROLL].value, c->angles[HOST_PITCH].value, gestures);
     if (out->pointer)
         c->pointer_samples++;

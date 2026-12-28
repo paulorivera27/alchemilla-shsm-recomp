@@ -207,6 +207,66 @@ static void apply_values(KpadTuning* tuning) {
     }
 }
 
+/** Returns the end of the label that starts at p: the first blank or '=', or end. */
+static const char* find_label_end(const char* p, const char* end) {
+    while (p < end && *p != '=' && *p != ' ' && *p != '\t' && *p != '\r')
+        p++;
+    return p;
+}
+
+/** Reads the layout line [start, end), not blank, into the line of its label; a line that gives none is reported. */
+static void read_line(KpadTuning* tuning, const char* start, const char* end, uint32_t number, LayoutLine* lines,
+                      bool* parsed, FILE* report) {
+    const char* label_end = find_label_end(start, end);
+    const uint32_t label = find_label(start, label_end);
+    if (label == KPAD_TUNE_COUNT) {
+        if (report)
+            fprintf(report, "kpad tuning: layout line %u: unknown label, ignored\n", number);
+        return;
+    }
+    if (tuning->line[label]) {
+        if (report)
+            fprintf(report, "kpad tuning: layout line %u: a later line for %s, ignored\n", number,
+                    g_label_names[label]);
+        return;
+    }
+    tuning->line[label] = number;
+    parsed[label] = parse_rest(label_end, end, &lines[label]);
+    if (parsed[label])
+        return;
+    tuning->reason[label] = KPAD_TUNE_BAD_LINE;
+    if (report)
+        fprintf(report, "kpad tuning: layout line %u does not parse (label %s)\n", number, g_label_names[label]);
+}
+
+/** Reads every line of the layout text into lines and marks the labels whose line parsed. */
+static void read_layout(KpadTuning* tuning, const char* text, LayoutLine* lines, bool* parsed, FILE* report) {
+    uint32_t number = 0;
+    const char* p = text;
+    while (*p) {
+        const char* eol = strchr(p, '\n');
+        const char* end = eol ? eol : p + strlen(p);
+        const char* next = eol ? eol + 1 : end;
+        number++;
+        const char* hash = memchr(p, '#', (size_t)(end - p));
+        if (hash)
+            end = hash;
+        const char* start = skip_blanks(p, end);
+        if (start != end)
+            read_line(tuning, start, end, number, lines, parsed, report);
+        p = next;
+    }
+}
+
+/** Reports the labels that use the generic value, with the reason, and how many came from the game's data. */
+static void report_tuning(const KpadTuning* tuning, FILE* report) {
+    for (uint32_t i = 0; i < KPAD_TUNE_COUNT; i++)
+        if (tuning->reason[i] != KPAD_TUNE_OK)
+            fprintf(report, "kpad tuning: %s uses the generic value: %s\n", g_label_names[i],
+                    g_reason_texts[tuning->reason[i]]);
+    fprintf(report, "kpad tuning: %u of %u from the game's data\n", tuning->from_game, (unsigned)KPAD_TUNE_COUNT);
+}
+
 uint32_t kpad_tuning_load(KpadTuning* tuning, const char* layout_text, const SymMap* verified, KpadTuningRead read,
                           void* context, FILE* report) {
     kpad_tuning_generic(tuning);
@@ -216,59 +276,15 @@ uint32_t kpad_tuning_load(KpadTuning* tuning, const char* layout_text, const Sym
             tuning->reason[i] = KPAD_TUNE_NO_LINE;
         LayoutLine lines[KPAD_TUNE_COUNT];
         bool parsed[KPAD_TUNE_COUNT] = {false};
-        uint32_t number = 0;
-        const char* p = layout_text;
-        while (*p) {
-            const char* eol = strchr(p, '\n');
-            const char* end = eol ? eol : p + strlen(p);
-            const char* next = eol ? eol + 1 : end;
-            number++;
-            const char* hash = memchr(p, '#', (size_t)(end - p));
-            if (hash)
-                end = hash;
-            const char* start = skip_blanks(p, end);
-            p = next;
-            if (start == end)
-                continue;
-            const char* label_end = start;
-            while (label_end < end && *label_end != '=' && *label_end != ' ' && *label_end != '\t' &&
-                   *label_end != '\r')
-                label_end++;
-            const uint32_t label = find_label(start, label_end);
-            if (label == KPAD_TUNE_COUNT) {
-                if (report)
-                    fprintf(report, "kpad tuning: layout line %u: unknown label, ignored\n", number);
-                continue;
-            }
-            if (tuning->line[label]) {
-                if (report)
-                    fprintf(report, "kpad tuning: layout line %u: a later line for %s, ignored\n", number,
-                            g_label_names[label]);
-                continue;
-            }
-            tuning->line[label] = number;
-            if (parse_rest(label_end, end, &lines[label])) {
-                parsed[label] = true;
-            } else {
-                tuning->reason[label] = KPAD_TUNE_BAD_LINE;
-                if (report)
-                    fprintf(report, "kpad tuning: layout line %u does not parse (label %s)\n", number,
-                            g_label_names[label]);
-            }
-        }
+        read_layout(tuning, layout_text, lines, parsed, report);
         for (uint32_t i = 0; i < KPAD_TUNE_COUNT; i++)
             if (parsed[i])
                 resolve(tuning, i, &lines[i], verified, read, context);
         check_values(tuning);
     }
     apply_values(tuning);
-    if (report) {
-        for (uint32_t i = 0; i < KPAD_TUNE_COUNT; i++)
-            if (tuning->reason[i] != KPAD_TUNE_OK)
-                fprintf(report, "kpad tuning: %s uses the generic value: %s\n", g_label_names[i],
-                        g_reason_texts[tuning->reason[i]]);
-        fprintf(report, "kpad tuning: %u of %u from the game's data\n", tuning->from_game, (unsigned)KPAD_TUNE_COUNT);
-    }
+    if (report)
+        report_tuning(tuning, report);
     return tuning->from_game;
 }
 

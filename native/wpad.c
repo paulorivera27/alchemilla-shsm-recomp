@@ -1243,7 +1243,8 @@ static u32 read_setting(const char* name, u32 lo, u32 hi, u32 fallback) {
     return n;
 }
 
-bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) {
+/** Sets the mode and clears the channels, the requests, the callbacks and the counts. */
+static void reset_state(WpadMode mode) {
     memset(g_ch, 0, sizeof(g_ch));
     g_mode = mode;
     g_sink = NULL;
@@ -1267,6 +1268,10 @@ bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) 
     g_sampling_lost = 0;
     g_reply_callbacks_lost = 0;
     memset(g_wbc_calls, 0, sizeof(g_wbc_calls));
+}
+
+/** Returns whether every name needed in mode is in the map and unhooked; reports the first that is not. */
+static bool names_free(const SymMap* map, WpadMode mode) {
     for (size_t i = 0; i < BINDING_COUNT; i++) {
         const u32 address = sym_map_address_of(map, g_bindings[i].name);
         if (!address || hooks_has_handler(address)) {
@@ -1280,6 +1285,11 @@ bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) 
         fprintf(stderr, "[wpad] KPADSetConnectCallback cannot be watched; native WPAD off\n");
         return false;
     }
+    return true;
+}
+
+/** Hooks every name native WPAD needs in mode. Returns false, reported, when one could not be hooked. */
+static bool register_hooks(const SymMap* map, WpadMode mode) {
     for (size_t i = 0; i < BINDING_COUNT; i++) {
         if (!hooks_register(map, g_bindings[i].name, g_bindings[i].fn)) {
             fprintf(stderr, "[wpad] %s could not be hooked after the checks passed\n", g_bindings[i].name);
@@ -1288,6 +1298,11 @@ bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) 
     }
     if (mode == WPAD_MODE_GAME_KPAD)
         hooks_filter(map, "KPADSetConnectCallback", kpad_set_connect_callback);
+    return true;
+}
+
+/** Reads the log switch, the sample rate, the scripted device and the running status from the environment. */
+static void read_settings(void) {
     const char* log = getenv("THAWMERE_WPAD_LOG");
     g_log = log && strcmp(log, "1") == 0;
     if (log && *log && !g_log && strcmp(log, "0") != 0)
@@ -1295,16 +1310,24 @@ bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) 
     g_rate = read_setting("THAWMERE_WPAD_RATE", WPAD_RATE_MIN, WPAD_RATE_MAX, WPAD_RATE_DEFAULT);
     g_script_device = read_setting("THAWMERE_WPAD_DEVICE", WPAD_DEV_CORE, WPAD_DEV_CLASSIC, WPAD_DEV_NUNCHUK);
     g_status_running = read_setting("THAWMERE_WPAD_STATUS", 0, 255, WPAD_STATUS_RUNNING_DEFAULT);
+}
+
+/** Starts the host input with the default bindings and the pad script in script_text (NULL for none). */
+static void start_input(const char* script_text) {
     host_input_init(&g_input, NULL);
     g_script_valid = false;
-    if (script_text) {
-        g_script_valid = host_input_set_script(&g_input, script_text);
-        if (!g_script_valid)
-            fprintf(stderr,
-                    "THAWMERE_PAD=%s is not a script (retrace:hexmask,...); ignored: headless no controller connects, "
-                    "in the window mode the live devices drive controller 1\n",
-                    script_text);
-    }
+    if (!script_text)
+        return;
+    g_script_valid = host_input_set_script(&g_input, script_text);
+    if (!g_script_valid)
+        fprintf(stderr,
+                "THAWMERE_PAD=%s is not a script (retrace:hexmask,...); ignored: headless no controller connects, "
+                "in the window mode the live devices drive controller 1\n",
+                script_text);
+}
+
+/** Starts the speaker as its environment settings say. */
+static void start_speaker(void) {
     const char* speaker = getenv("THAWMERE_SPEAKER");
     const bool speaker_on = !speaker || strcmp(speaker, "0") != 0;
     if (speaker && speaker_on && strcmp(speaker, "1") != 0)
@@ -1320,27 +1343,41 @@ bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) 
     speaker_init(&g_speaker, speaker_on, read_setting("THAWMERE_SPEAKER_GAIN", 0, WPAD_GAIN_MAX, WPAD_GAIN_DEFAULT),
                  g_volume);
     speaker_set_mute_ignored(&g_speaker, mute_ignored);
-    memset(g_logged, 0, sizeof(g_logged));
-    g_speaker_tap = false;
-    g_encoder_logged = 0;
+}
+
+/** Lays the scripted controllers at rest, in game-KPAD mode with the raw counts of THAWMERE_WPAD_REST. */
+static void set_rest(WpadMode mode) {
     for (u32 ch = 0; ch < WPAD_CHANNELS; ch++) {
         g_ch[ch].script_raw.acc[2] = (s16)WPAD_GRAVITY_UNIT;
         g_ch[ch].script_raw.ext_acc[2] = (s16)WPAD_GRAVITY_UNIT;
     }
     const char* rest = mode == WPAD_MODE_GAME_KPAD ? getenv("THAWMERE_WPAD_REST") : NULL;
-    if (rest && *rest) {
-        s16 v[3];
-        if (wpad_parse_rest(rest, v)) {
-            for (u32 ch = 0; ch < WPAD_CHANNELS; ch++)
-                for (u32 i = 0; i < 3u; i++)
-                    g_ch[ch].script_raw.acc[i] = g_ch[ch].script_raw.ext_acc[i] = v[i];
-        } else {
-            fprintf(stderr,
-                    "THAWMERE_WPAD_REST=%s is not x,y,z raw counts below 512 (digits, optional '-', no blanks); "
-                    "0,0,%d is used\n",
-                    rest, WPAD_GRAVITY_UNIT);
-        }
+    if (!rest || !*rest)
+        return;
+    s16 v[3];
+    if (!wpad_parse_rest(rest, v)) {
+        fprintf(stderr,
+                "THAWMERE_WPAD_REST=%s is not x,y,z raw counts below 512 (digits, optional '-', no blanks); "
+                "0,0,%d is used\n",
+                rest, WPAD_GRAVITY_UNIT);
+        return;
     }
+    for (u32 ch = 0; ch < WPAD_CHANNELS; ch++)
+        for (u32 i = 0; i < 3u; i++)
+            g_ch[ch].script_raw.acc[i] = g_ch[ch].script_raw.ext_acc[i] = v[i];
+}
+
+bool wpad_hooks_init(const SymMap* map, const char* script_text, WpadMode mode) {
+    reset_state(mode);
+    if (!names_free(map, mode) || !register_hooks(map, mode))
+        return false;
+    read_settings();
+    start_input(script_text);
+    start_speaker();
+    memset(g_logged, 0, sizeof(g_logged));
+    g_speaker_tap = false;
+    g_encoder_logged = 0;
+    set_rest(mode);
     g_active = true;
     return true;
 }

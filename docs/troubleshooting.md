@@ -51,8 +51,8 @@ If the window does not open at all, check that your graphics driver supports Vul
 
 ## The save
 
-The launcher copies the save before and after each session, unless Automatic backups is off. "Restore" on the Saves page brings a copy back and keeps a
-copy of the present save first.
+The launcher copies the save before and after each session, unless Automatic backups is off. "Restore" on the Saves
+page brings a copy back and keeps a copy of the present save first.
 
 ## Reporting a problem
 
@@ -62,6 +62,5 @@ Say what you did, what happened and what you expected, and add:
 - the settings that differ from the defaults
 - the message the launcher shows, and the lines of `game.log` that start with `error:` or `stop reason`
 
-**Never attach** the whole `game.log`, disc images, extracted files, map files, save states, game modules, pictures or sound of the game.
-They contain the game's own data; the log holds
-addresses and text of the game.
+**Never attach** the whole `game.log`, disc images, extracted files, map files, save states, game modules, pictures or
+sound of the game. They contain the game's own data; the log holds addresses and text of the game.
