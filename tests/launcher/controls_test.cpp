@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <set>
 #include <sys/stat.h>
+#include <unistd.h>
 
 using namespace launcher;
 
@@ -204,9 +205,11 @@ void test_refusals(const Scratch& scratch) {
     const std::filesystem::path locked = scratch / "locked" / "input.ini";
     put(locked, "");
     Controls fixed(locked);
-    chmod(locked.parent_path().c_str(), 0500);
-    check(!fixed.set_rumble(false) && fixed.rumble(), "a failed write changes nothing");
-    chmod(locked.parent_path().c_str(), 0700);
+    if (geteuid() != 0) {
+        chmod(locked.parent_path().c_str(), 0500);
+        check(!fixed.set_rumble(false) && fixed.rumble(), "a failed write changes nothing");
+        chmod(locked.parent_path().c_str(), 0700);
+    }
     std::filesystem::create_symlink(locked, scratch / "link.ini");
     check(Controls(scratch / "link.ini").set_rumble(false), "a link is followed");
     check(std::filesystem::is_symlink(scratch / "link.ini") && has(get(locked), "rumble = off"), "and stays a link");

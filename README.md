@@ -149,14 +149,87 @@ original. The Original preset goes back to 480 lines and the game's own filterin
 | System | Linux on x86-64 |
 | Graphics | A graphics card with a Vulkan driver (preferred), or with OpenGL ES 3.1 and X11 or Xwayland |
 | Free space | 4.8 GB to import the disc image (the extracted game takes 3.7 GB), and about 2 GB for the source and the first build, 3 GB after the game module is rebuilt |
-| Tools | CMake 3.25 or newer, Ninja, clang, lld, pkg-config, curl, Git and Python 3 |
-| Libraries | SDL3, zlib-ng and others: see [Building](docs/building.md#dependencies) |
+| Tools and libraries | See [Dependencies](#dependencies), with a command for each Linux distribution |
 | Map files | Function names and data layouts of your copy of the game, in `private/maps/` |
 
 > [!WARNING]
 > **The map files are not included**, because they are derived from the game. `tools/sdk_symbols` produces a first symbol
 > map from your copy. The verified map and the layout files have to be made by hand.
 > [Running the game directly](docs/running.md#files-the-runner-reads) lists them and says where each format is described.
+
+## Dependencies
+
+Install what the build needs with the command for your distribution:
+
+**Arch Linux, Manjaro, EndeavourOS**
+
+```sh
+sudo pacman -S --needed cmake ninja clang compiler-rt lld llvm pkgconf curl git python \
+  sdl3 fmt xxhash gtest abseil-cpp zlib zlib-ng libpng freetype2 sqlite zstd
+```
+
+**Fedora**
+
+```sh
+sudo dnf install cmake ninja-build clang compiler-rt lld llvm pkgconf-pkg-config curl git python3 diffutils \
+  SDL3-devel fmt-devel xxhash-devel gtest-devel abseil-cpp-devel zlib-devel zlib-ng-devel libpng-devel \
+  freetype-devel sqlite-devel libzstd-devel
+```
+
+**openSUSE Tumbleweed**
+
+```sh
+sudo zypper install cmake ninja clang lld llvm pkgconf curl git python3 diffutils \
+  SDL3-devel fmt-devel xxhash-devel gtest gmock abseil-cpp-devel zlib-devel zlib-ng-devel libpng16-devel \
+  freetype2-devel sqlite3-devel libzstd-devel
+```
+
+**Ubuntu 26.04**
+
+```sh
+sudo apt install cmake ninja-build clang libclang-rt-dev lld llvm pkg-config curl git python3 \
+  libsdl3-dev libxxhash-dev libgtest-dev libabsl-dev zlib1g-dev libpng-dev libfreetype-dev libsqlite3-dev libzstd-dev
+```
+
+**Debian 13, Ubuntu 24.04, Linux Mint 22**
+
+Their SDL3 is missing or too old, so the build makes its own. The second part of the list is what SDL3 needs for that.
+
+```sh
+sudo apt install cmake ninja-build clang libclang-rt-dev lld llvm pkg-config curl git python3 \
+  libxxhash-dev libgtest-dev libabsl-dev zlib1g-dev libpng-dev libfreetype-dev libsqlite3-dev libzstd-dev \
+  libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+  libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libdecor-0-dev \
+  libegl-dev libgles-dev libdrm-dev libgbm-dev libdbus-1-dev libudev-dev libusb-1.0-0-dev
+```
+
+The commands for Arch Linux, Fedora 45, openSUSE Tumbleweed, Ubuntu 26.04 and 24.04 and Debian 13 were each tried on a
+clean system with a build and all tests. The others in the headings use the packages of Arch Linux or Ubuntu and were
+not tried. On another distribution, install the same things under the names used there.
+
+### What each one is for
+
+| Needed | For |
+|---|---|
+| CMake 3.25 or newer, Ninja, pkg-config, Python 3, Git, curl | Building and downloading |
+| clang and lld | Compiling the programs and the game |
+| libxxhash, GoogleTest, abseil, zlib, libpng, FreeType, SQLite 3, zstd | Libraries that Aurora and the runner use |
+| A Vulkan driver, or OpenGL ES 3.1 with X11 or Xwayland | Playing. Most systems have it already |
+
+| Optional | Without it |
+|---|---|
+| SDL3 3.4 or newer | The build downloads and compiles 3.4.10 |
+| zlib-ng 2.1 or newer | The build downloads and compiles 2.3.3 |
+| fmt 11 or newer | The build downloads it |
+| llvm | No [profile of your own play](docs/building.md#game-modules) |
+| The runtime library of clang (`compiler-rt`, `libclang-rt-dev`) | The [tests](docs/building.md#tests) and a profile cannot be built |
+| capstone and Pillow for Python | Some analysis scripts in `tools/` do not run |
+
+The Vulkan driver for AMD and Intel cards is `mesa-vulkan-drivers` on Debian, Ubuntu, Mint and Fedora, `vulkan-radeon`
+or `vulkan-intel` on Arch Linux, and `libvulkan_radeon` or `libvulkan_intel` on openSUSE. NVIDIA's own driver contains
+its Vulkan driver.
+
+The first build also downloads Dawn, Dear ImGui, RmlUi and Tracy into `build/`, all in fixed versions.
 
 ## Quick start
 
@@ -245,6 +318,7 @@ tested. OpenGL draws through X11, which on Wayland means Xwayland.
 |---|---|
 | [Architecture](docs/architecture.md) | How the parts fit together, for people who want to read or change the code |
 | [Building](docs/building.md) | Dependencies, building from the command line, every script and its parameters, tests |
+| [Updating](docs/updating.md) | Versions of the third-party parts, how to move to newer ones, the checks on GitHub |
 | [Launcher](docs/launcher.md) | The menu, disc import, save states, backups, texture packs |
 | [Controls](docs/controls.md) | Default layouts and the bindings file |
 | [Settings](docs/settings.md) | Every environment variable |
@@ -262,6 +336,7 @@ tested. OpenGL draws through X11, which on Wayland means Xwayland.
 | `extern/RecompCore` | Submodule with the processor runtime |
 | `extern/aurora` | Submodule with the graphics library |
 | `patches/` | Changes to third-party code, applied when building |
+| `cmake/` | Libraries downloaded when the system has none |
 | `tools/` | Disc and executable readers, symbol map builder, analysis scripts |
 | `scripts/` | Build, tests, disc extraction and the commit guard |
 | `tests/` | Unit tests on synthetic data |

@@ -3,9 +3,10 @@
 # Builds the DolRecomp tool, the native runner, the launcher and the recompiled game module on Linux.
 # Output: build/linux-<arch>/. Extracts the disc from private/ first if needed (scripts/extract-disc.sh).
 # Installs the repository's git hooks (scripts/install-hooks.sh) when run inside a git checkout.
-# Needs: cmake ninja clang lld git python3 and, for the Aurora graphics backend the runner links, SDL3, libxxhash,
-# GoogleTest, abseil, zlib, zlib-ng, libpng, freetype, sqlite3 and zstd. The first configure downloads only Aurora's
-# prebuilt Dawn package, imgui, RmlUi and Tracy into the build tree, and fmt when the system has none.
+# Needs: cmake ninja clang lld git python3 and, for the Aurora graphics backend the runner links, libxxhash,
+# GoogleTest, abseil, zlib, libpng, freetype, sqlite3 and zstd. The first configure downloads Aurora's prebuilt Dawn
+# package, imgui, RmlUi and Tracy into the build tree, and SDL3, zlib-ng and fmt when the system's is missing or too
+# old.
 # Tuning (environment):
 #   MARCH=native        CPU target for the game module
 #   MODULES=3           game modules to build: 3 (optimised, build/.../modules-o3; the runner's default) and, on

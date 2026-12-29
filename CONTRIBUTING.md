@@ -21,5 +21,7 @@ report needs.
 3. Format C and C++ with `clang-format`; the settings are in the repository.
 4. Run `scripts/run-tests.sh`. The tests need a build directory, and use no game files themselves.
 5. Write a commit message that says what changed.
+6. Open a pull request. GitHub runs the commit guard, builds the programs and runs the tests on it; both checks have to
+   pass. [Updating](docs/updating.md) describes them, and how to move to a newer version of a third-party part.
 
 Contributions are made under the licence of the project, GPL-3.0-or-later.

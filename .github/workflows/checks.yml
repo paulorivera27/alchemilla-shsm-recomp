@@ -1,0 +1,55 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  legal:
+    name: Legal guard
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # A pull request is judged by the guard and the approvals of the branch it goes into, not by its own.
+      - name: Check every file and commit message in the history
+        env:
+          TRUSTED: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          git show "$TRUSTED:.github/legal-approved.txt" >.git/legal-approved.txt
+          git show "$TRUSTED:scripts/legal-check.sh" >"$RUNNER_TEMP/legal-check.sh"
+          bash "$RUNNER_TEMP/legal-check.sh" --history
+
+  tests:
+    name: Build and tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the submodules
+        run: git submodule update --init --depth 1
+      - name: Install the packages
+        run: sudo scripts/ci-packages.sh
+      - name: Apply the patches
+        run: scripts/apply-patches.sh
+      - name: Build the programs
+        run: |
+          cmake -S . -B build/linux-x86_64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build/linux-x86_64 --target dolrecomp thawmere-native thawmere-launcher
+      - name: Run the tests
+        run: scripts/run-tests.sh

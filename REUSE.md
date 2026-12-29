@@ -92,5 +92,8 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
 - The runner itself also links the installed zlib-ng (Zlib licence) for its native replacement of the game's zlib
   decompression (`native/inflate_hooks.c`), and the launcher to read the disc's files; no zlib or zlib-ng code is copied
   into the tree.
+- Where the system has no SDL3 3.4 or no zlib-ng 2.1, the configure step downloads a pinned release of it to `build/`
+  (`cmake/sdl3.cmake`, `cmake/zlib-ng.cmake`: SDL 3.4.10 and zlib-ng 2.3.3, both under the Zlib licence, hashes pinned)
+  and links it statically; neither is tracked nor redistributed.
 - `tools/sdk_symbols` reads symbol maps from public decompilation projects checked out by the user, outside the
   repository, as references for names and layout. No code or data from them is copied into the tree.

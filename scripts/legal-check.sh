@@ -14,8 +14,10 @@
 # WBFS, CISO, save state and Wii/GameCube disc magic; Git LFS pointers; PowerPC disassembly; key-looking strings.
 # Approvable: media extensions, binary content (a NUL byte or invalid UTF-8), large text, very long lines,
 # game-address dumps, symbol-map lines, byte dumps, long hex strings and restricted names in content. A file passes
-# these only when the local, never-committed file $GIT_DIR/legal-approved.txt holds the line
+# these only when the local file $GIT_DIR/legal-approved.txt holds the line
 # "<sha256>  <path>  <date>  <reason>" for the file's exact content and path, so any later edit needs a new review.
+# .github/legal-approved.txt is the tracked copy of that list, for new clones and GitHub; docs/updating.md says how to add
+# to it.
 # A missing iconv, like any git failure, makes the check fail.
 set -u
 

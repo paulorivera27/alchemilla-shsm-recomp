@@ -19,7 +19,7 @@ With `XDG_STATE_HOME`, `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, the files are i
 | "no disc image in private/" | Put your dump in `private/`, or pass its path to `scripts/extract-disc.sh` |
 | "is not a readable disc image" | The file is damaged or not one of the kinds listed in [Building](building.md#other-scripts) |
 | `nodtool` cannot be downloaded | Install it yourself and name it in `NODTOOL` |
-| CMake does not find a library | Install the packages under [Dependencies](building.md#dependencies) |
+| CMake does not find a library | Install the packages under [Dependencies](../README.md#dependencies) |
 | "is not downloaded yet", or a folder in `extern/` is empty | `git submodule update --init --depth 1` |
 | `lib/ModernGekko` is left over after an update | Nothing uses it any more; the folders `lib/` and `.git/modules/lib/` can be deleted (building a version from before the update needs them again) |
 | The first build takes too long | `MODULES=0 scripts/build-linux.sh` makes a slower game module in less time |

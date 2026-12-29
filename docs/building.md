@@ -2,22 +2,14 @@
 
 ## Dependencies
 
-- Tools: CMake 3.25 or newer, Ninja, clang, lld, pkg-config, curl, Git and Python 3; for a profile build also
-  `llvm-profdata`.
-- Libraries: SDL3, fmt, libxxhash, GoogleTest, abseil, zlib, zlib-ng 2.1 or newer, libpng, FreeType, SQLite 3 and zstd.
-- To play: a Vulkan driver for your graphics card, for example `vulkan-radeon`, `vulkan-intel` or `nvidia-utils` on Arch
-  Linux, or else OpenGL ES 3.1 with X11 or Xwayland. Every build contains both; the game chooses when it starts.
-- Downloaded into `build/` by the first configure: Aurora's prebuilt Dawn package, imgui, RmlUi and Tracy; also fmt
-  when the system has none.
+The [README](../README.md#dependencies) lists the tools and libraries, which of them are optional, and the command that
+installs them on each Linux distribution.
+
+- Every build contains Vulkan and OpenGL; the game chooses when it starts.
+- Downloaded into `build/` by the first configure: Aurora's prebuilt Dawn package, imgui, RmlUi and Tracy; also SDL3,
+  zlib-ng and fmt when the system has none or an older one. After installing one of these three from your distribution,
+  delete `build/linux-x86_64/CMakeCache.txt` to use it.
 - Downloaded into `build/` when a disc is extracted: `nodtool`.
-- For some scripts in `tools/`: the Python packages capstone and Pillow.
-
-On Arch Linux these packages cover the tools and libraries of a build:
-
-```sh
-sudo pacman -S --needed cmake ninja clang lld llvm pkgconf curl git python \
-  sdl3 fmt xxhash gtest abseil-cpp zlib zlib-ng libpng freetype2 sqlite zstd
-```
 
 ## Building from the command line
 
@@ -100,6 +92,8 @@ Everything the build makes is in `build/`; without that folder the next build st
 | `scripts/module-profile.sh flags` | Prints the compiler flags of the recorded profile, or why there is none that matches |
 | `scripts/run-tests.sh` | Builds and runs all tests; `BUILD` names another build directory |
 | `scripts/apply-patches.sh` | Applies `patches/` to the submodules; part of every build |
+| `scripts/check-updates.sh [SUBMODULE...]` | Lists newer versions of the submodules and the patches that still fit them; changes nothing. See [Updating](updating.md) |
+| `scripts/ci-packages.sh` | Installs the packages for the checks on GitHub, on Ubuntu 26.04; needs root |
 | `scripts/install-hooks.sh` | Installs the commit guard; part of every build |
 | `scripts/legal-check.sh [--staged \| --all \| --history \| --message FILE]` | Runs the commit guard on the staged files (default), the tracked files, the whole history or a commit message |
 
