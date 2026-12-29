@@ -1,8 +1,8 @@
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 9b84b6e..d6fc239 100644
+index d22ec16..685b2ff 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -232,6 +232,8 @@ uint32_t viewport_extent(float value) noexcept {
+@@ -234,6 +234,8 @@ uint32_t viewport_extent(float value) noexcept {
  
  bool vsync_enabled() noexcept { return g_vsyncEnabled.load(std::memory_order_acquire); }
  
@@ -11,7 +11,7 @@ index 9b84b6e..d6fc239 100644
  wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilities) noexcept {
    const auto supports = [&capabilities](const wgpu::PresentMode candidate) {
      for (size_t i = 0; i < capabilities.presentModeCount; ++i) {
-@@ -241,20 +243,12 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
+@@ -243,20 +245,12 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
      }
      return false;
    };

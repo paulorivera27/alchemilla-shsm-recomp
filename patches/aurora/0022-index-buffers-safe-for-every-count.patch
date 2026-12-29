@@ -1,28 +1,28 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index e2a1179..94311da 100644
+index fece120..60a11e6 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -8,6 +8,7 @@
+@@ -9,6 +9,7 @@
+ #include "fifo.hpp"
  #include "gx.hpp"
- #include "gx_fmt.hpp"
  #include "pipeline.hpp"
 +#include "primitive_indices.hpp"
  #include "recomp.hpp"
+ #include "regs.hpp"
  #include "shader_info.hpp"
- #include "texture.hpp"
 @@ -18,6 +19,7 @@
- #include <tracy/Tracy.hpp>
  
  #include <algorithm>
+ #include <array>
 +#include <atomic>
  #include <bit>
  #include <cmath>
  #include <cstdint>
-@@ -30,74 +32,19 @@ static Module Log("aurora::gx::fifo");
- static u32 s_display_list_depth = 0;
- static constexpr u32 MaxDisplayListDepth = 16;
+@@ -73,74 +75,19 @@ private:
+   size_t mPos = 0;
+ };
  
--static u16 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u16 vtxStart, u16 vtxCount) {
+-u16 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u16 vtxStart, u16 vtxCount) noexcept {
 -  u16 numIndices = 0;
 -  if (prim == GX_QUADS) {
 -    buf.reserve_extra((vtxCount / 4) * 6 * sizeof(u16));
@@ -92,7 +92,7 @@ index e2a1179..94311da 100644
 + * Appends the triangle-list indices of a primitive whose vertices start at vtxStart to buf and returns how many it
 + * appended. Leftover vertices of a triangle or quad list are not referenced.
 + */
-+static u32 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u32 vtxStart, u32 vtxCount) {
++u32 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u32 vtxStart, u32 vtxCount) noexcept {
 +  if (prim != GX_QUADS && prim != GX_TRIANGLES && prim != GX_TRIANGLESTRIP && prim != GX_TRIANGLEFAN &&
 +      prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS)
      UNLIKELY FATAL("unsupported primitive type {}", static_cast<u32>(prim));
@@ -105,7 +105,7 @@ index e2a1179..94311da 100644
  }
  
  // GX FIFO opcodes - use CP_ prefix to avoid clashing with GXCommandList.h macros
-@@ -2198,12 +2145,62 @@ void set_draw_log(bool on, u32 readCopy) noexcept {
+@@ -912,12 +859,61 @@ void set_draw_log(bool on, u32 readCopy) noexcept {
    s_drawLogCopies = 0;
  }
  
@@ -116,7 +116,6 @@ index e2a1179..94311da 100644
 +static std::atomic<u64> s_leftoverVertices{0};
 +static std::atomic<u64> s_mergesRefused{0};
 +static std::atomic<u64> s_mergesRefusedAfterLines{0};
-+static bool s_lastDrawIsLineQuad = false;
 +
 +/** Name of a primitive for log lines. */
 +static const char* primitive_name(GXPrimitive prim) {
@@ -172,16 +171,16 @@ index e2a1179..94311da 100644
 +  return counts;
  }
  
- static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* data, u32& pos, u32 size, bool bigEndian) {
-@@ -2220,12 +2217,17 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
-   if (pos + totalVtxBytes > size)
-     UNLIKELY { handle_draw_overrun(totalVtxBytes, data, pos, size); }
+ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& reader) noexcept {
+@@ -934,12 +930,17 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
+   if (totalVtxBytes > reader.remaining())
+     UNLIKELY { handle_draw_overrun(totalVtxBytes, reader); }
  
 -  if ((prim == GX_TRIANGLESTRIP || prim == GX_TRIANGLEFAN) && vtxCount < 3)
 +  if (vtxCount < primitive_min_vertices(prim))
      UNLIKELY {
        skip_short_draw(prim, vtxCount);
-       pos += totalVtxBytes;
+       reader.skip(totalVtxBytes);
        return;
      }
 +  if (const u32 leftover = primitive_leftover_vertices(prim, vtxCount); leftover != 0)
@@ -191,24 +190,28 @@ index e2a1179..94311da 100644
 +    }
  
    std::array<u32, GX_VA_MAX_ATTR> arraySizes;
-   calculate_indexed_array_sizes(fmt, vtxCount, data + pos, bigEndian, arraySizes);
-@@ -2239,13 +2241,25 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+   calculate_indexed_array_sizes(fmt, vtxCount, reader.data() + reader.offset(), arraySizes);
+@@ -951,16 +952,28 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
+       ++gfx::g_cleanIndexedDrawCount;
+     }
    }
-   const auto* mergeCandidate = !g_gxState.stateDirty && !indexed ? gfx::get_last_draw_command<DrawData>() : nullptr;
+-  const bool cleanState = g_gxState.dirty == 0 && !indexed && fmt == sDrawCache.lastDrawFmt && sDrawCache.lineMode == 0 &&
+-                          prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS;
++  const bool cleanState = g_gxState.dirty == 0 && !indexed && fmt == sDrawCache.lastDrawFmt && prim != GX_LINES &&
++                          prim != GX_LINESTRIP && prim != GX_POINTS;
+   const auto* mergeCandidate = cleanState ? gfx::get_last_draw_command<DrawData>() : nullptr;
    const u32 mergedVtxCount = mergeCandidate != nullptr ? mergeCandidate->vtxCount : 0;
 -  if (!reserve_draw(totalVtxBytes, 3u * (vtxCount + mergedVtxCount), arraySizes)) {
 +  const u32 maxIndices =
 +      std::max(3u * (vtxCount + mergedVtxCount), primitive_index_count(prim, vtxCount) + mergedVtxCount);
 +  if (!reserve_draw(totalVtxBytes, maxIndices, arraySizes)) {
-     pos += totalVtxBytes;
+     reader.skip(totalVtxBytes);
      return;
    }
-   auto* lastDraw = !g_gxState.stateDirty && !indexed ? gfx::get_last_draw_command<DrawData>() : nullptr;
--  const bool canMerge = lastDraw != nullptr && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS &&
--                        lastDraw->instanceCount == 1;
-+  bool canMerge = lastDraw != nullptr && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS &&
-+                  lastDraw->instanceCount == 1;
-+  if (canMerge && s_lastDrawIsLineQuad)
+   auto* lastDraw = cleanState ? gfx::get_last_draw_command<DrawData>() : nullptr;
+-  const bool canMerge = lastDraw != nullptr && lastDraw->instanceCount == 1;
++  bool canMerge = lastDraw != nullptr && lastDraw->instanceCount == 1;
++  if (canMerge && sDrawCache.lineMode != 0)
 +    UNLIKELY {
 +      s_mergesRefusedAfterLines.fetch_add(1, std::memory_order_relaxed);
 +      canMerge = false;
@@ -219,32 +222,24 @@ index e2a1179..94311da 100644
 +      canMerge = false;
 +    }
  
-   // Push raw vertex data to buffer. Merged draws must remain byte-contiguous with the previous range.
-   gfx::Range vertRange = gfx::push_verts(data + pos, totalVtxBytes, canMerge ? 0 : 4);
-@@ -2257,7 +2271,9 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
-     u32 numIndices = 0;
+   // Push raw vertex data to buffer. Merged draws must remain contiguous with the previous range.
+   const auto vertexData = reader.take(totalVtxBytes);
+@@ -972,7 +985,9 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
      gfx::Range idxRange;
+     static ByteBuffer idxBuf;
      const bool hadIndexRange = lastDraw->idxRange.size != 0;
 -    if (lastDraw->indexCount == 0 && prim != GX_TRIANGLES) {
 +    if (lastDraw->indexCount == 0 &&
 +        (prim != GX_TRIANGLES || primitive_leftover_vertices(GX_TRIANGLES, lastDraw->vtxCount) != 0 ||
 +         primitive_leftover_vertices(prim, vtxCount) != 0)) {
        // Generate triangle index buffer for previous draw
-       lastDraw->indexCount = prepare_idx_buffer(handle_draw_idx_buf, GX_TRIANGLES, 0, lastDraw->vtxCount);
+       lastDraw->indexCount = prepare_idx_buffer(idxBuf, GX_TRIANGLES, 0, lastDraw->vtxCount);
      }
-@@ -2362,6 +2378,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
-   const auto bindGroups = build_bind_groups(info);
-   const auto pipeline = gfx::pipeline_ref(config);
- 
-+  s_lastDrawIsLineQuad = prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS;
-   uint32_t instanceCount = 1;
-   if (prim == GX_LINES) {
-     instanceCount = vtxCount / 2;
 diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
-index 58d4282..24b13d8 100644
+index 218c83e..c00e9ba 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
-@@ -93,6 +93,30 @@ void drain();
+@@ -111,6 +111,30 @@ void drain();
   */
  void set_draw_log(bool on, uint32_t readCopy = UINT32_MAX) noexcept;
  

@@ -28,7 +28,7 @@ project licence or that of the code they patch. This file records only licence a
 |---|---|---|
 | RecompCore, with GXRuntime | [`cf8ceb8`](https://github.com/ExpansionPak/RecompCore/commit/cf8ceb81b47d6172164cd0572f57aa7624719f33) | Submodule `extern/RecompCore` |
 | DolRecomp | [`02e27ac`](https://github.com/ExpansionPak/DolRecomp/commit/02e27aca1c408cfcb2a4079a3a5b5ab3ae39d340) | Submodule `extern/DolRecomp`, with tomlc17 [`8d3766d`](https://github.com/cktan/tomlc17/commit/8d3766ddafa6515417f4885ae6878ef69fac401e) |
-| Aurora | [`1d10fa1`](https://github.com/encounter/aurora/commit/1d10fa1bc502910a6336fdac32f31cd0ac39710d) | Submodule `extern/aurora`; `patches/aurora/` changes it |
+| Aurora | [`5379108`](https://github.com/encounter/aurora/commit/5379108d51d60cb189a492b0da04a47137a9b69c) | Submodule `extern/aurora`; `patches/aurora/` changes it |
 
 ## Code from the author's earlier project
 
@@ -80,7 +80,7 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
   of the tree and not redistributed. Its licence is MIT OR Apache-2.0 (`license` field of its `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release; the licence files themselves were not read).
 - The runner links Aurora, the submodule `extern/aurora`, under its own MIT licence
   (`LICENSE` there, Luke Street). Its configure step downloads four pinned packages to
-  `build/`, not tracked and not redistributed: the prebuilt Dawn package at tag v20260618.032059 (BSD-3-Clause
+  `build/`, not tracked and not redistributed: the prebuilt Dawn package at tag v20260807.225922 (BSD-3-Clause
   upstream; the package ships no licence file; Aurora pins no hash, so `patches/aurora/` pins the x86-64 Linux one),
   imgui v1.91.9b-docking (MIT, hash pinned), RmlUi at commit f9b8c9e (MIT, as are the container headers it bundles; hash
   pinned; Aurora changes one of its files while configuring; its debugger library, built with it but linked into no

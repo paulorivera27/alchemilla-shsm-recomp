@@ -1,16 +1,31 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 94311da..2521548 100644
+index 60a11e6..99df7fc 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -332,6 +332,55 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
- static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
- static void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
+@@ -137,6 +137,63 @@ u8 line_mode_for_prim(GXPrimitive prim) noexcept {
+ static void handle_draw(u8 cmd, Reader& reader) noexcept;
+ static void handle_aurora(Reader& reader) noexcept;
  
 +static bool s_stateOnly = false;
 +static bool s_renderStatePending = false;
 +static std::atomic<u64> s_stateOnlyDraws{0};
 +static std::atomic<u64> s_stateOnlyCopies{0};
 +static std::atomic<u64> s_stateOnlyAurora{0};
++
++bool skip_copy_in_state_only() noexcept {
++  if (s_stateOnly) {
++    s_stateOnlyCopies.fetch_add(1, std::memory_order_relaxed);
++  }
++  return s_stateOnly;
++}
++
++/** In state-only mode counts an Aurora command that needs a frame and returns true: the caller skips it. */
++static bool skip_aurora_in_state_only() noexcept {
++  if (s_stateOnly) {
++    s_stateOnlyAurora.fetch_add(1, std::memory_order_relaxed);
++  }
++  return s_stateOnly;
++}
 +
 +void set_decode_state_only(bool on) noexcept {
 +  s_stateOnly = on;
@@ -29,11 +44,7 @@ index 94311da..2521548 100644
 +  };
 +}
 +
-+/**
-+ * Sets the logical scissor. In state-only mode only the logical value changes; the render scissor, which needs a
-+ * frame, follows when decoding with a frame resumes.
-+ */
-+static void apply_logical_scissor(const gfx::ClipRect& scissor) {
++void apply_logical_scissor(const gfx::ClipRect& scissor) noexcept {
 +  if (s_stateOnly) {
 +    g_gxState.logicalScissor = scissor;
 +    s_renderStatePending = true;
@@ -42,13 +53,10 @@ index 94311da..2521548 100644
 +  set_logical_scissor(scissor);
 +}
 +
-+/**
-+ * Sets the logical viewport. In state-only mode only the logical value changes; the render viewport, which needs a
-+ * frame, follows when decoding with a frame resumes.
-+ */
-+static void apply_logical_viewport(const gfx::Viewport& viewport) {
++void apply_logical_viewport(const gfx::Viewport& viewport) noexcept {
 +  if (s_stateOnly) {
 +    g_gxState.logicalViewport = viewport;
++    g_gxState.dirty |= DirtyUniform;
 +    s_renderStatePending = true;
 +    return;
 +  }
@@ -58,53 +66,24 @@ index 94311da..2521548 100644
  static bool s_drawLog = false;
  static u32 s_drawLogDraws = 0;
  static u32 s_drawLogCopies = 0;
-@@ -841,7 +890,7 @@ static void handle_bp(u32 value, bool bigEndian) {
-     const int32_t rt = static_cast<int32_t>(bp_get(scis1, 11, 12)) - 342;
-     const int32_t wd = std::max(rt - lf + 1, 0);
-     const int32_t ht = std::max(bm - tp + 1, 0);
--    set_logical_scissor({lf, tp, wd, ht});
-+    apply_logical_scissor({lf, tp, wd, ht});
-     break;
-   }
- 
-@@ -1014,6 +1063,10 @@ static void handle_bp(u32 value, bool bigEndian) {
-       Log.warn("STUB: display copy is not implemented");
-     } else {
-       resolve_tex_copy_destination_from_bp(value);
-+      if (s_stateOnly) {
-+        s_stateOnlyCopies.fetch_add(1, std::memory_order_relaxed);
-+        break;
-+      }
-       const u32 pass = gfx::current_render_pass_index();
-       if (g_gxState.texCopyDest != nullptr) {
-         copy_tex(g_gxState.texCopyDest, clear);
-@@ -1653,7 +1706,7 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
-           f32 oz = read_f32(xfData + 20, bigEndian);
-           f32 width = sx * 2.0f;
-           f32 height = -sy * 2.0f;
--          set_logical_viewport({
-+          apply_logical_viewport({
-               .left = ox - 342.0f - width / 2.0f,
-               .top = oy - 342.0f - height / 2.0f,
-               .width = width,
-@@ -2217,6 +2270,13 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
-   if (pos + totalVtxBytes > size)
-     UNLIKELY { handle_draw_overrun(totalVtxBytes, data, pos, size); }
+@@ -930,6 +987,13 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
+   if (totalVtxBytes > reader.remaining())
+     UNLIKELY { handle_draw_overrun(totalVtxBytes, reader); }
  
 +  if (s_stateOnly)
 +    UNLIKELY {
 +      s_stateOnlyDraws.fetch_add(1, std::memory_order_relaxed);
-+      pos += totalVtxBytes;
++      reader.skip(totalVtxBytes);
 +      return;
 +    }
 +
    if (vtxCount < primitive_min_vertices(prim))
      UNLIKELY {
        skip_short_draw(prim, vtxCount);
-@@ -2433,14 +2493,18 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
-     pos += 4;
-     const f32 farZ = read_f32(data + pos, bigEndian);
-     pos += 4;
+@@ -1041,20 +1105,24 @@ void handle_aurora(Reader& reader) noexcept {
+     const f32 height = reader.read<f32>();
+     const f32 nearZ = reader.read<f32>();
+     const f32 farZ = reader.read<f32>();
 -    set_render_viewport({
 -        .left = left,
 -        .top = top,
@@ -113,9 +92,7 @@ index 94311da..2521548 100644
 -        .znear = nearZ,
 -        .zfar = farZ,
 -    });
-+    if (s_stateOnly) {
-+      s_stateOnlyAurora.fetch_add(1, std::memory_order_relaxed);
-+    } else {
++    if (!skip_aurora_in_state_only()) {
 +      set_render_viewport({
 +          .left = left,
 +          .top = top,
@@ -126,100 +103,80 @@ index 94311da..2521548 100644
 +      });
 +    }
    } else if (subCmd == GX_AURORA_LOAD_SCISSOR_RENDER) {
-     CHECK(pos + 16 <= size, "GX_AURORA_LOAD_SCISSOR_RENDER read overrun");
-     const int32_t left = static_cast<int32_t>(read_u32(data + pos, bigEndian));
-@@ -2451,7 +2515,11 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
-     pos += 4;
-     const int32_t height = static_cast<int32_t>(read_u32(data + pos, bigEndian));
-     pos += 4;
+     const s32 left = reader.read<s32>();
+     const s32 top = reader.read<s32>();
+     const s32 width = reader.read<s32>();
+     const s32 height = reader.read<s32>();
 -    set_render_scissor({left, top, width, height});
-+    if (s_stateOnly) {
-+      s_stateOnlyAurora.fetch_add(1, std::memory_order_relaxed);
-+    } else {
++    if (!skip_aurora_in_state_only()) {
 +      set_render_scissor({left, top, width, height});
 +    }
    } else if (subCmd == GX_AURORA_LOAD_PROJECTION_FULL) {
-     CHECK(pos + 64 <= size, "GX_AURORA_LOAD_PROJECTION_FULL read overrun");
      auto& proj = g_gxState.proj;
-@@ -2575,16 +2643,28 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
-     g_gxState.texCopyDest = reinterpret_cast<const void*>(read_u64(data + pos, bigEndian));
-     pos += 8;
+     for (int r = 0; r < 4; ++r) {
+@@ -1169,13 +1237,19 @@ void handle_aurora(Reader& reader) noexcept {
+   } else if (subCmd == GX_AURORA_LOAD_COPY_DEST) {
+     g_gxState.texCopyDest = reinterpret_cast<const void*>(reader.read<u64>());
    } else if (subCmd == GX_AURORA_REQUEST_DEPTH_SNAPSHOT) {
 -    gfx::depth_peek::request_snapshot();
-+    if (s_stateOnly) {
-+      s_stateOnlyAurora.fetch_add(1, std::memory_order_relaxed);
-+    } else {
++    if (!skip_aurora_in_state_only()) {
 +      gfx::depth_peek::request_snapshot();
 +    }
    } else if (subCmd == GX_AURORA_BEGIN_OFFSCREEN) {
-     CHECK(pos + 8 <= size, "GX_AURORA_BEGIN_OFFSCREEN read overrun");
-     const u32 width = read_u32(data + pos, bigEndian);
-     pos += 4;
-     const u32 height = read_u32(data + pos, bigEndian);
-     pos += 4;
+     const u32 width = reader.read<u32>();
+     const u32 height = reader.read<u32>();
 -    gfx::begin_offscreen(width, height);
-+    if (s_stateOnly) {
-+      s_stateOnlyAurora.fetch_add(1, std::memory_order_relaxed);
-+    } else {
++    if (!skip_aurora_in_state_only()) {
 +      gfx::begin_offscreen(width, height);
 +    }
    } else if (subCmd == GX_AURORA_END_OFFSCREEN) {
 -    gfx::end_offscreen();
-+    if (s_stateOnly) {
-+      s_stateOnlyAurora.fetch_add(1, std::memory_order_relaxed);
-+    } else {
++    if (!skip_aurora_in_state_only()) {
 +      gfx::end_offscreen();
 +    }
    } else if (subCmd == GX_AURORA_DESTROY_TEXOBJ) {
-     CHECK(pos + 4 <= size, "GX_AURORA_DESTROY_TEXOBJ read overrun");
-     evict_texture_object(read_u32(data + pos, bigEndian));
-@@ -2644,6 +2724,11 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+     evict_texture_object(reader.read<u32>());
+   } else if (subCmd == GX_AURORA_DESTROY_TLUT) {
+@@ -1220,6 +1294,10 @@ void handle_aurora(Reader& reader) noexcept {
      }
      const u32 totalVtxBytes = vtxCount * vtxSize;
-     CHECK(pos + totalVtxBytes <= size, "GX_AURORA_DRAW_INDEXED vertex data overrun");
+     const auto vertexData = reader.take(totalVtxBytes);
 +    if (s_stateOnly) {
 +      s_stateOnlyDraws.fetch_add(1, std::memory_order_relaxed);
-+      pos += totalVtxBytes;
 +      return;
 +    }
      std::array<u32, GX_VA_MAX_ATTR> arraySizes;
-     calculate_indexed_array_sizes(fmt, vtxCount, data + pos, bigEndian, arraySizes);
+     calculate_indexed_array_sizes(fmt, vtxCount, vertexData.data(), arraySizes);
      if (indexCount != 0 && reserve_draw(totalVtxBytes, indexCount, arraySizes)) {
-@@ -2654,12 +2739,24 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
-     pos += totalVtxBytes;
+@@ -1229,12 +1307,18 @@ void handle_aurora(Reader& reader) noexcept {
+     }
    } else if (subCmd == GX_AURORA_DEBUG_GROUP_PUSH) {
-     auto label = read_string(data, pos, size, bigEndian);
+     auto label = reader.read_string();
 -    gfx::push_debug_group(std::move(label));
-+    if (s_stateOnly) {
-+      s_stateOnlyAurora.fetch_add(1, std::memory_order_relaxed);
-+    } else {
++    if (!skip_aurora_in_state_only()) {
 +      gfx::push_debug_group(std::move(label));
 +    }
    } else if (subCmd == GX_AURORA_DEBUG_GROUP_POP) {
 -    pop_debug_group();
-+    if (s_stateOnly) {
-+      s_stateOnlyAurora.fetch_add(1, std::memory_order_relaxed);
-+    } else {
++    if (!skip_aurora_in_state_only()) {
 +      pop_debug_group();
 +    }
    } else if (subCmd == GX_AURORA_DEBUG_MARKER_INSERT) {
-     auto label = read_string(data, pos, size, bigEndian);
+     auto label = reader.read_string();
 -    gfx::insert_debug_marker(std::move(label));
-+    if (s_stateOnly) {
-+      s_stateOnlyAurora.fetch_add(1, std::memory_order_relaxed);
-+    } else {
++    if (!skip_aurora_in_state_only()) {
 +      gfx::insert_debug_marker(std::move(label));
 +    }
    }
  
    else {
 diff --git a/lib/gx/command_processor.hpp b/lib/gx/command_processor.hpp
-index c7a8e2a..559e190 100644
+index 5805b25..f45e5d8 100644
 --- a/lib/gx/command_processor.hpp
 +++ b/lib/gx/command_processor.hpp
-@@ -14,4 +14,11 @@ void process(const uint8_t* data, uint32_t size, bool bigEndian);
+@@ -17,4 +17,11 @@ void clear_draw_cache() noexcept;
   */
- uint32_t process_stream(const uint8_t* data, uint32_t size, bool bigEndian);
+ uint32_t process_stream(const uint8_t* data, uint32_t size) noexcept;
  
 +/**
 + * Turns state-only decoding on or off for the commands decoded from now on; set by the thread that decodes, before it
@@ -230,10 +187,10 @@ index c7a8e2a..559e190 100644
 +
  } // namespace aurora::gx::fifo
 diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
-index e9de0dd..e9f53b2 100644
+index f016f27..6acba53 100644
 --- a/lib/gx/fifo.cpp
 +++ b/lib/gx/fifo.cpp
-@@ -29,6 +29,7 @@ struct Chunk {
+@@ -30,6 +30,7 @@ struct Chunk {
    uint8_t* data = nullptr;
    uint32_t size = 0;
    uint32_t capacity = 0;
@@ -241,7 +198,7 @@ index e9de0dd..e9f53b2 100644
  };
  
  constexpr uint32_t ChunkCapacity = 64 * 1024;
-@@ -46,6 +47,7 @@ bool sWorkerStop = false;
+@@ -47,6 +48,7 @@ bool sWorkerStop = false;
  std::atomic<bool> sWorkerRunning = false;
  std::vector<uint8_t> sTail;
  std::atomic<uint32_t> sReachedToken = 0;
@@ -249,7 +206,7 @@ index e9de0dd..e9f53b2 100644
  constexpr size_t MaxTailBytes = 16 * 1024 * 1024;
  
  /**
-@@ -80,6 +82,7 @@ void worker_main() {
+@@ -81,6 +83,7 @@ void worker_main() {
      sWorkerBusy = true;
      lock.unlock();
      sQueueSpace.notify_one();
@@ -257,15 +214,15 @@ index e9de0dd..e9f53b2 100644
      decode_chunk(chunk);
      lock.lock();
      sWorkerBusy = false;
-@@ -159,6 +162,7 @@ void drain() {
+@@ -173,6 +176,7 @@ void drain() {
    if (detail::sBufferSize == 0) {
      return;
    }
 +  set_decode_state_only(sStateOnly);
-   process(detail::sBufferData, detail::sBufferSize, true);
+   process(detail::sBufferData, detail::sBufferSize);
    detail::sBufferSize = 0;
  }
-@@ -203,7 +207,7 @@ void submit() {
+@@ -217,7 +221,7 @@ void submit() {
    {
      std::unique_lock lock{sWorkerMutex};
      sQueueSpace.wait(lock, [] { return sQueue.size() < MaxQueuedChunks; });
@@ -274,7 +231,7 @@ index e9de0dd..e9f53b2 100644
      if (!sFreeChunks.empty()) {
        next = sFreeChunks.back();
        sFreeChunks.pop_back();
-@@ -211,7 +215,7 @@ void submit() {
+@@ -225,7 +229,7 @@ void submit() {
    }
    sWorkReady.notify_one();
    if (next.data == nullptr) {
@@ -283,7 +240,7 @@ index e9de0dd..e9f53b2 100644
      if (next.data == nullptr) {
        FATAL("fifo: out of memory for a command chunk");
      }
-@@ -234,6 +238,8 @@ uint32_t reached_token() { return sReachedToken.load(std::memory_order_acquire);
+@@ -248,6 +252,8 @@ uint32_t reached_token() { return sReachedToken.load(std::memory_order_acquire);
  
  void set_reached_token(uint32_t token) { sReachedToken.store(token, std::memory_order_release); }
  
@@ -293,10 +250,10 @@ index e9de0dd..e9f53b2 100644
  uint32_t get_buffer_size() { return detail::sBufferSize; }
  void clear_buffer() {
 diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
-index 24b13d8..5e1b11e 100644
+index c00e9ba..ae15b05 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
-@@ -117,6 +117,29 @@ struct DrawGuardCounts {
+@@ -135,6 +135,29 @@ struct DrawGuardCounts {
  /** Returns the counts of draws the command processor left out or kept apart. */
  DrawGuardCounts draw_guard_counts() noexcept;
  
@@ -326,13 +283,71 @@ index 24b13d8..5e1b11e 100644
  /** Starts the decode thread. submit() then hands buffers to it; sync() and drain() wait for it. */
  void start_worker();
  
+diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
+index 78ba981..a3d4ea6 100644
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -257,7 +257,7 @@ void bp_scissor(u8, u32) noexcept {
+   const s32 rt = static_cast<s32>(reg_get(scis1, 11, 12)) - 342;
+   const s32 wd = std::max(rt - lf + 1, 0);
+   const s32 ht = std::max(bm - tp + 1, 0);
+-  set_logical_scissor({lf, tp, wd, ht});
++  apply_logical_scissor({lf, tp, wd, ht});
+ }
+ 
+ // Line/point size (0x22)
+@@ -406,6 +406,9 @@ void bp_efb_copy(u8, u32 value) noexcept {
+     Log.warn("STUB: display copy is not implemented");
+   } else {
+     resolve_tex_copy_destination_from_bp(value);
++    if (skip_copy_in_state_only()) {
++      return;
++    }
+     const u32 pass = gfx::current_render_pass_index();
+     if (g_gxState.texCopyDest != nullptr) {
+       copy_tex(g_gxState.texCopyDest, clear);
+@@ -1066,7 +1069,7 @@ void xf_load_viewport(const u8* data) noexcept {
+   f32 oz = read_bits<f32>(data + 20);
+   f32 width = sx * 2.0f;
+   f32 height = -sy * 2.0f;
+-  set_logical_viewport({
++  apply_logical_viewport({
+       .left = ox - 342.0f - width / 2.0f,
+       .top = oy - 342.0f - height / 2.0f,
+       .width = width,
+diff --git a/lib/gx/regs.hpp b/lib/gx/regs.hpp
+index d2da960..fbaa8a8 100644
+--- a/lib/gx/regs.hpp
++++ b/lib/gx/regs.hpp
+@@ -18,6 +18,21 @@ void handle_xf(u16 addr, std::span<const u8> data) noexcept;
+ 
+ bool copy_xf_data(u32 addr, const u8* data, u32 len, std::endian e) noexcept;
+ 
++/**
++ * Sets the logical scissor. In state-only mode only the logical value changes; the render scissor, which needs a
++ * frame, follows when decoding with a frame resumes.
++ */
++void apply_logical_scissor(const gfx::ClipRect& scissor) noexcept;
++
++/**
++ * Sets the logical viewport. In state-only mode only the logical value changes; the render viewport, which needs a
++ * frame, follows when decoding with a frame resumes.
++ */
++void apply_logical_viewport(const gfx::Viewport& viewport) noexcept;
++
++/** In state-only mode counts a texture copy and returns true: the caller skips it. */
++bool skip_copy_in_state_only() noexcept;
++
+ /**
+  * With the draw log on, writes one line for the texture copy just made from render pass pass: source rectangle,
+  * destination address and size, format, half-size and clear flags, stride, update masks and how the pass end resolves
 diff --git a/tests/gx_dl_test.cpp b/tests/gx_dl_test.cpp
-index 5f460d0..cfa2703 100644
+index e30d681..c8995a7 100644
 --- a/tests/gx_dl_test.cpp
 +++ b/tests/gx_dl_test.cpp
-@@ -284,3 +284,77 @@ TEST_F(GXFifoTest, DrawIndexed_RoundTripThroughProcessor) {
-   EXPECT_EQ(aurora::gfx::g_testLastDraw.indexCount, 12u);
-   EXPECT_EQ(aurora::gfx::g_testLastDraw.instanceCount, 1u);
+@@ -366,3 +366,90 @@ TEST_F(GXFifoTest, BeginIndexed_RecordsDisplayList) {
+   EXPECT_EQ(aurora::gfx::g_testLastDraw.vtxCount, 3u);
+   EXPECT_EQ(aurora::gfx::g_testLastDraw.indexCount, 3u);
  }
 +
 +namespace {
@@ -384,6 +399,19 @@ index 5f460d0..cfa2703 100644
 +  decode_fifo(bytes);
 +  EXPECT_EQ(aurora::gfx::g_testDrawCount, 2u);
 +  EXPECT_EQ(aurora::gx::fifo::state_only_counts().draws, after.draws);
++}
++
++TEST_F(GXFifoTest, StateOnly_ViewportRebuildsTheUniformBlock) {
++  GXSetViewport(8.f, 16.f, 320.f, 240.f, 0.f, 1.f);
++  const auto bytes = capture_fifo();
++  reset_gx_state();
++  gxState().dirty = 0;
++
++  aurora::gx::fifo::set_decode_state_only(true);
++  decode_fifo(bytes);
++  aurora::gx::fifo::set_decode_state_only(false);
++  EXPECT_FLOAT_EQ(gxState().logicalViewport.width, 320.f);
++  EXPECT_NE(gxState().dirty & aurora::gx::DirtyUniform, 0u);
 +}
 +
 +TEST_F(GXFifoTest, StateOnly_DecodeThreadKeepsTheModeOfEachBuffer) {

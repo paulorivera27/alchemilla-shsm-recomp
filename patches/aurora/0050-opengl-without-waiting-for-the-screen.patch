@@ -1,8 +1,8 @@
 diff --git a/cmake/aurora_core.cmake b/cmake/aurora_core.cmake
-index 20bdc38..1b7a3ef 100644
+index 91d73b6..4be0e08 100644
 --- a/cmake/aurora_core.cmake
 +++ b/cmake/aurora_core.cmake
-@@ -87,6 +87,7 @@ if (AURORA_ENABLE_GX)
+@@ -89,6 +89,7 @@ if (AURORA_ENABLE_GX)
      endif ()
      if (DAWN_ENABLE_DESKTOP_GL OR DAWN_ENABLE_OPENGLES)
          target_compile_definitions(aurora_core PRIVATE DAWN_ENABLE_BACKEND_OPENGL)
@@ -116,10 +116,10 @@ index 0000000..6fb08ce
 +
 +} // namespace aurora::webgpu
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 465a9b2..53695e4 100644
+index 5637bb1..78170a6 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -29,6 +29,9 @@
+@@ -31,6 +31,9 @@
  #include "../dawn/TracyPlatform.hpp"
  #include <dawn/native/DawnNative.h>
  #endif
@@ -129,7 +129,7 @@ index 465a9b2..53695e4 100644
  
  namespace aurora::gx {
  void clear_copy_texture_cache() noexcept;
-@@ -236,7 +239,8 @@ uint32_t viewport_extent(float value) noexcept {
+@@ -238,7 +241,8 @@ uint32_t viewport_extent(float value) noexcept {
  bool vsync_enabled() noexcept { return g_vsyncEnabled.load(std::memory_order_acquire); }
  
  /** Prefers Mailbox with and without vsync: it shows whole pictures, and a new one replaces the waiting one instead of
@@ -139,7 +139,7 @@ index 465a9b2..53695e4 100644
  wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilities) noexcept {
    const auto supports = [&capabilities](const wgpu::PresentMode candidate) {
      for (size_t i = 0; i < capabilities.presentModeCount; ++i) {
-@@ -246,8 +250,9 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
+@@ -248,8 +252,9 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
      }
      return false;
    };
@@ -151,7 +151,7 @@ index 465a9b2..53695e4 100644
      return wgpu::PresentMode::Mailbox;
    }
    const auto fallback = vsync_enabled() ? wgpu::PresentMode::FifoRelaxed : wgpu::PresentMode::Immediate;
-@@ -795,7 +800,17 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -797,7 +802,17 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
      return false;
    }
    {

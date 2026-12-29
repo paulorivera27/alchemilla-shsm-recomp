@@ -1,22 +1,21 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 2521548..4c5a123 100644
+index 99df7fc..c2b7539 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -432,6 +432,68 @@ static void draw_log_copy(u32 trigger, bool clear, u32 pass) {
+@@ -242,6 +242,65 @@ void draw_log_copy(u32 trigger, bool clear, u32 pass) noexcept {
  
- static u32 calculate_last_vtx_size(GXVtxFmt fmt);
+ static u32 calc_vtx_size(GXVtxFmt fmt) noexcept;
  
 +/**
-+ * Bytes of the Aurora command at data[pos] (opcode, sub-command and payload, as handle_aurora reads them), or 0 while
++ * Bytes of the Aurora command at `data` (opcode, sub-command and payload, as handle_aurora reads them), or 0 while
 + * the bytes that give its length have not arrived. An unknown sub-command takes its three header bytes, as
 + * handle_aurora reads it.
 + */
-+static u32 stream_aurora_length(const u8* data, u32 pos, u32 size, bool bigEndian) {
-+  const u32 available = size - pos;
++static size_t stream_aurora_length(const u8* data, size_t available) noexcept {
 +  if (available < 3) {
 +    return 0;
 +  }
-+  const u16 subCmd = read_u16(data + pos + 1, bigEndian);
++  const u16 subCmd = read_bits<u16>(data + 1);
 +  if (subCmd >= GX_AURORA_LOAD_ARRAYBASE && subCmd <= (GX_AURORA_LOAD_ARRAYBASE | 0x0f)) {
 +    return 3 + 13;
 +  }
@@ -45,46 +44,44 @@ index 2521548..4c5a123 100644
 +    return 3 + 4;
 +  case GX_AURORA_DEBUG_GROUP_PUSH:
 +  case GX_AURORA_DEBUG_MARKER_INSERT:
-+    return available < 5 ? 0 : 5 + read_u16(data + pos + 3, bigEndian);
++    return available < 5 ? 0 : 5 + read_bits<u16>(data + 3);
 +  case GX_AURORA_DRAW_SIZED: {
 +    if (available < 8) {
 +      return 0;
 +    }
-+    const u64 length = 8ull + read_u32(data + pos + 4, bigEndian);
-+    return length > UINT32_MAX ? UINT32_MAX : static_cast<u32>(length);
++    return 8 + static_cast<size_t>(read_bits<u32>(data + 4));
 +  }
 +  case GX_AURORA_DRAW_INDEXED: {
 +    if (available < 10) {
 +      return 0;
 +    }
-+    const GXVtxFmt fmt = static_cast<GXVtxFmt>(data[pos + 3] & CP_VAT_MASK);
-+    const u32 vtxSize = g_gxState.lastVtxFmt == fmt ? g_gxState.lastVtxSize : calculate_last_vtx_size(fmt);
-+    const u64 length = 10ull + 2ull * read_u32(data + pos + 6, bigEndian) +
-+                       static_cast<u64>(read_u16(data + pos + 4, bigEndian)) * vtxSize;
-+    return length > UINT32_MAX ? UINT32_MAX : static_cast<u32>(length);
++    const GXVtxFmt fmt = static_cast<GXVtxFmt>(data[3] & CP_VAT_MASK);
++    const u32 vtxSize = g_gxState.lastVtxFmt == fmt ? g_gxState.lastVtxSize : calc_vtx_size(fmt);
++    return 10 + 2 * static_cast<size_t>(read_bits<u32>(data + 6)) +
++           static_cast<size_t>(read_bits<u16>(data + 4)) * vtxSize;
 +  }
 +  default:
 +    return 3;
 +  }
 +}
 +
- /** Bytes of the command at data[pos], or 0 while the bytes that give its length have not arrived. */
- static u32 stream_command_length(const u8* data, u32 pos, u32 size, bool bigEndian) {
-   const u8 cmd = data[pos];
-@@ -459,7 +521,7 @@ static u32 stream_command_length(const u8* data, u32 pos, u32 size, bool bigEndi
+ /** Bytes of the command at `data`, or 0 while the bytes that give its length have not arrived. */
+ static size_t stream_command_length(const u8* data, size_t available) noexcept {
+   const u8 cmd = data[0];
+@@ -268,7 +327,7 @@ static size_t stream_command_length(const u8* data, size_t available) noexcept {
    case CP_CMD_CALL_DL:
      return 9;
    case GX_AURORA:
 -    FATAL("command_processor: Aurora command inside a streamed FIFO");
-+    return stream_aurora_length(data, pos, size, bigEndian);
++    return stream_aurora_length(data, available);
    default:
      return 1;
    }
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index e6aa216..edf0ca5 100644
+index 1e36e12..a4828bf 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -3335,3 +3335,72 @@ TEST_F(GXFifoTest, Composite_TevSetup) {
+@@ -3621,3 +3621,72 @@ TEST_F(GXFifoTest, Composite_TevSetup) {
    EXPECT_EQ(g_gxState.tevStages[0].colorPass.d, GX_CC_TEXC);
    EXPECT_EQ(g_gxState.tevStages[0].alphaPass.d, GX_CA_TEXA);
  }
@@ -121,9 +118,9 @@ index e6aa216..edf0ca5 100644
 +
 +  for (u32 split = 0; split <= n; ++split) {
 +    reset_gx_state();
-+    const u32 first = aurora::gx::fifo::process_stream(bytes.data(), split, true);
++    const u32 first = aurora::gx::fifo::process_stream(bytes.data(), split);
 +    ASSERT_LE(first, split) << "split " << split;
-+    const u32 rest = aurora::gx::fifo::process_stream(bytes.data() + first, n - first, true);
++    const u32 rest = aurora::gx::fifo::process_stream(bytes.data() + first, n - first);
 +    ASSERT_EQ(first + rest, n) << "split " << split;
 +    const auto& slot = gxState().loadedTextures[GX_TEXMAP1];
 +    EXPECT_EQ(slot.data, whole.loadedTextures[GX_TEXMAP1].data) << "split " << split;
@@ -141,19 +138,19 @@ index e6aa216..edf0ca5 100644
 +
 +TEST_F(GXFifoTest, StreamedFifo_VariableAuroraCommandsWaitForTheirBytes) {
 +  const u8 sized[] = {GX_AURORA, 0x00, 0x40, GX_DRAW_TRIANGLES, 0x00, 0x00, 0x00, 0x06, 1, 2, 3, 4, 5, 6};
-+  EXPECT_EQ(aurora::gx::fifo::process_stream(sized, 7, true), 0u);
-+  EXPECT_EQ(aurora::gx::fifo::process_stream(sized, sizeof(sized) - 1, true), 0u);
++  EXPECT_EQ(aurora::gx::fifo::process_stream(sized, 7), 0u);
++  EXPECT_EQ(aurora::gx::fifo::process_stream(sized, sizeof(sized) - 1), 0u);
 +  gxState().lastVtxFmt = GX_VTXFMT0;
 +  gxState().lastVtxSize = 3;
 +  const u8 indexed[22] = {GX_AURORA, 0x00, 0x41, GX_DRAW_TRIANGLES, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03};
-+  EXPECT_EQ(aurora::gx::fifo::process_stream(indexed, 9, true), 0u);
-+  EXPECT_EQ(aurora::gx::fifo::process_stream(indexed, sizeof(indexed) - 1, true), 0u);
++  EXPECT_EQ(aurora::gx::fifo::process_stream(indexed, 9), 0u);
++  EXPECT_EQ(aurora::gx::fifo::process_stream(indexed, sizeof(indexed) - 1), 0u);
 +  const u8 marker[] = {GX_AURORA, 0x00, 0x22, 0x00, 0x03, 'a', 'b', 'c', 0x00};
-+  EXPECT_EQ(aurora::gx::fifo::process_stream(marker, 4, true), 0u);
-+  EXPECT_EQ(aurora::gx::fifo::process_stream(marker, sizeof(marker) - 2, true), 0u);
-+  EXPECT_EQ(aurora::gx::fifo::process_stream(marker, sizeof(marker) - 1, true), sizeof(marker) - 1);
-+  EXPECT_EQ(aurora::gx::fifo::process_stream(marker, sizeof(marker), true), sizeof(marker));
++  EXPECT_EQ(aurora::gx::fifo::process_stream(marker, 4), 0u);
++  EXPECT_EQ(aurora::gx::fifo::process_stream(marker, sizeof(marker) - 2), 0u);
++  EXPECT_EQ(aurora::gx::fifo::process_stream(marker, sizeof(marker) - 1), sizeof(marker) - 1);
++  EXPECT_EQ(aurora::gx::fifo::process_stream(marker, sizeof(marker)), sizeof(marker));
 +  const u8 unknown[] = {GX_AURORA, 0x7F, 0xFF, 0x00};
-+  EXPECT_EQ(aurora::gx::fifo::process_stream(unknown, 2, true), 0u);
-+  EXPECT_EQ(aurora::gx::fifo::process_stream(unknown, sizeof(unknown), true), sizeof(unknown));
++  EXPECT_EQ(aurora::gx::fifo::process_stream(unknown, 2), 0u);
++  EXPECT_EQ(aurora::gx::fifo::process_stream(unknown, sizeof(unknown)), sizeof(unknown));
 +}

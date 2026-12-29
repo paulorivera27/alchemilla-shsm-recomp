@@ -16,10 +16,10 @@ index 5cb0341..b29af5e 100644
  
  void aurora_set_log_level(AuroraLogLevel level);
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index ec513b8..58df06f 100644
+index b3fc9c0..b8513d5 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -221,7 +221,7 @@ const AuroraEvent* update() noexcept {
+@@ -232,7 +232,7 @@ const AuroraEvent* update() noexcept {
    return window::poll_events();
  }
  
@@ -28,7 +28,7 @@ index ec513b8..58df06f 100644
    ZoneScoped;
  #ifdef AURORA_ENABLE_GX
    {
-@@ -241,7 +241,7 @@ bool begin_frame() noexcept {
+@@ -252,7 +252,7 @@ bool begin_frame() noexcept {
    }
  
    imgui::new_frame(window::get_window_size());
@@ -36,8 +36,8 @@ index ec513b8..58df06f 100644
 +  if (!gfx::begin_frame(repeated)) {
      return false;
    }
- #endif
-@@ -441,7 +441,8 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
+   gx::fifo::begin_frame();
+@@ -454,7 +454,8 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
  }
  void aurora_shutdown() { aurora::shutdown(); }
  const AuroraEvent* aurora_update() { return aurora::update(); }
@@ -48,10 +48,10 @@ index ec513b8..58df06f 100644
  AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
  const AuroraBackend* aurora_get_available_backends(size_t* count) {
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 09afca8..49e52c2 100644
+index 5bdbbe9..e28bd83 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -216,6 +216,7 @@ static std::array<wgpu::Buffer, StagingBufferCount> g_stagingBuffers;
+@@ -215,6 +215,7 @@ static std::array<wgpu::Buffer, StagingBufferCount> g_stagingBuffers;
  static std::array<std::atomic<BufferMapState>, StagingBufferCount> s_mappingStates;
  static wgpu::Limits g_cachedLimits;
  static std::atomic<uint32_t> g_frameIndex = UINT32_MAX;
@@ -94,8 +94,8 @@ index 09afca8..49e52c2 100644
      g_packetTotals = {};
    }
    if (frame.storage.size() > g_peakStorageSize + g_peakStorageSize / 20 ||
-@@ -1778,7 +1784,9 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
-   }
+@@ -1779,7 +1785,9 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+   gx::fifo::clear_draw_cache();
    if (endOfFrame) {
      end_pipeline_frame();
 -    ++g_frameIndex;
@@ -105,7 +105,7 @@ index 09afca8..49e52c2 100644
    }
    g_recordingFrame = nullptr;
  
-@@ -1796,7 +1804,8 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -1797,7 +1805,8 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
  #endif
  
    const size_t stagingSlot = frame.stagingBuffer;
@@ -115,7 +115,7 @@ index 09afca8..49e52c2 100644
                                               callback = std::move(callback)]() mutable {
      auto& packet = g_framePackets[frameSlot];
      g_stagingBuffers[stagingSlot].Unmap();
-@@ -1805,7 +1814,7 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -1806,7 +1815,7 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
      const auto stats = packet.stats;
      auto afterSubmitCallbacks = std::move(packet.afterSubmitCallbacks);
      packet = {};
@@ -125,7 +125,7 @@ index 09afca8..49e52c2 100644
        __atomic_store_n(&g_stats.mergedDrawCallCount, stats.mergedDrawCallCount, __ATOMIC_RELAXED);
        __atomic_store_n(&g_stats.lastVertSize, stats.lastVertSize, __ATOMIC_RELAXED);
 diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
-index cf141f5..428b1bd 100644
+index f548431..607a29d 100644
 --- a/lib/gfx/common.hpp
 +++ b/lib/gfx/common.hpp
 @@ -252,7 +252,8 @@ enum class ShaderType : uint8_t {
@@ -139,10 +139,10 @@ index cf141f5..428b1bd 100644
  void end_frame(EndFrameCallback callback);
  uint32_t current_frame() noexcept;
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 8a35f65..9b84b6e 100644
+index 5fdb6a2..d22ec16 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -1090,23 +1090,47 @@ void release_surface() noexcept {
+@@ -1097,23 +1097,47 @@ void release_surface() noexcept {
    }
  }
  
@@ -199,7 +199,7 @@ index 8a35f65..9b84b6e 100644
    g_graphicsConfig.surfaceConfiguration.width = nativeWidth;
    g_graphicsConfig.surfaceConfiguration.height = nativeHeight;
    auto surfaceConfiguration = g_graphicsConfig.surfaceConfiguration;
-@@ -1115,11 +1139,20 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1122,11 +1146,20 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
      window::SurfaceLock surfaceLock;
      g_surface.Configure(&surfaceConfiguration);
    }

@@ -92,10 +92,10 @@ index 5928c0d..332aaa5 100644
  }
  } // namespace aurora::gx
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 71fc145..377d989 100644
+index 6cec4ca..4c39f0c 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -17,6 +17,7 @@
+@@ -18,6 +18,7 @@
  #endif
  #include "pipeline_cache.hpp"
  #include "render_worker.hpp"
@@ -103,7 +103,7 @@ index 71fc145..377d989 100644
  #include "tex_copy_conv.hpp"
  #include "tex_palette_conv.hpp"
  #include "texture_replacement.hpp"
-@@ -504,6 +505,32 @@ static void set_efb_targets(RenderPass& pass) {
+@@ -503,6 +504,32 @@ static void set_efb_targets(RenderPass& pass) {
    pass.hasStencil = false;
  }
  
@@ -136,7 +136,7 @@ index 71fc145..377d989 100644
  struct OffscreenCacheKey {
    uint32_t width;
    uint32_t height;
-@@ -713,6 +740,7 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
+@@ -712,6 +739,7 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
  
  void queue_texture_copy(wgpu::TexelCopyTextureInfo src, wgpu::TexelCopyTextureInfo dst, wgpu::Extent3D size) {
    ZoneScoped;
@@ -144,7 +144,7 @@ index 71fc145..377d989 100644
    auto& frame = current_frame_packet();
    if (g_currentRenderPass != UINT32_MAX) {
      enqueue_pass(frame, g_recordingFrameSlot, g_currentRenderPass);
-@@ -732,6 +760,7 @@ void queue_texture_copy(wgpu::TexelCopyTextureInfo src, wgpu::TexelCopyTextureIn
+@@ -731,6 +759,7 @@ void queue_texture_copy(wgpu::TexelCopyTextureInfo src, wgpu::TexelCopyTextureIn
  
  void begin_color_pass(const ColorPassDescriptor& desc) {
    ZoneScoped;
@@ -152,7 +152,7 @@ index 71fc145..377d989 100644
    auto& frame = current_frame_packet();
    if (g_currentRenderPass != UINT32_MAX) {
      enqueue_pass(frame, g_recordingFrameSlot, g_currentRenderPass);
-@@ -855,11 +884,186 @@ PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
+@@ -854,11 +883,186 @@ PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
    return find_pipeline(ShaderType::Clear, config, clear::create_pipeline);
  }
  
@@ -339,7 +339,7 @@ index 71fc145..377d989 100644
    prevPass.resolveTarget = std::move(texture);
    prevPass.resolveRect = rect;
    prevPass.resolveDstRect = dstRect;
-@@ -896,6 +1100,12 @@ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bo
+@@ -895,6 +1099,12 @@ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bo
        .hasDepth = prevPass.hasDepth,
        .hasStencil = prevPass.hasStencil,
    };
@@ -407,7 +407,7 @@ index 71fc145..377d989 100644
    if (g_currentRenderPass != UINT32_MAX) {
      auto& frame = current_frame_packet();
      frame.uniforms.append_zeroes(gx::MaxUniformSize);
-@@ -1834,7 +2057,7 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -1835,7 +2058,7 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
  }
  
  void end_frame(EndFrameCallback callback) {
@@ -416,7 +416,7 @@ index 71fc145..377d989 100644
    if ((g_stagingSplits != g_reportedSplits || g_droppedDraws != g_reportedDrops) &&
        ((g_reportedSplits == 0 && g_reportedDrops == 0) || g_frameIndex - g_stagingReportFrame >= 300)) {
      Log.warn("staging: {} frame splits, {} draws dropped in all", g_stagingSplits, g_droppedDraws);
-@@ -1909,6 +2132,11 @@ bool split_staging_frame() {
+@@ -1910,6 +2133,11 @@ bool split_staging_frame() {
        .hasDepth = active.hasDepth,
        .hasStencil = active.hasStencil,
    };
@@ -428,7 +428,7 @@ index 71fc145..377d989 100644
    next.commands.reserve(128);
    active.colorStoreOp = wgpu::StoreOp::Store;
    active.depthStoreOp = wgpu::StoreOp::Store;
-@@ -1934,7 +2162,7 @@ bool split_staging_frame() {
+@@ -1935,7 +2163,7 @@ bool split_staging_frame() {
    g_splitDrawCount += g_drawCallCount;
    g_splitMergedDrawCount += g_mergedDrawCallCount;
    const bool mapped = begin_packet();
@@ -437,7 +437,7 @@ index 71fc145..377d989 100644
    current_render_passes().emplace_back(std::move(next));
    g_currentRenderPass = 0;
    push_command(CommandType::SetViewport, Command::Data{.setViewport = g_cachedViewport});
-@@ -2588,4 +2816,7 @@ bool aurora_copy_readbacks_pending(uint64_t upTo) { return aurora::gfx::copy_wri
+@@ -2589,4 +2817,7 @@ bool aurora_copy_readbacks_pending(uint64_t upTo) { return aurora::gfx::copy_wri
  void aurora_take_copy_readbacks(uint64_t upTo, AuroraCopyReadbackFn fn, void* user) {
    aurora::gfx::copy_writeback::take(upTo, fn, user);
  }
@@ -446,7 +446,7 @@ index 71fc145..377d989 100644
 +}
  float aurora_get_fps() { return aurora::gfx::calculate_fps(); }
 diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
-index 428b1bd..47df3ad 100644
+index 607a29d..867f644 100644
 --- a/lib/gfx/common.hpp
 +++ b/lib/gfx/common.hpp
 @@ -311,6 +311,25 @@ void queue_texture_copy(wgpu::TexelCopyTextureInfo src, wgpu::TexelCopyTextureIn
@@ -527,11 +527,11 @@ index 0000000..2d4dae3
 +}
 +} // namespace aurora::gfx::shadow_target
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index 4e0148b..1135964 100644
+index 05d53a8..99ff1c7 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
-@@ -123,6 +123,9 @@ void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
-     g_gxState.stateDirty = true;
+@@ -297,6 +297,9 @@ void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
+     g_gxState.dirty |= DirtyUniform;
    }
    g_gxState.logicalViewport = viewport;
 +  if (gfx::begin_shadow_pass(viewport)) {
@@ -540,7 +540,7 @@ index 4e0148b..1135964 100644
    set_render_viewport(map_logical_viewport(viewport));
  }
  
-@@ -134,6 +137,11 @@ void set_render_viewport(const gfx::Viewport& viewport) noexcept {
+@@ -309,6 +312,11 @@ void set_render_viewport(const gfx::Viewport& viewport) noexcept {
    gfx::set_viewport(viewport);
  }
  
@@ -553,10 +553,10 @@ index 4e0148b..1135964 100644
    g_gxState.logicalScissor = scissor;
    set_render_scissor(map_logical_scissor(g_gxState.logicalScissor));
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index bcc3b45..1fae038 100644
+index 77ea184..5318c39 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
-@@ -429,6 +429,8 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept;
+@@ -468,6 +468,8 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept;
  void set_logical_viewport(const gfx::Viewport& viewport) noexcept;
  void set_render_viewport(const gfx::Viewport& viewport) noexcept;
  void set_logical_scissor(const gfx::ClipRect& scissor) noexcept;
@@ -566,10 +566,10 @@ index bcc3b45..1fae038 100644
  void copy_tex(const void* dest, GXBool clear) noexcept;
  /**
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index acdf32d..a7bf269 100644
+index 7fa0843..22fc8db 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -370,7 +370,7 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
+@@ -372,7 +372,7 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
    };
  }
  
@@ -592,7 +592,7 @@ index 98c79a4..0792e28 100644
  const TextureWithSampler& present_source() noexcept;
  /** Copies the displayed rows out of a framebuffer that has more; the present and the readbacks read the copy. */
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index 4fff605..cb5629a 100644
+index 1fd6018..ed26ce9 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
 @@ -7,6 +7,7 @@
@@ -603,7 +603,7 @@ index 4fff605..cb5629a 100644
  #include "gx/recomp.hpp"
  
  #include <algorithm>
-@@ -3405,6 +3406,69 @@ TEST(CopyPartRect, ScalesThePlaceAndStaysInside) {
+@@ -3691,6 +3692,69 @@ TEST(CopyPartRect, ScalesThePlaceAndStaysInside) {
    EXPECT_TRUE((copy_part_rect(0, 0, 800, 600, 720, 540, 2.25f, 2.25f) == ClipRect{0, 0, 720, 540}));
  }
  
@@ -674,10 +674,10 @@ index 4fff605..cb5629a 100644
    alignas(32) u8 image[64]{};
    alignas(32) u8 positions[96]{};
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index ff1e819..ee38213 100644
+index 1a03a1c..c9027d1 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -104,6 +104,7 @@ void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
+@@ -106,6 +106,7 @@ void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
    set_render_viewport(map_logical_viewport(viewport));
  }
  void set_render_viewport(const gfx::Viewport& viewport) noexcept { g_gxState.renderViewport = viewport; }
@@ -685,10 +685,10 @@ index ff1e819..ee38213 100644
  void set_logical_scissor(const gfx::ClipRect& scissor) noexcept {
    g_gxState.logicalScissor = scissor;
    set_render_scissor(map_logical_scissor(scissor));
-@@ -166,6 +167,15 @@ uint32_t g_testPipelineLookups = 0;
- uint32_t g_testFrame = 0;
- uint32_t current_frame() noexcept { return g_testFrame; }
- uint32_t get_sample_count() noexcept { return 1; }
+@@ -168,6 +169,15 @@ uint32_t get_sample_count() noexcept { return 1; }
+ // --- Pipeline/draw command stubs ---
+ namespace aurora::gfx {
+ uint32_t g_testPipelineLookups = 0;
 +uint32_t g_testShadowSide = 0;
 +uint32_t g_testShadowCancels = 0;
 +bool g_testInShadowPass = false;

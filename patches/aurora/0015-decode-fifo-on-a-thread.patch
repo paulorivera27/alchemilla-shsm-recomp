@@ -1,47 +1,24 @@
-diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 8ef5093..72d3cfd 100644
---- a/lib/aurora.cpp
-+++ b/lib/aurora.cpp
-@@ -249,8 +249,8 @@ bool begin_frame() noexcept {
- void end_frame() noexcept {
-   ZoneScoped;
- #ifdef AURORA_ENABLE_GX
--  gx::texture::end_frame();
-   gx::fifo::drain();
-+  gx::texture::end_frame();
-   gfx::finish();
-   auto imguiDrawData = imgui::freeze();
- 
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 037a59a..e264d78 100644
+index 63d0c34..d9c369e 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -10,6 +10,7 @@
- #include "shader_info.hpp"
- #include "texture.hpp"
- #include "../internal.hpp"
-+#include "fifo.hpp"
+@@ -185,11 +185,52 @@ u8 line_mode_for_prim(GXPrimitive prim) noexcept {
+ static void handle_draw(u8 cmd, Reader& reader) noexcept;
+ static void handle_aurora(Reader& reader) noexcept;
  
- #include <absl/container/flat_hash_map.h>
- #include <tracy/Tracy.hpp>
-@@ -382,11 +383,53 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
- static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
- static void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
- 
--void process(const u8* data, u32 size, bool bigEndian) {
-+static u32 calculate_last_vtx_size(GXVtxFmt fmt);
+-void process(const u8* data, u32 size) noexcept {
++static u32 calc_vtx_size(GXVtxFmt fmt) noexcept;
 +
-+/** Bytes of the command at data[pos], or 0 while the bytes that give its length have not arrived. */
-+static u32 stream_command_length(const u8* data, u32 pos, u32 size, bool bigEndian) {
-+  const u8 cmd = data[pos];
-+  const u32 available = size - pos;
++/** Bytes of the command at `data`, or 0 while the bytes that give its length have not arrived. */
++static size_t stream_command_length(const u8* data, size_t available) noexcept {
++  const u8 cmd = data[0];
 +  if (cmd >= 0x80) {
 +    if (available < 3) {
 +      return 0;
 +    }
-+    const GXVtxFmt fmt = static_cast<GXVtxFmt>(cmd & CP_VAT_MASK);
-+    const u32 vtxSize = g_gxState.lastVtxFmt == fmt ? g_gxState.lastVtxSize : calculate_last_vtx_size(fmt);
-+    return 3 + read_u16(data + pos + 1, bigEndian) * vtxSize;
++    const auto fmt = static_cast<GXVtxFmt>(cmd & CP_VAT_MASK);
++    const u32 vtxSize = g_gxState.lastVtxFmt == fmt ? g_gxState.lastVtxSize : calc_vtx_size(fmt);
++    return 3 + static_cast<size_t>(read_bits<u16>(data + 1)) * vtxSize;
 +  }
 +  switch (cmd & CP_OPCODE_MASK) {
 +  case CP_CMD_LOAD_BP_REG:
@@ -49,7 +26,7 @@ index 037a59a..e264d78 100644
 +  case CP_CMD_LOAD_CP_REG:
 +    return 6;
 +  case CP_CMD_LOAD_XF_REG:
-+    return available < 5 ? 0 : 5 + (((read_u32(data + pos + 1, bigEndian) >> 16) & 0xFFFF) + 1) * 4;
++    return available < 5 ? 0 : 5 + (static_cast<size_t>(read_bits<u16>(data + 1)) + 1) * 4;
 +  case CP_CMD_LOAD_INDX_A:
 +  case CP_CMD_LOAD_INDX_B:
 +  case CP_CMD_LOAD_INDX_C:
@@ -65,93 +42,108 @@ index 037a59a..e264d78 100644
 +}
 +
 +/** Runs the commands of a buffer; with `stream` set, stops before a command that has not fully arrived. */
-+static u32 run_commands(const u8* data, u32 size, bool bigEndian, bool stream) {
++static u32 run_commands(const u8* data, u32 size, bool stream) noexcept {
    ZoneScoped;
-   u32 pos = 0;
+   Reader reader{{data, size}};
  
-   while (pos < size) {
+   while (!reader.empty()) {
 +    if (stream) {
-+      const u32 length = stream_command_length(data, pos, size, bigEndian);
-+      if (length == 0 || length > size - pos) {
++      const size_t length = stream_command_length(data + reader.offset(), reader.remaining());
++      if (length == 0 || length > reader.remaining()) {
 +        break;
 +      }
 +    }
-     u8 cmd = data[pos++];
+     const u8 cmd = reader.read<u8>();
      u8 opcode = cmd & CP_OPCODE_MASK;
-     // Log.warn("Processing opcode {:02x} at pos {} (size {})", opcode, pos - 1, size);
-@@ -520,8 +563,13 @@ void process(const u8* data, u32 size, bool bigEndian) {
+ 
+@@ -315,8 +356,13 @@ void process(const u8* data, u32 size) noexcept {
        break;
      }
    }
-+  return pos;
++  return static_cast<u32>(reader.offset());
  }
  
-+void process(const u8* data, u32 size, bool bigEndian) { run_commands(data, size, bigEndian, false); }
++void process(const u8* data, u32 size) noexcept { run_commands(data, size, false); }
 +
-+u32 process_stream(const u8* data, u32 size, bool bigEndian) { return run_commands(data, size, bigEndian, true); }
++u32 process_stream(const u8* data, u32 size) noexcept { return run_commands(data, size, true); }
 +
- // Helper to extract bit fields from a 32-bit register
- inline static u32 bp_get(u32 reg, u32 size, u32 shift) { return reg >> shift & (1u << size) - 1; }
- 
-@@ -655,6 +703,9 @@ static void handle_bp(u32 value, bool bigEndian) {
-     g_gxState.bpRegCache[0xFE] = 0x00FFFFFF;
-     const u32 merged = (g_gxState.bpRegCache[regId] & ~ssMask) | (value & ssMask);
-     value = (regId << 24) | (merged & 0x00FFFFFF);
-+    if (regId == 0x47 || regId == 0x48) {
-+      fifo::set_reached_token(value & 0xFFFF);
-+    }
-     if (g_gxState.bpRegCache[regId] == value && regId != 0x52 && regId != 0x65)
-       return;
-     g_gxState.bpRegCache[regId] = value;
+ [[noreturn]] static void handle_draw_overrun(size_t totalVtxBytes, const Reader& reader) noexcept {
+   // Hex dump around the draw command for debugging
+   const size_t pos = reader.offset();
 diff --git a/lib/gx/command_processor.hpp b/lib/gx/command_processor.hpp
-index 93feba1..c7a8e2a 100644
+index 00f2998..5805b25 100644
 --- a/lib/gx/command_processor.hpp
 +++ b/lib/gx/command_processor.hpp
-@@ -7,4 +7,11 @@ namespace aurora::gx::fifo {
- // Process a buffer of GX FIFO commands
- void process(const uint8_t* data, uint32_t size, bool bigEndian);
+@@ -10,4 +10,11 @@ namespace aurora::gx::fifo {
+ void process(const uint8_t* data, uint32_t size) noexcept;
+ void clear_draw_cache() noexcept;
  
 +/**
 + * Processes the complete commands at the start of a stream of GX FIFO bytes and returns how many bytes they took. A
 + * command whose bytes have not all arrived is left alone for the caller to complete with the bytes that follow, as the
 + * command processor keeps a partial command until the rest is written.
 + */
-+uint32_t process_stream(const uint8_t* data, uint32_t size, bool bigEndian);
++uint32_t process_stream(const uint8_t* data, uint32_t size) noexcept;
 +
  } // namespace aurora::gx::fifo
 diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
-index 810d6bb..e9de0dd 100644
+index e63feb0..f016f27 100644
 --- a/lib/gx/fifo.cpp
 +++ b/lib/gx/fifo.cpp
-@@ -2,8 +2,14 @@
+@@ -1,17 +1,20 @@
+ #include "fifo.hpp"
+-
+-#include "../thread.hpp"
  #include "command_processor.hpp"
- #include "../internal.hpp"
++#include "../internal.hpp"
  
-+#include <atomic>
+ #include <algorithm>
+ #include <atomic>
 +#include <condition_variable>
- #include <cstdlib>
++#include <cstdlib>
  #include <cstring>
+-#include <limits>
 +#include <deque>
-+#include <mutex>
+ #include <mutex>
+-
+-#include <tracy/Tracy.hpp>
 +#include <thread>
 +#include <vector>
  
  namespace aurora::gx::fifo {
- static Module Log("aurora::gx::fifo");
-@@ -18,8 +24,85 @@ uint32_t sDlSize = 0;
- uint32_t sDlWritePos = 0;
++constexpr Module Log{"aurora::gx::fifo"};
++
+ namespace detail {
+ uint8_t* sBufferData = nullptr;
+ uint32_t sBufferSize = 0;
+@@ -23,88 +26,84 @@ uint32_t sDlWritePos = 0;
  } // namespace detail
  
-+namespace {
+ namespace {
+-constexpr Module Log{"aurora::gx::fifo"};
+-constexpr auto kProcessingMode = ProcessingMode::Thread;
+-constexpr uint32_t kDrawBatchSize = 1;
 +struct Chunk {
 +  uint8_t* data = nullptr;
 +  uint32_t size = 0;
 +  uint32_t capacity = 0;
 +};
-+
+ 
+-bool sFrameActive = false;
+-uint32_t sPendingDraws = 0;
+-std::atomic<uint64_t> sPublished{0};
+-std::atomic<uint64_t> sProcessed{0};
+-uint64_t sStreamBase = 0;
+-std::mutex sBufferMutex;
+-std::atomic<uint32_t> sWorkerWake{0};
+-thread::Thread sWorkerThread;
 +constexpr uint32_t ChunkCapacity = 64 * 1024;
 +constexpr size_t MaxQueuedChunks = 256;
-+
+ 
+-void wake_worker() noexcept {
+-  sWorkerWake.fetch_add(1, std::memory_order_release);
+-  sWorkerWake.notify_all();
+-}
 +std::thread sWorker;
 +std::mutex sWorkerMutex;
 +std::condition_variable sWorkReady;
@@ -165,7 +157,11 @@ index 810d6bb..e9de0dd 100644
 +std::vector<uint8_t> sTail;
 +std::atomic<uint32_t> sReachedToken = 0;
 +constexpr size_t MaxTailBytes = 16 * 1024 * 1024;
-+
+ 
+-void process_inline(uint64_t target) noexcept {
+-  const uint64_t processed = sProcessed.load(std::memory_order_relaxed);
+-  if (processed >= target) {
+-    return;
 +/**
 + * Decodes the complete commands of a chunk, behind the partial command the previous chunk ended in, and keeps the bytes
 + * of a command that has not fully arrived for the next chunk. A command that stays incomplete past MaxTailBytes is a
@@ -173,26 +169,52 @@ index 810d6bb..e9de0dd 100644
 + */
 +void decode_chunk(const Chunk& chunk) {
 +  if (sTail.empty()) {
-+    const uint32_t used = process_stream(chunk.data, chunk.size, true);
++    const uint32_t used = process_stream(chunk.data, chunk.size);
 +    sTail.assign(chunk.data + used, chunk.data + chunk.size);
 +  } else {
 +    sTail.insert(sTail.end(), chunk.data, chunk.data + chunk.size);
-+    const uint32_t used = process_stream(sTail.data(), static_cast<uint32_t>(sTail.size()), true);
++    const uint32_t used = process_stream(sTail.data(), static_cast<uint32_t>(sTail.size()));
 +    sTail.erase(sTail.begin(), sTail.begin() + used);
 +  }
 +  if (sTail.size() > MaxTailBytes) {
 +    FATAL("fifo: a command is still incomplete after {} bytes", sTail.size());
-+  }
-+}
-+
+   }
+-
+-  const auto start = static_cast<uint32_t>(processed - sStreamBase);
+-  const auto size = static_cast<uint32_t>(target - processed);
+-  process(detail::sBufferData + start, size);
+-  sProcessed.store(target, std::memory_order_relaxed);
+ }
+ 
+-void worker_main(std::stop_token token) noexcept {
+-  std::stop_callback wakeOnStop{token, wake_worker};
+-  uint64_t processed = sProcessed.load(std::memory_order_relaxed);
+-  while (true) {
+-    const uint32_t event = sWorkerWake.load(std::memory_order_acquire);
+-    const uint64_t published = sPublished.load(std::memory_order_acquire);
+-    if (published != processed) {
+-      {
+-        std::lock_guard lock{sBufferMutex};
+-        const auto start = static_cast<uint32_t>(processed - sStreamBase);
+-        const auto size = static_cast<uint32_t>(published - processed);
+-        process(detail::sBufferData + start, size);
+-        processed = published;
+-        sProcessed.store(processed, std::memory_order_release);
+-      }
+-      sProcessed.notify_all();
+-      continue;
+-    }
+-
+-    if (token.stop_requested()) {
 +/** Decodes queued chunks in order. */
 +void worker_main() {
 +  std::unique_lock lock{sWorkerMutex};
 +  for (;;) {
 +    sWorkReady.wait(lock, [] { return sWorkerStop || !sQueue.empty(); });
 +    if (sQueue.empty()) {
-+      break;
-+    }
+       break;
+     }
+-    sWorkerWake.wait(event, std::memory_order_acquire);
 +    Chunk chunk = sQueue.front();
 +    sQueue.pop_front();
 +    sWorkerBusy = true;
@@ -206,25 +228,153 @@ index 810d6bb..e9de0dd 100644
 +    if (sQueue.empty()) {
 +      sWorkerIdle.notify_all();
 +    }
-+  }
-+}
-+
+   }
+ }
+ 
+-void start_worker() {
+-  if (kProcessingMode != ProcessingMode::Thread || sWorkerThread.joinable()) {
+-    return;
+-  }
+-  sWorkerThread = thread::Thread{{
+-                                     .name = "Aurora FIFO processor",
+-                                     .affinity = thread::Affinity::SharedCache,
+-                                 },
+-                                 worker_main};
 +/** Waits until the decode thread has finished every submitted chunk. */
 +void wait_worker_idle() {
 +  std::unique_lock lock{sWorkerMutex};
 +  sWorkerIdle.wait(lock, [] { return sQueue.empty() && !sWorkerBusy; });
-+}
-+}
-+
+ }
+-
+-void stop_worker() {
+-  if (!sWorkerThread.joinable()) {
+-    return;
+-  }
+-  sWorkerThread.request_stop();
+-  sWorkerThread.join();
+ }
+-} // namespace
+-
+-ProcessingMode processing_mode() noexcept { return kProcessingMode; }
+ 
  void init() {
+-  stop_worker();
+-
    constexpr uint32_t initialCapacity = 64 * 1024;
 +  if (sWorkerRunning) {
 +    wait_worker_idle();
 +  }
    free(detail::sBufferData);
    detail::sBufferData = static_cast<uint8_t*>(malloc(initialCapacity));
-   detail::sBufferSize = 0;
-@@ -69,6 +152,10 @@ uint32_t end_display_list() {
+   AURORA_ASSERT(detail::sBufferData != nullptr, "fifo::init: failed to allocate {} bytes", initialCapacity);
+@@ -114,81 +113,32 @@ void init() {
+   detail::sDlBuffer = nullptr;
+   detail::sDlSize = 0;
+   detail::sDlWritePos = 0;
+-
+-  sFrameActive = false;
+-  sPendingDraws = 0;
+-  sStreamBase = 0;
+-  sPublished.store(0, std::memory_order_relaxed);
+-  sProcessed.store(0, std::memory_order_relaxed);
+-  sWorkerWake.store(0, std::memory_order_relaxed);
+-
+-  start_worker();
+ }
+ 
++ProcessingMode processing_mode() noexcept { return sWorkerRunning ? ProcessingMode::Thread : ProcessingMode::Drain; }
++
+ void shutdown() { stop_worker(); }
+ 
+-void begin_frame() noexcept { sFrameActive = true; }
++void begin_frame() noexcept {}
+ 
+-void end_frame() noexcept {
+-  sFrameActive = false;
+-  clear_draw_cache(); // command_processor
+-}
++void end_frame() noexcept { clear_draw_cache(); }
++
++void publish() noexcept {}
++
++void finish_draw() noexcept {}
+ 
+ void write_data_grow(const void* data, uint32_t length) {
+-  const uint64_t needed64 = static_cast<uint64_t>(detail::sBufferSize) + length;
+-  AURORA_ASSERT(needed64 <= std::numeric_limits<uint32_t>::max(), "fifo::write_data: buffer size overflow");
+-  const auto needed = static_cast<uint32_t>(needed64);
+-  const auto doubledCapacity = static_cast<uint64_t>(detail::sBufferCapacity) * 2;
+-  const auto newCapacity = static_cast<uint32_t>(
+-      std::min<uint64_t>(std::max(doubledCapacity, needed64), std::numeric_limits<uint32_t>::max()));
+-  const auto grow = [newCapacity] {
+-    auto* resized = static_cast<uint8_t*>(realloc(detail::sBufferData, newCapacity));
+-    AURORA_ASSERT(resized != nullptr, "fifo::write_data: failed to allocate {} bytes", newCapacity);
+-    detail::sBufferData = resized;
+-  };
+-  if (sWorkerThread.joinable()) {
+-    std::lock_guard lock{sBufferMutex};
+-    grow();
+-  } else {
+-    grow();
+-  }
++  uint32_t needed = detail::sBufferSize + length;
++  uint32_t newCap = std::max(detail::sBufferCapacity * 2, needed);
++  detail::sBufferData = static_cast<uint8_t*>(realloc(detail::sBufferData, newCap));
+   std::memcpy(detail::sBufferData + detail::sBufferSize, data, length);
+   detail::sBufferSize = needed;
+-  detail::sBufferCapacity = newCapacity;
++  detail::sBufferCapacity = newCap;
+ }
+ 
+-void publish() noexcept {
+-  if (!sFrameActive || kProcessingMode == ProcessingMode::Drain || detail::sInDisplayList) {
+-    return;
+-  }
+-
+-  const uint64_t target = sStreamBase + detail::sBufferSize;
+-  if (target > sPublished.load(std::memory_order_relaxed)) {
+-    sPendingDraws = 0;
+-    sPublished.store(target, std::memory_order_release);
+-    if (kProcessingMode == ProcessingMode::Thread) {
+-      wake_worker();
+-    } else {
+-      process_inline(target);
+-    }
+-  }
+-}
+-
+-void finish_draw() noexcept {
+-  if (!sFrameActive || kProcessingMode == ProcessingMode::Drain || detail::sInDisplayList) {
+-    return;
+-  }
+-  if (++sPendingDraws >= kDrawBatchSize) {
+-    publish();
+-  }
+-}
+-
+-void patch_u32(uint32_t offset, uint32_t val) {
+-  AURORA_ASSERT(!detail::sInDisplayList && offset <= detail::sBufferSize &&
+-                    sizeof(uint32_t) <= detail::sBufferSize - offset,
++void patch_u32(const uint32_t offset, const uint32_t val) {
++  AURORA_ASSERT(!detail::sInDisplayList && offset + sizeof(uint32_t) <= detail::sBufferSize,
+                 "fifo::patch_u32: invalid patch offset {} (buffer size {})", offset, detail::sBufferSize);
+-  AURORA_ASSERT(sStreamBase + offset >= sPublished.load(std::memory_order_relaxed),
+-                "fifo::patch_u32: offset {} is below the published watermark", offset);
+   const auto out = bswap(val);
+   std::memcpy(detail::sBufferData + offset, &out, sizeof(out));
+ }
+@@ -202,8 +152,8 @@ void begin_display_list(uint8_t* buf, uint32_t size) {
+ 
+ uint32_t end_display_list() {
+   detail::sInDisplayList = false;
+-  const uint32_t bytesWritten = detail::sDlWritePos;
+-  const uint32_t padded = (bytesWritten + 31) & ~31u;
++  uint32_t bytesWritten = detail::sDlWritePos;
++  uint32_t padded = (bytesWritten + 31) & ~31u;
+   while (detail::sDlWritePos < padded && detail::sDlWritePos < detail::sDlSize) {
+     detail::sDlBuffer[detail::sDlWritePos++] = 0;
+   }
+@@ -216,57 +166,96 @@ uint32_t end_display_list() {
  bool in_display_list() { return detail::sInDisplayList; }
  
  void drain() {
@@ -235,8 +385,43 @@ index 810d6bb..e9de0dd 100644
    if (detail::sBufferSize == 0) {
      return;
    }
-@@ -76,8 +163,85 @@ void drain() {
-   detail::sBufferSize = 0;
+-
+-  ZoneScoped;
+-  const uint64_t target = sStreamBase + detail::sBufferSize;
+-
+-  switch (kProcessingMode) {
+-  case ProcessingMode::Drain:
+-    process(detail::sBufferData, detail::sBufferSize);
+-    sPublished.store(target, std::memory_order_relaxed);
+-    sProcessed.store(target, std::memory_order_relaxed);
+-    break;
+-  case ProcessingMode::Inline:
+-    sPublished.store(target, std::memory_order_relaxed);
+-    process_inline(target);
+-    break;
+-  case ProcessingMode::Thread: {
+-    sPublished.store(target, std::memory_order_release);
+-    wake_worker();
+-
+-    uint64_t processed = sProcessed.load(std::memory_order_acquire);
+-    if (processed != target) {
+-      do {
+-        sProcessed.wait(processed, std::memory_order_acquire);
+-        processed = sProcessed.load(std::memory_order_acquire);
+-      } while (processed != target);
+-    }
+-    break;
+-  }
+-  }
+-
+-  {
+-    std::lock_guard lock{sBufferMutex};
+-    sStreamBase = target;
+-    detail::sBufferSize = 0;
+-  }
+-  sPendingDraws = 0;
++  process(detail::sBufferData, detail::sBufferSize);
++  detail::sBufferSize = 0;
  }
  
 +void start_worker() {
@@ -312,22 +497,59 @@ index 810d6bb..e9de0dd 100644
 +
  const uint8_t* get_buffer_data() { return detail::sBufferData; }
  uint32_t get_buffer_size() { return detail::sBufferSize; }
--void clear_buffer() { detail::sBufferSize = 0; }
-+void clear_buffer() {
-+  detail::sBufferSize = 0;
+-
+ void clear_buffer() {
+-  const uint64_t processed = sProcessed.load(std::memory_order_acquire);
+-  AURORA_ASSERT(sPublished.load(std::memory_order_acquire) == processed,
+-                "fifo::clear_buffer: published commands are still pending");
+-  std::lock_guard lock{sBufferMutex};
+-  sStreamBase = processed;
+   detail::sBufferSize = 0;
+-  sPendingDraws = 0;
 +  if (sWorkerRunning) {
 +    wait_worker_idle();
 +    sTail.clear();
 +  }
-+}
+ }
  
  } // namespace aurora::gx::fifo
 diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
-index 01a63e5..7722f80 100644
+index fa6a9c1..cec7ef7 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
-@@ -85,9 +85,41 @@ bool in_display_list();
- // Drain the internal FIFO buffer through the command processor
+@@ -19,11 +19,10 @@ extern uint32_t sDlWritePos;
+ enum class ProcessingMode : uint8_t {
+   // Process FIFO synchronously at drain()
+   Drain,
+-  // Process FIFO synchronously at publish() (useful for profiling)
+-  Inline,
+-  // Process FIFO asynchronously on a worker thread; drain() synchronizes
++  // Process FIFO asynchronously on the decode thread; drain() synchronizes
+   Thread
+ };
++/** Thread between start_worker() and stop_worker(), Drain otherwise. */
+ ProcessingMode processing_mode() noexcept;
+ 
+ void init();
+@@ -87,13 +86,13 @@ inline void write_f32(const float val) {
+   write_data(&out, sizeof(out));
+ }
+ 
+-// Overwrites an unpublished u32 previously written at the given offset.
++// Overwrites a u32 previously written at the given offset of the current buffer.
+ void patch_u32(uint32_t offset, uint32_t val);
+ 
+-// Marks a complete draw and publishes when the configured draw batch is full.
++/** Marks a complete draw. Does nothing here: submit() hands buffers to the decode thread. */
+ void finish_draw() noexcept;
+ 
+-// Makes commands written so far available to the FIFO processor.
++/** Marks a complete run of commands. Does nothing here: submit() hands buffers to the decode thread. */
+ void publish() noexcept;
+ 
+ // Display list recording
+@@ -104,9 +103,41 @@ bool in_display_list();
+ // Ensure all buffered commands have been processed.
  void drain();
  
 +/** Starts the decode thread. submit() then hands buffers to it; sync() and drain() wait for it. */
@@ -368,3 +590,24 @@ index 01a63e5..7722f80 100644
  void clear_buffer();
  
  } // namespace aurora::gx::fifo
+diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
+index f1cf193..ab8a8fe 100644
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -1,5 +1,6 @@
+ #include "regs.hpp"
+ 
++#include "fifo.hpp"
+ #include "gx_fmt.hpp"
+ #include "recomp.hpp"
+ #include "texture.hpp"
+@@ -1126,6 +1127,9 @@ void handle_bp(u32 value) noexcept {
+   const u32 ssMask = cache[0xFE];
+   cache[0xFE] = 0x00FFFFFF;
+   value = (regId << 24) | (((cache[regId] & ~ssMask) | (value & ssMask)) & 0x00FFFFFF);
++  if (regId == 0x47 || regId == 0x48) {
++    fifo::set_reached_token(value & 0xFFFF);
++  }
+ 
+   const RegHandler& reg = kBpRegs[regId];
+   if (g_gxState.bpRegValid.test(regId) && cache[regId] == value && !reg.alwaysHandle) {

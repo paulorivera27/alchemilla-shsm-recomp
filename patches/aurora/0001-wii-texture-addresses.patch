@@ -1,26 +1,28 @@
-diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index fa3a287..8125264 100644
---- a/lib/gx/command_processor.cpp
-+++ b/lib/gx/command_processor.cpp
-@@ -523,7 +523,7 @@ void process(const u8* data, u32 size, bool bigEndian) {
- // Helper to extract bit fields from a 32-bit register
- inline static u32 bp_get(u32 reg, u32 size, u32 shift) { return reg >> shift & (1u << size) - 1; }
- 
--static u32 texture_physical_base(u32 reg) { return (reg & 0x001FFFFFu) << 5; }
-+static u32 texture_physical_base(u32 reg) { return (reg & 0x00FFFFFFu) << 5; }
- 
- static void mark_recomp_texture_metadata(GXTexObj_& slot) {
-   slot.data = nullptr;
 diff --git a/lib/gx/recomp.cpp b/lib/gx/recomp.cpp
-index 0177d18..779c87a 100644
+index 0177d18..bbb36c2 100644
 --- a/lib/gx/recomp.cpp
 +++ b/lib/gx/recomp.cpp
-@@ -11,7 +11,7 @@ ResolveGuestAddressFn g_resolve_guest_address = nullptr;
+@@ -10,9 +10,7 @@ namespace {
+ ResolveGuestAddressFn g_resolve_guest_address = nullptr;
  void* g_resolve_guest_user = nullptr;
  
- std::uint32_t texture_physical_base(std::uint32_t reg) noexcept {
+-std::uint32_t texture_physical_base(std::uint32_t reg) noexcept {
 -  return (reg & 0x001FFFFFu) << 5;
-+  return (reg & 0x00FFFFFFu) << 5;
- }
+-}
++std::uint32_t texture_physical_base(std::uint32_t reg) noexcept { return (reg & 0x00FFFFFFu) << 5; }
  
  bool retail_texture_has_mips(const GXTexObj_& obj) noexcept {
+   switch (GXTexObj_::get_bits(obj.mode0, 3, 5)) {
+diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
+index 1fc404b..38a10f6 100644
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -68,7 +68,7 @@ GXPixelFmt decode_pixel_fmt(u32 peCtrl, u32 cmode1) noexcept {
+   }
+ }
+ 
+-u32 texture_physical_base(u32 reg) noexcept { return (reg & 0x001FFFFFu) << 5; }
++u32 texture_physical_base(u32 reg) noexcept { return (reg & 0x00FFFFFFu) << 5; }
+ 
+ void mark_recomp_texture_metadata(GXTexObj_& slot) noexcept {
+   slot.data = nullptr;

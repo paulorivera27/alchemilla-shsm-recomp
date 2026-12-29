@@ -1,5 +1,5 @@
 diff --git a/cmake/aurora_gx.cmake b/cmake/aurora_gx.cmake
-index 5c5a921..97855db 100644
+index c0227b5..8c6904b 100644
 --- a/cmake/aurora_gx.cmake
 +++ b/cmake/aurora_gx.cmake
 @@ -14,6 +14,7 @@ add_library(aurora_gx STATIC
@@ -9,7 +9,7 @@ index 5c5a921..97855db 100644
 +        lib/gfx/texture_replacement_name.cpp
          lib/gx/attr_fmt.cpp
          lib/gx/command_processor.cpp
-         lib/gx/dl.cpp
+         lib/gx/regs.cpp
 diff --git a/include/aurora/texture.hpp b/include/aurora/texture.hpp
 index 6c68778..107ad27 100644
 --- a/include/aurora/texture.hpp
@@ -45,7 +45,7 @@ index 0aa8703..491abaf 100644
    png_read_info(structs.pStruct, structs.pInfo);
  
 diff --git a/lib/gfx/texture_replacement.cpp b/lib/gfx/texture_replacement.cpp
-index f7f4de9..94c29ef 100644
+index fccb695..befee88 100644
 --- a/lib/gfx/texture_replacement.cpp
 +++ b/lib/gfx/texture_replacement.cpp
 @@ -1,4 +1,5 @@
@@ -86,7 +86,7 @@ index f7f4de9..94c29ef 100644
  std::list<ReplacementKey> s_replacementLru;
  uint64_t s_replacementCacheBytes = 0;
  uint64_t s_nextRegistrationId = 1;
-@@ -159,25 +165,6 @@ uint32_t s_workerCountOverride = 0;
+@@ -158,25 +164,6 @@ uint32_t s_workerCountOverride = 0;
  const ReplacementEntry* find_selected_entry_locked(const ReplacementKey& key) noexcept;
  ReplacementEntry* find_entry_locked(const ReplacementKey& key, uint64_t id) noexcept;
  
@@ -112,7 +112,7 @@ index f7f4de9..94c29ef 100644
  int compare_ascii_ci(std::string_view lhs, std::string_view rhs) noexcept {
    const size_t count = std::min(lhs.size(), rhs.size());
    for (size_t i = 0; i < count; ++i) {
-@@ -258,55 +245,6 @@ bool is_sidecar_mip(std::string_view stem) noexcept {
+@@ -257,55 +244,6 @@ bool is_sidecar_mip(std::string_view stem) noexcept {
    return stem.substr(i - tag.size(), tag.size()) == tag;
  }
  
@@ -168,7 +168,7 @@ index f7f4de9..94c29ef 100644
  uint32_t texture_base_level_size(const GXTexObj_& obj) noexcept {
    switch (obj.format()) {
    case GX_TF_R8_PC:
-@@ -431,14 +369,6 @@ TextureSourceKey build_source_key(const GXTexObj_& obj, const GXTlutObj_& tlut)
+@@ -430,14 +368,6 @@ TextureSourceKey build_source_key(const GXTexObj_& obj, const GXTlutObj_& tlut)
    return key;
  }
  
@@ -183,7 +183,7 @@ index f7f4de9..94c29ef 100644
  std::string format_source_key_for_log(const TextureSourceKey& key) {
    const auto textureHash =
        key.textureHash == kReplacementWildcardTextureHash ? std::string{"$"} : fmt::format("{:016x}", key.textureHash);
-@@ -528,6 +458,13 @@ constexpr bool is_unsupported_texture_format(wgpu::TextureFormat format) {
+@@ -527,6 +457,13 @@ constexpr bool is_unsupported_texture_format(wgpu::TextureFormat format) {
  
  bool validate_texture_size(wgpu::TextureFormat format, uint32_t width, uint32_t height,
                             std::string_view label) noexcept {
@@ -197,7 +197,7 @@ index f7f4de9..94c29ef 100644
    if (gfx::is_block_aligned(format, width, height)) {
      return true;
    }
-@@ -649,7 +586,8 @@ std::optional<gfx::ConvertedTexture> load_encoded_replacement(Source&& src) noex
+@@ -648,7 +585,8 @@ std::optional<gfx::ConvertedTexture> load_encoded_replacement(Source&& src) noex
    }
  
    std::vector<gfx::ConvertedTexture> more;
@@ -207,7 +207,7 @@ index f7f4de9..94c29ef 100644
      if (!src.open_mip(mipLevel)) {
        break;
      }
-@@ -681,32 +619,20 @@ std::optional<gfx::ConvertedTexture> load_encoded_replacement(Source&& src) noex
+@@ -680,32 +618,20 @@ std::optional<gfx::ConvertedTexture> load_encoded_replacement(Source&& src) noex
    }
  
    const uint32_t mips = 1u + static_cast<uint32_t>(more.size());
@@ -250,7 +250,7 @@ index f7f4de9..94c29ef 100644
    }
  
    return gfx::ConvertedTexture{
-@@ -831,6 +757,15 @@ void worker_main() {
+@@ -831,6 +757,15 @@ void worker_main(std::stop_token token) {
    }
  }
  
@@ -266,7 +266,7 @@ index f7f4de9..94c29ef 100644
  void start_worker_pool() {
    if constexpr (!gx::texture::AsyncTextureReplacements) {
      return;
-@@ -897,7 +832,7 @@ void queue_thumbnail_load(const EntryLoadSnapshot& entry) {
+@@ -902,7 +837,7 @@ void queue_thumbnail_load(const EntryLoadSnapshot& entry) {
    if constexpr (!gx::texture::AsyncTextureReplacements || gx::texture::ReplacementThumbnailDim == 0) {
      return;
    }
@@ -275,7 +275,7 @@ index f7f4de9..94c29ef 100644
      return;
    }
    start_worker_pool();
-@@ -1028,16 +963,22 @@ void touch_cached_replacement(decltype(s_cacheByKey)::iterator it) noexcept {
+@@ -1033,16 +968,22 @@ void touch_cached_replacement(decltype(s_cacheByKey)::iterator it) noexcept {
    }
  }
  
@@ -306,7 +306,7 @@ index f7f4de9..94c29ef 100644
    }
  }
  
-@@ -1145,34 +1086,35 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
+@@ -1150,34 +1091,35 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
    if (entry == nullptr) {
      return std::nullopt;
    }
@@ -360,7 +360,7 @@ index f7f4de9..94c29ef 100644
    }
  
    auto handle = load_entry_handle(key, *entry);
-@@ -1183,14 +1125,19 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
+@@ -1188,14 +1130,19 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
    return gfx::texture_replacement::ReplacementResult{.handle = std::move(handle), .id = entry->id};
  }
  
@@ -382,7 +382,7 @@ index f7f4de9..94c29ef 100644
      if (tlut == nullptr) {
        return false;
      }
-@@ -1205,12 +1152,11 @@ bool dump_editable_texture_dds(const TextureSourceKey& key, const GXTexObj_& obj
+@@ -1210,12 +1157,11 @@ bool dump_editable_texture_dds(const TextureSourceKey& key, const GXTexObj_& obj
      return false;
    }
  
@@ -397,7 +397,7 @@ index f7f4de9..94c29ef 100644
    if (!s_reportedMisses.insert(key).second) {
      return false;
    }
-@@ -1254,10 +1200,6 @@ bool report_missing_key(const TextureSourceKey& key, const GXTexObj_& obj) noexc
+@@ -1259,10 +1205,6 @@ bool report_missing_key(const TextureSourceKey& key, const GXTexObj_& obj) noexc
      Log.warn("texture_replacement: omitted {} additional candidate(s) for missing key {}", omittedCandidates,
               format_source_key_for_log(key));
    }
@@ -408,7 +408,7 @@ index f7f4de9..94c29ef 100644
    return true;
  }
  
-@@ -1373,97 +1315,7 @@ ReplacementRegistration register_file_replacement(TextureSourceKey key, std::fil
+@@ -1378,97 +1320,7 @@ ReplacementRegistration register_file_replacement(TextureSourceKey key, std::fil
  } // namespace
  
  std::optional<TextureSourceKey> parse_replacement_filename(std::string_view filename) noexcept {
@@ -507,7 +507,7 @@ index f7f4de9..94c29ef 100644
  }
  
  ReplacementRegistration register_replacement(ReplacementKey key, RawTextureReplacement replacement,
-@@ -1619,7 +1471,7 @@ ReplacementGroup load_replacement_directory(const std::filesystem::path& root, R
+@@ -1624,7 +1476,7 @@ ReplacementGroup load_replacement_directory(const std::filesystem::path& root, R
      return group;
    }
  
@@ -516,7 +516,7 @@ index f7f4de9..94c29ef 100644
    if (g_config.allowTextureDumps && !ensure_directory(dumpRoot)) {
      return group;
    }
-@@ -1636,7 +1488,8 @@ ReplacementGroup load_replacement_directory(const std::filesystem::path& root, R
+@@ -1641,7 +1493,8 @@ ReplacementGroup load_replacement_directory(const std::filesystem::path& root, R
        break;
      }
  
@@ -526,7 +526,7 @@ index f7f4de9..94c29ef 100644
        continue;
      }
  
-@@ -1762,9 +1615,14 @@ StreamingStats process_streaming() noexcept {
+@@ -1767,9 +1620,14 @@ StreamingStats process_streaming() noexcept {
        selected = entry != nullptr && entry->id == completion.entry.id;
        if (selected && !completion.texture.has_value()) {
          s_failedIds.insert(completion.entry.id);
@@ -541,7 +541,7 @@ index f7f4de9..94c29ef 100644
        finish_full_load(completion.entry.id);
        continue;
      }
-@@ -1801,13 +1659,12 @@ StreamingStats process_streaming() noexcept {
+@@ -1806,13 +1664,12 @@ StreamingStats process_streaming() noexcept {
    return stats;
  }
  
@@ -558,7 +558,7 @@ index f7f4de9..94c29ef 100644
      }
      return std::nullopt;
    }
-@@ -1833,15 +1690,23 @@ std::optional<ReplacementResult> find_source_replacement(const GXTexObj_& obj,
+@@ -1838,15 +1695,23 @@ std::optional<ReplacementResult> find_source_replacement(const GXTexObj_& obj,
                                                           const TextureSourceKey& sourceKey) noexcept {
    ZoneScoped;
    std::lock_guard lk(s_registryMutex);
@@ -585,7 +585,7 @@ index f7f4de9..94c29ef 100644
  }
  
  bool has_replacement(const GXTexObj_& obj) noexcept {
-@@ -1885,11 +1750,11 @@ bool has_replacement(const GXTexObj_& obj, const GXTlutObj_& tlut) noexcept {
+@@ -1890,11 +1755,11 @@ bool has_replacement(const GXTexObj_& obj, const GXTlutObj_& tlut) noexcept {
  }
  
  std::string build_texture_replacement_name(const GXTexObj_& obj) noexcept {
@@ -834,10 +834,10 @@ index 0000000..fb1c34e
 +std::optional<texture::TextureSourceKey> parse_replacement_filename(std::string_view filename) noexcept;
 +} // namespace aurora::gfx::texture_replacement
 diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
-index 08f343e..a4ad49f 100644
+index f191ef8..4a90e8f 100644
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
-@@ -575,6 +575,9 @@ static inline std::string vtx_attr(const ShaderConfig& config, GXAttr attr) {
+@@ -560,6 +560,9 @@ std::string vtx_attr(const ShaderConfig& config, GXAttr attr) {
      if (attr == GX_VA_CLR0 || attr == GX_VA_CLR1) {
        return "vec4f(0.0, 0.0, 0.0, 0.0)"s;
      }
@@ -848,7 +848,7 @@ index 08f343e..a4ad49f 100644
    }
    if (attr == GX_VA_POS) {
 diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
-index c6a95c4..d4d79f6 100644
+index 6c0ef5d..0d8cf8f 100644
 --- a/lib/gx/texture.cpp
 +++ b/lib/gx/texture.cpp
 @@ -44,8 +44,15 @@ struct DynamicPaletteEntry {
@@ -875,7 +875,7 @@ index c6a95c4..d4d79f6 100644
    uint64_t bytes = 0;
    std::list<TextureContentKey>::iterator lruIt;
  };
-@@ -103,6 +111,7 @@ std::list<TextureContentKey> s_contentLru;
+@@ -125,6 +133,7 @@ std::list<TextureContentKey> s_contentLru;
  uint64_t s_contentCacheBytes = 0;
  uint64_t s_contentCacheBudgetBytes = texture::ContentCacheBudgetBytes;
  uint64_t s_frameCount = 0;
@@ -883,7 +883,7 @@ index c6a95c4..d4d79f6 100644
  uint64_t s_bindGeneration = 1;
  std::atomic<uint64_t> s_pendingInvalidations = 0;
  std::atomic<uint64_t> s_pendingCacheClears = 0;
-@@ -187,6 +196,7 @@ void store_cached_texture(const GXTexObj_& obj, gfx::TextureHandle handle, u32 t
+@@ -209,6 +218,7 @@ void store_cached_texture(const GXTexObj_& obj, gfx::TextureHandle handle, u32 t
    entry.tlutDataVersion = tlutDataVersion;
    entry.replacementId = replacementId;
    entry.lastUsedFrame = s_frameCount;
@@ -891,7 +891,7 @@ index c6a95c4..d4d79f6 100644
  
    if (tlutObjId != 0) {
      auto& cache = s_tlutObjectCaches[tlutObjId];
-@@ -228,7 +238,9 @@ void cache_content_texture(TextureContentKey key, const gfx::TextureHandle& hand
+@@ -250,7 +260,9 @@ void cache_content_texture(TextureContentKey key, const gfx::TextureHandle& hand
  
    s_contentLru.push_front(key);
    const auto [it, inserted] = s_contentCache.emplace(
@@ -902,7 +902,7 @@ index c6a95c4..d4d79f6 100644
    if (!inserted) {
      s_contentLru.pop_front();
      touch_content_cache(it->second);
-@@ -249,6 +261,23 @@ void cache_content_texture(TextureContentKey key, const gfx::TextureHandle& hand
+@@ -271,6 +283,23 @@ void cache_content_texture(TextureContentKey key, const gfx::TextureHandle& hand
    s_stats.contentCacheEntries = s_contentCache.size();
  }
  
@@ -926,7 +926,7 @@ index c6a95c4..d4d79f6 100644
  struct TextureKeys {
    TextureContentKey contentKey;
    std::optional<aurora::texture::TextureSourceKey> sourceKey;
-@@ -577,6 +606,7 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
+@@ -620,6 +649,7 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
        auto& entry = it->second;
        if (entry.handle && entry.texDataVersion == obj.texDataVersion && entry.tlutObjId == 0) {
          entry.lastUsedFrame = s_frameCount;
@@ -934,7 +934,7 @@ index c6a95c4..d4d79f6 100644
          ++s_stats.objectHits;
          return entry.handle;
        }
-@@ -597,7 +627,7 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
+@@ -640,7 +670,7 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
      if (!keys.has_value()) {
        keys = hash_texture_source(obj, nullptr, BuildSourceKeyForDebug);
      }
@@ -943,7 +943,7 @@ index c6a95c4..d4d79f6 100644
      if (!handle) {
  #if DEBUG
        const auto name = gfx::texture_replacement::build_texture_replacement_name(*keys->sourceKey);
-@@ -631,6 +661,7 @@ gfx::TextureHandle resolve_static_palette_texture(const GXTexObj_& obj, const GX
+@@ -674,6 +704,7 @@ gfx::TextureHandle resolve_static_palette_texture(const GXTexObj_& obj, const GX
          if (auto tlutIt = s_tlutObjectCaches.find(tlut.tlutObjId); tlutIt != s_tlutObjectCaches.end()) {
            tlutIt->second.lastUsedFrame = s_frameCount;
          }
@@ -951,7 +951,7 @@ index c6a95c4..d4d79f6 100644
          ++s_stats.objectHits;
          return entry.handle;
        }
-@@ -650,7 +681,7 @@ gfx::TextureHandle resolve_static_palette_texture(const GXTexObj_& obj, const GX
+@@ -693,7 +724,7 @@ gfx::TextureHandle resolve_static_palette_texture(const GXTexObj_& obj, const GX
      if (!keys.has_value()) {
        keys = hash_texture_source(obj, &tlut, false);
      }
@@ -960,7 +960,7 @@ index c6a95c4..d4d79f6 100644
      if (!handle) {
        const size_t textureBytes = texture_source_size(obj.format(), obj.width(), obj.height(), obj.mip_count());
        const size_t tlutBytes = tlut_source_size(tlut.numEntries);
-@@ -823,7 +854,8 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+@@ -867,7 +898,8 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
      recomp::resolve_texture_data(obj);
      auto& textureBind = g_gxState.textures[i];
      if (textureBind.generation == s_bindGeneration && obj.texObjId != 0 &&
@@ -971,10 +971,10 @@ index c6a95c4..d4d79f6 100644
        continue;
      }
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index 76159e8..111a4be 100644
+index c099686..73fbf09 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -51,6 +51,9 @@ if (AURORA_ENABLE_GX)
+@@ -53,6 +53,9 @@ if (AURORA_ENABLE_GX)
      # Copy read-back tile layout
      ../lib/gfx/copy_writeback_tiles.cpp
      copy_writeback_test.cpp

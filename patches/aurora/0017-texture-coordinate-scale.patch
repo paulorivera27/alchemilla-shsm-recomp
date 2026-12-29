@@ -26,10 +26,10 @@ index b54c352..fd395a2 100644
    TextureBind() noexcept = default;
    TextureBind(const GXTexObj_& obj, TextureHandle handle, uint64_t bindGeneration = 0) noexcept
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index 5e5d458..6f43577 100644
+index bc5c01c..7ca8a34 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
-@@ -287,6 +287,8 @@ struct GXState {
+@@ -310,6 +310,8 @@ struct GXState {
    struct CopyTextureRef {
      gfx::TextureHandle handle;
      u32 revision = 0;
@@ -39,10 +39,10 @@ index 5e5d458..6f43577 100644
      operator bool() const noexcept { return handle.operator bool(); }
    };
 diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
-index 17ea9e5..ab3c823 100644
+index a675f96..ca2d669 100644
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
-@@ -80,6 +80,16 @@ static std::string alpha_bump_sel(size_t stageIdx, const ShaderConfig& config, c
+@@ -79,6 +79,16 @@ std::string alpha_bump_sel(size_t stageIdx, const ShaderConfig& config, const Te
    }
  }
  
@@ -56,10 +56,10 @@ index 17ea9e5..ab3c823 100644
 +                     coord, map);
 +}
 +
- static bool uses_texture_sample(const TevStage& stage) noexcept {
+ bool uses_texture_sample(const TevStage& stage) noexcept {
    if (stage.texMapId == GX_TEXMAP_NULL) {
      return false;
-@@ -1405,7 +1415,8 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1399,7 +1409,8 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
        }
  
        // Don't convert to/from texel space if we can avoid it
@@ -69,7 +69,7 @@ index 17ea9e5..ab3c823 100644
  
        // Wrap base coord and combine with the indirect translation.
        auto wrap_comp = [](GXIndTexWrap wrap, std::string&& coord) -> std::string {
-@@ -1432,7 +1443,7 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1426,7 +1437,7 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
        if (hasBaseCoord) {
          u32 texCoordId = underlying(stage.texCoordId);
          if (useSimpleCoords) {
@@ -78,7 +78,7 @@ index 17ea9e5..ab3c823 100644
          } else {
            fragmentFnPre +=
                fmt::format("\n    var ind{0}_texel = tex{1}_uv * ubuf.texcoord_scale[{1}].xy;", i, texCoordId);
-@@ -1480,7 +1491,7 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1474,7 +1485,7 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
      CHECK(stage.texCoordId != GX_TEXCOORD_NULL, "unmapped texcoord for stage {}", i);
      if (uvIn.empty()) {
        // No indirect texturing
@@ -88,7 +88,7 @@ index 17ea9e5..ab3c823 100644
      fragmentFnPre +=
          fmt::format("\n    var sampled{0} = textureSampleBias(tex{1}, tex{1}_samp, {2}, ubuf.tex{1}_size_bias.z);", i,
 diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
-index 6602f92..5491b3f 100644
+index 3c6f3df..eb5cd28 100644
 --- a/lib/gx/shader_info.cpp
 +++ b/lib/gx/shader_info.cpp
 @@ -1,5 +1,6 @@
@@ -98,7 +98,7 @@ index 6602f92..5491b3f 100644
  #include <cmath>
  
  #include <tracy/Tracy.hpp>
-@@ -14,8 +15,8 @@ Module Log("aurora::gx");
+@@ -11,8 +12,8 @@ constexpr Module Log{"aurora::gx"};
  bool is_alpha_bump_channel(GXChannelID id) { return id == GX_ALPHA_BUMP || id == GX_ALPHA_BUMPN; }
  
  Vec4<float> texture_size_bias(const gfx::TextureBind& tex) {
@@ -107,13 +107,13 @@ index 6602f92..5491b3f 100644
 +  auto width = static_cast<float>(std::max(tex.texelWidth != 0 ? tex.texelWidth : tex.texObj.width(), 1u));
 +  auto height = static_cast<float>(std::max(tex.texelHeight != 0 ? tex.texelHeight : tex.texObj.height(), 1u));
    float vpBias = 0.f;
-   if (enableLodBias && tex.ref && tex.ref->hasArbitraryMips) {
+   if (tex.ref && tex.ref->hasArbitraryMips) {
      const float viewportScale =
 diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
-index a527cc2..bce104c 100644
+index ee004ac..c8bd059 100644
 --- a/lib/gx/texture.cpp
 +++ b/lib/gx/texture.cpp
-@@ -867,6 +867,10 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+@@ -911,6 +911,10 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
  
      obj.mFormat = resolved_format_for_handle(handle);
      textureBind = gfx::TextureBind{obj, std::move(handle), s_bindGeneration};

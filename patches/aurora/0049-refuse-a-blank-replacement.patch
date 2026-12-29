@@ -69,7 +69,7 @@ index 253b04a..44d6820 100644
    // Hacky workaround for an instances where incremental IDs are used for GXCopyTex, but the copy tex was invalidated
    // and the texture reference is still present.
 diff --git a/lib/gfx/texture_replacement.cpp b/lib/gfx/texture_replacement.cpp
-index 94c29ef..a9effee 100644
+index befee88..70c48fc 100644
 --- a/lib/gfx/texture_replacement.cpp
 +++ b/lib/gfx/texture_replacement.cpp
 @@ -1,4 +1,5 @@
@@ -86,15 +86,15 @@ index 94c29ef..a9effee 100644
  #include <bit>
  #include <chrono>
  #include <condition_variable>
-@@ -161,6 +163,7 @@ uint64_t s_requestSequence = 0;
- bool s_workersStopping = false;
+@@ -160,6 +162,7 @@ std::vector<thread::Thread> s_workers;
+ uint64_t s_requestSequence = 0;
  bool s_workersPaused = false;
  uint32_t s_workerCountOverride = 0;
 +std::atomic_bool s_blankRefused = false;
  
  const ReplacementEntry* find_selected_entry_locked(const ReplacementKey& key) noexcept;
  ReplacementEntry* find_entry_locked(const ReplacementKey& key, uint64_t id) noexcept;
-@@ -917,6 +920,10 @@ gfx::TextureHandle create_converted_texture_handle(const EntryLoadSnapshot& entr
+@@ -922,6 +925,10 @@ gfx::TextureHandle create_converted_texture_handle(const EntryLoadSnapshot& entr
    auto handle = std::make_shared<gfx::TextureRef>(std::move(texture), std::move(textureView), wgpu::TextureView{}, size,
                                                    replacement.format, replacement.mips, gfx::InvalidTextureFormat);
    handle->isReplacement = true;
@@ -105,7 +105,7 @@ index 94c29ef..a9effee 100644
    aurora::gfx::write_texture(*handle, replacement.data);
    return handle;
  }
-@@ -1095,7 +1102,8 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
+@@ -1100,7 +1107,8 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
      if (cache->second.tier == Tier::Thumbnail) {
        queue_full_load(snapshot_entry(key, *entry));
      }
@@ -115,7 +115,7 @@ index 94c29ef..a9effee 100644
    }
  
    erase_cache_locked(key);
-@@ -1114,7 +1122,8 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
+@@ -1119,7 +1127,8 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
      if (tier != Tier::Full) {
        queue_full_load(snapshot_entry(key, *entry));
      }
@@ -125,7 +125,7 @@ index 94c29ef..a9effee 100644
    }
  
    auto handle = load_entry_handle(key, *entry);
-@@ -1416,6 +1425,8 @@ void unregister_replacements(const ReplacementKey& key) {
+@@ -1421,6 +1430,8 @@ void unregister_replacements(const ReplacementKey& key) {
    }
  }
  
@@ -134,7 +134,7 @@ index 94c29ef..a9effee 100644
  void clear_replacements() {
    std::vector<std::shared_ptr<VirtualReadState>> waitStates;
    {
-@@ -1466,6 +1477,7 @@ ReplacementRegistration register_virtual_replacement(std::string_view path, Virt
+@@ -1471,6 +1482,7 @@ ReplacementRegistration register_virtual_replacement(std::string_view path, Virt
  }
  
  ReplacementGroup load_replacement_directory(const std::filesystem::path& root, ReplacementOptions options) {
@@ -142,7 +142,7 @@ index 94c29ef..a9effee 100644
    ReplacementGroup group;
    if (root.empty() || !ensure_directory(root)) {
      return group;
-@@ -1672,6 +1684,19 @@ std::optional<ReplacementResult> find_source_replacement_locked(const TextureSou
+@@ -1677,6 +1689,19 @@ std::optional<ReplacementResult> find_source_replacement_locked(const TextureSou
    return find_replacement_for_key_locked(*replacementKey);
  }
  
@@ -162,7 +162,7 @@ index 94c29ef..a9effee 100644
  std::optional<ReplacementResult> find_pointer_replacement(const GXTexObj_& obj) noexcept {
    ZoneScoped;
    if (obj.data == nullptr) {
-@@ -1683,7 +1708,7 @@ std::optional<ReplacementResult> find_pointer_replacement(const GXTexObj_& obj)
+@@ -1688,7 +1713,7 @@ std::optional<ReplacementResult> find_pointer_replacement(const GXTexObj_& obj)
    if (!s_entriesByKey.contains(pointerKey)) {
      return std::nullopt;
    }
@@ -171,7 +171,7 @@ index 94c29ef..a9effee 100644
  }
  
  std::optional<ReplacementResult> find_source_replacement(const GXTexObj_& obj,
-@@ -1693,7 +1718,7 @@ std::optional<ReplacementResult> find_source_replacement(const GXTexObj_& obj,
+@@ -1698,7 +1723,7 @@ std::optional<ReplacementResult> find_source_replacement(const GXTexObj_& obj,
    if (s_sourceEntryCount == 0) {
      return std::nullopt;
    }
@@ -194,28 +194,33 @@ index 3429477..8d44c1a 100644
  
  struct StreamingStats {
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 709687e..f52c50b 100644
+index 3ea6153..cf7235d 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -2729,11 +2729,12 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
-     pos += 4;
-     slot.tlut = static_cast<GXTlut>(read_u32(data + pos, bigEndian));
-     pos += 4;
--    if (data[pos] != 0) {
-+    if ((data[pos] & 1u) != 0) {
-       slot.flags |= 1u;
+@@ -1315,11 +1315,17 @@ void handle_aurora(Reader& reader) noexcept {
+     const auto newFormat = static_cast<GXTexFmt>(reader.read<u32>());
+     const auto newTlut = static_cast<GXTlut>(reader.read<u32>());
+     u8 newFlags = slot.flags & ~0x80u; // Reset no-cache flag
+-    if (reader.read<u8>() != 0) {
++    const u8 objFlags = reader.read<u8>();
++    if ((objFlags & 1u) != 0) {
+       newFlags |= 1u;
      } else {
-       slot.flags &= ~1u;
+       newFlags &= ~1u;
      }
-+    slot.set_refuses_blank((data[pos] & 2u) != 0);
-     pos += 1;
-     slot.texObjId = read_u32(data + pos, bigEndian);
-     pos += 4;
++    if ((objFlags & 2u) != 0) {
++      newFlags |= 0x40u; // GXTexObj_::set_refuses_blank
++    } else {
++      newFlags &= ~0x40u;
++    }
+     const u32 newTexObjId = reader.read<u32>();
+     const u32 newTexDataVersion = reader.read<u32>();
+     if (slot.data != newData || slot.mWidth != newWidth || slot.mHeight != newHeight ||
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index cb5629a..66d42f1 100644
+index ed26ce9..0d3f443 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -1287,6 +1287,26 @@ TEST_F(GXFifoTest, LoadTexObj_EncodesSdkBpBurstAndAuroraMetadata) {
+@@ -1386,6 +1386,26 @@ TEST_F(GXFifoTest, LoadTexObj_EncodesSdkBpBurstAndAuroraMetadata) {
    EXPECT_EQ(slot.texDataVersion, 1u);
  }
  

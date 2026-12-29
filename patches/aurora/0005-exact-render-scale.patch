@@ -1,8 +1,8 @@
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 628fdc7..cd95bda 100644
+index 2dd026d..06fc317 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -335,16 +335,17 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
+@@ -337,16 +337,17 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
      return {};
    }
  
@@ -27,7 +27,7 @@ index 628fdc7..cd95bda 100644
  
    return {
 diff --git a/lib/window.cpp b/lib/window.cpp
-index 7de7f9c..a41daa9 100644
+index 4516498..0ca54f3 100644
 --- a/lib/window.cpp
 +++ b/lib/window.cpp
 @@ -423,7 +423,11 @@ AuroraWindowSize get_window_size() {

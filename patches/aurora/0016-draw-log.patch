@@ -1,5 +1,5 @@
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 733a7c9..b18d0fe 100644
+index 0e73c0f..e95ca6b 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
 @@ -919,6 +919,8 @@ void queue_palette_conv(tex_palette_conv::ConvRequest req) {
@@ -12,7 +12,7 @@ index 733a7c9..b18d0fe 100644
    CHECK(g_currentRenderPass != UINT32_MAX, "get_sample_count called outside of a frame");
    return current_render_passes()[g_currentRenderPass].msaaSamples;
 diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
-index c47ca8b..bcbc988 100644
+index 20a0629..c6b153c 100644
 --- a/lib/gfx/common.hpp
 +++ b/lib/gfx/common.hpp
 @@ -256,6 +256,8 @@ bool begin_frame();
@@ -109,21 +109,34 @@ index 42a89b0..b118937 100644
  // Render worker only, after the frame's queue submit.
  void after_submit() noexcept;
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index e264d78..315cae3 100644
+index d9c369e..5f97e0b 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -2,6 +2,8 @@
+@@ -2,8 +2,11 @@
  
  #include "../gfx/common.hpp"
  #include "../gfx/depth_peek.hpp"
 +#include "../gfx/efb_readback.hpp"
 +#include "../gfx/tex_copy_conv.hpp"
+ #include "../internal.hpp"
  #include "dolphin/gx/GXAurora.h"
++#include "fifo.hpp"
  #include "gx.hpp"
- #include "gx_fmt.hpp"
-@@ -383,6 +385,55 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
- static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
- static void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
+ #include "pipeline.hpp"
+ #include "recomp.hpp"
+@@ -16,7 +19,9 @@
+ #include <algorithm>
+ #include <array>
+ #include <bit>
++#include <cmath>
+ #include <cstdint>
++#include <cstdio>
+ #include <cstdlib>
+ #include <span>
+ 
+@@ -185,6 +190,52 @@ u8 line_mode_for_prim(GXPrimitive prim) noexcept {
+ static void handle_draw(u8 cmd, Reader& reader) noexcept;
+ static void handle_aurora(Reader& reader) noexcept;
  
 +static bool s_drawLog = false;
 +static u32 s_drawLogDraws = 0;
@@ -131,12 +144,9 @@ index e264d78..315cae3 100644
 +static u32 s_drawLogReadCopy = UINT32_MAX;
 +static char s_drawLogBounds[96];
 +
-+/**
-+ * Writes one line for the texture copy just made from render pass pass: source rectangle, destination address and
-+ * size, format, half-size and clear flags, stride, update masks and how the pass end resolves it; when the log was
-+ * asked to read this copy, arms the readback of its texture.
-+ */
-+static void draw_log_copy(u32 trigger, bool clear, u32 pass) {
++void draw_log_copy(u32 trigger, bool clear, u32 pass) noexcept {
++  if (!s_drawLog)
++    LIKELY { return; }
 +  const auto& src = g_gxState.texCopySrc;
 +  const char* path = "unresolved";
 +  gfx::TextureHandle handle;
@@ -161,7 +171,7 @@ index e264d78..315cae3 100644
 +               "colour/alpha/z update %u%u%u texture %ux%u path %s\n",
 +               s_drawLogCopies, pass, src.x, src.y, src.width, src.height, g_gxState.texCopyDestPhysical,
 +               g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight, static_cast<u32>(g_gxState.texCopyFmt),
-+               bp_get(trigger, 1, 9), clear ? 1u : 0u, bp_get(g_gxState.bpRegCache[0x4D], 10, 0),
++               reg_get(trigger, 1, 9), clear ? 1u : 0u, reg_get(g_gxState.bpRegCache[0x4D], 10, 0),
 +               g_gxState.colorUpdate ? 1u : 0u, g_gxState.alphaUpdate ? 1u : 0u, g_gxState.depthUpdate ? 1u : 0u,
 +               handle ? handle->size.width : 0u, handle ? handle->size.height : 0u, path);
 +  if (handle && s_drawLogCopies == s_drawLogReadCopy) {
@@ -174,25 +184,10 @@ index e264d78..315cae3 100644
 +  ++s_drawLogCopies;
 +}
 +
- static u32 calculate_last_vtx_size(GXVtxFmt fmt);
+ static u32 calc_vtx_size(GXVtxFmt fmt) noexcept;
  
- /** Bytes of the command at data[pos], or 0 while the bytes that give its length have not arrived. */
-@@ -1016,11 +1067,14 @@ static void handle_bp(u32 value, bool bigEndian) {
-       Log.warn("STUB: display copy is not implemented");
-     } else {
-       resolve_tex_copy_destination_from_bp(value);
-+      const u32 pass = gfx::current_render_pass_index();
-       if (g_gxState.texCopyDest != nullptr) {
-         copy_tex(g_gxState.texCopyDest, clear);
-       } else {
-         Log.warn("Skipping GXCopyTex with unresolved destination");
-       }
-+      if (s_drawLog)
-+        UNLIKELY { draw_log_copy(value, clear, pass); }
-     }
-     break;
-   }
-@@ -1855,53 +1909,45 @@ static VertexReadPlan build_vertex_read_plan(GXVtxFmt fmt) {
+ /** Bytes of the command at `data`, or 0 while the bytes that give its length have not arrived. */
+@@ -461,53 +512,45 @@ static VertexReadPlan build_vertex_read_plan(GXVtxFmt fmt) {
    return plan;
  }
  
@@ -202,7 +197,7 @@ index e264d78..315cae3 100644
 + * each index of an indexed one (three for NBT3 normals).
 + */
 +template <typename Visit>
-+static const u8* walk_vertex(const VtxFmt& vtxFmt, const u8* cursor, bool bigEndian, Visit&& visit) {
++static const u8* walk_vertex(const VtxFmt& vtxFmt, const u8* cursor, Visit&& visit) {
 +  for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
 +    const auto attr = static_cast<GXAttr>(i);
 +    const auto desc = g_gxState.vtxDesc[i];
@@ -212,7 +207,7 @@ index e264d78..315cae3 100644
 +    } else if (desc == GX_INDEX8 || desc == GX_INDEX16) {
 +      const u32 count = (i == GX_VA_NRM && vtxFmt.attrs[i].cnt == GX_NRM_NBT3) ? 3u : 1u;
 +      for (u32 n = 0; n < count; ++n) {
-+        const u32 index = desc == GX_INDEX8 ? *cursor : read_u16(cursor, bigEndian);
++        const u32 index = desc == GX_INDEX8 ? *cursor : read_bits<u16>(cursor);
 +        cursor += desc == GX_INDEX8 ? 1 : 2;
 +        visit(attr, nullptr, index);
 +      }
@@ -222,7 +217,7 @@ index e264d78..315cae3 100644
 +}
 +
  /** Reference form of calculate_indexed_array_sizes: walks every attribute of every vertex. */
- static void calculate_indexed_array_sizes_reference(GXVtxFmt fmt, u16 vtxCount, const u8* vertices, bool bigEndian,
+ static void calculate_indexed_array_sizes_reference(GXVtxFmt fmt, u16 vtxCount, const u8* vertices,
                                                      std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
    arraySizes.fill(0);
    const auto& vtxFmt = g_gxState.vtxFmts[fmt];
@@ -250,14 +245,14 @@ index e264d78..315cae3 100644
 -          }
 -        }
 -        break;
-+    cursor = walk_vertex(vtxFmt, cursor, bigEndian, [&](GXAttr attr, const u8* data, u32 index) {
++    cursor = walk_vertex(vtxFmt, cursor, [&](GXAttr attr, const u8* data, u32 index) {
 +      if (data != nullptr || attr < GX_VA_POS || attr > GX_VA_TEX7) {
 +        return;
        }
 -      case GX_INDEX16: {
 -        const u32 count = (i == GX_VA_NRM && vtxFmt.attrs[i].cnt == GX_NRM_NBT3) ? 3u : 1u;
 -        for (u32 n = 0; n < count; ++n) {
--          const u32 index = read_u16(cursor, bigEndian);
+-          const u32 index = read_bits<u16>(cursor);
 -          cursor += 2;
 -          if (i >= GX_VA_POS && i <= GX_VA_TEX7) {
 -            const auto& array = g_gxState.arrays[i];
@@ -277,12 +272,31 @@ index e264d78..315cae3 100644
    }
  }
  
-@@ -2006,8 +2052,156 @@ static bool reserve_draw(u32 vtxBytes, u32 maxIndices, const std::array<u32, GX_
- // Draw command handler - parses vertices inline and caches results
- static ByteBuffer handle_draw_idx_buf;
+@@ -605,6 +648,8 @@ static bool reserve_draw(u32 vtxBytes, u32 maxIndices, const std::array<u32, GX_
+   return false;
+ }
+ 
++static void draw_log_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const ShaderInfo& info);
++
+ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange, gfx::Range idxRange,
+                          u32 numIndices, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) noexcept {
+   auto& state = g_gxState;
+@@ -667,6 +712,9 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+     }
+   }
+ 
++  if (s_drawLog)
++    UNLIKELY { draw_log_draw(prim, fmt, vtxCount, cache.shaderInfo); }
++
+   const bool uniformValid = (state.dirty & DirtyUniform) == 0 && cache.uniformRange.size != 0;
+   if (!uniformValid) {
+     cache.uniformRange = build_uniform(cache.shaderInfo);
+@@ -716,8 +764,158 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
+   push_gx_draw(prim, fmt, vtxCount, vertRange, idxRange, numIndices, arraySizes);
+ }
  
 +/** Reads one position component of type type at ptr, scaled by 2^-frac for the integer types. */
-+static float draw_log_component(const u8* ptr, GXCompType type, u8 frac, bool bigEndian) {
++static float draw_log_component(const u8* ptr, GXCompType type, u8 frac, std::endian e) {
 +  const float scale = 1.f / static_cast<float>(1u << (frac & 31u));
 +  switch (type) {
 +  case GX_U8:
@@ -290,11 +304,11 @@ index e264d78..315cae3 100644
 +  case GX_S8:
 +    return static_cast<float>(static_cast<s8>(*ptr)) * scale;
 +  case GX_U16:
-+    return static_cast<float>(read_u16(ptr, bigEndian)) * scale;
++    return static_cast<float>(read_bits<u16>(ptr, e)) * scale;
 +  case GX_S16:
-+    return static_cast<float>(static_cast<s16>(read_u16(ptr, bigEndian))) * scale;
++    return static_cast<float>(static_cast<s16>(read_bits<u16>(ptr, e))) * scale;
 +  default:
-+    return read_f32(ptr, bigEndian);
++    return read_bits<f32>(ptr, e);
 +  }
 +}
 +
@@ -302,7 +316,7 @@ index e264d78..315cae3 100644
 + * Projects every vertex of a draw through its position matrix, the projection and the logical viewport and writes the
 + * bounds in EFB pixels to s_drawLogBounds; vertices behind the eye or with positions that cannot be read are counted.
 + */
-+static void draw_log_bounds(GXVtxFmt fmt, u16 vtxCount, const u8* vertices, bool bigEndian) {
++static void draw_log_bounds(GXVtxFmt fmt, u16 vtxCount, const u8* vertices) {
 +  const auto& vtxFmt = g_gxState.vtxFmts[fmt];
 +  const auto& posFmt = vtxFmt.attrs[GX_VA_POS];
 +  const u32 posComps = posFmt.cnt == GX_POS_XYZ ? 3u : 2u;
@@ -315,8 +329,8 @@ index e264d78..315cae3 100644
 +  for (u16 v = 0; v < vtxCount; ++v) {
 +    u32 mtx = g_gxState.currentPnMtx;
 +    const u8* posData = nullptr;
-+    bool posLe = !bigEndian;
-+    cursor = walk_vertex(vtxFmt, cursor, bigEndian, [&](GXAttr attr, const u8* data, u32 index) {
++    auto posEndian = std::endian::big;
++    cursor = walk_vertex(vtxFmt, cursor, [&](GXAttr attr, const u8* data, u32 index) {
 +      if (attr == GX_VA_PNMTXIDX && data != nullptr) {
 +        mtx = *data / 3u;
 +      } else if (attr == GX_VA_POS && data != nullptr) {
@@ -325,7 +339,7 @@ index e264d78..315cae3 100644
 +        const auto& array = g_gxState.arrays[GX_VA_POS];
 +        if (array.data != nullptr && static_cast<u64>(index) * array.stride + posSize <= array.size) {
 +          posData = static_cast<const u8*>(array.data) + static_cast<u64>(index) * array.stride;
-+          posLe = array.le;
++          posEndian = array.le ? std::endian::little : std::endian::big;
 +        }
 +      }
 +    });
@@ -333,10 +347,11 @@ index e264d78..315cae3 100644
 +      ++skipped;
 +      continue;
 +    }
-+    const float px = draw_log_component(posData, posFmt.type, posFmt.frac, !posLe);
-+    const float py = draw_log_component(posData + posSize / posComps, posFmt.type, posFmt.frac, !posLe);
-+    const float pz =
-+        posComps == 3 ? draw_log_component(posData + 2 * (posSize / posComps), posFmt.type, posFmt.frac, !posLe) : 0.f;
++    const float px = draw_log_component(posData, posFmt.type, posFmt.frac, posEndian);
++    const float py = draw_log_component(posData + posSize / posComps, posFmt.type, posFmt.frac, posEndian);
++    const float pz = posComps == 3
++                         ? draw_log_component(posData + 2 * (posSize / posComps), posFmt.type, posFmt.frac, posEndian)
++                         : 0.f;
 +    const auto& m = g_gxState.pnMtx[mtx].pos;
 +    const float ex = m.m0.x() * px + m.m0.y() * py + m.m0.z() * pz + m.m0.w();
 +    const float ey = m.m1.x() * px + m.m1.y() * py + m.m1.z() * pz + m.m1.w();
@@ -373,8 +388,9 @@ index e264d78..315cae3 100644
 +                 (obj.image3 & 0x00FFFFFFu) << 5, obj.width(), obj.height(),
 +                 bind.texelWidth != 0 ? bind.texelWidth : bind.texObj.width(),
 +                 bind.texelHeight != 0 ? bind.texelHeight : bind.texObj.height(), obj.raw_format(),
-+                 static_cast<u32>(obj.wrap_s()), static_cast<u32>(obj.wrap_t()), fromCopy ? "copy" : (bind.ref ? "ram" : "none"),
-+                 bind.ref ? bind.ref->size.width : 0u, bind.ref ? bind.ref->size.height : 0u);
++                 static_cast<u32>(obj.wrap_s()), static_cast<u32>(obj.wrap_t()),
++                 fromCopy ? "copy" : (bind.ref ? "ram" : "none"), bind.ref ? bind.ref->size.width : 0u,
++                 bind.ref ? bind.ref->size.height : 0u);
 +  }
 +}
 +
@@ -384,25 +400,25 @@ index e264d78..315cae3 100644
 +  const auto& rv = g_gxState.renderViewport;
 +  const auto& sc = g_gxState.logicalScissor;
 +  const auto& rs = g_gxState.renderScissor;
-+  std::fprintf(stderr,
-+               "[drawlog] draw %u pass %u prim %02x fmt %u verts %u vp %.1f,%.1f %.1fx%.1f (render %.1f,%.1f "
-+               "%.1fx%.1f) sc %d,%d %dx%d (render %d,%d %dx%d) blend %u src %u dst %u upd c%u a%u z%u test %u stages %u "
-+               "indirect %u proj %s %s\n",
-+               s_drawLogDraws++, gfx::current_render_pass_index(), static_cast<u32>(prim), static_cast<u32>(fmt),
-+               vtxCount, vp.left, vp.top, vp.width, vp.height, rv.left, rv.top, rv.width, rv.height, sc.x, sc.y,
-+               sc.width, sc.height, rs.x, rs.y, rs.width, rs.height, static_cast<u32>(g_gxState.blendMode),
-+               static_cast<u32>(g_gxState.blendFacSrc), static_cast<u32>(g_gxState.blendFacDst),
-+               g_gxState.colorUpdate ? 1u : 0u, g_gxState.alphaUpdate ? 1u : 0u, g_gxState.depthUpdate ? 1u : 0u,
-+               g_gxState.depthCompare ? 1u : 0u, static_cast<u32>(g_gxState.numTevStages),
-+               static_cast<u32>(g_gxState.numIndStages), g_gxState.projType == GX_ORTHOGRAPHIC ? "ortho" : "persp",
-+               s_drawLogBounds);
++  std::fprintf(
++      stderr,
++      "[drawlog] draw %u pass %u prim %02x fmt %u verts %u vp %.1f,%.1f %.1fx%.1f (render %.1f,%.1f "
++      "%.1fx%.1f) sc %d,%d %dx%d (render %d,%d %dx%d) blend %u src %u dst %u upd c%u a%u z%u test %u stages %u "
++      "indirect %u proj %s %s\n",
++      s_drawLogDraws++, gfx::current_render_pass_index(), static_cast<u32>(prim), static_cast<u32>(fmt), vtxCount,
++      vp.left, vp.top, vp.width, vp.height, rv.left, rv.top, rv.width, rv.height, sc.x, sc.y, sc.width, sc.height, rs.x,
++      rs.y, rs.width, rs.height, static_cast<u32>(g_gxState.blendMode), static_cast<u32>(g_gxState.blendFacSrc),
++      static_cast<u32>(g_gxState.blendFacDst), g_gxState.colorUpdate ? 1u : 0u, g_gxState.alphaUpdate ? 1u : 0u,
++      g_gxState.depthUpdate ? 1u : 0u, g_gxState.depthCompare ? 1u : 0u, static_cast<u32>(g_gxState.numTevStages),
++      static_cast<u32>(g_gxState.numIndStages), g_gxState.projType == GX_ORTHOGRAPHIC ? "ortho" : "persp",
++      s_drawLogBounds);
 +  for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
 +    const auto& st = g_gxState.tevStages[i];
 +    std::fprintf(stderr,
 +                 "[drawlog]   stage %u coord %d map %d indirect stage %u matrix %u wrap %u,%u add previous %u\n", i,
 +                 static_cast<int>(st.texCoordId), static_cast<int>(st.texMapId), static_cast<u32>(st.indTexStage),
-+                 static_cast<u32>(st.indTexMtxId), static_cast<u32>(st.indTexWrapS),
-+                 static_cast<u32>(st.indTexWrapT), st.indTexAddPrev ? 1u : 0u);
++                 static_cast<u32>(st.indTexMtxId), static_cast<u32>(st.indTexWrapS), static_cast<u32>(st.indTexWrapT),
++                 st.indTexAddPrev ? 1u : 0u);
 +  }
 +  for (u32 i = 0; i < g_gxState.numIndStages && i < MaxIndStages; ++i) {
 +    const auto& ind = g_gxState.indStages[i];
@@ -427,14 +443,14 @@ index e264d78..315cae3 100644
 +  s_drawLogCopies = 0;
 +}
 +
- static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* data, u32& pos, u32 size, bool bigEndian) {
+ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& reader) noexcept {
    ZoneScoped;
 +  if (s_drawLog)
-+    UNLIKELY { draw_log_bounds(fmt, vtxCount, data + pos, bigEndian); }
++    UNLIKELY { draw_log_bounds(fmt, vtxCount, reader.data() + reader.offset()); }
    u32 vtxSize;
    if (g_gxState.lastVtxFmt == fmt)
      LIKELY { vtxSize = g_gxState.lastVtxSize; }
-@@ -2074,6 +2268,11 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -785,6 +983,11 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
      lastDraw->vtxCount += vtxCount;
      lastDraw->indexCount += numIndices;
      ++gfx::g_mergedDrawCallCount;
@@ -446,21 +462,12 @@ index e264d78..315cae3 100644
      return;
    }
  
-@@ -2143,6 +2342,8 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
-   populate_pipeline_config(config, prim, fmt);
-   const auto info = build_shader_info(config.shaderConfig);
-   resolve_sampled_textures(info);
-+  if (s_drawLog)
-+    UNLIKELY { draw_log_draw(prim, fmt, vtxCount, info); }
-   const auto bindGroups = build_bind_groups(info);
-   const auto pipeline = gfx::pipeline_ref(config);
- 
 diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
-index 7722f80..58d4282 100644
+index cec7ef7..218c83e 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
-@@ -85,6 +85,14 @@ bool in_display_list();
- // Drain the internal FIFO buffer through the command processor
+@@ -103,6 +103,14 @@ bool in_display_list();
+ // Ensure all buffered commands have been processed.
  void drain();
  
 +/**
@@ -474,3 +481,37 @@ index 7722f80..58d4282 100644
  /** Starts the decode thread. submit() then hands buffers to it; sync() and drain() wait for it. */
  void start_worker();
  
+diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
+index ab8a8fe..78ba981 100644
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -406,11 +406,13 @@ void bp_efb_copy(u8, u32 value) noexcept {
+     Log.warn("STUB: display copy is not implemented");
+   } else {
+     resolve_tex_copy_destination_from_bp(value);
++    const u32 pass = gfx::current_render_pass_index();
+     if (g_gxState.texCopyDest != nullptr) {
+       copy_tex(g_gxState.texCopyDest, clear);
+     } else {
+       Log.warn("Skipping GXCopyTex with unresolved destination");
+     }
++    draw_log_copy(value, clear, pass);
+   }
+ }
+ 
+diff --git a/lib/gx/regs.hpp b/lib/gx/regs.hpp
+index ccdff0a..d2da960 100644
+--- a/lib/gx/regs.hpp
++++ b/lib/gx/regs.hpp
+@@ -18,4 +18,11 @@ void handle_xf(u16 addr, std::span<const u8> data) noexcept;
+ 
+ bool copy_xf_data(u32 addr, const u8* data, u32 len, std::endian e) noexcept;
+ 
++/**
++ * With the draw log on, writes one line for the texture copy just made from render pass pass: source rectangle,
++ * destination address and size, format, half-size and clear flags, stride, update masks and how the pass end resolves
++ * it; when the log was asked to read this copy, arms the readback of its texture. Does nothing with the log off.
++ */
++void draw_log_copy(u32 trigger, bool clear, u32 pass) noexcept;
++
+ } // namespace aurora::gx::fifo

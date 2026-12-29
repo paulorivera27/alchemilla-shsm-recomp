@@ -1,8 +1,23 @@
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index 125a5a3..faa798d 100644
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -287,8 +287,8 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
+ }
+ 
+ void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
+-  if (viewport.left != g_gxState.logicalViewport.left || viewport.width != g_gxState.logicalViewport.width ||
+-      viewport.height != g_gxState.logicalViewport.height) {
++  if (viewport.left != g_gxState.logicalViewport.left || viewport.top != g_gxState.logicalViewport.top ||
++      viewport.width != g_gxState.logicalViewport.width || viewport.height != g_gxState.logicalViewport.height) {
+     g_gxState.dirty |= DirtyUniform;
+   }
+   g_gxState.logicalViewport = viewport;
 diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
-index ab3c823..08f343e 100644
+index ca2d669..f191ef8 100644
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
-@@ -90,6 +90,24 @@ static std::string texel_scaled_uv(u32 coord, u32 map) {
+@@ -89,6 +89,24 @@ static std::string texel_scaled_uv(u32 coord, u32 map) {
                       coord, map);
  }
  
@@ -24,10 +39,10 @@ index ab3c823..08f343e 100644
 +         "\n    }";
 +}
 +
- static bool uses_texture_sample(const TevStage& stage) noexcept {
+ bool uses_texture_sample(const TevStage& stage) noexcept {
    if (stage.texMapId == GX_TEXMAP_NULL) {
      return false;
-@@ -1038,6 +1056,9 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1032,6 +1050,9 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
          "\n    let clip_base = select(clip_a, clip_b, use_b);"
          "\n    out.pos = vec4f(clip_base.xy + offset_ndc * clip_base.w, clip_base.zw);";
    }
@@ -37,12 +52,12 @@ index ab3c823..08f343e 100644
    vtxXfrAttrsPre += fmt::format(
        "\n    let nrm_tmp = vec4f({}, 0.0) * ubuf.nrm_mtx[in_pnmtxidx];"
        "\n    let mv_nrm = select(nrm_tmp, normalize(nrm_tmp), dot(nrm_tmp, nrm_tmp) > 1e-10);",
-@@ -1926,7 +1947,10 @@ struct Uniform {{
+@@ -1944,7 +1965,10 @@ var<immediate> imm: Immediate;
+ 
+ struct Uniform {{
      render_viewport_size: vec2f,
-     logical_viewport_size: vec2f,
-     pad: vec2u,
--    array_start: array<u32, 12>,{0}
-+    array_start: array<u32, 12>,
+-    logical_viewport_size: vec2f,{0}
++    logical_viewport_size: vec2f,
 +    snap_2d: f32,
 +    snap_pad: f32,
 +    snap_origin: vec2f,{0}
@@ -50,24 +65,24 @@ index ab3c823..08f343e 100644
  @group(0) @binding(0)
  var<storage, read> vbuf: array<u32>;
 diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
-index 5491b3f..24b50a3 100644
+index eb5cd28..6e5f8c6 100644
 --- a/lib/gx/shader_info.cpp
 +++ b/lib/gx/shader_info.cpp
-@@ -183,8 +183,8 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
+@@ -218,8 +218,8 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
    ZoneScoped;
  
    ShaderInfo info{
--      // vtx_start, current_pnmtx, render/logical viewport size, array_start, pad, proj
--      .uniformSize = 4 + 4 + 8 + 8 + 8 + 48 + 64,
-+      // vtx_start, current_pnmtx, render/logical viewport size, pad, array_start, snap_2d/pad/origin, proj
-+      .uniformSize = 4 + 4 + 8 + 8 + 8 + 48 + 16 + 64,
+-      // render/logical viewport size, proj
+-      .uniformSize = 8 + 8 + 64,
++      // render/logical viewport size, snap_2d/pad/origin, proj
++      .uniformSize = 8 + 8 + 16 + 64,
    };
  
    if (config.lineMode != 0) {
-@@ -388,6 +388,12 @@ gfx::Range build_uniform(const ShaderInfo& info, u32 vtxStart, const BindGroupRa
-   for (const auto& vaRange : ranges.vaRanges) {
-     buf.append<u32>(vaRange.offset);
-   }
+@@ -375,6 +375,12 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
+   buf.append<f32>(g_gxState.renderViewport.height);
+   buf.append<f32>(g_gxState.logicalViewport.width);
+   buf.append<f32>(g_gxState.logicalViewport.height);
 +  const bool scaled = g_gxState.renderViewport.width != g_gxState.logicalViewport.width ||
 +                      g_gxState.renderViewport.height != g_gxState.logicalViewport.height;
 +  buf.append<f32>(g_gxState.projType == GX_ORTHOGRAPHIC && scaled ? 1.f : 0.f);

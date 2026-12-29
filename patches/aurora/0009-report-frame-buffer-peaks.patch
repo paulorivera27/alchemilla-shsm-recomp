@@ -1,8 +1,8 @@
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 5569c5f..1a9db94 100644
+index f6bdd02..c3e88c4 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -223,6 +223,13 @@ wgpu::BindGroup g_uniformBindGroup;
+@@ -221,6 +221,13 @@ wgpu::BindGroup g_uniformBindGroup;
  AuroraStats g_stats{};
  uint32_t g_drawCallCount = 0;
  uint32_t g_mergedDrawCallCount = 0;
@@ -16,7 +16,7 @@ index 5569c5f..1a9db94 100644
  
  using CommandList = std::vector<Command>;
  struct RenderPass {
-@@ -1649,6 +1656,10 @@ bool begin_frame() {
+@@ -1648,6 +1655,10 @@ bool begin_frame() {
  
    g_drawCallCount = 0;
    g_mergedDrawCallCount = 0;
@@ -27,7 +27,7 @@ index 5569c5f..1a9db94 100644
    g_suspendedEfbPass.reset();
  
    current_render_passes().emplace_back();
-@@ -1707,6 +1718,19 @@ void end_frame(EndFrameCallback callback) {
+@@ -1706,6 +1717,19 @@ void end_frame(EndFrameCallback callback) {
    frame.stats.lastIndexSize = frame.indices.size();
    frame.stats.lastStorageSize = frame.storage.size();
    frame.stats.lastTextureUploadSize = frame.textureUpload.size();
@@ -48,7 +48,7 @@ index 5569c5f..1a9db94 100644
    const size_t frameSlot = g_recordingFrameSlot;
    const uint64_t frameId = frame.frameId;
 diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
-index b3f24fd..20ac0c6 100644
+index 462abec..45b2d1d 100644
 --- a/lib/gfx/common.hpp
 +++ b/lib/gfx/common.hpp
 @@ -185,6 +185,10 @@ inline constexpr uint64_t TextureUploadSize = 25165824;  // 24mb
@@ -63,10 +63,10 @@ index b3f24fd..20ac0c6 100644
  extern wgpu::Buffer g_uniformBuffer;
  extern wgpu::Buffer g_indexBuffer;
 diff --git a/lib/gfx/texture.cpp b/lib/gfx/texture.cpp
-index d6d9b2f..f04f7cc 100644
+index 5dab951..db4b65b 100644
 --- a/lib/gfx/texture.cpp
 +++ b/lib/gfx/texture.cpp
-@@ -57,6 +57,7 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
+@@ -100,6 +100,7 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
                                      bool tlut, const char* label) noexcept {
    ZoneScoped;
  
@@ -75,32 +75,32 @@ index d6d9b2f..f04f7cc 100644
    auto& ref = *handle;
  
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index ebec439..350667c 100644
+index 8a45482..066e0ec 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -1848,7 +1848,14 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
-   std::array<u32, GX_VA_MAX_ATTR> arraySizes;
-   calculate_indexed_array_sizes(fmt, vtxCount, data + pos, bigEndian, arraySizes);
- 
--  auto* lastDraw = !g_gxState.stateDirty && !has_indexed_arrays() ? gfx::get_last_draw_command<DrawData>() : nullptr;
-+  const bool indexed = has_indexed_arrays();
-+  if (indexed) {
-+    ++gfx::g_indexedDrawCount;
-+    if (!g_gxState.stateDirty) {
-+      ++gfx::g_cleanIndexedDrawCount;
-+    }
-+  }
-+  auto* lastDraw = !g_gxState.stateDirty && !indexed ? gfx::get_last_draw_command<DrawData>() : nullptr;
-   const bool canMerge = lastDraw != nullptr && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS &&
-                         lastDraw->instanceCount == 1;
- 
-@@ -1937,6 +1944,9 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
-       ranges.vaRanges[i - GX_VA_POS] = array.cachedRange;
-     } else {
+@@ -449,6 +449,9 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+     auto& array = state.arrays[i];
+     if (!array_cache_hit(i, arraySizes)) {
        const u32 uploadSize = array_upload_size(i, arraySizes);
 +      if (array.cachedRange.size > 0) {
 +        gfx::g_storageRegrowBytes += uploadSize;
 +      }
-       const auto range = gfx::push_storage(static_cast<const uint8_t*>(array.data), uploadSize);
-       ranges.vaRanges[i - GX_VA_POS] = range;
-       array.cachedRange = range;
+       array.cachedRange = gfx::push_storage(static_cast<const uint8_t*>(array.data), uploadSize);
+     }
+     immediates.arrayStart[i - GX_VA_POS] = array.cachedRange.offset;
+@@ -552,7 +555,14 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
+   std::array<u32, GX_VA_MAX_ATTR> arraySizes;
+   calculate_indexed_array_sizes(fmt, vtxCount, reader.data() + reader.offset(), arraySizes);
+ 
+-  const bool cleanState = g_gxState.dirty == 0 && !has_indexed_arrays() && fmt == sDrawCache.lastDrawFmt && sDrawCache.lineMode == 0 &&
++  const bool indexed = has_indexed_arrays();
++  if (indexed) {
++    ++gfx::g_indexedDrawCount;
++    if (g_gxState.dirty == 0) {
++      ++gfx::g_cleanIndexedDrawCount;
++    }
++  }
++  const bool cleanState = g_gxState.dirty == 0 && !indexed && fmt == sDrawCache.lastDrawFmt && sDrawCache.lineMode == 0 &&
+                           prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS;
+   auto* lastDraw = cleanState ? gfx::get_last_draw_command<DrawData>() : nullptr;
+   const bool canMerge = lastDraw != nullptr && lastDraw->instanceCount == 1;

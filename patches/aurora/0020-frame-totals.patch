@@ -24,10 +24,10 @@ index 70fa2c1..5998e2e 100644
  
  void aurora_enable_vsync(bool enabled);
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index b18d0fe..a8d04cb 100644
+index e95ca6b..f1d108a 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -238,6 +238,9 @@ static uint32_t g_stagingReportFrame = 0;
+@@ -237,6 +237,9 @@ static uint32_t g_stagingReportFrame = 0;
  /** Draws of the current frame's packets already submitted by a split. */
  static uint32_t g_splitDrawCount = 0;
  static uint32_t g_splitMergedDrawCount = 0;
@@ -59,7 +59,7 @@ index b18d0fe..a8d04cb 100644
    if (frame.storage.size() > g_peakStorageSize + g_peakStorageSize / 20 ||
        frame.uniforms.size() > g_peakUniformSize + g_peakUniformSize / 20 ||
        g_createdTextureCount > g_peakTextureCount + g_peakTextureCount / 20) {
-@@ -2538,6 +2549,7 @@ void pop_debug_group() {
+@@ -2539,6 +2550,7 @@ void pop_debug_group() {
  }
  
  const AuroraStats* aurora_get_stats() { return &aurora::gfx::g_stats; }

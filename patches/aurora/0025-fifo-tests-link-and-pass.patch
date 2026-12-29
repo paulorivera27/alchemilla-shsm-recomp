@@ -1,8 +1,8 @@
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index 1f942fd..e6aa216 100644
+index a6d7fad..1e36e12 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -1323,14 +1323,14 @@ TEST_F(GXFifoTest, TexImage0BpWrite_ClearsExtendedTextureMetadata) {
+@@ -1422,14 +1422,14 @@ TEST_F(GXFifoTest, TexImage0BpWrite_ClearsExtendedTextureMetadata) {
    EXPECT_EQ(slot.format(), GX_TF_RGBA8);
  }
  
@@ -21,7 +21,7 @@ index 1f942fd..e6aa216 100644
  
  TEST_F(GXFifoTest, TexObjExplicitDimensions_DoNotWrapAtTenBitBoundary) {
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 1f3e56c..0a8e42a 100644
+index 99c2b35..95b67b3 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
 @@ -6,6 +6,7 @@
@@ -32,7 +32,15 @@ index 1f3e56c..0a8e42a 100644
  #include "gfx/tex_copy_conv.hpp"
  #include "gfx/tex_palette_conv.hpp"
  #include "gfx/texture.hpp"
-@@ -287,3 +288,21 @@ void aurora::gfx::push_debug_group(std::string) {}
+@@ -118,7 +119,6 @@ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept { return {}; }
+ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept { return {}; }
+ gfx::Range build_uniform(const ShaderInfo& info) noexcept { return {.size = 1}; }
+ void resolve_sampled_textures(const ShaderInfo& info) noexcept {}
+-u8 color_channel(GXChannelID id) noexcept { return 0; }
+ } // namespace aurora::gx
+ 
+ // --- Buffer push stubs ---
+@@ -288,3 +288,21 @@ void aurora::gfx::push_debug_group(std::string) {}
  void push_debug_group(const char*) {}
  void pop_debug_group() {}
  void aurora::gfx::insert_debug_marker(std::string) {}

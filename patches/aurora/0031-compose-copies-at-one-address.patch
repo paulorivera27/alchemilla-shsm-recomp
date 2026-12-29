@@ -121,10 +121,10 @@ index 72e4235..b4856b0 100644
    g_gxState.copyTextures[dest] = handle;
    texture::invalidate_bindings();
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index fa6e967..39f903a 100644
+index 0bd588f..f4567af 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -258,6 +258,7 @@ struct RenderPass {
+@@ -257,6 +257,7 @@ struct RenderPass {
    TextureHandle resolveTarget;
    GXTexFmt resolveFormat = GX_TF_RGBA8;
    ClipRect resolveRect;
@@ -132,7 +132,7 @@ index fa6e967..39f903a 100644
    Range resolveUniformRange;
    // Full-target snapshots for the public resolve_pass API
    wgpu::Texture snapshotColorDst;
-@@ -851,11 +852,12 @@ PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
+@@ -850,11 +851,12 @@ PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
  }
  
  void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
@@ -146,7 +146,7 @@ index fa6e967..39f903a 100644
    prevPass.resolveFormat = resolveFormat;
    // Push UV transform uniform for tex_copy_conv (crop region in UV space)
    const auto srcW = static_cast<float>(prevPass.targetSize.width);
-@@ -2101,10 +2103,13 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+@@ -2102,10 +2104,13 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
    }
  
    if (passInfo.resolveTarget) {
@@ -163,7 +163,7 @@ index fa6e967..39f903a 100644
      const bool isDepth = gx::is_depth_format(passInfo.resolveFormat);
      if (isDepth && passInfo.msaaSamples > 1) {
        Log.fatal("Depth tex copies from multisampled EFB targets are not supported");
-@@ -2115,6 +2120,7 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+@@ -2116,6 +2121,7 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
          .uniformRange = passInfo.resolveUniformRange,
          .dst = passInfo.resolveTarget,
          .sampleFilter = needsScaling ? tex_copy_conv::SampleFilter::Linear : tex_copy_conv::SampleFilter::Nearest,
@@ -171,7 +171,7 @@ index fa6e967..39f903a 100644
      };
      if (needsConversion) {
        tex_copy_conv::run(cmd, convReq);
-@@ -2132,6 +2138,11 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+@@ -2133,6 +2139,11 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
        };
        const wgpu::TexelCopyTextureInfo dst{
            .texture = passInfo.resolveTarget->texture,
@@ -184,7 +184,7 @@ index fa6e967..39f903a 100644
        const wgpu::Extent3D size{
            .width = static_cast<uint32_t>(passInfo.resolveRect.width),
 diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
-index bcbc988..da215c2 100644
+index c6b153c..cb5a9bd 100644
 --- a/lib/gfx/common.hpp
 +++ b/lib/gfx/common.hpp
 @@ -264,7 +264,8 @@ void gpu_synchronize();
@@ -252,41 +252,22 @@ index 8fb9f7b..98e58c6 100644
  
  bool needs_conversion(GXTexFmt fmt);
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 4c5a123..89138aa 100644
+index c2b7539..bf386af 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -747,6 +747,7 @@ static void update_tex_copy_state_from_trigger(u32 value) {
-   g_gxState.texCopyDstWidth = width;
-   g_gxState.texCopyDstHeight = height;
-   g_gxState.texCopyDstWide = true;
-+  g_gxState.texCopyStride = bp_get(g_gxState.bpRegCache[0x4D], 10, 0);
- }
- 
- static void resolve_tex_copy_destination_from_bp(u32 triggerValue) {
-@@ -1114,8 +1115,8 @@ static void handle_bp(u32 value, bool bigEndian) {
-     break;
-   }
-   case 0x4D:
--    // Destination stride is already reflected in the game's memory layout. Aurora copy textures key on the resolved
--    // destination pointer, dimensions, and format.
-+    // Destination stride: read at the copy trigger (texCopyStride), so a smaller copy is written into the copy in
-+    // force at its address only when its rows lie the same stride apart.
-     break;
- 
-   // Texture copy
-@@ -2700,6 +2701,7 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
-     pos += 1;
-     (void)mipmap;
+@@ -1293,6 +1293,7 @@ void handle_aurora(Reader& reader) noexcept {
+     g_gxState.texCopyFmt = static_cast<GXTexFmt>(reader.read<u32>());
+     reader.skip(1); // mipmap is not implemented, but remains part of the command payload
      g_gxState.texCopyDstWide = true;
 +    g_gxState.texCopyStride = 0;
    } else if (subCmd == GX_AURORA_LOAD_COPY_DEST) {
-     CHECK(pos + 8 <= size, "GX_AURORA_LOAD_COPY_DEST read overrun");
-     g_gxState.texCopyDest = reinterpret_cast<const void*>(read_u64(data + pos, bigEndian));
+     g_gxState.texCopyDest = reinterpret_cast<const void*>(reader.read<u64>());
+   } else if (subCmd == GX_AURORA_REQUEST_DEPTH_SNAPSHOT) {
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index 6f43577..400e99b 100644
+index 7ca8a34..36380b1 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
-@@ -289,6 +289,8 @@ struct GXState {
+@@ -312,6 +312,8 @@ struct GXState {
      u32 revision = 0;
      u32 width = 0;
      u32 height = 0;
@@ -295,7 +276,7 @@ index 6f43577..400e99b 100644
  
      operator bool() const noexcept { return handle.operator bool(); }
    };
-@@ -354,6 +356,7 @@ struct GXState {
+@@ -410,6 +412,7 @@ struct GXState {
    GXTexFmt texCopyFmt;
    u32 texCopyDstWidth = 0;
    u32 texCopyDstHeight = 0;
@@ -303,8 +284,29 @@ index 6f43577..400e99b 100644
    bool texCopyDstWide = false;
    const void* texCopyDest = nullptr;
    u32 texCopyDestPhysical = UINT32_MAX;
+diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
+index a3d4ea6..4d612af 100644
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -134,6 +134,7 @@ void update_tex_copy_state_from_trigger(u32 value) noexcept {
+   g_gxState.texCopyDstWidth = width;
+   g_gxState.texCopyDstHeight = height;
+   g_gxState.texCopyDstWide = true;
++  g_gxState.texCopyStride = reg_get(g_gxState.bpRegCache[0x4D], 10, 0);
+ }
+ 
+ void resolve_tex_copy_destination_from_bp(u32 triggerValue) noexcept {
+@@ -693,7 +694,7 @@ constexpr auto kBpRegs = [] {
+   regs[0x49] = {bp_copy_src_pos, 0, /* alwaysHandle */ true};
+   regs[0x4A] = {bp_copy_src_size, 0, /* alwaysHandle */ true};
+   regs[0x4B] = {bp_copy_dest, 0, /* alwaysHandle */ true};
+-  regs[0x4D] = {}; // EFB copy destination stride
++  regs[0x4D] = {}; // EFB copy destination stride; bp_efb_copy reads from shadow
+   regs[0x4F] = {bp_clear_ra};
+   regs[0x50] = {bp_clear_bg};
+   regs[0x51] = {bp_clear_depth};
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 0a8e42a..7588b8d 100644
+index 95b67b3..5a63a80 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
 @@ -190,7 +190,7 @@ void queue_texture_upload(TextureUpload upload) {}

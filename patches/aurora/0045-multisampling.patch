@@ -28,10 +28,10 @@ index f73bd1d..5928c0d 100644
              .clearAlpha = true,
              .clearDepth = false,
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 49e52c2..71fc145 100644
+index e28bd83..6cec4ca 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -2124,9 +2124,6 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+@@ -2125,9 +2125,6 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
      const bool needsScaling = dstWidth != static_cast<uint32_t>(passInfo.resolveRect.width) ||
                                dstHeight != static_cast<uint32_t>(passInfo.resolveRect.height);
      const bool isDepth = gx::is_depth_format(passInfo.resolveFormat);
@@ -41,7 +41,7 @@ index 49e52c2..71fc145 100644
      const tex_copy_conv::ConvRequest convReq{
          .fmt = passInfo.resolveFormat,
          .srcView = isDepth ? passInfo.copySourceDepthView : passInfo.copySourceView,
-@@ -2134,6 +2131,7 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+@@ -2135,6 +2132,7 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
          .dst = passInfo.resolveTarget,
          .sampleFilter = needsScaling ? tex_copy_conv::SampleFilter::Linear : tex_copy_conv::SampleFilter::Nearest,
          .dstRect = dstRect,
@@ -189,10 +189,10 @@ index 98e58c6..c6f7a23 100644
  
  bool needs_conversion(GXTexFmt fmt);
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index bb0e3da..acdf32d 100644
+index c8ecb17..7fa0843 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -53,6 +53,7 @@ TextureWithSampler g_depthBuffer;
+@@ -55,6 +55,7 @@ TextureWithSampler g_depthBuffer;
  // EFB -> XFB copy pipeline
  static wgpu::BindGroupLayout g_CopyBindGroupLayout;
  wgpu::RenderPipeline g_CopyPipeline;
@@ -200,7 +200,7 @@ index bb0e3da..acdf32d 100644
  wgpu::RenderPipeline g_CopyPremultipliedAlphaPipeline;
  wgpu::BindGroup g_CopyBindGroup;
  static AuroraSampler g_Resampler = SAMPLER_BILINEAR;
-@@ -495,7 +496,7 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
+@@ -497,7 +498,7 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
    auto pipelineLayout = g_device.CreatePipelineLayout(&layoutDescriptor);
  
    const auto make_copy_pipeline = [&](const char* label, const char* fragmentEntryPoint,
@@ -209,7 +209,7 @@ index bb0e3da..acdf32d 100644
      const std::array colorTargets{wgpu::ColorTargetState{
          .format = g_graphicsConfig.surfaceConfiguration.format,
          .blend = blend,
-@@ -521,14 +522,15 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
+@@ -523,14 +524,15 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
              },
          .multisample =
              wgpu::MultisampleState{
@@ -227,7 +227,7 @@ index bb0e3da..acdf32d 100644
  
    const wgpu::BlendState premultipliedAlphaBlend{
        .color =
-@@ -545,7 +547,7 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
+@@ -547,7 +549,7 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
            },
    };
    g_CopyPremultipliedAlphaPipeline =
@@ -236,7 +236,7 @@ index bb0e3da..acdf32d 100644
  }
  
  void create_resample_pipeline() {
-@@ -1043,7 +1045,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -1050,7 +1052,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
                .presentMode = presentMode,
            },
        .depthFormat = wgpu::TextureFormat::Depth32Float,
@@ -245,7 +245,7 @@ index bb0e3da..acdf32d 100644
        .textureAnisotropy = g_config.maxTextureAnisotropy,
    };
    create_copy_pipeline();
-@@ -1060,6 +1062,7 @@ void shutdown() {
+@@ -1067,6 +1069,7 @@ void shutdown() {
    gpu_prof::shutdown();
    g_CopyBindGroupLayout = {};
    g_CopyPipeline = {};
@@ -253,7 +253,7 @@ index bb0e3da..acdf32d 100644
    g_CopyPremultipliedAlphaPipeline = {};
    g_CopyBindGroup = {};
    g_ResampleBindGroupLayout = {};
-@@ -1087,13 +1090,14 @@ void release_surface() noexcept {
+@@ -1094,13 +1097,14 @@ void release_surface() noexcept {
    }
  }
  
@@ -269,7 +269,7 @@ index bb0e3da..acdf32d 100644
            .loadOp = wgpu::LoadOp::Clear,
            .storeOp = wgpu::StoreOp::Store,
        },
-@@ -1104,7 +1108,7 @@ static void carry_picture_over(const TextureWithSampler& source) {
+@@ -1111,7 +1115,7 @@ static void carry_picture_over(const TextureWithSampler& source) {
        .colorAttachments = attachments.data(),
    };
    const auto pass = encoder.BeginRenderPass(&renderPassDescriptor);
@@ -278,7 +278,7 @@ index bb0e3da..acdf32d 100644
    pass.SetBindGroup(0, create_copy_bind_group(source), 0, nullptr);
    pass.Draw(3);
    pass.End();
-@@ -1112,8 +1116,10 @@ static void carry_picture_over(const TextureWithSampler& source) {
+@@ -1119,8 +1123,10 @@ static void carry_picture_over(const TextureWithSampler& source) {
    g_queue.Submit(1, &buffer);
  }
  
@@ -291,7 +291,7 @@ index bb0e3da..acdf32d 100644
  static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight,
                                        bool force) {
    if (!g_surface || !g_device || width == 0 || height == 0 || nativeHeight == 0 || nativeWidth == 0) {
-@@ -1122,7 +1128,9 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1129,7 +1135,9 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
    const uint32_t targetHeight = vi::target_rows(height, vi::configured_fb_size().y);
    const bool surfaceChanged = g_graphicsConfig.surfaceConfiguration.width != nativeWidth ||
                                g_graphicsConfig.surfaceConfiguration.height != nativeHeight;
@@ -302,7 +302,7 @@ index bb0e3da..acdf32d 100644
                                    present_source().size.height != height ||
                                    g_frameBuffer.format != g_graphicsConfig.surfaceConfiguration.format;
    if (!force && !surfaceChanged && !frameBufferChanged) {
-@@ -1142,12 +1150,15 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1149,12 +1157,15 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
    gx::clear_copy_texture_cache();
    gfx::clear_caches();
    const TextureWithSampler previous = single_sampled_frame_buffer();
@@ -319,7 +319,7 @@ index bb0e3da..acdf32d 100644
      carry_picture_over(previous);
    }
  }
-@@ -1190,6 +1201,11 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uin
+@@ -1197,6 +1208,11 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uin
  }
  } // namespace aurora::webgpu
  
@@ -331,15 +331,3 @@ index bb0e3da..acdf32d 100644
  void aurora_enable_vsync(const bool enabled) {
    aurora::webgpu::g_vsyncEnabled.store(enabled, std::memory_order_release);
    aurora::webgpu::g_graphicsConfig.surfaceConfiguration.presentMode =
-diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 531080a..ff1e819 100644
---- a/tests/gx_test_stubs.cpp
-+++ b/tests/gx_test_stubs.cpp
-@@ -165,6 +165,7 @@ namespace aurora::gfx {
- uint32_t g_testPipelineLookups = 0;
- uint32_t g_testFrame = 0;
- uint32_t current_frame() noexcept { return g_testFrame; }
-+uint32_t get_sample_count() noexcept { return 1; }
- template <>
- PipelineRef pipeline_ref<clear::PipelineConfig>(const clear::PipelineConfig& config) {
-   return 0;

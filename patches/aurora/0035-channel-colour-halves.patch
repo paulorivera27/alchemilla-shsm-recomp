@@ -86,10 +86,10 @@ index 4a88255..6e4ea23 100644
  }
  
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index 7b61250..5190647 100644
+index df74949..dcdb2d7 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -2595,6 +2595,7 @@ TEST_F(GXFifoTest, TexCoordGen_Identity) {
+@@ -2800,6 +2800,7 @@ TEST_F(GXFifoTest, TexCoordGen_Identity) {
  
  TEST_F(GXFifoTest, ChanAmbColor_Color0) {
    GXColor amb = {64, 128, 192, 255};
@@ -97,7 +97,7 @@ index 7b61250..5190647 100644
    GXSetChanAmbColor(GX_COLOR0, amb);
    auto bytes = capture_fifo();
  
-@@ -2605,11 +2606,12 @@ TEST_F(GXFifoTest, ChanAmbColor_Color0) {
+@@ -2810,11 +2811,12 @@ TEST_F(GXFifoTest, ChanAmbColor_Color0) {
    EXPECT_NEAR(state.ambColor[0], 64.f / 255.f, 1.f / 255.f);
    EXPECT_NEAR(state.ambColor[1], 128.f / 255.f, 1.f / 255.f);
    EXPECT_NEAR(state.ambColor[2], 192.f / 255.f, 1.f / 255.f);
@@ -111,7 +111,7 @@ index 7b61250..5190647 100644
    GXSetChanMatColor(GX_COLOR0, mat);
    auto bytes = capture_fifo();
  
-@@ -2620,11 +2622,12 @@ TEST_F(GXFifoTest, ChanMatColor_Color0) {
+@@ -2825,11 +2827,12 @@ TEST_F(GXFifoTest, ChanMatColor_Color0) {
    EXPECT_NEAR(state.matColor[0], 255.f / 255.f, 1.f / 255.f);
    EXPECT_NEAR(state.matColor[1], 0.f / 255.f, 1.f / 255.f);
    EXPECT_NEAR(state.matColor[2], 128.f / 255.f, 1.f / 255.f);
@@ -125,7 +125,7 @@ index 7b61250..5190647 100644
    GXSetChanAmbColor(GX_COLOR1, amb);
    auto bytes = capture_fifo();
  
-@@ -2635,11 +2638,12 @@ TEST_F(GXFifoTest, ChanAmbColor_Color1) {
+@@ -2840,11 +2843,12 @@ TEST_F(GXFifoTest, ChanAmbColor_Color1) {
    EXPECT_NEAR(state.ambColor[0], 10.f / 255.f, 1.f / 255.f);
    EXPECT_NEAR(state.ambColor[1], 20.f / 255.f, 1.f / 255.f);
    EXPECT_NEAR(state.ambColor[2], 30.f / 255.f, 1.f / 255.f);
@@ -139,7 +139,7 @@ index 7b61250..5190647 100644
    GXSetChanMatColor(GX_COLOR1, mat);
    auto bytes = capture_fifo();
  
-@@ -2650,7 +2654,29 @@ TEST_F(GXFifoTest, ChanMatColor_Color1) {
+@@ -2855,7 +2859,29 @@ TEST_F(GXFifoTest, ChanMatColor_Color1) {
    EXPECT_NEAR(state.matColor[0], 100.f / 255.f, 1.f / 255.f);
    EXPECT_NEAR(state.matColor[1], 150.f / 255.f, 1.f / 255.f);
    EXPECT_NEAR(state.matColor[2], 200.f / 255.f, 1.f / 255.f);

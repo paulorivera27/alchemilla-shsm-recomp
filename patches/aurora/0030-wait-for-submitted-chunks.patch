@@ -1,8 +1,8 @@
 diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
-index e9f53b2..a59080f 100644
+index 6acba53..cd065bc 100644
 --- a/lib/gx/fifo.cpp
 +++ b/lib/gx/fifo.cpp
-@@ -234,6 +234,12 @@ void sync() {
+@@ -248,6 +248,12 @@ void sync() {
    wait_worker_idle();
  }
  
@@ -16,10 +16,10 @@ index e9f53b2..a59080f 100644
  
  void set_reached_token(uint32_t token) { sReachedToken.store(token, std::memory_order_release); }
 diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
-index 5e1b11e..7feb9e5 100644
+index ae15b05..19dc341 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
-@@ -159,6 +159,12 @@ void submit();
+@@ -177,6 +177,12 @@ void submit();
   */
  void sync();
  

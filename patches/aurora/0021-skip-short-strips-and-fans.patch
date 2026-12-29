@@ -1,8 +1,8 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 315cae3..e2a1179 100644
+index 5f97e0b..fece120 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -2198,6 +2198,14 @@ void set_draw_log(bool on, u32 readCopy) noexcept {
+@@ -912,6 +912,14 @@ void set_draw_log(bool on, u32 readCopy) noexcept {
    s_drawLogCopies = 0;
  }
  
@@ -14,20 +14,20 @@ index 315cae3..e2a1179 100644
 +             prim == GX_TRIANGLESTRIP ? "triangle strip" : "triangle fan", vtxCount, skipped);
 +}
 +
- static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* data, u32& pos, u32 size, bool bigEndian) {
+ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& reader) noexcept {
    ZoneScoped;
    if (s_drawLog)
-@@ -2212,6 +2220,13 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
-   if (pos + totalVtxBytes > size)
-     UNLIKELY { handle_draw_overrun(totalVtxBytes, data, pos, size); }
+@@ -926,6 +934,13 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
+   if (totalVtxBytes > reader.remaining())
+     UNLIKELY { handle_draw_overrun(totalVtxBytes, reader); }
  
 +  if ((prim == GX_TRIANGLESTRIP || prim == GX_TRIANGLEFAN) && vtxCount < 3)
 +    UNLIKELY {
 +      skip_short_draw(prim, vtxCount);
-+      pos += totalVtxBytes;
++      reader.skip(totalVtxBytes);
 +      return;
 +    }
 +
    std::array<u32, GX_VA_MAX_ATTR> arraySizes;
-   calculate_indexed_array_sizes(fmt, vtxCount, data + pos, bigEndian, arraySizes);
+   calculate_indexed_array_sizes(fmt, vtxCount, reader.data() + reader.offset(), arraySizes);
  

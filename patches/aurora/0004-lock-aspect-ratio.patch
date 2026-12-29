@@ -10,7 +10,7 @@ index 4c8dddc..73139fb 100644
 +void VIUnlockAspectRatio() { aurora::window::set_frame_buffer_aspect_lock(0, 0); }
  }
 diff --git a/lib/window.cpp b/lib/window.cpp
-index 1420e14..7de7f9c 100644
+index c33c600..4516498 100644
 --- a/lib/window.cpp
 +++ b/lib/window.cpp
 @@ -42,6 +42,7 @@ SDL_Window* g_window;

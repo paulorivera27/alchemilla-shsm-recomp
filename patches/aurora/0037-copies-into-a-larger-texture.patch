@@ -190,10 +190,10 @@ index 1188af2..f73bd1d 100644
  }
  } // namespace aurora::gx
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index f9fee9f..92d6a4b 100644
+index 9d5b734..1954123 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -453,6 +453,7 @@ static u32 stream_aurora_length(const u8* data, u32 pos, u32 size, bool bigEndia
+@@ -262,6 +262,7 @@ static size_t stream_aurora_length(const u8* data, size_t available) noexcept {
      return 3 + 64;
    case GX_AURORA_LOAD_SCISSOR_RENDER:
    case GX_AURORA_LOAD_COPY_SRC:
@@ -201,41 +201,24 @@ index f9fee9f..92d6a4b 100644
      return 3 + 16;
    case GX_AURORA_LOAD_TEXOBJ:
      return 3 + 34;
-@@ -1129,6 +1130,7 @@ static void handle_bp(u32 value, bool bigEndian) {
-       resolve_tex_copy_destination_from_bp(value);
-       if (s_stateOnly) {
-         s_stateOnlyCopies.fetch_add(1, std::memory_order_relaxed);
-+        g_gxState.texCopyPart = {};
-         break;
-       }
-       const u32 pass = gfx::current_render_pass_index();
-@@ -1137,6 +1139,7 @@ static void handle_bp(u32 value, bool bigEndian) {
-       } else {
-         Log.warn("Skipping GXCopyTex with unresolved destination");
-       }
-+      g_gxState.texCopyPart = {};
-       if (s_drawLog)
-         UNLIKELY { draw_log_copy(value, clear, pass); }
-     }
-@@ -2708,6 +2711,13 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
-     g_gxState.texCopyDest = reinterpret_cast<const void*>(read_u64(data + pos, bigEndian));
+@@ -1297,6 +1298,12 @@ void handle_aurora(Reader& reader) noexcept {
+   } else if (subCmd == GX_AURORA_LOAD_COPY_DEST) {
+     g_gxState.texCopyDest = reinterpret_cast<const void*>(reader.read<u64>());
      g_gxState.texCopyDestPhysical = UINT32_MAX;
-     pos += 8;
 +  } else if (subCmd == GX_AURORA_LOAD_COPY_PART) {
-+    CHECK(pos + 16 <= size, "GX_AURORA_LOAD_COPY_PART read overrun");
-+    g_gxState.texCopyPart = {static_cast<int32_t>(read_u32(data + pos, bigEndian)),
-+                             static_cast<int32_t>(read_u32(data + pos + 4, bigEndian)),
-+                             static_cast<int32_t>(read_u32(data + pos + 8, bigEndian)),
-+                             static_cast<int32_t>(read_u32(data + pos + 12, bigEndian))};
-+    pos += 16;
++    const s32 left = reader.read<s32>();
++    const s32 top = reader.read<s32>();
++    const s32 width = reader.read<s32>();
++    const s32 height = reader.read<s32>();
++    g_gxState.texCopyPart = {left, top, width, height};
    } else if (subCmd == GX_AURORA_REQUEST_DEPTH_SNAPSHOT) {
-     if (s_stateOnly) {
-       s_stateOnlyAurora.fetch_add(1, std::memory_order_relaxed);
+     if (!skip_aurora_in_state_only()) {
+       gfx::depth_peek::request_snapshot();
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index 7faac2c..bcc3b45 100644
+index d7e3b8d..77ea184 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
-@@ -359,6 +359,8 @@ struct GXState {
+@@ -415,6 +415,8 @@ struct GXState {
    u32 texCopyDstHeight = 0;
    u32 texCopyStride = 0;
    bool texCopyDstWide = false;
@@ -243,8 +226,8 @@ index 7faac2c..bcc3b45 100644
 +  gfx::ClipRect texCopyPart{};
    const void* texCopyDest = nullptr;
    u32 texCopyDestPhysical = UINT32_MAX;
-   struct CopyTextureKey {
-@@ -429,6 +431,12 @@ void set_render_viewport(const gfx::Viewport& viewport) noexcept;
+   absl::flat_hash_map<const void*, CopyTextureRef> copyTextures;
+@@ -468,6 +470,12 @@ void set_render_viewport(const gfx::Viewport& viewport) noexcept;
  void set_logical_scissor(const gfx::ClipRect& scissor) noexcept;
  void set_render_scissor(const gfx::ClipRect& scissor) noexcept;
  void copy_tex(const void* dest, GXBool clear) noexcept;
@@ -257,11 +240,31 @@ index 7faac2c..bcc3b45 100644
  const gfx::TextureBind& get_texture(GXTexMapID id) noexcept;
  void resolve_sampled_textures(const ShaderInfo& info) noexcept;
  
+diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
+index 45dd9c8..633a628 100644
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -409,6 +409,7 @@ void bp_efb_copy(u8, u32 value) noexcept {
+   } else {
+     resolve_tex_copy_destination_from_bp(value);
+     if (skip_copy_in_state_only()) {
++      g_gxState.texCopyPart = {};
+       return;
+     }
+     const u32 pass = gfx::current_render_pass_index();
+@@ -417,6 +418,7 @@ void bp_efb_copy(u8, u32 value) noexcept {
+     } else {
+       Log.warn("Skipping GXCopyTex with unresolved destination");
+     }
++    g_gxState.texCopyPart = {};
+     draw_log_copy(value, clear, pass);
+   }
+ }
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index d077d5c..72780a8 100644
+index 63f479e..cf4a68f 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -3380,6 +3380,30 @@ TEST_F(GXFifoTest, Composite_TevSetup) {
+@@ -3666,6 +3666,30 @@ TEST_F(GXFifoTest, Composite_TevSetup) {
  
  // --- Aurora commands in a streamed FIFO (decode thread) ---
  
@@ -269,7 +272,7 @@ index d077d5c..72780a8 100644
 +  GXSetTexCopyDstPart(40, 20, 512, 256);
 +  const auto bytes = capture_fifo();
 +  reset_gx_state();
-+  EXPECT_EQ(aurora::gx::fifo::process_stream(bytes.data(), static_cast<u32>(bytes.size() - 1), true), 0u);
++  EXPECT_EQ(aurora::gx::fifo::process_stream(bytes.data(), static_cast<u32>(bytes.size() - 1)), 0u);
 +  decode_fifo(bytes);
 +  EXPECT_TRUE((gxState().texCopyPart == aurora::gfx::ClipRect{40, 20, 512, 256}));
 +

@@ -1,5 +1,5 @@
 diff --git a/cmake/AuroraDawnProvider.cmake b/cmake/AuroraDawnProvider.cmake
-index 184d0ee..84f5dd2 100644
+index 184d0ee..2b2e1e1 100644
 --- a/cmake/AuroraDawnProvider.cmake
 +++ b/cmake/AuroraDawnProvider.cmake
 @@ -188,8 +188,15 @@ elseif (_aurora_dawn_provider STREQUAL "package")
@@ -7,8 +7,8 @@ index 184d0ee..84f5dd2 100644
  
    include(FetchContent)
 +  set(_dawn_hash_args)
-+  if (AURORA_DAWN_PACKAGE_URL MATCHES "/v20260618[.]032059/dawn-linux-x86_64[.]tar[.]gz$")
-+    set(_dawn_hash_args URL_HASH SHA256=650a5479d8ecdfaad1a74079715010427fc30dab6c266fe46320948340897962)
++  if (AURORA_DAWN_PACKAGE_URL MATCHES "/v20260807[.]225922/dawn-linux-x86_64[.]tar[.]gz$")
++    set(_dawn_hash_args URL_HASH SHA256=2a4523426ab9b3a8970b4e151c3b005304ad37c2c01bcff80c78fffe486fc768)
 +  else ()
 +    message(WARNING "aurora: no pinned hash for this Dawn package; the download is not verified")
 +  endif ()

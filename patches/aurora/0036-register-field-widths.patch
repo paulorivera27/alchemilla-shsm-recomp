@@ -31,10 +31,10 @@ index 02c905d..1188af2 100644
    GX_WRITE_RAS_REG(reg2);
    __gx->bpSent = 1;
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index 5190647..d077d5c 100644
+index dcdb2d7..63f479e 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -2237,6 +2237,12 @@ TEST_F(GXFifoTest, ViewportRender_EncodesAuroraOverride) {
+@@ -2405,6 +2405,12 @@ TEST_F(GXFifoTest, ViewportRender_EncodesAuroraOverride) {
    EXPECT_FLOAT_EQ(g_gxState.renderViewport.height, 720.0f);
  }
  
@@ -47,7 +47,7 @@ index 5190647..d077d5c 100644
  TEST_F(GXFifoTest, ScissorRender_EncodesAuroraOverride) {
    GXSetScissorRender(100, 40, 800, 600);
    auto bytes = capture_fifo();
-@@ -3105,6 +3111,14 @@ TEST_F(GXFifoTest, CopyClear_ColorAndDepth) {
+@@ -3391,6 +3397,14 @@ TEST_F(GXFifoTest, CopyClear_ColorAndDepth) {
    EXPECT_EQ(g_gxState.clearDepth, 0x00ABCDEFu);
  }
  
