@@ -1,8 +1,8 @@
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index a12fce2..6130cbb 100644
+index ebe1598..2fa2a99 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -286,6 +286,7 @@ void end_frame() noexcept {
+@@ -287,6 +287,7 @@ void end_frame() noexcept {
        }
      }
  
@@ -11,7 +11,7 @@ index a12fce2..6130cbb 100644
      if (canPresent) {
        wgpu::BindGroup presentBindGroup;
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index 1546ef4..e75e611 100644
+index 4bbea5b..c42845b 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
 @@ -18,16 +18,14 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
@@ -83,7 +83,7 @@ index a711c3f..36320d3 100644
 +Vec2<uint32_t> efb_size() noexcept;
  } // namespace aurora::vi
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 447e2b6..56599b1 100644
+index e9eb132..b251897 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
 @@ -4,6 +4,7 @@
@@ -94,7 +94,7 @@ index 447e2b6..56599b1 100644
  #include "../internal.hpp"
  #include "../webgpu/gpu.hpp"
  #include "../webgpu/gpu_prof.hpp"
-@@ -684,7 +685,7 @@ Vec2<uint32_t> get_render_target_size() noexcept {
+@@ -836,7 +837,7 @@ Vec2<uint32_t> get_render_target_size() noexcept {
      return {size.width, size.height};
    }
    const auto windowSize = window::get_window_size();
@@ -104,7 +104,7 @@ index 447e2b6..56599b1 100644
  
  void set_viewport(const Viewport& cmd) noexcept {
 diff --git a/lib/gfx/depth_peek.cpp b/lib/gfx/depth_peek.cpp
-index ab50d64..e7a6a1a 100644
+index 08f7743..d50c636 100644
 --- a/lib/gfx/depth_peek.cpp
 +++ b/lib/gfx/depth_peek.cpp
 @@ -211,14 +211,16 @@ Params make_params(wgpu::Extent3D sourceSize, Vec2<uint32_t> dstSize) noexcept {
@@ -241,10 +241,10 @@ index 4f95250..0c56a7c 100644
  gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept;
  void set_logical_viewport(const gfx::Viewport& viewport) noexcept;
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 5a875a9..f3fd717 100644
+index cd95bda..8a35f65 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -14,6 +14,7 @@
+@@ -16,6 +16,7 @@
  #include <magic_enum.hpp>
  #include <webgpu/webgpu_cpp.h>
  
@@ -252,7 +252,7 @@ index 5a875a9..f3fd717 100644
  #include "../gfx/common.hpp"
  #include "../gfx/render_worker.hpp"
  #include "../internal.hpp"
-@@ -43,6 +44,7 @@ wgpu::BackendType g_backendType;
+@@ -44,6 +45,7 @@ wgpu::BackendType g_backendType;
  GraphicsConfig g_graphicsConfig;
  TextureWithSampler g_frameBuffer;
  TextureWithSampler g_frameBufferResolved;
@@ -260,7 +260,7 @@ index 5a875a9..f3fd717 100644
  TextureWithSampler g_depthBuffer;
  
  // EFB -> XFB copy pipeline
-@@ -307,10 +309,23 @@ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool m
+@@ -311,10 +313,23 @@ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool m
    };
  }
  
@@ -285,7 +285,7 @@ index 5a875a9..f3fd717 100644
  void set_resampler(AuroraSampler sampler) noexcept {
    switch (sampler) {
    case SAMPLER_AREA:
-@@ -1061,6 +1076,7 @@ void shutdown() {
+@@ -1057,6 +1072,7 @@ void shutdown() {
    g_resampledFrameBuffer = {};
    g_frameBuffer = {};
    g_frameBufferResolved = {};
@@ -293,7 +293,7 @@ index 5a875a9..f3fd717 100644
    g_depthBuffer = {};
    g_queue = {};
    g_surface = {};
-@@ -1083,9 +1099,11 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1079,9 +1095,11 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
    if (!g_surface || !g_device || width == 0 || height == 0 || nativeHeight == 0 || nativeWidth == 0) {
      return;
    }
@@ -306,7 +306,7 @@ index 5a875a9..f3fd717 100644
    if (!force && !sizeChanged) {
      return;
    }
-@@ -1101,9 +1119,10 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1097,9 +1115,10 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
      window::SurfaceLock surfaceLock;
      g_surface.Configure(&surfaceConfiguration);
    }
@@ -336,7 +336,7 @@ index 3943da0..98c79a4 100644
  void set_resampler(AuroraSampler sampler) noexcept;
  AuroraSampler get_resampler() noexcept;
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index 3529cac..a8807e4 100644
+index edf0ca5..7b61250 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
 @@ -6,6 +6,8 @@
@@ -346,9 +346,9 @@ index 3529cac..a8807e4 100644
 +#include "../lib/dolphin/vi/vi_internal.hpp"
 +
  #include <algorithm>
+ #include <bit>
  #include <cmath>
- 
-@@ -3330,3 +3332,34 @@ TEST_F(GXFifoTest, StreamedFifo_VariableAuroraCommandsWaitForTheirBytes) {
+@@ -3404,3 +3406,34 @@ TEST_F(GXFifoTest, StreamedFifo_VariableAuroraCommandsWaitForTheirBytes) {
    EXPECT_EQ(aurora::gx::fifo::process_stream(unknown, 2, true), 0u);
    EXPECT_EQ(aurora::gx::fifo::process_stream(unknown, sizeof(unknown), true), sizeof(unknown));
  }
@@ -384,7 +384,7 @@ index 3529cac..a8807e4 100644
 +  }
 +}
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index f0d1341..d1adca1 100644
+index 462d0e9..bcfffb8 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
 @@ -59,6 +59,7 @@ GXState g_gxState{};

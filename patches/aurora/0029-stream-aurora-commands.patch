@@ -1,6 +1,8 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 5b60198..4c6e7b6 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -431,6 +431,66 @@
+@@ -431,6 +431,68 @@ static void draw_log_copy(u32 trigger, bool clear, u32 pass) {
  
  static u32 calculate_last_vtx_size(GXVtxFmt fmt);
  
@@ -21,6 +23,8 @@
 +  switch (subCmd) {
 +  case GX_AURORA_LOAD_VIEWPORT_RENDER:
 +    return 3 + 24;
++  case GX_AURORA_LOAD_PROJECTION_FULL:
++    return 3 + 64;
 +  case GX_AURORA_LOAD_SCISSOR_RENDER:
 +  case GX_AURORA_LOAD_COPY_SRC:
 +    return 3 + 16;
@@ -67,7 +71,7 @@
  /** Bytes of the command at data[pos], or 0 while the bytes that give its length have not arrived. */
  static u32 stream_command_length(const u8* data, u32 pos, u32 size, bool bigEndian) {
    const u8 cmd = data[pos];
-@@ -458,7 +518,7 @@
+@@ -458,7 +520,7 @@ static u32 stream_command_length(const u8* data, u32 pos, u32 size, bool bigEndi
    case CP_CMD_CALL_DL:
      return 9;
    case GX_AURORA:
@@ -76,9 +80,11 @@
    default:
      return 1;
    }
+diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
+index e6aa216..edf0ca5 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -3265,3 +3265,68 @@
+@@ -3335,3 +3335,72 @@ TEST_F(GXFifoTest, Composite_TevSetup) {
    EXPECT_EQ(g_gxState.tevStages[0].colorPass.d, GX_CC_TEXC);
    EXPECT_EQ(g_gxState.tevStages[0].alphaPass.d, GX_CA_TEXA);
  }
@@ -88,6 +94,7 @@
 +TEST_F(GXFifoTest, StreamedFifo_AuroraCommandsSplitAtEveryByte) {
 +  alignas(32) u8 image[64]{};
 +  alignas(32) u8 positions[96]{};
++  const f32 projection[4][4]{{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}, {13, 14, 15, 16}};
 +  GXTexObj obj{};
 +  GXInitTexObj(&obj, image, 8, 8, GX_TF_RGB5A3, GX_REPEAT, GX_MIRROR, GX_FALSE);
 +  GXSetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
@@ -98,11 +105,13 @@
 +  GXSetTexCopyDst(32, 16, GX_TF_RGBA8, GX_FALSE);
 +  GXInsertDebugMarker("marker");
 +  GXSetScissorRender(100, 40, 800, 600);
++  GXSetProjectionFull(projection);
 +  GXPopDebugGroup();
 +  const auto bytes = capture_fifo();
 +  const u32 n = static_cast<u32>(bytes.size());
 +  for (u16 cmd : {GX_AURORA_DEBUG_GROUP_PUSH, GX_AURORA_LOAD_TEXOBJ, GX_AURORA_LOAD_COPY_SRC, GX_AURORA_LOAD_COPY_DST,
-+                  GX_AURORA_DEBUG_MARKER_INSERT, GX_AURORA_LOAD_SCISSOR_RENDER, GX_AURORA_DEBUG_GROUP_POP}) {
++                  GX_AURORA_DEBUG_MARKER_INSERT, GX_AURORA_LOAD_SCISSOR_RENDER, GX_AURORA_LOAD_PROJECTION_FULL,
++                  GX_AURORA_DEBUG_GROUP_POP}) {
 +    EXPECT_TRUE(has_aurora_cmd(bytes, cmd)) << cmd;
 +  }
 +
@@ -125,6 +134,7 @@
 +    EXPECT_EQ(gxState().texCopyDstWidth, 32u) << "split " << split;
 +    EXPECT_EQ(gxState().texCopyFmt, GX_TF_RGBA8) << "split " << split;
 +    EXPECT_EQ(gxState().renderScissor.width, 800) << "split " << split;
++    EXPECT_EQ(std::memcmp(&gxState().proj, &whole.proj, sizeof(whole.proj)), 0) << "split " << split;
 +    EXPECT_EQ(gxState().blendMode, whole.blendMode) << "split " << split;
 +  }
 +}

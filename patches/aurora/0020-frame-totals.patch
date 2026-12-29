@@ -1,6 +1,8 @@
+diff --git a/include/aurora/gfx.h b/include/aurora/gfx.h
+index 70fa2c1..c5aaec5 100644
 --- a/include/aurora/gfx.h
 +++ b/include/aurora/gfx.h
-@@ -29,6 +29,21 @@
+@@ -29,6 +29,21 @@ typedef struct {
  } AuroraStats;
  
  const AuroraStats* aurora_get_stats();
@@ -22,9 +24,11 @@
  float aurora_get_fps();
  
  void aurora_enable_vsync(bool enabled);
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+index 2c5aaa8..3d83510 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -184,6 +184,9 @@
+@@ -246,6 +246,9 @@ static uint32_t g_stagingReportFrame = 0;
  /** Draws of the current frame's packets already submitted by a split. */
  static uint32_t g_splitDrawCount = 0;
  static uint32_t g_splitMergedDrawCount = 0;
@@ -34,7 +38,7 @@
  static uint32_t g_peakTextureCount = 0;
  
  using CommandList = std::vector<Command>;
-@@ -1275,6 +1278,7 @@
+@@ -1711,6 +1714,7 @@ bool begin_frame() {
    }
    g_splitDrawCount = 0;
    g_splitMergedDrawCount = 0;
@@ -42,7 +46,7 @@
    g_suspendedEfbPass.reset();
  
    current_render_passes().emplace_back();
-@@ -1329,6 +1333,14 @@
+@@ -1764,6 +1768,14 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
    frame.stats.lastIndexSize = frame.indices.size();
    frame.stats.lastStorageSize = frame.storage.size();
    frame.stats.lastTextureUploadSize = frame.textureUpload.size();
@@ -57,7 +61,7 @@
    if (frame.storage.size() > g_peakStorageSize + g_peakStorageSize / 20 ||
        frame.uniforms.size() > g_peakUniformSize + g_peakUniformSize / 20 ||
        g_createdTextureCount > g_peakTextureCount + g_peakTextureCount / 20) {
-@@ -1982,6 +1994,7 @@
+@@ -2563,6 +2575,7 @@ void pop_debug_group() {
  }
  
  const AuroraStats* aurora_get_stats() { return &aurora::gfx::g_stats; }

@@ -1,5 +1,5 @@
 diff --git a/lib/dolphin/vi/vi.cpp b/lib/dolphin/vi/vi.cpp
-index 4c8dddcc1d..73139fb975 100644
+index 4c8dddc..73139fb 100644
 --- a/lib/dolphin/vi/vi.cpp
 +++ b/lib/dolphin/vi/vi.cpp
 @@ -52,4 +52,6 @@ void VISetWindowSize(uint32_t width, uint32_t height) { aurora::window::set_wind
@@ -10,7 +10,7 @@ index 4c8dddcc1d..73139fb975 100644
 +void VIUnlockAspectRatio() { aurora::window::set_frame_buffer_aspect_lock(0, 0); }
  }
 diff --git a/lib/window.cpp b/lib/window.cpp
-index 38412052c3..6b98f3550e 100644
+index 1420e14..7de7f9c 100644
 --- a/lib/window.cpp
 +++ b/lib/window.cpp
 @@ -42,6 +42,7 @@ SDL_Window* g_window;
@@ -21,7 +21,7 @@ index 38412052c3..6b98f3550e 100644
  AuroraWindowSize g_windowSize;
  std::vector<AuroraEvent> g_events;
  std::atomic_bool g_backgrounded = false;
-@@ -400,15 +401,18 @@ AuroraWindowSize get_window_size() {
+@@ -430,15 +431,18 @@ AuroraWindowSize get_window_size() {
      fb_w = scaledW;
      fb_h = scaledH;
    }
@@ -45,7 +45,7 @@ index 38412052c3..6b98f3550e 100644
  
    const float scale = SDL_GetWindowDisplayScale(g_window);
    return {
-@@ -522,6 +526,16 @@ void set_frame_buffer_aspect_fit(bool fit) {
+@@ -552,6 +556,16 @@ void set_frame_buffer_aspect_fit(bool fit) {
    request_frame_buffer_resize();
  }
  
@@ -63,7 +63,7 @@ index 38412052c3..6b98f3550e 100644
  
  } // namespace aurora::window
 diff --git a/lib/window.hpp b/lib/window.hpp
-index 51257eadd3..4ada0b2ff5 100644
+index 51257ea..4ada0b2 100644
 --- a/lib/window.hpp
 +++ b/lib/window.hpp
 @@ -50,5 +50,6 @@ void center_window();

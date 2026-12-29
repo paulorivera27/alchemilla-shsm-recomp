@@ -1,3 +1,5 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 7c0ed5d..631d66d 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
 @@ -14,8 +14,10 @@
@@ -11,7 +13,7 @@
  #include <cstring>
  #include <optional>
  
-@@ -1756,8 +1758,53 @@
+@@ -1757,8 +1759,53 @@ static bool has_indexed_arrays() {
    return false;
  }
  
@@ -67,11 +69,10 @@
    arraySizes.fill(0);
    const auto& vtxFmt = g_gxState.vtxFmts[fmt];
    const u8* cursor = vertices;
-@@ -1804,6 +1851,46 @@
-     }
+@@ -1806,6 +1853,46 @@ static void calculate_indexed_array_sizes(GXVtxFmt fmt, u16 vtxCount, const u8*
    }
  }
-+
+ 
 +/**
 + * Bytes of each vertex array that the `vtxCount` vertices at `vertices` read through their indices. The vertex layout
 + * is resolved once per draw, so each vertex costs one step per indexed attribute. With AURORA_ARRAY_SIZE_CHECK set the
@@ -105,12 +106,13 @@
 +    std::array<u32, GX_VA_MAX_ATTR> expected;
 +    calculate_indexed_array_sizes_reference(fmt, vtxCount, vertices, bigEndian, expected);
 +    static u64 compared = 0;
-+    ASSERT(expected == arraySizes, "indexed array sizes differ from the reference walk");
++    AURORA_ASSERT(expected == arraySizes, "indexed array sizes differ from the reference walk");
 +    if (std::has_single_bit(++compared)) {
 +      Log.warn("array size check: {} draws compared, none differ", compared);
 +    }
 +  }
 +}
- 
++
  static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange,
                                   const std::array<u32, GX_VA_MAX_ATTR>& arraySizes);
+ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange, gfx::Range idxRange,

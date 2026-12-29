@@ -13,7 +13,7 @@ project licence or that of the code they patch. This file records only licence a
 | `extern/DolRecomp/extern/tomlc17` (submodule of DolRecomp, pinned by its commit) | tomlc17, a TOML reader, Copyright CK Tan; linked into the recompiler only | MIT |
 | `scripts/module-build.sh` | Its steps, compiler flags and output layout follow the port tool of ModernGekko (`tools/moderngekko_port.cpp` at [`edd460a`](https://github.com/ExpansionPak/ModernGekko/commit/edd460adad0e82b56909af1d793642c83b6d31c8)), which it replaces; written anew as a shell script, as the file header states | GPL-3.0-or-later |
 | `extern/aurora` (submodule, pinned by the superproject commit) | Aurora, Copyright Luke Street | MIT |
-| `patches/aurora/0000-recompcore-fork.patch` | The changes RecompCore made to its copy of Aurora (`GXRuntime/graphics/aurora` at the version below), taken as they are; its `UPSTREAM.md` describes most of them. RecompCore states the MIT licence for the directory; some comments name Dolphin (GPL-2.0-or-later) as the model, which was not checked further | MIT (`patches/aurora/LICENSE`) |
+| `patches/aurora/0000-recompcore-fork.patch` | The changes RecompCore made to its copy of Aurora (`GXRuntime/graphics/aurora` at `10f7ac4`), taken as they were and since adapted to newer versions of Aurora; its `UPSTREAM.md` describes most of them. RecompCore states the MIT licence for the directory; some comments name Dolphin (GPL-2.0-or-later) as the model, which was not checked further | MIT (`patches/aurora/LICENSE`) |
 | `native/ios_info.[ch]` | Table of IOS versions derived from Dolphin's IOS version-info source; the file header keeps the Dolphin copyright and states the derivation | GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
 | `native/dvd.c` (the three `DRIVE_*` values) | Follows the drive information answer in Dolphin's `Source/Core/Core/HW/DVD/DVDInterface.cpp`, as the file header states | GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
 | `native/boot.c` (low-memory fields) | Follows `src/boot.c` of GXRuntime in `extern/RecompCore` in names and order, as the file header states | GPL-3.0-or-later |
@@ -28,7 +28,7 @@ project licence or that of the code they patch. This file records only licence a
 |---|---|---|
 | RecompCore, with GXRuntime | [`cf8ceb8`](https://github.com/ExpansionPak/RecompCore/commit/cf8ceb81b47d6172164cd0572f57aa7624719f33) | Submodule `extern/RecompCore` |
 | DolRecomp | [`02e27ac`](https://github.com/ExpansionPak/DolRecomp/commit/02e27aca1c408cfcb2a4079a3a5b5ab3ae39d340) | Submodule `extern/DolRecomp`, with tomlc17 [`8d3766d`](https://github.com/cktan/tomlc17/commit/8d3766ddafa6515417f4885ae6878ef69fac401e) |
-| Aurora | [`0549581`](https://github.com/encounter/aurora/commit/05495810ba4bc906f4f9a131cb5792011b3f35c4) | Submodule `extern/aurora`; `patches/aurora/` changes it |
+| Aurora | [`8005d33`](https://github.com/encounter/aurora/commit/8005d336ab02f0c617fc27fabbea4af42ab04caa) | Submodule `extern/aurora`; `patches/aurora/` changes it |
 
 ## Code from the author's earlier project
 

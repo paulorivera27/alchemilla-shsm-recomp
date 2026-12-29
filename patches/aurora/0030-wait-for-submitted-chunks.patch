@@ -1,6 +1,8 @@
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+index ed8693a..726611c 100644
 --- a/lib/gx/fifo.cpp
 +++ b/lib/gx/fifo.cpp
-@@ -250,6 +250,13 @@
+@@ -250,6 +250,13 @@ void sync() {
    ++sEpoch;
  }
  
@@ -14,18 +16,20 @@
  uint32_t reached_token() { return sReachedToken.load(std::memory_order_acquire); }
  
  void set_reached_token(uint32_t token) { sReachedToken.store(token, std::memory_order_release); }
+diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
+index 7f27a47..521f96a 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
-@@ -160,6 +160,12 @@
+@@ -159,6 +159,12 @@ void submit();
+  */
  void sync();
  
- /**
++/**
 + * Returns once the decode thread has finished every chunk handed to it so far; the buffer being written is not handed
 + * over (without the thread nothing is waited for). Like sync, it ends the reuse of texel hashes taken before it.
 + */
 +void wait_submitted();
 +
-+/**
+ /**
   * The last token written to the pixel engine token registers by a command the decoder has reached. Safe to read from
   * the game thread while the decode thread runs.
-  */

@@ -1,6 +1,8 @@
+diff --git a/include/aurora/gfx.h b/include/aurora/gfx.h
+index c5aaec5..4e9039b 100644
 --- a/include/aurora/gfx.h
 +++ b/include/aurora/gfx.h
-@@ -28,6 +28,11 @@
+@@ -28,6 +28,11 @@ typedef struct {
    uint32_t lastTextureUploadSize;
  } AuroraStats;
  
@@ -12,9 +14,11 @@
  const AuroraStats* aurora_get_stats();
  
  /*
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 180d72d..ebe1598 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -405,15 +405,18 @@
+@@ -411,15 +411,18 @@ void end_frame() noexcept {
      TracyPlotConfig("aurora: lastStorageSize", tracy::PlotFormatType::Memory, false, true, 0);
      TracyPlotConfig("aurora: lastTextureUploadSize", tracy::PlotFormatType::Memory, false, true, 0);
  
@@ -42,9 +46,11 @@
    });
  
  #endif
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+index bf69f42..71e4b26 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -152,7 +152,7 @@
+@@ -214,7 +214,7 @@ enum class BufferMapState {
  static std::array<wgpu::Buffer, StagingBufferCount> g_stagingBuffers;
  static std::array<std::atomic<BufferMapState>, StagingBufferCount> s_mappingStates;
  static wgpu::Limits g_cachedLimits;
@@ -53,8 +59,8 @@
  static PipelineRef g_currentPipeline;
  wgpu::BindGroupLayout g_staticBindGroupLayout;
  wgpu::BindGroup g_staticBindGroup;
-@@ -1395,13 +1395,13 @@
-     const auto stats = packet.stats;
+@@ -1831,13 +1831,13 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+     auto afterSubmitCallbacks = std::move(packet.afterSubmitCallbacks);
      packet = {};
      if (endOfFrame) {
 -      g_stats.drawCallCount = stats.drawCallCount;
@@ -73,8 +79,8 @@
 +      __atomic_store_n(&g_stats.lastTextureUploadSize, stats.lastTextureUploadSize, __ATOMIC_RELAXED);
      }
      if (callback) {
-       callback(encoder);
-@@ -1527,13 +1527,14 @@
+       callback(encoder, std::move(afterSubmitCallbacks));
+@@ -1964,13 +1964,14 @@ uint32_t current_frame() noexcept { return g_frameIndex; }
  
  static void expire_cached_bind_groups() {
    std::lock_guard lock{g_bindGroupCacheMutex};
@@ -91,9 +97,11 @@
        g_cachedBindGroups.erase(it++);
      } else {
        ++it;
+diff --git a/lib/gfx/render_worker.cpp b/lib/gfx/render_worker.cpp
+index 1484076..8f7ed9d 100644
 --- a/lib/gfx/render_worker.cpp
 +++ b/lib/gfx/render_worker.cpp
-@@ -15,7 +15,7 @@
+@@ -15,7 +15,7 @@ BoundedQueue g_queue{QueueCapacity};
  std::thread g_thread;
  std::atomic_bool g_running = false;
  std::atomic_size_t g_pendingItems = 0;
@@ -102,7 +110,7 @@
  
  void complete_sync(const std::shared_ptr<SyncState>& sync) {
    if (!sync) {
-@@ -56,7 +56,7 @@
+@@ -56,7 +56,7 @@ void worker_main() {
      }
    }
  

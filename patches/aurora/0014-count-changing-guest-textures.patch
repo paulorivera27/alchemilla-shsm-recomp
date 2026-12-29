@@ -1,6 +1,8 @@
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+index 82e4ff5..87591d5 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -170,6 +170,7 @@
+@@ -232,6 +232,7 @@ uint32_t g_texelHashLookups = 0;
  uint32_t g_texelHashCount = 0;
  uint64_t g_texelHashBytes = 0;
  uint64_t g_staleTexelHashes = 0;
@@ -8,7 +10,7 @@
  static uint64_t g_totalTexelHashLookups = 0;
  static uint64_t g_totalTexelHashCount = 0;
  static uint64_t g_totalTexelHashBytes = 0;
-@@ -1152,6 +1153,13 @@
+@@ -1587,6 +1588,13 @@ void shutdown() {
    Log.warn("texel hashes in all: {} of {} lookups, {} bytes, {} stale", g_totalTexelHashCount + g_texelHashCount,
             g_totalTexelHashLookups + g_texelHashLookups, g_totalTexelHashBytes + g_texelHashBytes,
             g_staleTexelHashes);
@@ -22,9 +24,11 @@
    g_frameIndex = UINT32_MAX;
    g_frameSlots.reset();
    g_stagingSlots.reset();
+diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
+index 1c26251..e37efa7 100644
 --- a/lib/gfx/common.hpp
 +++ b/lib/gfx/common.hpp
-@@ -192,6 +192,18 @@
+@@ -193,6 +193,18 @@ extern uint32_t g_texelHashLookups;
  extern uint32_t g_texelHashCount;
  extern uint64_t g_texelHashBytes;
  extern uint64_t g_staleTexelHashes;
@@ -43,9 +47,11 @@
  extern wgpu::Buffer g_vertexBuffer;
  extern wgpu::Buffer g_uniformBuffer;
  extern wgpu::Buffer g_indexBuffer;
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index 188b95f..eaf4774 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
-@@ -120,6 +120,37 @@
+@@ -120,6 +120,37 @@ bool is_guest_texture(const GXTexObj_& obj) noexcept { return obj.texObjId == 0
  
  absl::flat_hash_map<std::pair<const void*, size_t>, u64> s_texelHashes;
  
@@ -83,7 +89,7 @@
  /**
   * Hash of the `size` bytes of guest texels at `data`, computed once per command drain: the game does not run while
   * queued commands are decoded, so the bytes cannot change during one drain, and clear_texel_hashes() starts the next
-@@ -133,9 +164,13 @@
+@@ -133,9 +164,13 @@ u64 guest_texel_hash(const void* data, size_t size) {
    if (!inserted && !check) {
      return it->second;
    }

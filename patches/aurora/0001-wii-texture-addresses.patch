@@ -1,8 +1,8 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 5b176e702c..abd25e8d9e 100644
+index 859a100..12def4d 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -521,7 +521,7 @@ void process(const u8* data, u32 size, bool bigEndian) {
+@@ -522,7 +522,7 @@ void process(const u8* data, u32 size, bool bigEndian) {
  // Helper to extract bit fields from a 32-bit register
  inline static u32 bp_get(u32 reg, u32 size, u32 shift) { return reg >> shift & (1u << size) - 1; }
  
@@ -12,7 +12,7 @@ index 5b176e702c..abd25e8d9e 100644
  static void mark_recomp_texture_metadata(GXTexObj_& slot) {
    slot.data = nullptr;
 diff --git a/lib/gx/recomp.cpp b/lib/gx/recomp.cpp
-index 0177d18b95..779c87a6b7 100644
+index 0177d18..779c87a 100644
 --- a/lib/gx/recomp.cpp
 +++ b/lib/gx/recomp.cpp
 @@ -11,7 +11,7 @@ ResolveGuestAddressFn g_resolve_guest_address = nullptr;

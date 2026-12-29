@@ -1,6 +1,8 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 62531d5..5b4ee9b 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -2196,6 +2196,14 @@
+@@ -2197,6 +2197,14 @@ void set_draw_log(bool on, u32 readCopy) noexcept {
    s_drawLogCopies = 0;
  }
  
@@ -15,7 +17,7 @@
  static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* data, u32& pos, u32 size, bool bigEndian) {
    ZoneScoped;
    if (s_drawLog)
-@@ -2210,6 +2218,13 @@
+@@ -2211,6 +2219,13 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
    if (pos + totalVtxBytes > size)
      UNLIKELY { handle_draw_overrun(totalVtxBytes, data, pos, size); }
  

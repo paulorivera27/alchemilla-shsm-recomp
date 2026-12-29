@@ -1,5 +1,5 @@
 diff --git a/cmake/AuroraDawnProvider.cmake b/cmake/AuroraDawnProvider.cmake
-index a0ad06408f..e99b857dfa 100644
+index 184d0ee..84f5dd2 100644
 --- a/cmake/AuroraDawnProvider.cmake
 +++ b/cmake/AuroraDawnProvider.cmake
 @@ -188,8 +188,15 @@ elseif (_aurora_dawn_provider STREQUAL "package")

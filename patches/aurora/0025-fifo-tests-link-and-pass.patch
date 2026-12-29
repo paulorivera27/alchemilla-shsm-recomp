@@ -1,3 +1,27 @@
+diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
+index 1f942fd..e6aa216 100644
+--- a/tests/gx_fifo_test.cpp
++++ b/tests/gx_fifo_test.cpp
+@@ -1323,14 +1323,14 @@ TEST_F(GXFifoTest, TexImage0BpWrite_ClearsExtendedTextureMetadata) {
+   EXPECT_EQ(slot.format(), GX_TF_RGBA8);
+ }
+ 
+-TEST_F(GXFifoTest, TexObjRawDimensions_WrapAtTenBitBoundary) {
++TEST_F(GXFifoTest, TexObjRawDimensions_FullTenBitFieldIs1024) {
+   auto& slot = gxState().loadedTextures[GX_TEXMAP0];
+   slot.image0 = (0x3FFu << 0) | (0x3FFu << 10);
+   slot.mWidth = 0;
+   slot.mHeight = 0;
+ 
+-  EXPECT_EQ(slot.width(), 0u);
+-  EXPECT_EQ(slot.height(), 0u);
++  EXPECT_EQ(slot.width(), 1024u);
++  EXPECT_EQ(slot.height(), 1024u);
+ }
+ 
+ TEST_F(GXFifoTest, TexObjExplicitDimensions_DoNotWrapAtTenBitBoundary) {
+diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
+index f17a83b..854efc1 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
 @@ -6,6 +6,7 @@
@@ -8,7 +32,7 @@
  #include "gfx/tex_copy_conv.hpp"
  #include "gfx/tex_palette_conv.hpp"
  #include "gfx/texture.hpp"
-@@ -284,3 +285,26 @@
+@@ -284,3 +285,26 @@ void aurora::gfx::push_debug_group(std::string) {}
  void push_debug_group(const char*) {}
  void pop_debug_group() {}
  void aurora::gfx::insert_debug_marker(std::string) {}
@@ -35,23 +59,3 @@
 +void clear_texel_hashes() noexcept {}
 +void clear_texel_hashes_at_invalidation() noexcept {}
 +} // namespace aurora::gx
---- a/tests/gx_fifo_test.cpp
-+++ b/tests/gx_fifo_test.cpp
-@@ -1322,14 +1322,14 @@
-   EXPECT_EQ(slot.format(), GX_TF_RGBA8);
- }
- 
--TEST_F(GXFifoTest, TexObjRawDimensions_WrapAtTenBitBoundary) {
-+TEST_F(GXFifoTest, TexObjRawDimensions_FullTenBitFieldIs1024) {
-   auto& slot = gxState().loadedTextures[GX_TEXMAP0];
-   slot.image0 = (0x3FFu << 0) | (0x3FFu << 10);
-   slot.mWidth = 0;
-   slot.mHeight = 0;
- 
--  EXPECT_EQ(slot.width(), 0u);
--  EXPECT_EQ(slot.height(), 0u);
-+  EXPECT_EQ(slot.width(), 1024u);
-+  EXPECT_EQ(slot.height(), 1024u);
- }
- 
- TEST_F(GXFifoTest, TexObjExplicitDimensions_DoNotWrapAtTenBitBoundary) {

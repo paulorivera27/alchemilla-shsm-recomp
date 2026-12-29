@@ -18,7 +18,7 @@ index 0611778..a61826c 100644
    SET_REG_FIELD(0, __gx->suScis0, 11, 0, tp);
    SET_REG_FIELD(0, __gx->suScis0, 11, 12, lf);
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index e75e611..c096b7f 100644
+index c42845b..f2779f4 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
 @@ -318,7 +318,7 @@ void GXSetCopyClear(GXColor color, u32 depth) {
@@ -30,24 +30,11 @@ index e75e611..c096b7f 100644
    SET_REG_FIELD(0, reg2, 8, 24, 0x51);
    GX_WRITE_RAS_REG(reg2);
    __gx->bpSent = 1;
-diff --git a/lib/dolphin/gx/GXPixel.cpp b/lib/dolphin/gx/GXPixel.cpp
-index 7483010..cc1d565 100644
---- a/lib/dolphin/gx/GXPixel.cpp
-+++ b/lib/dolphin/gx/GXPixel.cpp
-@@ -218,7 +218,7 @@ void GXSetFieldMask(GXBool odd_mask, GXBool even_mask) {
- }
- 
- void GXSetFieldMode(GXBool field_mode, GXBool half_aspect_ratio) {
--  u32 reg;
-+  u32 reg = 0;
- 
-   SET_REG_FIELD(0x21A, __gx->lpSize, 1, 22, half_aspect_ratio);
-   GX_WRITE_RAS_REG(__gx->lpSize);
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index 029e446..3b7732f 100644
+index 5190647..d077d5c 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -2180,6 +2180,12 @@ TEST_F(GXFifoTest, ViewportRender_EncodesAuroraOverride) {
+@@ -2237,6 +2237,12 @@ TEST_F(GXFifoTest, ViewportRender_EncodesAuroraOverride) {
    EXPECT_FLOAT_EQ(g_gxState.renderViewport.height, 720.0f);
  }
  
@@ -60,7 +47,7 @@ index 029e446..3b7732f 100644
  TEST_F(GXFifoTest, ScissorRender_EncodesAuroraOverride) {
    GXSetScissorRender(100, 40, 800, 600);
    auto bytes = capture_fifo();
-@@ -3048,6 +3054,14 @@ TEST_F(GXFifoTest, CopyClear_ColorAndDepth) {
+@@ -3105,6 +3111,14 @@ TEST_F(GXFifoTest, CopyClear_ColorAndDepth) {
    EXPECT_EQ(g_gxState.clearDepth, 0x00ABCDEFu);
  }
  

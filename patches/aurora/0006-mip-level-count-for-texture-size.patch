@@ -1,7 +1,8 @@
 diff --git a/lib/gx/recomp.cpp b/lib/gx/recomp.cpp
+index 779c87a..3dd39ee 100644
 --- a/lib/gx/recomp.cpp
 +++ b/lib/gx/recomp.cpp
-@@ -29,9 +29,9 @@
+@@ -29,9 +29,9 @@ bool retail_texture_has_mips(const GXTexObj_& obj) noexcept {
  std::uint32_t max_lod_for_buffer_size(const GXTexObj_& obj) noexcept {
    const auto lod = obj.max_lod();
    if (!std::isfinite(lod) || lod <= 0.f) {

@@ -1,8 +1,8 @@
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 37fb564..5a875a9 100644
+index 628fdc7..cd95bda 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -331,16 +331,17 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
+@@ -335,16 +335,17 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
      return {};
    }
  
@@ -27,10 +27,10 @@ index 37fb564..5a875a9 100644
  
    return {
 diff --git a/lib/window.cpp b/lib/window.cpp
-index 6b98f35..4f5c6e6 100644
+index 7de7f9c..a41daa9 100644
 --- a/lib/window.cpp
 +++ b/lib/window.cpp
-@@ -393,7 +393,11 @@ AuroraWindowSize get_window_size() {
+@@ -423,7 +423,11 @@ AuroraWindowSize get_window_size() {
  
    int fb_w = native_fb_w;
    int fb_h = native_fb_h;
@@ -43,7 +43,7 @@ index 6b98f35..4f5c6e6 100644
      const auto [baseW, baseH] = vi::configured_fb_size();
      const auto [scaledW, scaledH] =
          scale_frame_buffer_to_aspect(static_cast<int>(baseW), static_cast<int>(baseH), g_frameBufferScale,
-@@ -401,8 +405,12 @@ AuroraWindowSize get_window_size() {
+@@ -431,8 +435,12 @@ AuroraWindowSize get_window_size() {
      fb_w = scaledW;
      fb_h = scaledH;
    }
@@ -58,7 +58,7 @@ index 6b98f35..4f5c6e6 100644
      const auto [baseW, baseH] = vi::configured_fb_size();
      if (baseW > 0 && baseH > 0) {
        aspect = static_cast<float>(baseW) / static_cast<float>(baseH);
-@@ -536,6 +544,8 @@ void set_frame_buffer_aspect_lock(int width, int height) {
+@@ -566,6 +574,8 @@ void set_frame_buffer_aspect_lock(int width, int height) {
    request_frame_buffer_resize();
  }
  

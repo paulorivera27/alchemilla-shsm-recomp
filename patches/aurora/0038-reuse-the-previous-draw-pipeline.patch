@@ -1,8 +1,8 @@
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 56599b1..015053e 100644
+index b251897..89618af 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -709,7 +709,7 @@ void push_draw_command(clear::DrawData data) {
+@@ -861,7 +861,7 @@ void push_draw_command(clear::DrawData data) {
  
  template <>
  PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
@@ -10,8 +10,8 @@ index 56599b1..015053e 100644
 +  return find_pipeline(ShaderType::Clear, config, clear::create_pipeline);
  }
  
- void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
-@@ -954,20 +954,19 @@ void push_draw_command(gxcore::DrawData data) {
+ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
+@@ -1381,20 +1381,19 @@ void push_draw_command(gxcore::DrawData data) {
  
  template <>
  PipelineRef pipeline_ref(const gxcore::PipelineConfig& config) {
@@ -155,10 +155,10 @@ index 2e87f4c..6745554 100644
  bool get_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline);
  
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 97cc6d3..bc5ecee 100644
+index 25aefe7..d4b930d 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -2469,6 +2469,18 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
+@@ -2472,6 +2472,18 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
    push_gx_draw(prim, fmt, vtxCount, vertRange, idxRange, numIndices, arraySizes);
  }
  
@@ -177,7 +177,7 @@ index 97cc6d3..bc5ecee 100644
  static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange, gfx::Range idxRange,
                           u32 numIndices, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
    // Build pipeline, bind groups, and push draw command
-@@ -2500,12 +2512,22 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -2503,12 +2515,22 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
  
    PipelineConfig config{};
    populate_pipeline_config(config, prim, fmt);
@@ -202,7 +202,7 @@ index 97cc6d3..bc5ecee 100644
  
    s_lastDrawIsLineQuad = prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS;
    uint32_t instanceCount = 1;
-@@ -2517,7 +2539,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -2520,7 +2542,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
      instanceCount = vtxCount;
    }
    gfx::push_draw_command(DrawData{
@@ -356,7 +356,7 @@ index cfa2703..80eb7a7 100644
  
  /**
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index d1adca1..639bfff 100644
+index bcfffb8..4dbc62c 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
 @@ -110,11 +110,15 @@ void set_render_scissor(const gfx::ClipRect& scissor) noexcept { g_gxState.rende

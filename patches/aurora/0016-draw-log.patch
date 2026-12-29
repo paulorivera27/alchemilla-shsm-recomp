@@ -1,3 +1,115 @@
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+index 87591d5..2c5aaa8 100644
+--- a/lib/gfx/common.cpp
++++ b/lib/gfx/common.cpp
+@@ -927,6 +927,8 @@ void queue_palette_conv(tex_palette_conv::ConvRequest req) {
+ 
+ bool is_offscreen() noexcept { return g_inOffscreen; }
+ 
++uint32_t current_render_pass_index() noexcept { return g_currentRenderPass; }
++
+ uint32_t get_sample_count() noexcept {
+   CHECK(g_currentRenderPass != UINT32_MAX, "get_sample_count called outside of a frame");
+   return current_render_passes()[g_currentRenderPass].msaaSamples;
+diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
+index e37efa7..6418bfd 100644
+--- a/lib/gfx/common.hpp
++++ b/lib/gfx/common.hpp
+@@ -272,6 +272,8 @@ bool begin_frame();
+ void finish();
+ void end_frame(EndFrameCallback callback);
+ uint32_t current_frame() noexcept;
++/** Returns the index of the render pass that draws are recorded into, or UINT32_MAX outside a frame. */
++uint32_t current_render_pass_index() noexcept;
+ void render_pass(const wgpu::RenderPassEncoder& pass, uint32_t idx);
+ void after_submit() noexcept;
+ void gpu_synchronize();
+diff --git a/lib/gfx/efb_readback.cpp b/lib/gfx/efb_readback.cpp
+index 5d13a0d..f0113a1 100644
+--- a/lib/gfx/efb_readback.cpp
++++ b/lib/gfx/efb_readback.cpp
+@@ -26,6 +26,9 @@ wgpu::TextureFormat g_copyFormat = wgpu::TextureFormat::Undefined;
+ std::vector<uint8_t> g_pixels;
+ uint32_t g_readyWidth = 0;
+ uint32_t g_readyHeight = 0;
++wgpu::Texture g_onceTexture;
++wgpu::TextureFormat g_onceFormat = wgpu::TextureFormat::Undefined;
++wgpu::Extent3D g_onceSize;
+ 
+ void complete_map(wgpu::MapAsyncStatus status, wgpu::StringView message) {
+   std::lock_guard lock{g_mutex};
+@@ -66,6 +69,18 @@ void complete_map(wgpu::MapAsyncStatus status, wgpu::StringView message) {
+ }
+ } // namespace
+ 
++bool can_read(wgpu::TextureFormat format) noexcept {
++  return format == wgpu::TextureFormat::RGBA8Unorm || format == wgpu::TextureFormat::RGBA8UnormSrgb ||
++         format == wgpu::TextureFormat::BGRA8Unorm || format == wgpu::TextureFormat::BGRA8UnormSrgb;
++}
++
++void read_texture_once(wgpu::Texture texture, wgpu::TextureFormat format, uint32_t width, uint32_t height) noexcept {
++  std::lock_guard lock{g_mutex};
++  g_onceTexture = std::move(texture);
++  g_onceFormat = format;
++  g_onceSize = {width, height, 1};
++}
++
+ void request() noexcept { g_requested.store(true, std::memory_order_release); }
+ 
+ void after_submit() noexcept {
+@@ -78,15 +93,21 @@ void after_submit() noexcept {
+       // Previous copy still mapping; keep the request armed for next frame.
+       return;
+     }
+-    const auto& src = webgpu::present_source();
++    const auto& present = webgpu::present_source();
++    struct {
++      wgpu::Texture texture;
++      wgpu::TextureFormat format;
++      wgpu::Extent3D size;
++    } src{present.texture, present.format, present.size};
++    if (g_onceTexture) {
++      src = {std::move(g_onceTexture), g_onceFormat, g_onceSize};
++      g_onceTexture = {};
++    }
+     if (!src.texture) {
+       return;
+     }
+     const wgpu::TextureFormat format = src.format;
+-    if (format != wgpu::TextureFormat::RGBA8Unorm &&
+-        format != wgpu::TextureFormat::RGBA8UnormSrgb &&
+-        format != wgpu::TextureFormat::BGRA8Unorm &&
+-        format != wgpu::TextureFormat::BGRA8UnormSrgb) {
++    if (!can_read(format)) {
+       static bool warned = false;
+       if (!warned) {
+         warned = true;
+diff --git a/lib/gfx/efb_readback.hpp b/lib/gfx/efb_readback.hpp
+index 42a89b0..b118937 100644
+--- a/lib/gfx/efb_readback.hpp
++++ b/lib/gfx/efb_readback.hpp
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "../webgpu/gpu.hpp"
+ 
+ #include <cstdint>
+ 
+@@ -10,6 +11,13 @@ namespace aurora::gfx::efb_readback {
+ // Arm a readback of the next submitted frame. Any thread.
+ void request() noexcept;
+ 
++// True when a texture of this format can be read back (RGBA8 or BGRA8, linear or sRGB).
++bool can_read(wgpu::TextureFormat format) noexcept;
++
++// Reads the given texture instead of the present source at the next readback, once. For the draw log's copy dumps.
++// While an earlier readback is still being mapped, the texture is read one frame later, with that frame's content.
++void read_texture_once(wgpu::Texture texture, wgpu::TextureFormat format, uint32_t width, uint32_t height) noexcept;
++
+ // Copy the frame's present source into a readback buffer and start the map.
+ // Render worker only, after the frame's queue submit.
+ void after_submit() noexcept;
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 9789ad3..62531d5 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
 @@ -2,6 +2,8 @@
@@ -9,7 +121,7 @@
  #include "dolphin/gx/GXAurora.h"
  #include "gx.hpp"
  #include "gx_fmt.hpp"
-@@ -382,6 +384,55 @@
+@@ -382,6 +384,55 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
  static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
  static void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
  
@@ -65,7 +177,7 @@
  static u32 calculate_last_vtx_size(GXVtxFmt fmt);
  
  /** Bytes of the command at data[pos], or 0 while the bytes that give its length have not arrived. */
-@@ -1014,11 +1065,14 @@
+@@ -1015,11 +1066,14 @@ static void handle_bp(u32 value, bool bigEndian) {
        Log.warn("STUB: display copy is not implemented");
      } else {
        resolve_tex_copy_destination_from_bp(value);
@@ -80,7 +192,7 @@
      }
      break;
    }
-@@ -1853,53 +1907,45 @@
+@@ -1854,53 +1908,45 @@ static VertexReadPlan build_vertex_read_plan(GXVtxFmt fmt) {
    return plan;
  }
  
@@ -138,7 +250,10 @@
 -          }
 -        }
 -        break;
--      }
++    cursor = walk_vertex(vtxFmt, cursor, bigEndian, [&](GXAttr attr, const u8* data, u32 index) {
++      if (data != nullptr || attr < GX_VA_POS || attr > GX_VA_TEX7) {
++        return;
+       }
 -      case GX_INDEX16: {
 -        const u32 count = (i == GX_VA_NRM && vtxFmt.attrs[i].cnt == GX_NRM_NBT3) ? 3u : 1u;
 -        for (u32 n = 0; n < count; ++n) {
@@ -156,17 +271,13 @@
 -      }
 -      }
 -    }
-+    cursor = walk_vertex(vtxFmt, cursor, bigEndian, [&](GXAttr attr, const u8* data, u32 index) {
-+      if (data != nullptr || attr < GX_VA_POS || attr > GX_VA_TEX7) {
-+        return;
-+      }
 +      const u32 required = (index + 1u) * g_gxState.arrays[attr].stride;
 +      arraySizes[attr] = std::max(arraySizes[attr], required);
 +    });
    }
  }
  
-@@ -2004,8 +2050,156 @@
+@@ -2005,8 +2051,156 @@ static bool reserve_draw(u32 vtxBytes, u32 maxIndices, const std::array<u32, GX_
  // Draw command handler - parses vertices inline and caches results
  static ByteBuffer handle_draw_idx_buf;
  
@@ -323,7 +434,7 @@
    u32 vtxSize;
    if (g_gxState.lastVtxFmt == fmt)
      LIKELY { vtxSize = g_gxState.lastVtxSize; }
-@@ -2072,6 +2266,11 @@
+@@ -2073,6 +2267,11 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
      lastDraw->vtxCount += vtxCount;
      lastDraw->indexCount += numIndices;
      ++gfx::g_mergedDrawCallCount;
@@ -335,7 +446,7 @@
      return;
    }
  
-@@ -2141,6 +2340,8 @@
+@@ -2142,6 +2341,8 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
    populate_pipeline_config(config, prim, fmt);
    const auto info = build_shader_info(config.shaderConfig);
    resolve_sampled_textures(info);
@@ -344,9 +455,11 @@
    const auto bindGroups = build_bind_groups(info);
    const auto pipeline = gfx::pipeline_ref(config);
  
+diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
+index 35703d3..a6bd653 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
-@@ -85,6 +85,14 @@
+@@ -85,6 +85,14 @@ bool in_display_list();
  // Drain the internal FIFO buffer through the command processor
  void drain();
  
@@ -361,105 +474,3 @@
  /** Starts the decode thread. submit() then hands buffers to it; sync() and drain() wait for it. */
  void start_worker();
  
---- a/lib/gfx/common.cpp
-+++ b/lib/gfx/common.cpp
-@@ -775,6 +775,8 @@
- 
- bool is_offscreen() noexcept { return g_inOffscreen; }
- 
-+uint32_t current_render_pass_index() noexcept { return g_currentRenderPass; }
-+
- uint32_t get_sample_count() noexcept {
-   CHECK(g_currentRenderPass != UINT32_MAX, "get_sample_count called outside of a frame");
-   return current_render_passes()[g_currentRenderPass].msaaSamples;
---- a/lib/gfx/common.hpp
-+++ b/lib/gfx/common.hpp
-@@ -277,6 +277,8 @@
- void finish();
- void end_frame(EndFrameCallback callback);
- uint32_t current_frame() noexcept;
-+/** Returns the index of the render pass that draws are recorded into, or UINT32_MAX outside a frame. */
-+uint32_t current_render_pass_index() noexcept;
- void render_pass(const wgpu::RenderPassEncoder& pass, uint32_t idx);
- void after_submit() noexcept;
- void gpu_synchronize();
---- a/lib/gfx/efb_readback.cpp
-+++ b/lib/gfx/efb_readback.cpp
-@@ -26,6 +26,9 @@
- std::vector<uint8_t> g_pixels;
- uint32_t g_readyWidth = 0;
- uint32_t g_readyHeight = 0;
-+wgpu::Texture g_onceTexture;
-+wgpu::TextureFormat g_onceFormat = wgpu::TextureFormat::Undefined;
-+wgpu::Extent3D g_onceSize;
- 
- void complete_map(wgpu::MapAsyncStatus status, wgpu::StringView message) {
-   std::lock_guard lock{g_mutex};
-@@ -66,6 +69,18 @@
- }
- } // namespace
- 
-+bool can_read(wgpu::TextureFormat format) noexcept {
-+  return format == wgpu::TextureFormat::RGBA8Unorm || format == wgpu::TextureFormat::RGBA8UnormSrgb ||
-+         format == wgpu::TextureFormat::BGRA8Unorm || format == wgpu::TextureFormat::BGRA8UnormSrgb;
-+}
-+
-+void read_texture_once(wgpu::Texture texture, wgpu::TextureFormat format, uint32_t width, uint32_t height) noexcept {
-+  std::lock_guard lock{g_mutex};
-+  g_onceTexture = std::move(texture);
-+  g_onceFormat = format;
-+  g_onceSize = {width, height, 1};
-+}
-+
- void request() noexcept { g_requested.store(true, std::memory_order_release); }
- 
- void after_submit() noexcept {
-@@ -78,15 +93,21 @@
-       // Previous copy still mapping; keep the request armed for next frame.
-       return;
-     }
--    const auto& src = webgpu::present_source();
-+    const auto& present = webgpu::present_source();
-+    struct {
-+      wgpu::Texture texture;
-+      wgpu::TextureFormat format;
-+      wgpu::Extent3D size;
-+    } src{present.texture, present.format, present.size};
-+    if (g_onceTexture) {
-+      src = {std::move(g_onceTexture), g_onceFormat, g_onceSize};
-+      g_onceTexture = {};
-+    }
-     if (!src.texture) {
-       return;
-     }
-     const wgpu::TextureFormat format = src.format;
--    if (format != wgpu::TextureFormat::RGBA8Unorm &&
--        format != wgpu::TextureFormat::RGBA8UnormSrgb &&
--        format != wgpu::TextureFormat::BGRA8Unorm &&
--        format != wgpu::TextureFormat::BGRA8UnormSrgb) {
-+    if (!can_read(format)) {
-       static bool warned = false;
-       if (!warned) {
-         warned = true;
---- a/lib/gfx/efb_readback.hpp
-+++ b/lib/gfx/efb_readback.hpp
-@@ -1,4 +1,5 @@
- #pragma once
-+#include "../webgpu/gpu.hpp"
- 
- #include <cstdint>
- 
-@@ -10,6 +11,13 @@
- // Arm a readback of the next submitted frame. Any thread.
- void request() noexcept;
- 
-+// True when a texture of this format can be read back (RGBA8 or BGRA8, linear or sRGB).
-+bool can_read(wgpu::TextureFormat format) noexcept;
-+
-+// Reads the given texture instead of the present source at the next readback, once. For the draw log's copy dumps.
-+// While an earlier readback is still being mapped, the texture is read one frame later, with that frame's content.
-+void read_texture_once(wgpu::Texture texture, wgpu::TextureFormat format, uint32_t width, uint32_t height) noexcept;
-+
- // Copy the frame's present source into a readback buffer and start the map.
- // Render worker only, after the frame's queue submit.
- void after_submit() noexcept;

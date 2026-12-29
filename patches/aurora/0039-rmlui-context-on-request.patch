@@ -1,7 +1,8 @@
 diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index 50caa5a..5cb0341 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
-@@ -93,6 +93,11 @@
+@@ -93,6 +93,11 @@ typedef struct {
    bool pauseOnFocusLost;
    bool allowTextureDumps;
    bool allowCpuAdapter;
@@ -14,9 +15,10 @@ diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
    int32_t windowPosY;
    uint32_t windowWidth;
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 2fa2a99..0c77aff 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -181,7 +181,9 @@
+@@ -181,7 +181,9 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
  #endif
  
  #ifdef AURORA_ENABLE_RMLUI

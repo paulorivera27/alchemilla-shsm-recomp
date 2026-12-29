@@ -1,6 +1,8 @@
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+index ca0db96..82e4ff5 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -166,6 +166,13 @@
+@@ -228,6 +228,13 @@ uint32_t g_indexedDrawCount = 0;
  uint32_t g_cleanIndexedDrawCount = 0;
  uint64_t g_storageRegrowBytes = 0;
  uint32_t g_createdTextureCount = 0;
@@ -14,7 +16,7 @@
  static size_t g_peakStorageSize = 0;
  static size_t g_peakUniformSize = 0;
  static uint64_t g_stagingSplits = 0;
-@@ -1142,6 +1149,9 @@
+@@ -1577,6 +1584,9 @@ void shutdown() {
    g_uniformBindGroup = {};
    g_uniformBindGroupLayout = {};
    g_inOffscreen = false;
@@ -24,7 +26,7 @@
    g_frameIndex = UINT32_MAX;
    g_frameSlots.reset();
    g_stagingSlots.reset();
-@@ -1233,6 +1243,12 @@
+@@ -1669,6 +1679,12 @@ static bool begin_packet() {
    g_cleanIndexedDrawCount = 0;
    g_storageRegrowBytes = 0;
    g_createdTextureCount = 0;
@@ -37,7 +39,7 @@
    render_worker::enqueue_begin_frame(frame.frameId, [frameSlot] {
      static constexpr wgpu::CommandEncoderDescriptor EncoderDescriptor{.label = "Redraw encoder"};
      g_framePackets[frameSlot].encoder = g_device.CreateCommandEncoder(&EncoderDescriptor);
-@@ -1310,11 +1326,11 @@
+@@ -1745,11 +1761,11 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
      g_peakUniformSize = std::max(g_peakUniformSize, frame.uniforms.size());
      g_peakTextureCount = std::max(g_peakTextureCount, g_createdTextureCount);
      Log.warn("packet peak: draws {} merged {} indexed {} clean {}, storage {}/{} regrow {}, uniforms {}/{}, verts {}/{}, "
@@ -51,9 +53,11 @@
    }
  
    const size_t frameSlot = g_recordingFrameSlot;
+diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
+index c47ca8b..1c26251 100644
 --- a/lib/gfx/common.hpp
 +++ b/lib/gfx/common.hpp
-@@ -188,6 +188,10 @@
+@@ -189,6 +189,10 @@ extern uint32_t g_indexedDrawCount;
  extern uint32_t g_cleanIndexedDrawCount;
  extern uint64_t g_storageRegrowBytes;
  extern uint32_t g_createdTextureCount;
@@ -64,6 +68,8 @@
  extern wgpu::Buffer g_vertexBuffer;
  extern wgpu::Buffer g_uniformBuffer;
  extern wgpu::Buffer g_indexBuffer;
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+index 810d6bb..0e50452 100644
 --- a/lib/gx/fifo.cpp
 +++ b/lib/gx/fifo.cpp
 @@ -1,5 +1,6 @@
@@ -73,7 +79,7 @@
  #include "../internal.hpp"
  
  #include <cstdlib>
-@@ -72,6 +73,7 @@
+@@ -72,6 +73,7 @@ void drain() {
    if (detail::sBufferSize == 0) {
      return;
    }
@@ -81,6 +87,8 @@
    process(detail::sBufferData, detail::sBufferSize, true);
    detail::sBufferSize = 0;
  }
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index 2506ad5..188b95f 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
 @@ -20,6 +20,7 @@
@@ -91,7 +99,7 @@
  #include <mutex>
  #include <optional>
  #include <utility>
-@@ -117,10 +118,35 @@
+@@ -117,10 +118,35 @@ u32 s_guestTextureSweepFrame = UINT32_MAX;
  /** True for a texture object resolved from guest memory, which has no identity of its own to cache by. */
  bool is_guest_texture(const GXTexObj_& obj) noexcept { return obj.texObjId == 0 && obj.no_cache(); }
  
@@ -128,7 +136,7 @@
        .width = obj.width(),
        .height = obj.height(),
        .mips = obj.mip_count(),
-@@ -494,6 +520,8 @@
+@@ -494,6 +520,8 @@ void clear_copy_texture_cache() noexcept {
  
  void clear_static_texture_cache() noexcept { s_staticTextureCacheClearPending.store(true, std::memory_order_release); }
  
@@ -137,9 +145,11 @@
  void evict_copy_texture(const void* dest) noexcept {
    absl::flat_hash_set<const void*> sourceIdentities;
    if (const auto it = g_gxState.copyTextures.find(dest); it != g_gxState.copyTextures.end()) {
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+index 5e5d458..e83e978 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
-@@ -403,6 +403,8 @@
+@@ -403,6 +403,8 @@ struct ShaderInfo;
  void initialize() noexcept;
  void shutdown() noexcept;
  void clear_static_texture_cache() noexcept;

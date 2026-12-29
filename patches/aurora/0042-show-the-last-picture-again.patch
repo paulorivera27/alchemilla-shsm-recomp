@@ -1,5 +1,5 @@
 diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
-index a67ad20f1b..7edc8c681d 100644
+index 5cb0341..b29af5e 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
 @@ -135,6 +135,12 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
@@ -16,7 +16,7 @@ index a67ad20f1b..7edc8c681d 100644
  
  void aurora_set_log_level(AuroraLogLevel level);
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index f45325ded9..4bd1a7c722 100644
+index 0c77aff..08a21b8 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
 @@ -220,7 +220,7 @@ const AuroraEvent* update() noexcept {
@@ -37,7 +37,7 @@ index f45325ded9..4bd1a7c722 100644
      return false;
    }
  #endif
-@@ -433,7 +433,8 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
+@@ -439,7 +439,8 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
  }
  void aurora_shutdown() { aurora::shutdown(); }
  const AuroraEvent* aurora_update() { return aurora::update(); }
@@ -48,10 +48,10 @@ index f45325ded9..4bd1a7c722 100644
  AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
  const AuroraBackend* aurora_get_available_backends(size_t* count) {
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 015053e22d..f0db01284d 100644
+index 89618af..b67f7d2 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -155,6 +155,7 @@ static std::array<wgpu::Buffer, StagingBufferCount> g_stagingBuffers;
+@@ -217,6 +217,7 @@ static std::array<wgpu::Buffer, StagingBufferCount> g_stagingBuffers;
  static std::array<std::atomic<BufferMapState>, StagingBufferCount> s_mappingStates;
  static wgpu::Limits g_cachedLimits;
  static std::atomic<uint32_t> g_frameIndex = UINT32_MAX;
@@ -59,7 +59,7 @@ index 015053e22d..f0db01284d 100644
  static PipelineRef g_currentPipeline;
  wgpu::BindGroupLayout g_staticBindGroupLayout;
  wgpu::BindGroup g_staticBindGroup;
-@@ -1281,12 +1282,13 @@ static bool begin_packet() {
+@@ -1717,12 +1718,13 @@ static bool begin_packet() {
    return true;
  }
  
@@ -74,7 +74,7 @@ index 015053e22d..f0db01284d 100644
    g_splitDrawCount = 0;
    g_splitMergedDrawCount = 0;
    g_packetTotals = {};
-@@ -1296,6 +1298,8 @@ bool begin_frame() {
+@@ -1732,6 +1734,8 @@ bool begin_frame() {
    auto& pass = current_render_passes()[0];
    pass.label = pass_label("EFB");
    set_efb_targets(pass);
@@ -83,7 +83,7 @@ index 015053e22d..f0db01284d 100644
    pass.clearColorValue = gx::g_gxState.clearColor;
    pass.clearDepthValue = gx::clear_depth_value();
    g_currentRenderPass = 0;
-@@ -1349,7 +1353,9 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -1784,7 +1788,9 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
    g_packetTotals.texelHashBytes += g_texelHashBytes;
    if (endOfFrame) {
      g_packetTotals.drawCallCount = frame.stats.drawCallCount;
@@ -94,7 +94,7 @@ index 015053e22d..f0db01284d 100644
      g_packetTotals = {};
    }
    if (frame.storage.size() > g_peakStorageSize + g_peakStorageSize / 20 ||
-@@ -1374,7 +1380,9 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -1809,7 +1815,9 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
    }
    if (endOfFrame) {
      end_pipeline_frame();
@@ -105,7 +105,7 @@ index 015053e22d..f0db01284d 100644
    }
    g_recordingFrame = nullptr;
  
-@@ -1392,7 +1400,8 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -1827,7 +1835,8 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
  #endif
  
    const size_t stagingSlot = frame.stagingBuffer;
@@ -115,9 +115,9 @@ index 015053e22d..f0db01284d 100644
                                               callback = std::move(callback)]() mutable {
      auto& packet = g_framePackets[frameSlot];
      g_stagingBuffers[stagingSlot].Unmap();
-@@ -1400,7 +1409,7 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
-     auto encoder = std::move(packet.encoder);
+@@ -1836,7 +1845,7 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
      const auto stats = packet.stats;
+     auto afterSubmitCallbacks = std::move(packet.afterSubmitCallbacks);
      packet = {};
 -    if (endOfFrame) {
 +    if (publishStats) {
@@ -125,10 +125,10 @@ index 015053e22d..f0db01284d 100644
        __atomic_store_n(&g_stats.mergedDrawCallCount, stats.mergedDrawCallCount, __ATOMIC_RELAXED);
        __atomic_store_n(&g_stats.lastVertSize, stats.lastVertSize, __ATOMIC_RELAXED);
 diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
-index e20f0ad0a5..28f4b9d49e 100644
+index 0d0fab8..75d9dcc 100644
 --- a/lib/gfx/common.hpp
 +++ b/lib/gfx/common.hpp
-@@ -274,7 +274,8 @@ enum class ShaderType : uint8_t {
+@@ -269,7 +269,8 @@ enum class ShaderType : uint8_t {
  void initialize();
  void shutdown();
  
@@ -139,10 +139,10 @@ index e20f0ad0a5..28f4b9d49e 100644
  void end_frame(EndFrameCallback callback);
  uint32_t current_frame() noexcept;
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index f3fd7173e0..0c3dda1cc1 100644
+index 8a35f65..9b84b6e 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -1094,23 +1094,47 @@ void release_surface() noexcept {
+@@ -1090,23 +1090,47 @@ void release_surface() noexcept {
    }
  }
  
@@ -199,7 +199,7 @@ index f3fd7173e0..0c3dda1cc1 100644
    g_graphicsConfig.surfaceConfiguration.width = nativeWidth;
    g_graphicsConfig.surfaceConfiguration.height = nativeHeight;
    auto surfaceConfiguration = g_graphicsConfig.surfaceConfiguration;
-@@ -1119,11 +1143,20 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1115,11 +1139,20 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
      window::SurfaceLock surfaceLock;
      g_surface.Configure(&surfaceConfiguration);
    }

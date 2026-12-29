@@ -1,32 +1,8 @@
---- a/lib/gx/shader_info.cpp
-+++ b/lib/gx/shader_info.cpp
-@@ -181,8 +181,8 @@
-   ZoneScoped;
- 
-   ShaderInfo info{
--      // vtx_start, current_pnmtx, render/logical viewport size, array_start, pad, proj
--      .uniformSize = 4 + 4 + 8 + 8 + 8 + 48 + 64,
-+      // vtx_start, current_pnmtx, render/logical viewport size, pad, array_start, snap_2d/pad/origin, proj
-+      .uniformSize = 4 + 4 + 8 + 8 + 8 + 48 + 16 + 64,
-   };
- 
-   if (config.lineMode != 0) {
-@@ -386,6 +386,12 @@
-   for (const auto& vaRange : ranges.vaRanges) {
-     buf.append<u32>(vaRange.offset);
-   }
-+  const bool scaled = g_gxState.renderViewport.width != g_gxState.logicalViewport.width ||
-+                      g_gxState.renderViewport.height != g_gxState.logicalViewport.height;
-+  buf.append<f32>(g_gxState.projType == GX_ORTHOGRAPHIC && scaled ? 1.f : 0.f);
-+  buf.append<f32>(0.f);
-+  buf.append<f32>(g_gxState.logicalViewport.left);
-+  buf.append<f32>(g_gxState.logicalViewport.top);
-   if (info.lineMode != 0) {
-     if (info.lineMode == 3) { // GX_POINTS
-       buf.append<f32>(static_cast<f32>(g_gxState.pointSize) / 6.f);
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+index ab3c823..08f343e 100644
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
-@@ -90,6 +90,24 @@
+@@ -90,6 +90,24 @@ static std::string texel_scaled_uv(u32 coord, u32 map) {
                       coord, map);
  }
  
@@ -49,19 +25,19 @@
 +}
 +
  static bool uses_texture_sample(const TevStage& stage) noexcept {
-   const auto& c = stage.colorPass;
-   const auto& a = stage.alphaPass;
-@@ -1029,6 +1047,9 @@
+   if (stage.texMapId == GX_TEXMAP_NULL) {
+     return false;
+@@ -1038,6 +1056,9 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
          "\n    let clip_base = select(clip_a, clip_b, use_b);"
          "\n    out.pos = vec4f(clip_base.xy + offset_ndc * clip_base.w, clip_base.zw);";
    }
 +  if (config.lineMode == 0) {
 +    vtxXfrAttrsPre += snap_2d_expr();
 +  }
-   if constexpr (UseReversedZ) {
-     vtxXfrAttrsPre += "\n    out.pos.z = -out.pos.z;";
-   } else {
-@@ -1922,7 +1943,10 @@
+   vtxXfrAttrsPre += fmt::format(
+       "\n    let nrm_tmp = vec4f({}, 0.0) * ubuf.nrm_mtx[in_pnmtxidx];"
+       "\n    let mv_nrm = select(nrm_tmp, normalize(nrm_tmp), dot(nrm_tmp, nrm_tmp) > 1e-10);",
+@@ -1926,7 +1947,10 @@ struct Uniform {{
      render_viewport_size: vec2f,
      logical_viewport_size: vec2f,
      pad: vec2u,
@@ -73,3 +49,31 @@
  }};
  @group(0) @binding(0)
  var<storage, read> vbuf: array<u32>;
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+index 5491b3f..24b50a3 100644
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -183,8 +183,8 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
+   ZoneScoped;
+ 
+   ShaderInfo info{
+-      // vtx_start, current_pnmtx, render/logical viewport size, array_start, pad, proj
+-      .uniformSize = 4 + 4 + 8 + 8 + 8 + 48 + 64,
++      // vtx_start, current_pnmtx, render/logical viewport size, pad, array_start, snap_2d/pad/origin, proj
++      .uniformSize = 4 + 4 + 8 + 8 + 8 + 48 + 16 + 64,
+   };
+ 
+   if (config.lineMode != 0) {
+@@ -388,6 +388,12 @@ gfx::Range build_uniform(const ShaderInfo& info, u32 vtxStart, const BindGroupRa
+   for (const auto& vaRange : ranges.vaRanges) {
+     buf.append<u32>(vaRange.offset);
+   }
++  const bool scaled = g_gxState.renderViewport.width != g_gxState.logicalViewport.width ||
++                      g_gxState.renderViewport.height != g_gxState.logicalViewport.height;
++  buf.append<f32>(g_gxState.projType == GX_ORTHOGRAPHIC && scaled ? 1.f : 0.f);
++  buf.append<f32>(0.f);
++  buf.append<f32>(g_gxState.logicalViewport.left);
++  buf.append<f32>(g_gxState.logicalViewport.top);
+   if (info.lineMode != 0) {
+     if (info.lineMode == 3) { // GX_POINTS
+       buf.append<f32>(static_cast<f32>(g_gxState.pointSize) / 6.f);

@@ -1,8 +1,8 @@
 diff --git a/include/aurora/texture.hpp b/include/aurora/texture.hpp
-index cd32c87ae0..0168908796 100644
+index 71f752c..8777271 100644
 --- a/include/aurora/texture.hpp
 +++ b/include/aurora/texture.hpp
-@@ -59,6 +59,9 @@ void unregister_replacements(const ReplacementGroup& group);
+@@ -91,6 +91,9 @@ void unregister_replacements(const ReplacementGroup& group);
  void unregister_replacements(const ReplacementKey& key);
  void clear_replacements();
  
@@ -13,10 +13,10 @@ index cd32c87ae0..0168908796 100644
  void reload_replacement_directory(const std::filesystem::path& root, ReplacementGroup& group,
                                    ReplacementOptions options = {});
 diff --git a/lib/dolphin/gx/GXTexture.cpp b/lib/dolphin/gx/GXTexture.cpp
-index 37ba24ac2e..7cef52c476 100644
+index 04f97f5..2e1d70d 100644
 --- a/lib/dolphin/gx/GXTexture.cpp
 +++ b/lib/dolphin/gx/GXTexture.cpp
-@@ -86,7 +86,7 @@ void emit_loaded_texobj_metadata(const GXTexObj_& obj, GXTexMapID id) {
+@@ -85,7 +85,7 @@ void emit_loaded_texobj_metadata(const GXTexObj_& obj, GXTexMapID id) {
    GX_WRITE_U32(obj.height());
    GX_WRITE_U32(obj.format());
    GX_WRITE_U32(static_cast<u32>(obj.tlut));
@@ -27,7 +27,7 @@ index 37ba24ac2e..7cef52c476 100644
  }
 diff --git a/lib/gfx/blank_image.hpp b/lib/gfx/blank_image.hpp
 new file mode 100644
-index 0000000000..c0eb1c5fbb
+index 0000000..c0eb1c5
 --- /dev/null
 +++ b/lib/gfx/blank_image.hpp
 @@ -0,0 +1,14 @@
@@ -46,7 +46,7 @@ index 0000000000..c0eb1c5fbb
 +}
 +} // namespace aurora::gfx
 diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
-index eb39dbebe4..09b98e6e00 100644
+index eb39dbe..09b98e6 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
 @@ -45,6 +45,8 @@ struct TextureRef {
@@ -69,7 +69,7 @@ index eb39dbebe4..09b98e6e00 100644
    // Hacky workaround for an instances where incremental IDs are used for GXCopyTex, but the copy tex was invalidated
    // and the texture reference is still present.
 diff --git a/lib/gfx/texture_replacement.cpp b/lib/gfx/texture_replacement.cpp
-index 8a8215f08d..c4db6c5804 100644
+index dbbd99d..5413d7e 100644
 --- a/lib/gfx/texture_replacement.cpp
 +++ b/lib/gfx/texture_replacement.cpp
 @@ -1,4 +1,5 @@
@@ -78,15 +78,16 @@ index 8a8215f08d..c4db6c5804 100644
  #include "texture_replacement_name.hpp"
  
  #include "../fs_helper.hpp"
-@@ -129,6 +130,7 @@ std::vector<FinishedLoad> s_finishedLoads;
+@@ -124,7 +125,7 @@ std::vector<FinishedLoad> s_finishedLoads;
  std::vector<std::thread> s_loadThreads;
  bool s_loadStop = false;
  std::atomic_bool s_loadsFinished = false;
+-
 +std::atomic_bool s_blankRefused = false;
  
- absl::flat_hash_map<const GXTlutObj*, TlutMetadata> s_pendingTluts;
- std::array<TlutMetadata, MaxTluts> s_loadedTluts{};
-@@ -556,6 +558,10 @@ aurora::gfx::TextureHandle create_converted_texture_handle(const aurora::texture
+ int compare_ascii_ci(std::string_view lhs, std::string_view rhs) noexcept {
+   const size_t count = std::min(lhs.size(), rhs.size());
+@@ -626,6 +627,10 @@ aurora::gfx::TextureHandle create_converted_texture_handle(const aurora::texture
                                                            wgpu::TextureView{}, size, replacement.format,
                                                            replacement.mips, aurora::gfx::InvalidTextureFormat);
    handle->isReplacement = true;
@@ -97,7 +98,7 @@ index 8a8215f08d..c4db6c5804 100644
    aurora::gfx::write_texture(*handle, replacement.data);
    return handle;
  }
-@@ -1027,6 +1033,8 @@ void unregister_replacements(const ReplacementKey& key) {
+@@ -1093,6 +1098,8 @@ void unregister_replacements(const ReplacementKey& key) {
    clear_static_texture_cache();
  }
  
@@ -106,7 +107,7 @@ index 8a8215f08d..c4db6c5804 100644
  void clear_replacements() {
    std::lock_guard lk(s_registryMutex);
    clear_replacement_runtime_state_locked();
-@@ -1034,6 +1042,7 @@ void clear_replacements() {
+@@ -1136,6 +1143,7 @@ ReplacementRegistration register_virtual_replacement(std::string_view path, Virt
  }
  
  ReplacementGroup load_replacement_directory(const std::filesystem::path& root, ReplacementOptions options) {
@@ -114,8 +115,8 @@ index 8a8215f08d..c4db6c5804 100644
    ReplacementGroup group;
    if (root.empty() || !ensure_directory(root)) {
      return group;
-@@ -1154,11 +1163,9 @@ void load_tlut(const GXTlutObj* obj, uint32_t idx) noexcept {
-   };
+@@ -1223,11 +1231,9 @@ void shutdown() noexcept {
+   texture::clear_replacements();
  }
  
 -std::optional<TextureHandle> find_replacement(const GXTexObj_& obj, const GXTlutObj_* tlut,
@@ -129,7 +130,7 @@ index 8a8215f08d..c4db6c5804 100644
    collect_finished_loads_locked();
    if (s_entriesByKey.empty()) {
      return std::nullopt;
-@@ -1185,6 +1192,19 @@ std::optional<TextureHandle> find_replacement(const GXTexObj_& obj, const GXTlut
+@@ -1254,6 +1260,19 @@ std::optional<TextureHandle> find_replacement(const GXTexObj_& obj, const GXTlut
    return find_replacement_for_key_locked(*replacementKey, ticket);
  }
  
@@ -150,10 +151,10 @@ index 8a8215f08d..c4db6c5804 100644
  
  void dump_texture(const GXTexObj_& obj, const GXTlutObj_* tlut) noexcept {
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index a450848bce..0a047d6508 100644
+index 2d7ba5f..b23fba4 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -2719,11 +2719,12 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -2732,11 +2732,12 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
      pos += 4;
      slot.tlut = static_cast<GXTlut>(read_u32(data + pos, bigEndian));
      pos += 4;
@@ -168,7 +169,7 @@ index a450848bce..0a047d6508 100644
      slot.texObjId = read_u32(data + pos, bigEndian);
      pos += 4;
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index 02dc9d7ff4..f42a3eeed8 100644
+index 02dc9d7..f42a3ee 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
 @@ -106,12 +106,13 @@ struct GuestTextureKey {
@@ -195,10 +196,10 @@ index 02dc9d7ff4..f42a3eeed8 100644
    if (tlut != nullptr) {
      key.palette = xxh3_hash_s(tlut->data, static_cast<size_t>(tlut->numEntries) * sizeof(u16),
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index cecf5882f5..11f6b356d6 100644
+index cb5629a..66d42f1 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -1286,6 +1286,26 @@ TEST_F(GXFifoTest, LoadTexObj_EncodesSdkBpBurstAndAuroraMetadata) {
+@@ -1287,6 +1287,26 @@ TEST_F(GXFifoTest, LoadTexObj_EncodesSdkBpBurstAndAuroraMetadata) {
    EXPECT_EQ(slot.texDataVersion, 1u);
  }
  
@@ -226,7 +227,7 @@ index cecf5882f5..11f6b356d6 100644
    alignas(32) u8 image[64]{};
    GXTexObj obj{};
 diff --git a/tests/texture_replacement_name_test.cpp b/tests/texture_replacement_name_test.cpp
-index 600abd569b..1fd7aa3898 100644
+index 600abd5..1fd7aa3 100644
 --- a/tests/texture_replacement_name_test.cpp
 +++ b/tests/texture_replacement_name_test.cpp
 @@ -1,7 +1,10 @@

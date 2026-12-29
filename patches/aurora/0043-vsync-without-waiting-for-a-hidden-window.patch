@@ -1,21 +1,21 @@
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 0c3dda1cc1..80b1cfb748 100644
+index 9b84b6e..d6fc239 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -189,6 +189,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
- }
- )"sv;
+@@ -232,6 +232,8 @@ uint32_t viewport_extent(float value) noexcept {
+ 
+ bool vsync_enabled() noexcept { return g_vsyncEnabled.load(std::memory_order_acquire); }
  
 +/** Prefers Mailbox with and without vsync: it shows whole pictures, and a new one replaces the waiting one instead of
 + * queueing for a refresh that a hidden window may not get. */
- wgpu::PresentMode best_present_mode(bool vsync) {
-   const auto supports = [](const wgpu::PresentMode candidate) {
-     for (size_t i = 0; i < g_surfaceCapabilities.presentModeCount; ++i) {
-@@ -198,20 +200,12 @@ wgpu::PresentMode best_present_mode(bool vsync) {
+ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilities) noexcept {
+   const auto supports = [&capabilities](const wgpu::PresentMode candidate) {
+     for (size_t i = 0; i < capabilities.presentModeCount; ++i) {
+@@ -241,20 +243,12 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
      }
      return false;
    };
--  if (vsync) {
+-  if (vsync_enabled()) {
 -    if (supports(wgpu::PresentMode::FifoRelaxed)) {
 -      return wgpu::PresentMode::FifoRelaxed;
 -    }
@@ -32,8 +32,8 @@ index 0c3dda1cc1..80b1cfb748 100644
 +    return wgpu::PresentMode::Mailbox;
    }
 -  return wgpu::PresentMode::Fifo;
-+  const auto fallback = vsync ? wgpu::PresentMode::FifoRelaxed : wgpu::PresentMode::Immediate;
++  const auto fallback = vsync_enabled() ? wgpu::PresentMode::FifoRelaxed : wgpu::PresentMode::Immediate;
 +  return supports(fallback) ? fallback : wgpu::PresentMode::Fifo;
  }
  
- wgpu::TextureFormat to_linear(wgpu::TextureFormat format) {
+ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool multisampled) {

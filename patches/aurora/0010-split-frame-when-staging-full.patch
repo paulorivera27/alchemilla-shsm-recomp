@@ -1,119 +1,40 @@
---- a/lib/gx/command_processor.cpp
-+++ b/lib/gx/command_processor.cpp
-@@ -1828,6 +1828,41 @@
-   return std::min(array.size, std::max(requiredSize, array.cachedRange.size * 2));
- }
+diff --git a/include/aurora/gfx.hpp b/include/aurora/gfx.hpp
+index ac5e499..5b00a82 100644
+--- a/include/aurora/gfx.hpp
++++ b/include/aurora/gfx.hpp
+@@ -113,7 +113,8 @@ void unregister_encoder_task_type(EncoderTaskId type) noexcept;
+ bool push_encoder_task(EncoderTaskId type, const void* payload, size_t payloadSize);
  
-+/** Storage bytes the vertex arrays the next draw must upload take at the sizes it reads, alignment included. */
-+static uint64_t required_array_bytes(const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
-+  uint64_t bytes = 0;
-+  for (int i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
-+    if ((g_gxState.vtxDesc[i] == GX_INDEX8 || g_gxState.vtxDesc[i] == GX_INDEX16) && !array_cache_hit(i, arraySizes)) {
-+      bytes += std::min(g_gxState.arrays[i].size, arraySizes[i]) + static_cast<uint64_t>(gfx::storage_alignment());
-+    }
-+  }
-+  return bytes;
-+}
-+
-+/** Staging bytes a draw needs: its vertices, up to `maxIndices` indices, the vertex arrays it must upload and one
-+ * uniform block. */
-+static gfx::StagingDemand draw_demand(u32 vtxBytes, u32 maxIndices, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
-+  gfx::StagingDemand demand{
-+      .verts = vtxBytes + 4ull,
-+      .uniforms = gx::MaxUniformSize + static_cast<uint64_t>(gfx::uniform_alignment()),
-+      .indices = maxIndices * static_cast<uint64_t>(sizeof(u16)) + 4,
-+      .storage = required_array_bytes(arraySizes),
-+  };
-+  return demand;
-+}
-+
-+/** Makes staging room for a draw, splitting the frame when the current buffers are full; false drops the draw. */
-+static bool reserve_draw(u32 vtxBytes, u32 maxIndices, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
-+  if (gfx::staging_has_room(draw_demand(vtxBytes, maxIndices, arraySizes))) {
-+    return true;
-+  }
-+  if (gfx::split_staging_frame() && gfx::staging_has_room(draw_demand(vtxBytes, maxIndices, arraySizes))) {
-+    return true;
-+  }
-+  gfx::note_dropped_draw();
-+  return false;
-+}
-+
- // Draw command handler - parses vertices inline and caches results
- static ByteBuffer handle_draw_idx_buf;
+ /// Append transient data to the shared per-frame streaming buffers. Returned
+-/// ranges are valid for the current frame only. Returns an empty Range (with a
++/// ranges are valid for the current frame only, and only until the frame is
++/// split, which happens when a draw no longer fits in these buffers. Returns an empty Range (with a
+ /// warning) outside an active recording frame.
+ Range push_verts(const uint8_t* data, size_t length, size_t alignment);
+ Range push_indices(const uint8_t* data, size_t length, size_t alignment);
+@@ -134,7 +135,8 @@ struct ResolvedTargets {
+ };
  
-@@ -1853,6 +1888,12 @@
-       ++gfx::g_cleanIndexedDrawCount;
-     }
-   }
-+  const auto* mergeCandidate = !g_gxState.stateDirty && !indexed ? gfx::get_last_draw_command<DrawData>() : nullptr;
-+  const u32 mergedVtxCount = mergeCandidate != nullptr ? mergeCandidate->vtxCount : 0;
-+  if (!reserve_draw(totalVtxBytes, 3u * (vtxCount + mergedVtxCount), arraySizes)) {
-+    pos += totalVtxBytes;
-+    return;
-+  }
-   auto* lastDraw = !g_gxState.stateDirty && !indexed ? gfx::get_last_draw_command<DrawData>() : nullptr;
-   const bool canMerge = lastDraw != nullptr && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS &&
-                         lastDraw->instanceCount == 1;
-@@ -1933,6 +1974,7 @@
-                          u32 numIndices, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
-   // Build pipeline, bind groups, and push draw command
-   BindGroupRanges ranges{};
-+  uint64_t pendingArrayBytes = required_array_bytes(arraySizes);
-   for (int i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
-     if (g_gxState.vtxDesc[i] != GX_INDEX8 && g_gxState.vtxDesc[i] != GX_INDEX16) {
-       continue;
-@@ -1941,7 +1983,13 @@
-     if (array_cache_hit(i, arraySizes)) {
-       ranges.vaRanges[i - GX_VA_POS] = array.cachedRange;
-     } else {
--      const u32 uploadSize = array_upload_size(i, arraySizes);
-+      const u32 requiredSize = std::min(array.size, arraySizes[i]);
-+      const uint64_t alignment = gfx::storage_alignment();
-+      pendingArrayBytes -= requiredSize + alignment;
-+      u32 uploadSize = array_upload_size(i, arraySizes);
-+      if (!gfx::storage_has_room(uploadSize + alignment + pendingArrayBytes)) {
-+        uploadSize = requiredSize;
-+      }
-       if (array.cachedRange.size > 0) {
-         gfx::g_storageRegrowBytes += uploadSize;
-       }
-@@ -2198,7 +2246,7 @@
-     const u32 idxBytes = indexCount * static_cast<u32>(sizeof(u16));
-     CHECK(pos + idxBytes <= size, "GX_AURORA_DRAW_INDEXED index data overrun");
-     // Index data is always host-endian; push it to the GPU buffer as-is
--    const gfx::Range idxRange = gfx::push_indices(data + pos, idxBytes, 4);
-+    const u8* idxData = data + pos;
-     pos += idxBytes;
-     u32 vtxSize;
-     if (g_gxState.lastVtxFmt == fmt) {
-@@ -2210,11 +2258,12 @@
-     CHECK(pos + totalVtxBytes <= size, "GX_AURORA_DRAW_INDEXED vertex data overrun");
-     std::array<u32, GX_VA_MAX_ATTR> arraySizes;
-     calculate_indexed_array_sizes(fmt, vtxCount, data + pos, bigEndian, arraySizes);
--    const gfx::Range vertRange = gfx::push_verts(data + pos, totalVtxBytes, 4);
--    pos += totalVtxBytes;
--    if (indexCount != 0) {
-+    if (indexCount != 0 && reserve_draw(totalVtxBytes, indexCount, arraySizes)) {
-+      const gfx::Range idxRange = gfx::push_indices(idxData, idxBytes, 4);
-+      const gfx::Range vertRange = gfx::push_verts(data + pos, totalVtxBytes, 4);
-       push_gx_draw(prim, fmt, vtxCount, vertRange, idxRange, indexCount, arraySizes);
-     }
-+    pos += totalVtxBytes;
-   } else if (subCmd == GX_AURORA_DEBUG_GROUP_PUSH) {
-     auto label = read_string(data, pos, size, bigEndian);
-     gfx::push_debug_group(std::move(label));
+ /// Snapshots the current pass targets into pooled textures (valid for the
+-/// current frame), then: on the EFB, continues rendering on a fresh EFB pass
++/// current frame, or until its second split when draws no longer fit in the
++/// streaming buffers), then: on the EFB, continues rendering on a fresh EFB pass
+ /// (GXCopyTex semantics); in an offscreen pass created by create_pass, ends it
+ /// and restores the suspended EFB pass (GXRestoreFrameBuffer semantics).
+ /// Requesting neither color nor depth is a plain pass break (or offscreen
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+index 3715aa5..ca0db96 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -23,6 +23,7 @@
- 
+@@ -25,6 +25,7 @@
+ #include <array>
  #include <atomic>
  #include <chrono>
 +#include <cstdlib>
  #include <deque>
  #include <mutex>
  #include <optional>
-@@ -167,6 +168,14 @@
+@@ -229,6 +230,14 @@ uint64_t g_storageRegrowBytes = 0;
  uint32_t g_createdTextureCount = 0;
  static size_t g_peakStorageSize = 0;
  static size_t g_peakUniformSize = 0;
@@ -128,7 +49,7 @@
  static uint32_t g_peakTextureCount = 0;
  
  using CommandList = std::vector<Command>;
-@@ -1184,9 +1193,8 @@
+@@ -1619,9 +1628,8 @@ static std::optional<size_t> acquire_mapped_staging_buffer() {
    }
  }
  
@@ -140,7 +61,7 @@
    const size_t frameSlot = acquire_frame_slot();
    const auto stagingSlot = acquire_mapped_staging_buffer();
    if (!stagingSlot) {
-@@ -1225,6 +1233,22 @@
+@@ -1661,6 +1669,22 @@ bool begin_frame() {
    g_cleanIndexedDrawCount = 0;
    g_storageRegrowBytes = 0;
    g_createdTextureCount = 0;
@@ -163,7 +84,7 @@
    g_suspendedEfbPass.reset();
  
    current_render_passes().emplace_back();
-@@ -1240,11 +1264,6 @@
+@@ -1676,11 +1700,6 @@ bool begin_frame() {
    push_command(CommandType::SetViewport, Command::Data{.setViewport = g_cachedViewport});
    push_command(CommandType::SetScissor, Command::Data{.setScissor = g_cachedScissor});
    begin_pipeline_frame();
@@ -175,7 +96,7 @@
    g_cpuFrameStart = PresentClock::now();
    return true;
  }
-@@ -1266,19 +1285,19 @@
+@@ -1701,19 +1720,19 @@ void finish() {
    }
  }
  
@@ -183,8 +104,8 @@
 +/** Closes the recording packet and queues its submission; `endOfFrame` also ends the frame. */
 +static void end_packet(EndFrameCallback callback, bool endOfFrame) {
    ZoneScoped;
--  ASSERT(!g_inOffscreen, "end_frame called while offscreen rendering is active");
-   ASSERT(g_currentRenderPass == UINT32_MAX, "end_frame called before finish finalized the current render pass");
+-  AURORA_ASSERT(!g_inOffscreen, "end_frame called while offscreen rendering is active");
+   AURORA_ASSERT(g_currentRenderPass == UINT32_MAX, "end_frame called before finish finalized the current render pass");
 -  if (g_cpuFrameStart.time_since_epoch().count() != 0) {
 +  if (endOfFrame && g_cpuFrameStart.time_since_epoch().count() != 0) {
      const auto cpuFrameTime = PresentClock::now() - g_cpuFrameStart;
@@ -200,7 +121,7 @@
    frame.stats.lastVertSize = frame.verts.size();
    frame.stats.lastUniformSize = frame.uniforms.size();
    frame.stats.lastIndexSize = frame.indices.size();
-@@ -1304,38 +1323,43 @@
+@@ -1739,25 +1758,28 @@ void end_frame(EndFrameCallback callback) {
    for (auto& array : gx::g_gxState.arrays) {
      array.cachedRange = {};
    }
@@ -234,8 +155,9 @@
      auto& packet = g_framePackets[frameSlot];
      g_stagingBuffers[stagingSlot].Unmap();
      s_mappingStates[stagingSlot].store(BufferMapState::Unmapped, std::memory_order_release);
-     auto encoder = std::move(packet.encoder);
+@@ -1765,13 +1787,15 @@ void end_frame(EndFrameCallback callback) {
      const auto stats = packet.stats;
+     auto afterSubmitCallbacks = std::move(packet.afterSubmitCallbacks);
      packet = {};
 -    g_stats.drawCallCount = stats.drawCallCount;
 -    g_stats.mergedDrawCallCount = stats.mergedDrawCallCount;
@@ -254,9 +176,9 @@
 +      g_stats.lastTextureUploadSize = stats.lastTextureUploadSize;
 +    }
      if (callback) {
-       callback(encoder);
+       callback(encoder, std::move(afterSubmitCallbacks));
      }
-@@ -1346,6 +1370,116 @@
+@@ -1782,6 +1806,117 @@ void end_frame(EndFrameCallback callback) {
    });
  }
  
@@ -335,10 +257,8 @@
 +      .clearDepth = false,
 +      .hasDepth = active.hasDepth,
 +      .hasStencil = active.hasStencil,
-+      .observable = active.observable,
 +  };
 +  next.commands.reserve(128);
-+  active.observable = true;
 +  active.colorStoreOp = wgpu::StoreOp::Store;
 +  active.depthStoreOp = wgpu::StoreOp::Store;
 +  if (active.hasStencil) {
@@ -348,11 +268,14 @@
 +  enqueue_pass(frame, g_recordingFrameSlot, g_currentRenderPass);
 +  g_currentRenderPass = UINT32_MAX;
 +  end_packet(
-+      [](wgpu::CommandEncoder& encoder) {
++      [](wgpu::CommandEncoder& encoder, std::vector<AfterSubmitCallback> afterSubmitCallbacks) {
 +        webgpu::gpu_prof::frame_end(encoder);
 +        const wgpu::CommandBufferDescriptor descriptor{.label = "Split frame command buffer"};
 +        const auto buffer = encoder.Finish(&descriptor);
 +        webgpu::g_queue.Submit(1, &buffer);
++        for (auto& afterSubmit : afterSubmitCallbacks) {
++          afterSubmit();
++        }
 +        webgpu::gpu_prof::after_submit();
 +      },
 +      false);
@@ -373,7 +296,7 @@
  uint32_t current_frame() noexcept { return g_frameIndex; }
  
  static void expire_cached_bind_groups() {
-@@ -1787,6 +1921,8 @@
+@@ -2367,6 +2502,8 @@ wgpu::Sampler sampler_ref(const wgpu::SamplerDescriptor& descriptor) {
  }
  
  uint32_t align_uniform(uint32_t value) { return AURORA_ALIGN(value, g_cachedLimits.minUniformBufferOffsetAlignment); }
@@ -382,9 +305,11 @@
  
  void insert_debug_marker(std::string label) {
  #if defined(AURORA_GFX_DEBUG_GROUPS)
+diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
+index 20ac0c6..c47ca8b 100644
 --- a/lib/gfx/common.hpp
 +++ b/lib/gfx/common.hpp
-@@ -197,6 +197,28 @@
+@@ -198,6 +198,28 @@ extern wgpu::BindGroup g_staticBindGroup;
  extern wgpu::BindGroupLayout g_uniformBindGroupLayout;
  extern wgpu::BindGroup g_uniformBindGroup;
  
@@ -413,3 +338,110 @@
  using BindGroupRef = HashType;
  using PipelineRef = HashType;
  using SamplerRef = HashType;
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index c082e65..7c0ed5d 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -1829,6 +1829,41 @@ static u32 array_upload_size(int attr, const std::array<u32, GX_VA_MAX_ATTR>& ar
+   return std::min(array.size, std::max(requiredSize, array.cachedRange.size * 2));
+ }
+ 
++/** Storage bytes the vertex arrays the next draw must upload take at the sizes it reads, alignment included. */
++static uint64_t required_array_bytes(const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
++  uint64_t bytes = 0;
++  for (int i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
++    if ((g_gxState.vtxDesc[i] == GX_INDEX8 || g_gxState.vtxDesc[i] == GX_INDEX16) && !array_cache_hit(i, arraySizes)) {
++      bytes += std::min(g_gxState.arrays[i].size, arraySizes[i]) + static_cast<uint64_t>(gfx::storage_alignment());
++    }
++  }
++  return bytes;
++}
++
++/** Staging bytes a draw needs: its vertices, up to `maxIndices` indices, the vertex arrays it must upload and one
++ * uniform block. */
++static gfx::StagingDemand draw_demand(u32 vtxBytes, u32 maxIndices, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
++  gfx::StagingDemand demand{
++      .verts = vtxBytes + 4ull,
++      .uniforms = gx::MaxUniformSize + static_cast<uint64_t>(gfx::uniform_alignment()),
++      .indices = maxIndices * static_cast<uint64_t>(sizeof(u16)) + 4,
++      .storage = required_array_bytes(arraySizes),
++  };
++  return demand;
++}
++
++/** Makes staging room for a draw, splitting the frame when the current buffers are full; false drops the draw. */
++static bool reserve_draw(u32 vtxBytes, u32 maxIndices, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
++  if (gfx::staging_has_room(draw_demand(vtxBytes, maxIndices, arraySizes))) {
++    return true;
++  }
++  if (gfx::split_staging_frame() && gfx::staging_has_room(draw_demand(vtxBytes, maxIndices, arraySizes))) {
++    return true;
++  }
++  gfx::note_dropped_draw();
++  return false;
++}
++
+ // Draw command handler - parses vertices inline and caches results
+ static ByteBuffer handle_draw_idx_buf;
+ 
+@@ -1854,6 +1889,12 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+       ++gfx::g_cleanIndexedDrawCount;
+     }
+   }
++  const auto* mergeCandidate = !g_gxState.stateDirty && !indexed ? gfx::get_last_draw_command<DrawData>() : nullptr;
++  const u32 mergedVtxCount = mergeCandidate != nullptr ? mergeCandidate->vtxCount : 0;
++  if (!reserve_draw(totalVtxBytes, 3u * (vtxCount + mergedVtxCount), arraySizes)) {
++    pos += totalVtxBytes;
++    return;
++  }
+   auto* lastDraw = !g_gxState.stateDirty && !indexed ? gfx::get_last_draw_command<DrawData>() : nullptr;
+   const bool canMerge = lastDraw != nullptr && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS &&
+                         lastDraw->instanceCount == 1;
+@@ -1934,6 +1975,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+                          u32 numIndices, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
+   // Build pipeline, bind groups, and push draw command
+   BindGroupRanges ranges{};
++  uint64_t pendingArrayBytes = required_array_bytes(arraySizes);
+   for (int i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
+     if (g_gxState.vtxDesc[i] != GX_INDEX8 && g_gxState.vtxDesc[i] != GX_INDEX16) {
+       continue;
+@@ -1942,7 +1984,13 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+     if (array_cache_hit(i, arraySizes)) {
+       ranges.vaRanges[i - GX_VA_POS] = array.cachedRange;
+     } else {
+-      const u32 uploadSize = array_upload_size(i, arraySizes);
++      const u32 requiredSize = std::min(array.size, arraySizes[i]);
++      const uint64_t alignment = gfx::storage_alignment();
++      pendingArrayBytes -= requiredSize + alignment;
++      u32 uploadSize = array_upload_size(i, arraySizes);
++      if (!gfx::storage_has_room(uploadSize + alignment + pendingArrayBytes)) {
++        uploadSize = requiredSize;
++      }
+       if (array.cachedRange.size > 0) {
+         gfx::g_storageRegrowBytes += uploadSize;
+       }
+@@ -2209,7 +2257,7 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+     const u32 idxBytes = indexCount * static_cast<u32>(sizeof(u16));
+     CHECK(pos + idxBytes <= size, "GX_AURORA_DRAW_INDEXED index data overrun");
+     // Index data is always host-endian; push it to the GPU buffer as-is
+-    const gfx::Range idxRange = gfx::push_indices(data + pos, idxBytes, 4);
++    const u8* idxData = data + pos;
+     pos += idxBytes;
+     u32 vtxSize;
+     if (g_gxState.lastVtxFmt == fmt) {
+@@ -2221,11 +2269,12 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+     CHECK(pos + totalVtxBytes <= size, "GX_AURORA_DRAW_INDEXED vertex data overrun");
+     std::array<u32, GX_VA_MAX_ATTR> arraySizes;
+     calculate_indexed_array_sizes(fmt, vtxCount, data + pos, bigEndian, arraySizes);
+-    const gfx::Range vertRange = gfx::push_verts(data + pos, totalVtxBytes, 4);
+-    pos += totalVtxBytes;
+-    if (indexCount != 0) {
++    if (indexCount != 0 && reserve_draw(totalVtxBytes, indexCount, arraySizes)) {
++      const gfx::Range idxRange = gfx::push_indices(idxData, idxBytes, 4);
++      const gfx::Range vertRange = gfx::push_verts(data + pos, totalVtxBytes, 4);
+       push_gx_draw(prim, fmt, vtxCount, vertRange, idxRange, indexCount, arraySizes);
+     }
++    pos += totalVtxBytes;
+   } else if (subCmd == GX_AURORA_DEBUG_GROUP_PUSH) {
+     auto label = read_string(data, pos, size, bigEndian);
+     gfx::push_debug_group(std::move(label));

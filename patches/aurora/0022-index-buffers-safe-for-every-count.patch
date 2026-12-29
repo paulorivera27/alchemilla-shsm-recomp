@@ -1,5 +1,5 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 0a2d677b6b..f59136f028 100644
+index 5b4ee9b..c0ec963 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
 @@ -8,6 +8,7 @@
@@ -105,7 +105,7 @@ index 0a2d677b6b..f59136f028 100644
  }
  
  // GX FIFO opcodes - use CP_ prefix to avoid clashing with GXCommandList.h macros
-@@ -2196,12 +2143,62 @@ void set_draw_log(bool on, u32 readCopy) noexcept {
+@@ -2197,12 +2144,62 @@ void set_draw_log(bool on, u32 readCopy) noexcept {
    s_drawLogCopies = 0;
  }
  
@@ -173,7 +173,7 @@ index 0a2d677b6b..f59136f028 100644
  }
  
  static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* data, u32& pos, u32 size, bool bigEndian) {
-@@ -2218,12 +2215,17 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -2219,12 +2216,17 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
    if (pos + totalVtxBytes > size)
      UNLIKELY { handle_draw_overrun(totalVtxBytes, data, pos, size); }
  
@@ -192,7 +192,7 @@ index 0a2d677b6b..f59136f028 100644
  
    std::array<u32, GX_VA_MAX_ATTR> arraySizes;
    calculate_indexed_array_sizes(fmt, vtxCount, data + pos, bigEndian, arraySizes);
-@@ -2237,13 +2239,25 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -2238,13 +2240,25 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
    }
    const auto* mergeCandidate = !g_gxState.stateDirty && !indexed ? gfx::get_last_draw_command<DrawData>() : nullptr;
    const u32 mergedVtxCount = mergeCandidate != nullptr ? mergeCandidate->vtxCount : 0;
@@ -221,7 +221,7 @@ index 0a2d677b6b..f59136f028 100644
  
    // Push raw vertex data to buffer. Merged draws must remain byte-contiguous with the previous range.
    gfx::Range vertRange = gfx::push_verts(data + pos, totalVtxBytes, canMerge ? 0 : 4);
-@@ -2255,7 +2269,9 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -2256,7 +2270,9 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
      u32 numIndices = 0;
      gfx::Range idxRange;
      const bool hadIndexRange = lastDraw->idxRange.size != 0;
@@ -232,7 +232,7 @@ index 0a2d677b6b..f59136f028 100644
        // Generate triangle index buffer for previous draw
        lastDraw->indexCount = prepare_idx_buffer(handle_draw_idx_buf, GX_TRIANGLES, 0, lastDraw->vtxCount);
      }
-@@ -2360,6 +2376,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -2361,6 +2377,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
    const auto bindGroups = build_bind_groups(info);
    const auto pipeline = gfx::pipeline_ref(config);
  
@@ -241,7 +241,7 @@ index 0a2d677b6b..f59136f028 100644
    if (prim == GX_LINES) {
      instanceCount = vtxCount / 2;
 diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
-index a6bd653d5f..ebc15af62d 100644
+index a6bd653..ebc15af 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
 @@ -93,6 +93,30 @@ void drain();
@@ -277,7 +277,7 @@ index a6bd653d5f..ebc15af62d 100644
  
 diff --git a/lib/gx/primitive_indices.hpp b/lib/gx/primitive_indices.hpp
 new file mode 100644
-index 0000000000..44950cddf1
+index 0000000..44950cd
 --- /dev/null
 +++ b/lib/gx/primitive_indices.hpp
 @@ -0,0 +1,141 @@

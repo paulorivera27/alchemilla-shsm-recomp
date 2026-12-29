@@ -1,7 +1,8 @@
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
+index edf3b9d..a8f627f 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -29,6 +29,41 @@
+@@ -29,6 +29,41 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
    const auto scaledHeight = std::max<u32>(static_cast<u32>(std::lround(static_cast<float>(logicalHeight) * scaleY)), 1);
    return {scaledWidth, scaledHeight};
  }
@@ -43,7 +44,7 @@ diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
  } // namespace
  
  namespace aurora::gx {
-@@ -83,13 +118,12 @@
+@@ -83,13 +118,12 @@ static void resolve_copy(const gfx::TextureHandle& texture, const gfx::ClipRect&
  }
  
  /**
@@ -62,7 +63,7 @@ diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
    ++outer.revision;
    const GXState::CopyTextureKey key{
        .dest = dest,
-@@ -106,9 +140,14 @@
+@@ -106,9 +140,14 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
    const auto rect = map_logical_scissor(g_gxState.texCopySrc);
    const auto [dstWidth, dstHeight] = scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
    const auto texCopyFmt = g_gxState.texCopyFmt;
@@ -78,7 +79,7 @@ diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
      return;
    }
  
-@@ -138,7 +177,7 @@
+@@ -138,7 +177,7 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
    handle.height = g_gxState.texCopyDstHeight;
    handle.format = texCopyFmt;
    handle.stride = g_gxState.texCopyStride;

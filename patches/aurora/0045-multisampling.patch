@@ -1,5 +1,5 @@
 diff --git a/include/aurora/gfx.h b/include/aurora/gfx.h
-index da803ff887..cd00d8f4a0 100644
+index da803ff..cd00d8f 100644
 --- a/include/aurora/gfx.h
 +++ b/include/aurora/gfx.h
 @@ -35,6 +35,12 @@ typedef struct {
@@ -16,7 +16,7 @@ index da803ff887..cd00d8f4a0 100644
   * Totals of the last ended frame, summed over every packet of it (a frame split for staging room has several):
   * draws, textures created, texture upload bytes and guest texel bytes hashed. Published by aurora_end_frame; read on
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index c8932974b9..ed733df3fd 100644
+index 3e6be37..9250068 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
 @@ -103,6 +103,7 @@ static void resolve_copy(const gfx::TextureHandle& texture, const gfx::ClipRect&
@@ -28,10 +28,10 @@ index c8932974b9..ed733df3fd 100644
              .clearAlpha = true,
              .clearDepth = false,
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index f0db01284d..6d1a70c084 100644
+index b67f7d2..642bc20 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -1712,9 +1712,6 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+@@ -2155,9 +2155,6 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
      const bool needsScaling = dstWidth != static_cast<uint32_t>(passInfo.resolveRect.width) ||
                                dstHeight != static_cast<uint32_t>(passInfo.resolveRect.height);
      const bool isDepth = gx::is_depth_format(passInfo.resolveFormat);
@@ -41,7 +41,7 @@ index f0db01284d..6d1a70c084 100644
      const tex_copy_conv::ConvRequest convReq{
          .fmt = passInfo.resolveFormat,
          .srcView = isDepth ? passInfo.copySourceDepthView : passInfo.copySourceView,
-@@ -1722,6 +1719,7 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+@@ -2165,6 +2162,7 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
          .dst = passInfo.resolveTarget,
          .sampleFilter = needsScaling ? tex_copy_conv::SampleFilter::Linear : tex_copy_conv::SampleFilter::Nearest,
          .dstRect = dstRect,
@@ -50,7 +50,7 @@ index f0db01284d..6d1a70c084 100644
      if (needsConversion) {
        tex_copy_conv::run(cmd, convReq);
 diff --git a/lib/gfx/depth_peek.cpp b/lib/gfx/depth_peek.cpp
-index e7a6a1a163..991356660b 100644
+index d50c636..6045bf2 100644
 --- a/lib/gfx/depth_peek.cpp
 +++ b/lib/gfx/depth_peek.cpp
 @@ -364,7 +364,7 @@ void encode_frame_snapshot(const wgpu::CommandEncoder& cmd, const wgpu::TextureV
@@ -63,7 +63,7 @@ index e7a6a1a163..991356660b 100644
  
    const Params params = make_params(sourceSize, dstSize);
 diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
-index e6647cc235..1a2dccebf8 100644
+index e6647cc..1a2dcce 100644
 --- a/lib/gfx/pipeline_cache.cpp
 +++ b/lib/gfx/pipeline_cache.cpp
 @@ -78,6 +78,7 @@ static std::deque<PendingPipeline> g_pipelineQueue;
@@ -99,10 +99,10 @@ index e6647cc235..1a2dccebf8 100644
    }
  
 diff --git a/lib/gfx/tex_copy_conv.cpp b/lib/gfx/tex_copy_conv.cpp
-index 835484ce21..ecbe1a44bf 100644
+index 8ee5e26..317fe6f 100644
 --- a/lib/gfx/tex_copy_conv.cpp
 +++ b/lib/gfx/tex_copy_conv.cpp
-@@ -337,6 +337,8 @@ static constexpr std::array DepthConvPipelines{
+@@ -376,6 +376,8 @@ static constexpr std::array DepthConvPipelines{
  
  static wgpu::BindGroupLayout g_bindGroupLayout;
  static wgpu::BindGroupLayout g_depthBindGroupLayout;
@@ -111,7 +111,7 @@ index 835484ce21..ecbe1a44bf 100644
  static wgpu::Sampler g_nearestSampler;
  static wgpu::Sampler g_linearSampler;
  static absl::flat_hash_map<GXTexFmt, wgpu::RenderPipeline> g_pipelines;
-@@ -454,6 +456,15 @@ void initialize() {
+@@ -562,6 +564,15 @@ void initialize() {
    };
    g_depthBindGroupLayout = g_device.CreateBindGroupLayout(&depthBindGroupLayoutDescriptor);
  
@@ -127,7 +127,7 @@ index 835484ce21..ecbe1a44bf 100644
    g_blitPipeline = create_pipeline(
        {GX_TF_RGBA8, FragPassthrough, webgpu::g_graphicsConfig.surfaceConfiguration.format, "TexCopyConv Blit"},
        ShaderPreamble, g_bindGroupLayout);
-@@ -465,8 +476,14 @@ void initialize() {
+@@ -573,8 +584,14 @@ void initialize() {
    }
    // Skip depth copies in compatibility mode
    if (webgpu::g_hasCoreFeatures) {
@@ -142,7 +142,7 @@ index 835484ce21..ecbe1a44bf 100644
        if (conv.outputFormat != to_wgpu(conv.fmt)) {
          Log.fatal("Output format mismatch for {}", conv.fmt);
        }
-@@ -490,9 +507,11 @@ void initialize() {
+@@ -604,9 +621,11 @@ void initialize() {
  
  void shutdown() {
    g_pipelines.clear();
@@ -153,8 +153,8 @@ index 835484ce21..ecbe1a44bf 100644
 +  g_multisampledDepthBindGroupLayout = {};
    g_nearestSampler = {};
    g_linearSampler = {};
- }
-@@ -520,7 +539,7 @@ static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, con
+   g_depthSnapshotBindGroupLayout = {};
+@@ -638,7 +657,7 @@ static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, con
          },
      };
      const wgpu::BindGroupDescriptor bindGroupDescriptor{
@@ -163,7 +163,7 @@ index 835484ce21..ecbe1a44bf 100644
          .entryCount = bindGroupEntries.size(),
          .entries = bindGroupEntries.data(),
      };
-@@ -579,8 +598,10 @@ static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, con
+@@ -697,8 +716,10 @@ static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, con
  }
  
  void run(const wgpu::CommandEncoder& cmd, const ConvRequest& req) {
@@ -177,7 +177,7 @@ index 835484ce21..ecbe1a44bf 100644
    }
    execute(cmd, req, it->second);
 diff --git a/lib/gfx/tex_copy_conv.hpp b/lib/gfx/tex_copy_conv.hpp
-index c950cfe0e0..555d59c7e1 100644
+index 98e58c6..c6f7a23 100644
 --- a/lib/gfx/tex_copy_conv.hpp
 +++ b/lib/gfx/tex_copy_conv.hpp
 @@ -18,6 +18,7 @@ struct ConvRequest {
@@ -189,10 +189,10 @@ index c950cfe0e0..555d59c7e1 100644
  
  bool needs_conversion(GXTexFmt fmt);
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 495e5aa4d7..d1b2046c8c 100644
+index bb0e3da..acdf32d 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -52,6 +52,7 @@ TextureWithSampler g_depthBuffer;
+@@ -53,6 +53,7 @@ TextureWithSampler g_depthBuffer;
  // EFB -> XFB copy pipeline
  static wgpu::BindGroupLayout g_CopyBindGroupLayout;
  wgpu::RenderPipeline g_CopyPipeline;
@@ -200,7 +200,7 @@ index 495e5aa4d7..d1b2046c8c 100644
  wgpu::RenderPipeline g_CopyPremultipliedAlphaPipeline;
  wgpu::BindGroup g_CopyBindGroup;
  static AuroraSampler g_Resampler = SAMPLER_BILINEAR;
-@@ -491,7 +492,7 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
+@@ -495,7 +496,7 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
    auto pipelineLayout = g_device.CreatePipelineLayout(&layoutDescriptor);
  
    const auto make_copy_pipeline = [&](const char* label, const char* fragmentEntryPoint,
@@ -209,7 +209,7 @@ index 495e5aa4d7..d1b2046c8c 100644
      const std::array colorTargets{wgpu::ColorTargetState{
          .format = g_graphicsConfig.surfaceConfiguration.format,
          .blend = blend,
-@@ -517,14 +518,15 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
+@@ -521,14 +522,15 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
              },
          .multisample =
              wgpu::MultisampleState{
@@ -227,7 +227,7 @@ index 495e5aa4d7..d1b2046c8c 100644
  
    const wgpu::BlendState premultipliedAlphaBlend{
        .color =
-@@ -541,7 +543,7 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
+@@ -545,7 +547,7 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
            },
    };
    g_CopyPremultipliedAlphaPipeline =
@@ -236,7 +236,7 @@ index 495e5aa4d7..d1b2046c8c 100644
  }
  
  void create_resample_pipeline() {
-@@ -1047,7 +1049,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -1043,7 +1045,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
                .presentMode = presentMode,
            },
        .depthFormat = wgpu::TextureFormat::Depth32Float,
@@ -245,7 +245,7 @@ index 495e5aa4d7..d1b2046c8c 100644
        .textureAnisotropy = g_config.maxTextureAnisotropy,
    };
    create_copy_pipeline();
-@@ -1064,6 +1066,7 @@ void shutdown() {
+@@ -1060,6 +1062,7 @@ void shutdown() {
    gpu_prof::shutdown();
    g_CopyBindGroupLayout = {};
    g_CopyPipeline = {};
@@ -253,7 +253,7 @@ index 495e5aa4d7..d1b2046c8c 100644
    g_CopyPremultipliedAlphaPipeline = {};
    g_CopyBindGroup = {};
    g_ResampleBindGroupLayout = {};
-@@ -1091,13 +1094,14 @@ void release_surface() noexcept {
+@@ -1087,13 +1090,14 @@ void release_surface() noexcept {
    }
  }
  
@@ -269,7 +269,7 @@ index 495e5aa4d7..d1b2046c8c 100644
            .loadOp = wgpu::LoadOp::Clear,
            .storeOp = wgpu::StoreOp::Store,
        },
-@@ -1108,7 +1112,7 @@ static void carry_picture_over(const TextureWithSampler& source) {
+@@ -1104,7 +1108,7 @@ static void carry_picture_over(const TextureWithSampler& source) {
        .colorAttachments = attachments.data(),
    };
    const auto pass = encoder.BeginRenderPass(&renderPassDescriptor);
@@ -278,7 +278,7 @@ index 495e5aa4d7..d1b2046c8c 100644
    pass.SetBindGroup(0, create_copy_bind_group(source), 0, nullptr);
    pass.Draw(3);
    pass.End();
-@@ -1116,8 +1120,10 @@ static void carry_picture_over(const TextureWithSampler& source) {
+@@ -1112,8 +1116,10 @@ static void carry_picture_over(const TextureWithSampler& source) {
    g_queue.Submit(1, &buffer);
  }
  
@@ -291,7 +291,7 @@ index 495e5aa4d7..d1b2046c8c 100644
  static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight,
                                        bool force) {
    if (!g_surface || !g_device || width == 0 || height == 0 || nativeHeight == 0 || nativeWidth == 0) {
-@@ -1126,7 +1132,9 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1122,7 +1128,9 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
    const uint32_t targetHeight = vi::target_rows(height, vi::configured_fb_size().y);
    const bool surfaceChanged = g_graphicsConfig.surfaceConfiguration.width != nativeWidth ||
                                g_graphicsConfig.surfaceConfiguration.height != nativeHeight;
@@ -302,7 +302,7 @@ index 495e5aa4d7..d1b2046c8c 100644
                                    present_source().size.height != height ||
                                    g_frameBuffer.format != g_graphicsConfig.surfaceConfiguration.format;
    if (!force && !surfaceChanged && !frameBufferChanged) {
-@@ -1146,12 +1154,15 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1142,12 +1150,15 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
    gx::clear_copy_texture_cache();
    gfx::clear_caches();
    const TextureWithSampler previous = single_sampled_frame_buffer();
@@ -319,7 +319,7 @@ index 495e5aa4d7..d1b2046c8c 100644
      carry_picture_over(previous);
    }
  }
-@@ -1194,6 +1205,11 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uin
+@@ -1190,6 +1201,11 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uin
  }
  } // namespace aurora::webgpu
  
@@ -329,10 +329,10 @@ index 495e5aa4d7..d1b2046c8c 100644
 +}
 +
  void aurora_enable_vsync(const bool enabled) {
-   aurora::webgpu::g_graphicsConfig.surfaceConfiguration.presentMode = aurora::webgpu::best_present_mode(enabled);
-   aurora::window::push_custom_event(aurora::window::CustomEvent::RefreshSurface);
+   aurora::webgpu::g_vsyncEnabled.store(enabled, std::memory_order_release);
+   aurora::webgpu::g_graphicsConfig.surfaceConfiguration.presentMode =
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 702968b7e8..8340ad22e8 100644
+index 9af6242..1338a47 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
 @@ -161,6 +161,7 @@ namespace aurora::gfx {

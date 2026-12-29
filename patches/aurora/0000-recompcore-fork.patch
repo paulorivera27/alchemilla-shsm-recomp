@@ -74,7 +74,7 @@ index a473bd0..59f6a44 100644
 +    target_compile_definitions(aurora_gx PRIVATE AURORA_ENABLE_GXCORE=1)
 +endif ()
 diff --git a/extern/CMakeLists.txt b/extern/CMakeLists.txt
-index 10c135b..b887894 100644
+index 2efc47b..182d127 100644
 --- a/extern/CMakeLists.txt
 +++ b/extern/CMakeLists.txt
 @@ -1,7 +1,8 @@
@@ -87,7 +87,7 @@ index 10c135b..b887894 100644
  set(SKIP_INSTALL_ALL ON)
  if (NOT DEFINED BUILD_SHARED_LIBS)
    set(_USE_SHARED ON)
-@@ -325,3 +326,6 @@ if (NOT TARGET TracyClient)
+@@ -334,3 +335,6 @@ if (NOT TARGET TracyClient)
      message(FATAL_ERROR "Failed to make TracyClient available")
    endif ()
  endif ()
@@ -117,30 +117,14 @@ index 94504b1..70fa2c1 100644
  #ifdef __cplusplus
  }
  #endif
-diff --git a/lib/dolphin/gx/GXCpu2Efb.cpp b/lib/dolphin/gx/GXCpu2Efb.cpp
-index 9f3f87d..e250c8b 100644
---- a/lib/dolphin/gx/GXCpu2Efb.cpp
-+++ b/lib/dolphin/gx/GXCpu2Efb.cpp
-@@ -12,9 +12,10 @@ void GXPeekZ(u16 x, u16 y, u32* z) {
-     if (aurora::gfx::depth_peek::read_latest(x, y, value)) {
-       *z = value;
-     } else {
--      *z = 0;
-+      *z = aurora::gx::g_gxState.clearDepth;
-     }
-   }
- 
-+  aurora::gfx::depth_peek::request_snapshot();
-   GX_WRITE_AURORA(GX_AURORA_REQUEST_DEPTH_SNAPSHOT);
- }
 diff --git a/lib/dolphin/gx/GXLighting.cpp b/lib/dolphin/gx/GXLighting.cpp
-index 254d87c..e172d1a 100644
+index be7cc55..4a88255 100644
 --- a/lib/dolphin/gx/GXLighting.cpp
 +++ b/lib/dolphin/gx/GXLighting.cpp
 @@ -280,8 +280,8 @@ void GXSetChanCtrl(GXChannelID id, bool lightingEnabled, GXColorSrc ambSrc, GXCo
    SET_REG_FIELD(0, reg, 4, 2, lightState & 0xF); // lights 0-3
    SET_REG_FIELD(0, reg, 1, 6, ambSrc);
-   SET_REG_FIELD(0, reg, 2, 7, (attnFn == GX_AF_NONE) ? 0 : diffFn);
+   SET_REG_FIELD(0, reg, 2, 7, (attnFn == GX_AF_SPEC) ? GX_DF_NONE : diffFn);
 -  SET_REG_FIELD(0, reg, 1, 9, (attnFn != GX_AF_SPEC));   // attn enable
 -  SET_REG_FIELD(0, reg, 1, 10, (attnFn != GX_AF_NONE));  // attn select
 +  SET_REG_FIELD(0, reg, 1, 9, (attnFn != GX_AF_NONE));   // attn enable
@@ -149,7 +133,7 @@ index 254d87c..e172d1a 100644
  
    // XF channel control registers: 0x100E-0x1011
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 73ed55d..4c67258 100644
+index 22a3684..12bdb49 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
 @@ -2,10 +2,14 @@
@@ -167,7 +151,7 @@ index 73ed55d..4c67258 100644
  #ifdef AURORA_ENABLE_RMLUI
  #include "../rmlui/pipeline.hpp"
  #endif
-@@ -73,6 +77,9 @@ struct ShaderDrawCommand {
+@@ -81,6 +85,9 @@ struct ShaderDrawCommand {
      gx::DrawData gx;
  #ifdef AURORA_ENABLE_RMLUI
      rmlui::DrawData rml;
@@ -177,7 +161,7 @@ index 73ed55d..4c67258 100644
  #endif
    };
  };
-@@ -900,6 +907,20 @@ void push_draw_command(rmlui::DrawData data) {
+@@ -1327,6 +1334,20 @@ void push_draw_command(rmlui::DrawData data) {
  }
  #endif
  
@@ -198,7 +182,7 @@ index 73ed55d..4c67258 100644
  template <>
  PipelineRef pipeline_ref(const gx::PipelineConfig& config) {
    return find_pipeline(ShaderType::GX, config, [=] { return create_pipeline(config); });
-@@ -1508,7 +1529,10 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+@@ -1969,7 +1990,10 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
    }
  }
  
@@ -210,7 +194,7 @@ index 73ed55d..4c67258 100644
  
  void gpu_synchronize() { render_worker::synchronize(); }
  
-@@ -1601,6 +1625,11 @@ static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame,
+@@ -2147,6 +2171,11 @@ static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame,
        case ShaderType::Rml:
          rmlui::render(draw.rml, pass);
          break;
@@ -222,7 +206,7 @@ index 73ed55d..4c67258 100644
  #endif
        }
      } break;
-@@ -1767,4 +1796,12 @@ void pop_debug_group() {
+@@ -2347,4 +2376,12 @@ void pop_debug_group() {
  }
  
  const AuroraStats* aurora_get_stats() { return &aurora::gfx::g_stats; }
@@ -236,15 +220,15 @@ index 73ed55d..4c67258 100644
 +void aurora_pump_framebuffer_readback() { aurora::gfx::enqueue_process_events(); }
  float aurora_get_fps() { return aurora::gfx::calculate_fps(); }
 diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
-index 15557fc..e885be0 100644
+index b2c883c..b3f24fd 100644
 --- a/lib/gfx/common.hpp
 +++ b/lib/gfx/common.hpp
-@@ -173,8 +173,11 @@ private:
+@@ -174,8 +174,11 @@ private:
  namespace aurora::gfx {
  inline constexpr bool UseTextureBuffer = true;
  inline constexpr uint64_t UniformBufferSize = 25165824;  // 24mb
--inline constexpr uint64_t VertexBufferSize = 3145728;    // 3mb
--inline constexpr uint64_t IndexBufferSize = 1048576;     // 1mb
+-inline constexpr uint64_t VertexBufferSize = 5242880;    // 5mb
+-inline constexpr uint64_t IndexBufferSize = 2097152;     // 2mb
 +// Vertex/index raised from 3mb/1mb: a full gameplay scene through gxcore --core
 +// (Dolphin-ported core, triangle-list expansion) exceeds the menu-scale sizes
 +// the live SDK path used. Per-frame staging; costs ~staging_count * delta RAM.
@@ -253,7 +237,7 @@ index 15557fc..e885be0 100644
  inline constexpr uint64_t StorageBufferSize = 8388608;   // 8mb
  inline constexpr uint64_t TextureUploadSize = 25165824;  // 24mb
  
-@@ -222,6 +225,7 @@ enum class ShaderType : uint8_t {
+@@ -217,6 +220,7 @@ enum class ShaderType : uint8_t {
    Clear = 0,
    GX = 1,
    Rml = 2,
@@ -471,10 +455,10 @@ index 0000000..42a89b0
 +} // namespace aurora::gfx::efb_readback
 diff --git a/lib/gfx/gxcore_draw.cpp b/lib/gfx/gxcore_draw.cpp
 new file mode 100644
-index 0000000..12c22b3
+index 0000000..8558883
 --- /dev/null
 +++ b/lib/gfx/gxcore_draw.cpp
-@@ -0,0 +1,708 @@
+@@ -0,0 +1,705 @@
 +#include "gxcore_draw.hpp"
 +
 +#include "../webgpu/gpu.hpp"
@@ -916,7 +900,7 @@ index 0000000..12c22b3
 +// later, keyed by the copy's destination address (63/S16). Mirrors aurora
 +// lib/dolphin/gx/GXFrameBuffer.cpp copy_tex on the same substrate: map the EFB
 +// source rect through the logical->render scaling, allocate (or reuse) a resolve
-+// target, then gfx::resolve_pass — which converts per format (tex_copy_conv,
++// target, then gfx::resolve_pass_into — which converts per format (tex_copy_conv,
 +// incl. depth targets) and optionally clears the EFB to the game's copy-clear
 +// color/Z afterwards. The bound draw's geometry is already in the pass (the
 +// sink flushed the pending draw before firing this).
@@ -967,14 +951,11 @@ index 0000000..12c22b3
 +  if (gx::UseReversedZ) {
 +    clearDepthValue = 1.f - clearDepthValue;
 +  }
-+  gfx::resolve_pass(it->second, srcRect, cmd.clear && cmd.color_update,
-+                    cmd.clear && cmd.alpha_update,
-+                    cmd.clear && cmd.depth_update,
-+                    Vec4<float>{static_cast<float>(cmd.clear_r) / 255.f,
-+                                static_cast<float>(cmd.clear_g) / 255.f,
-+                                static_cast<float>(cmd.clear_b) / 255.f,
-+                                static_cast<float>(cmd.clear_a) / 255.f},
-+                    clearDepthValue, fmt);
++  gfx::resolve_pass_into(it->second, srcRect, cmd.clear && cmd.color_update, cmd.clear && cmd.alpha_update,
++                         cmd.clear && cmd.depth_update,
++                         Vec4<float>{static_cast<float>(cmd.clear_r) / 255.f, static_cast<float>(cmd.clear_g) / 255.f,
++                                     static_cast<float>(cmd.clear_b) / 255.f, static_cast<float>(cmd.clear_a) / 255.f},
++                         clearDepthValue, fmt);
 +}
 +
 +bool submit_draw_plan(const gxc::DrawPlan& plan) {
@@ -1349,10 +1330,10 @@ index 50a8ea6..822a560 100644
    g_pipelineCacheBroken = false;
    g_pipelineCacheWriterStop = false;
 diff --git a/lib/gfx/tex_copy_conv.cpp b/lib/gfx/tex_copy_conv.cpp
-index ca1a87a..d333571 100644
+index 824907d..f766ef0 100644
 --- a/lib/gfx/tex_copy_conv.cpp
 +++ b/lib/gfx/tex_copy_conv.cpp
-@@ -244,6 +244,63 @@ static constexpr std::string_view FragZ16 = R"(
+@@ -291,6 +291,55 @@ var<private> positions: array<vec2f, 3> = array(
  }
  )"sv;
  
@@ -1365,14 +1346,6 @@ index ca1a87a..d333571 100644
 +@fragment fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 +    let v = f32((gx_z24(in.uv) >> 16u) & 0xFFu) / 255.0;
 +    let r = floor(min(v, 0.999) * 16.0) / 15.0;
-+    return vec4f(r, r, r, r);
-+}
-+)"sv;
-+
-+// GX_TF_Z8: Upper 8 bits depth -> R
-+static constexpr std::string_view FragZ8 = R"(
-+@fragment fn fs_main(in: VertexOutput) -> @location(0) vec4f {
-+    let r = f32((gx_z24(in.uv) >> 16u) & 0xFFu) / 255.0;
 +    return vec4f(r, r, r, r);
 +}
 +)"sv;
@@ -1416,9 +1389,11 @@ index ca1a87a..d333571 100644
  struct ConvPipeline {
    GXTexFmt fmt;
    std::string_view fragShader;
-@@ -270,6 +327,12 @@ static constexpr std::array ConvPipelines{
+@@ -316,8 +365,13 @@ static constexpr std::array ConvPipelines{
+ };
  
  static constexpr std::array DepthConvPipelines{
+-    ConvPipeline{GX_TF_Z8, FragZ8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv Z8"},
      ConvPipeline{GX_TF_Z16, FragZ16, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv Z16"},
 +    ConvPipeline{GX_CTF_Z4, FragZ4, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv Z4"},
 +    ConvPipeline{GX_TF_Z8, FragZ8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv Z8"},
@@ -1445,7 +1420,7 @@ index 18c2813..45a8ba8 100644
    u32 format() const noexcept { return mFormat != aurora::gfx::InvalidTextureFormat ? mFormat : raw_format(); }
    GXTexWrapMode wrap_s() const noexcept { return static_cast<GXTexWrapMode>(get_bits(mode0, 2, 0)); }
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index cd12369..5b176e7 100644
+index 30bc462..859a100 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
 @@ -6,12 +6,14 @@
@@ -1472,31 +1447,17 @@ index cd12369..5b176e7 100644
  
  static u16 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u16 vtxStart, u16 vtxCount) {
    u16 numIndices = 0;
-@@ -253,6 +257,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
-       flat[i] = read_f32(data + i * 4, bigEndian);
-     }
-     g_gxState.stateDirty = true;
-+    return true;
-   } else if (addr < 0x0F0) {
-     // Texture matrices (0x078-0x0EF)
-     u32 texBase = addr - 0x078;
-@@ -416,27 +421,53 @@ void process(const u8* data, u32 size, bool bigEndian) {
-       ZoneScopedN("LOAD_INDX");
-       // Indexed XF load: 4 bytes of data
-       CHECK(pos + 4 <= size, "indexed XF read overrun");
--      u32 arrayType = GX_POS_MTX_ARRAY + (opcode - (CP_CMD_LOAD_INDX_A / 0x08));
--      u8 srcArrayIdx = data[pos++];
-+      const u32 arrayType = GX_POS_MTX_ARRAY + (opcode - CP_CMD_LOAD_INDX_A) / 0x08;
-+      const u16 srcArrayIdx = read_u16(data + pos, bigEndian);
-+      const u16 addrLen = read_u16(data + pos + 2, bigEndian);
-+      pos += 4;
+@@ -425,13 +429,14 @@ void process(const u8* data, u32 size, bool bigEndian) {
+       const u16 len = (addrLen >> 12) + 1;
+       const u16 dstAddr = addrLen & 0x0FFF;
        auto const& array = g_gxState.arrays[arrayType];
--      u8* srcData = ((u8*)array.data) + srcArrayIdx * array.stride;
--      u16 addrLen = read_u16(data + pos, bigEndian);
--      u16 len = (addrLen >> 12) + 1;
--      u16 dstAddr = addrLen & 0x0FFF;
-+      const u16 len = (addrLen >> 12) + 1;
-+      const u16 dstAddr = addrLen & 0x0FFF;
+-      const u32 srcOffset = static_cast<u32>(srcArrayIdx) * array.stride;
+-      const u32 srcSize = static_cast<u32>(len) * sizeof(u32);
+-      AURORA_ASSERT(array.data != nullptr, "indexed XF load from unmapped array {}", arrayType);
+-      AURORA_ASSERT(srcOffset <= array.size && srcSize <= array.size - srcOffset,
+-             "indexed XF load outside array {}: offset={}, size={}, array size={}", arrayType, srcOffset, srcSize,
+-             array.size);
+-      auto const* srcData = static_cast<const u8*>(array.data) + srcOffset;
 +      const std::uint64_t srcOffset = static_cast<std::uint64_t>(srcArrayIdx) * array.stride;
 +      const std::uint64_t byteSize = static_cast<std::uint64_t>(len) * sizeof(u32);
 +      if (array.data == nullptr || srcOffset + byteSize > array.size) {
@@ -1505,15 +1466,10 @@ index cd12369..5b176e7 100644
 +        break;
 +      }
 +      const u8* srcData = static_cast<const u8*>(array.data) + srcOffset;
-       if (!copy_xf_data(dstAddr, srcData, len, bigEndian)) {
+       if (!copy_xf_data(dstAddr, srcData, len, !array.le)) {
  #ifndef NDEBUG
          Log.debug("Unimplemented indexed XF load (opcode 0x{:02X}, dstAddr=%04x)", opcode, dstAddr);
- #endif
-       }
--      pos += 4;
-       break;
-     }
- 
+@@ -443,8 +448,27 @@ void process(const u8* data, u32 size, bool bigEndian) {
      case CP_CMD_CALL_DL: {
        // Call display list: 8 bytes (address + size)
        CHECK(pos + 8 <= size, "call DL read overrun");
@@ -1542,7 +1498,7 @@ index cd12369..5b176e7 100644
        break;
      }
  
-@@ -490,6 +521,122 @@ void process(const u8* data, u32 size, bool bigEndian) {
+@@ -498,6 +522,122 @@ void process(const u8* data, u32 size, bool bigEndian) {
  // Helper to extract bit fields from a 32-bit register
  inline static u32 bp_get(u32 reg, u32 size, u32 shift) { return reg >> shift & (1u << size) - 1; }
  
@@ -1665,7 +1621,7 @@ index cd12369..5b176e7 100644
  // BP register handler - decodes BP (RAS/pixel engine) register writes and updates g_gxState
  static void handle_bp(u32 value, bool bigEndian) {
    u32 regId = (value >> 24) & 0xFF;
-@@ -787,13 +934,38 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -795,13 +935,38 @@ static void handle_bp(u32 value, bool bigEndian) {
      break;
    }
  
@@ -1705,7 +1661,7 @@ index cd12369..5b176e7 100644
      }
      break;
    }
-@@ -802,6 +974,7 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -810,6 +975,7 @@ static void handle_bp(u32 value, bool bigEndian) {
    case 0x64:
      break;
    case 0x65: {
@@ -1713,7 +1669,7 @@ index cd12369..5b176e7 100644
      const auto idx = bp_get(value, 10, 0);
      if (idx < MaxTluts) {
        auto& slot = g_gxState.loadedTluts[idx];
-@@ -1111,12 +1284,16 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -1119,12 +1285,16 @@ static void handle_bp(u32 value, bool bigEndian) {
          slot.mWidth = 0;
          slot.mHeight = 0;
          slot.mFormat = gfx::InvalidTextureFormat;
@@ -1731,7 +1687,7 @@ index cd12369..5b176e7 100644
          break;
        case TexBpRegMapping::Kind::Image1:
        case TexBpRegMapping::Kind::Image2:
-@@ -1254,7 +1431,24 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
+@@ -1262,7 +1432,24 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
      }
      // Array base addresses (0xA0-0xAF)
      else if (addr >= 0xA0 && addr <= 0xAF) {
@@ -1757,7 +1713,7 @@ index cd12369..5b176e7 100644
      }
      // Array strides (0xB0-0xBF)
      else if (addr >= 0xB0 && addr <= 0xBF) {
-@@ -1347,13 +1541,16 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1355,13 +1542,16 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
            u32 lightsLo = bp_get(val, 4, 2);
            chan.ambSrc = static_cast<GXColorSrc>(bp_get(val, 1, 6));
            chan.diffFn = static_cast<GXDiffuseFn>(bp_get(val, 2, 7));
@@ -1777,7 +1733,7 @@ index cd12369..5b176e7 100644
              chan.attnFn = GX_AF_SPEC;
            } else {
              chan.attnFn = GX_AF_SPOT;
-@@ -1550,14 +1747,73 @@ static u32 calculate_last_vtx_size(GXVtxFmt fmt) {
+@@ -1558,14 +1748,73 @@ static u32 calculate_last_vtx_size(GXVtxFmt fmt) {
    return vtxSize;
  }
  
@@ -1854,7 +1810,7 @@ index cd12369..5b176e7 100644
    ZoneScoped;
    u32 vtxSize;
    if (g_gxState.lastVtxFmt == fmt)
-@@ -1569,7 +1825,10 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -1577,7 +1826,10 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
    if (pos + totalVtxBytes > size)
      UNLIKELY { handle_draw_overrun(totalVtxBytes, data, pos, size); }
  
@@ -1866,7 +1822,7 @@ index cd12369..5b176e7 100644
    const bool canMerge = lastDraw != nullptr && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS &&
                          lastDraw->instanceCount == 1;
  
-@@ -1612,7 +1871,7 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -1620,7 +1872,7 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
      return;
    }
  
@@ -1875,7 +1831,7 @@ index cd12369..5b176e7 100644
  }
  
  static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian) {
-@@ -1623,12 +1882,13 @@ static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
+@@ -1631,12 +1883,13 @@ static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
    u16 vtxCount = read_u16(data + pos, bigEndian);
    pos += 2;
  
@@ -1891,7 +1847,7 @@ index cd12369..5b176e7 100644
    ZoneScoped;
    u32 numIndices = 0;
    gfx::Range idxRange;
-@@ -1641,11 +1901,11 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
+@@ -1649,11 +1902,11 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
      realBuf.clear();
    }
  
@@ -1905,7 +1861,7 @@ index cd12369..5b176e7 100644
    // Build pipeline, bind groups, and push draw command
    BindGroupRanges ranges{};
    for (int i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
-@@ -1653,10 +1913,11 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -1661,10 +1914,11 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
        continue;
      }
      auto& array = g_gxState.arrays[i];
@@ -1919,7 +1875,7 @@ index cd12369..5b176e7 100644
        ranges.vaRanges[i - GX_VA_POS] = range;
        array.cachedRange = range;
      }
-@@ -1687,6 +1948,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -1695,6 +1949,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
        .instanceCount = instanceCount,
        .bindGroups = bindGroups,
        .dstAlpha = g_gxState.dstAlpha,
@@ -1927,7 +1883,7 @@ index cd12369..5b176e7 100644
    });
  }
  
-@@ -1840,6 +2102,9 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1858,6 +2113,9 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
      pos += 4;
      g_gxState.texCopyFmt = static_cast<GXTexFmt>(read_u32(data + pos, bigEndian));
      pos += 4;
@@ -1937,16 +1893,16 @@ index cd12369..5b176e7 100644
      g_gxState.texCopyDstWide = true;
    } else if (subCmd == GX_AURORA_LOAD_COPY_DEST) {
      CHECK(pos + 8 <= size, "GX_AURORA_LOAD_COPY_DEST read overrun");
-@@ -1887,7 +2152,7 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1905,7 +2163,7 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
               "GX_AURORA_DRAW_SIZED: {} bytes is not a whole number of size-{} vertices", byteLen, vtxSize);
        u32 vtxCount = byteLen / vtxSize;
-       ASSERT(vtxCount <= 0xFFFF, "GX_AURORA_DRAW_SIZED: too many vertices ({})", vtxCount);
+       AURORA_ASSERT(vtxCount <= 0xFFFF, "GX_AURORA_DRAW_SIZED: too many vertices ({})", vtxCount);
 -      draw_prim(prim, fmt, static_cast<u16>(vtxCount), data, pos, size);
 +      draw_prim(prim, fmt, static_cast<u16>(vtxCount), data, pos, size, bigEndian);
      }
    } else if (subCmd == GX_AURORA_DRAW_INDEXED) {
      ZoneScopedN("DRAW_INDEXED");
-@@ -1915,10 +2180,12 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1933,10 +2191,12 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
      }
      const u32 totalVtxBytes = vtxCount * vtxSize;
      CHECK(pos + totalVtxBytes <= size, "GX_AURORA_DRAW_INDEXED vertex data overrun");
@@ -2267,10 +2223,10 @@ index 0000000..da10f50
 +
 +} // namespace aurora::gx::recomp
 diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
-index 2b83f52..3e34858 100644
+index 0883bf6..17ea9e5 100644
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
-@@ -1061,7 +1061,19 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1065,7 +1065,19 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
    }
  
    {
@@ -2337,7 +2293,7 @@ index a7945dc..dee3f0f 100644
      ../lib
      ../lib/dolphin/gx
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 9ffde8f..40ed23a 100644
+index 66b537b..f17a83b 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
 @@ -122,7 +122,11 @@ namespace aurora::gfx {

@@ -1,6 +1,8 @@
+diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
+index 9aeb9c8..eb39dbe 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
-@@ -83,8 +83,12 @@
+@@ -83,8 +83,12 @@ struct GXTexObj_ {
  
    static constexpr u32 get_bits(u32 reg, u32 size, u32 shift) noexcept { return (reg >> shift) & ((1u << size) - 1); }
  
