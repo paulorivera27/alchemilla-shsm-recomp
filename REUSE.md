@@ -25,7 +25,7 @@ project licence or that of the code they patch. This file records only licence a
 
 | Part | Version | How it gets here |
 |---|---|---|
-| RecompCore, with GXRuntime | [`10f7ac4`](https://github.com/ExpansionPak/RecompCore/commit/10f7ac4fe48f74485fbc161ebf4d67242e11e671) | Submodule `extern/RecompCore` |
+| RecompCore, with GXRuntime | [`cf8ceb8`](https://github.com/ExpansionPak/RecompCore/commit/cf8ceb81b47d6172164cd0572f57aa7624719f33) | Submodule `extern/RecompCore` |
 | DolRecomp | [`1bec355`](https://github.com/ExpansionPak/DolRecomp/commit/1bec3554ecc4817cf78319ca3d8a0669477f29fa) | Submodule `extern/DolRecomp` |
 | Aurora | [`0549581`](https://github.com/encounter/aurora/commit/05495810ba4bc906f4f9a131cb5792011b3f35c4) | Submodule `extern/aurora`; `patches/aurora/` changes it |
 
