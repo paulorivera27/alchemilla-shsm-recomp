@@ -532,8 +532,8 @@ void parse_menu_test() {
  * follow), the pacing and audio-queue sleeps, with the decode thread its waits at syncs, locked-cache DMA, window
  * events and token reads, then the decode (with the decode thread: the wait for it at the present) and the rest of the
  * present; then the disc reads and bytes of the interval, the pipelines Aurora finished building in it and those still
- * queued, and the draws, textures created, texture upload bytes and guest texel bytes hashed of the frame (none for a
- * skipped frame, which is marked). The line is printed after end, so its cost falls in the next frame.
+ * queued, and the draws, textures created and texture upload bytes of the frame (none for a skipped frame, which is
+ * marked). The line is printed after end, so its cost falls in the next frame.
  */
 void note_hitch(u64 retrace, bool skipped, std::chrono::steady_clock::time_point start,
                 std::chrono::steady_clock::time_point end, std::chrono::steady_clock::duration drain) {

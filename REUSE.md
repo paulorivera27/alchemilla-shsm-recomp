@@ -87,9 +87,10 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
   the font Courier Prime Code, OFL-1.1) and Tracy 0.14.1 (BSD-3-Clause, hash pinned; not downloaded where the system has
   a Tracy package for CMake). It links installed system libraries: SDL3 (Zlib), libxxhash
   (BSD-2-Clause), GoogleTest (BSD-3-Clause), abseil (Apache-2.0), zlib (Zlib), libpng (libpng-2.0), FreeType (used
-  under the FTL), SQLite (public domain) and zstd (used under BSD-3-Clause). Aurora's graphics API layer mirrors the
-  console library's private state and initialisation order; how it was written is not documented there and has not
-  been checked.
+  under the FTL), SQLite (public domain), zstd (used under BSD-3-Clause) and fmt (MIT; where the system has no fmt 11
+  or newer, the configure step downloads fmt 12.1.0, hash pinned, to `build/`, not tracked and not redistributed).
+  Aurora's graphics API layer mirrors the console library's private state and initialisation order; how it was written
+  is not documented there and has not been checked.
 - The runner itself also links the installed zlib-ng (Zlib licence) for its native replacement of the game's zlib
   decompression (`native/inflate_hooks.c`), and the launcher to read the disc's files; no zlib or zlib-ng code is copied
   into the tree.

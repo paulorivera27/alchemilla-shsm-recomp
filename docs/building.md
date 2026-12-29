@@ -155,7 +155,7 @@ ignores the profile.
 scripts/run-tests.sh
 ```
 
-This builds and runs the unit tests, Aurora's graphics FIFO tests and the self-test of the commit guard. The tests use
+This builds and runs the unit tests, Aurora's graphics tests and the self-test of the commit guard. The tests use
 synthetic data and need no game files.
 
 ## Commit guard
