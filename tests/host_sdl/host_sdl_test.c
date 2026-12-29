@@ -210,7 +210,7 @@ static void test_pads(void) {
     int saved = capture_begin();
     host_sdl_start();
     capture_end(saved, text, sizeof(text));
-    check(strstr(text, "[input] bindings file ") && strstr(text, getenv("THAWMERE_INPUT")),
+    check(strstr(text, "[input] bindings file ") && strstr(text, getenv("ALCHEMILLA_INPUT")),
           "the bindings path is written");
     check(strstr(text, "gamepad added: slot 1, instance 1, name 'Test Pad', type standard\n") != NULL,
           "an open gamepad is taken, with its line");
@@ -324,11 +324,11 @@ static void test_input_log(void) {
     for (int i = 0; i < 4; i++) {
         char text[4096];
         if (values[i])
-            setenv("THAWMERE_INPUT_LOG", values[i], 1);
+            setenv("ALCHEMILLA_INPUT_LOG", values[i], 1);
         int saved = capture_begin();
         host_sdl_start();
         capture_end(saved, text, sizeof(text));
-        check((strstr(text, "THAWMERE_INPUT_LOG=yes is not 0 or 1; off") != NULL) == (i == 2),
+        check((strstr(text, "ALCHEMILLA_INPUT_LOG=yes is not 0 or 1; off") != NULL) == (i == 2),
               "input log value report");
         saved = capture_begin();
         g_retraces = 70;
@@ -352,7 +352,7 @@ static void test_input_log(void) {
                                   : "") == 0,
               "input log lines");
     }
-    unsetenv("THAWMERE_INPUT_LOG");
+    unsetenv("ALCHEMILLA_INPUT_LOG");
 }
 
 /** The input log names every mouse button and writes nothing for a button the bindings do not know. */
@@ -364,7 +364,7 @@ static void test_button_log(void) {
         {SDL_BUTTON_LEFT, "[input] r70 button down left\n"},     {SDL_BUTTON_RIGHT, "[input] r70 button down right\n"},
         {SDL_BUTTON_MIDDLE, "[input] r70 button down middle\n"}, {SDL_BUTTON_X1, "[input] r70 button down x1\n"},
         {SDL_BUTTON_X2, "[input] r70 button down x2\n"},         {SDL_BUTTON_X2 + 1, ""}};
-    setenv("THAWMERE_INPUT_LOG", "1", 1);
+    setenv("ALCHEMILLA_INPUT_LOG", "1", 1);
     host_sdl_start();
     g_retraces = 70;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -378,14 +378,14 @@ static void test_button_log(void) {
         check(strcmp(text, cases[i].line) == 0, "the input log names the mouse button");
     }
     host_sdl_stop();
-    unsetenv("THAWMERE_INPUT_LOG");
+    unsetenv("ALCHEMILLA_INPUT_LOG");
 }
 
 /** With a picture narrower than the window the pointer runs from edge to edge of the picture; the bars are outside. */
 static void test_narrow_picture(void) {
     char text[4096];
     g_shape = (PictureAspect){1, 1};
-    setenv("THAWMERE_INPUT_LOG", "1", 1);
+    setenv("ALCHEMILLA_INPUT_LOG", "1", 1);
     int saved = capture_begin();
     host_sdl_start();
     capture_end(saved, text, sizeof(text));
@@ -402,7 +402,7 @@ static void test_narrow_picture(void) {
     check(strcmp(text, "[input] r80 mouse -1.000/0.000\n[input] r81 mouse 0.500/0.000\n"
                        "[input] r82 mouse off\n[input] r83 mouse off\n") == 0,
           "the pointer follows a narrower picture");
-    unsetenv("THAWMERE_INPUT_LOG");
+    unsetenv("ALCHEMILLA_INPUT_LOG");
     g_shape = (PictureAspect){4, 3};
 }
 
@@ -529,7 +529,7 @@ static void test_away_sticks(void) {
 static void test_away_log(void) {
     static char text[8192];
     host_input_init(&g_input, NULL);
-    setenv("THAWMERE_INPUT_LOG", "1", 1);
+    setenv("ALCHEMILLA_INPUT_LOG", "1", 1);
     int saved = capture_begin();
     host_sdl_start();
     capture_end(saved, text, sizeof(text));
@@ -546,7 +546,7 @@ static void test_away_log(void) {
     check(strcmp(text, "[input] r90 key down Space\n[input] r90 button down left\n"
                        "[input] r90 key up Space\n[input] r90 button up left\n") == 0,
           "each press is logged with one release");
-    unsetenv("THAWMERE_INPUT_LOG");
+    unsetenv("ALCHEMILLA_INPUT_LOG");
 }
 
 /** Returns where the game's pointer is; its on state goes to on. */
@@ -759,12 +759,12 @@ static void test_tilt_changes(const char* path) {
 }
 
 int main(void) {
-    char dir[] = "/tmp/thawmere-host-sdl-XXXXXX";
+    char dir[] = "/tmp/alchemilla-host-sdl-XXXXXX";
     if (!mkdtemp(dir))
         return 2;
     char path[256];
     snprintf(path, sizeof(path), "%s/input.ini", dir);
-    setenv("THAWMERE_INPUT", path, 1);
+    setenv("ALCHEMILLA_INPUT", path, 1);
     host_input_init(&g_input, NULL);
     test_pads();
     test_rumble();

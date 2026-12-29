@@ -266,10 +266,10 @@ bool kpad_hooks_init(CPUState* cpu, const SymMap* map, const char* verified_path
     memset(g_request, 0, sizeof(g_request));
     memset(g_retry, 0, sizeof(g_retry));
     kpad_core_reset(&g_core);
-    const char* log = getenv("THAWMERE_KPAD_LOG");
+    const char* log = getenv("ALCHEMILLA_KPAD_LOG");
     g_log = log && strcmp(log, "1") == 0;
     if (log && *log && !g_log && strcmp(log, "0") != 0)
-        fprintf(stderr, "THAWMERE_KPAD_LOG=%s is not 0 or 1; off\n", log);
+        fprintf(stderr, "ALCHEMILLA_KPAD_LOG=%s is not 0 or 1; off\n", log);
     wpad_set_kpad_sink(&g_sink);
     g_active = true;
     return true;

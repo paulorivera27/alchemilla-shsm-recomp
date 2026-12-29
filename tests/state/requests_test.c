@@ -40,7 +40,7 @@ static bool g_no_display;
 static u64 g_retraces;
 static u32 g_restarts;
 static char g_notice[256];
-static char g_folder[] = "/tmp/thawmere-requests-XXXXXX";
+static char g_folder[] = "/tmp/alchemilla-requests-XXXXXX";
 
 /** Moves value in a section; a load of a section told to refuse fails after it changed the value. */
 static void move_value(StateIo* io, const char* name, u32* value, bool refuse) {
@@ -157,7 +157,7 @@ static bool values_are(u32 module, u32 last_module, u32 memory) {
 
 /** Writes the path of a file of the states folder. */
 static void state_path(char* path, const char* name) {
-    snprintf(path, PATH_MAX_TEST, "%s/Thawmere/states/%s", g_folder, name);
+    snprintf(path, PATH_MAX_TEST, "%s/Alchemilla/states/%s", g_folder, name);
 }
 
 /** A save and a load give the values back and start the clock again. */
@@ -273,9 +273,9 @@ static void test_timed_save(void) {
     char setting[PATH_MAX_TEST + 32];
     state_path(path, "timed.state");
     snprintf(setting, sizeof(setting), "%llu:%s", (unsigned long long)g_retraces + 3u, path);
-    setenv("THAWMERE_STATE_SAVE", setting, 1);
+    setenv("ALCHEMILLA_STATE_SAVE", setting, 1);
     state_init("ABCD01", runner_state);
-    unsetenv("THAWMERE_STATE_SAVE");
+    unsetenv("ALCHEMILLA_STATE_SAVE");
     set_values(20, 21, 22);
     state_request_load();
     run_frames(1);
@@ -298,7 +298,7 @@ static void test_empty_slot(void) {
 static void test_at_start(void) {
     char path[PATH_MAX_TEST];
     state_path(path, "ABCD01-1.state");
-    setenv("THAWMERE_STATE_LOAD", path, 1);
+    setenv("ALCHEMILLA_STATE_LOAD", path, 1);
     set_values(1, 1, 1);
     g_no_display = true;
     state_init("ABCD01", runner_state);
@@ -318,7 +318,7 @@ static void test_at_start(void) {
     state_path(path, "other.state");
     CHECK(state_file_write(path, "ABCD01", other.data, other.size) == NULL);
     state_io_free(&other);
-    setenv("THAWMERE_STATE_LOAD", path, 1);
+    setenv("ALCHEMILLA_STATE_LOAD", path, 1);
     state_init("ABCD01", runner_state);
     CHECK(g_state_wanted);
     run_frames(1);
@@ -330,10 +330,10 @@ static void test_at_start(void) {
 static void test_long_path(void) {
     static char path[6000];
     memset(path, 'a', sizeof(path) - 1);
-    setenv("THAWMERE_STATE_LOAD", path, 1);
+    setenv("ALCHEMILLA_STATE_LOAD", path, 1);
     state_init("ABCD01", runner_state);
     CHECK(!g_state_wanted);
-    unsetenv("THAWMERE_STATE_LOAD");
+    unsetenv("ALCHEMILLA_STATE_LOAD");
 }
 
 /** A file is loaded and a slot saved by number, patiently or not; a refusal keeps the current slot. */
@@ -389,7 +389,7 @@ static void clean_up(void) {
     }
     state_path(path, "");
     rmdir(path);
-    snprintf(path, sizeof(path), "%s/Thawmere", g_folder);
+    snprintf(path, sizeof(path), "%s/Alchemilla", g_folder);
     rmdir(path);
     CHECK(rmdir(g_folder) == 0);
 }
@@ -397,8 +397,8 @@ static void clean_up(void) {
 int main(void) {
     CHECK(mkdtemp(g_folder) != NULL);
     setenv("XDG_DATA_HOME", g_folder, 1);
-    unsetenv("THAWMERE_STATE_LOAD");
-    unsetenv("THAWMERE_STATE_SAVE");
+    unsetenv("ALCHEMILLA_STATE_LOAD");
+    unsetenv("ALCHEMILLA_STATE_SAVE");
     state_init("ABCD01", runner_state);
     test_save_and_load();
     test_failed_load();

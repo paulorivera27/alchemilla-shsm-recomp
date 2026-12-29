@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_TEST_SYM_H
-#define THAWMERE_TEST_SYM_H
+#ifndef ALCHEMILLA_TEST_SYM_H
+#define ALCHEMILLA_TEST_SYM_H
 
 #include "sym_map.h"
 

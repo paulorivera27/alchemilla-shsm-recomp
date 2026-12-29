@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_SC_H
-#define THAWMERE_SC_H
+#ifndef ALCHEMILLA_SC_H
+#define ALCHEMILLA_SC_H
 
 #include "core/cpu.h"
 #include "sym_map.h"
@@ -13,13 +13,13 @@ extern "C" {
  * Starts the native system configuration library for this run and replaces its functions by name; a name missing
  * from the map is reported by the hook registry and skipped. Forgets every earlier state, reads
  * /shared2/sys/SYSCONF once through the native NAND library, which must have had its root chosen first, and reads
- * THAWMERE_ASPECT, THAWMERE_LANGUAGE, THAWMERE_SOUND and THAWMERE_SCREENSAVER, which win over the file. Without a
- * usable file every other answer is its default; the run always starts.
+ * ALCHEMILLA_ASPECT, ALCHEMILLA_LANGUAGE, ALCHEMILLA_SOUND and ALCHEMILLA_SCREENSAVER, which win over the file. Without
+ * a usable file every other answer is its default; the run always starts.
  */
 void sc_hooks_init(const SymMap* map);
 
 /**
- * Returns true when the aspect ratio reported to the game is 16:9, false for 4:3. THAWMERE_ASPECT decides when it is
+ * Returns true when the aspect ratio reported to the game is 16:9, false for 4:3. ALCHEMILLA_ASPECT decides when it is
  * set and not empty, else the stored setting when it is valid, else 16:9. Fixed by sc_hooks_init; true before it.
  */
 bool sc_aspect_wide(void);
@@ -31,7 +31,7 @@ bool sc_aspect_wide(void);
 s8 sc_display_offset_h(void);
 
 /**
- * Returns what the game's SCGetScreenSaverMode returns: the mode THAWMERE_SCREENSAVER names, else the stored one,
+ * Returns what the game's SCGetScreenSaverMode returns: the mode ALCHEMILLA_SCREENSAVER names, else the stored one,
  * else the default when that is missing or invalid, with the same report lines. Counts as a call of that name.
  */
 u8 sc_screen_saver_mode(void);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_HOST_INPUT_H
-#define THAWMERE_HOST_INPUT_H
+#ifndef ALCHEMILLA_HOST_INPUT_H
+#define ALCHEMILLA_HOST_INPUT_H
 
 #include "kpad_sample.h"
 #include "pad_script.h"

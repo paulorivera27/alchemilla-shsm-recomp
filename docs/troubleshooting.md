@@ -4,13 +4,13 @@
 
 | File | Contents |
 |---|---|
-| `~/.local/state/Thawmere/game.log` | Output of the last game started from the launcher; `game.log.previous` is the one before |
-| `~/.local/state/Thawmere/disc.log` | Output of the last disc import |
-| `~/.config/Thawmere/settings.ini` | The settings of the menu |
-| `~/.config/Thawmere/input.ini` | The controls |
-| `~/.local/share/Thawmere/` | Save storage (`nand`), save states (`states`), copies of the save (`backups`) and texture packs (`textures`) |
+| `~/.local/state/Alchemilla/game.log` | Output of the last game started from the launcher; `game.log.previous` is the one before |
+| `~/.local/state/Alchemilla/disc.log` | Output of the last disc import |
+| `~/.config/Alchemilla/settings.ini` | The settings of the menu |
+| `~/.config/Alchemilla/input.ini` | The controls |
+| `~/.local/share/Alchemilla/` | Save storage (`nand`), save states (`states`), copies of the save (`backups`) and texture packs (`textures`) |
 
-With `XDG_STATE_HOME`, `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, the files are in the folder `Thawmere` there.
+With `XDG_STATE_HOME`, `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, the files are in the folder `Alchemilla` there.
 
 ## The build
 
@@ -30,7 +30,7 @@ The launcher lists what is missing instead of the Play button.
 
 | Message | What to do |
 |---|---|
-| "Thawmere is not completely set up", "The game has not been built for this computer yet" | Run `scripts/build-linux.sh` |
+| "Alchemilla is not completely set up", "The game has not been built for this computer yet" | Run `scripts/build-linux.sh` |
 | "Some setup files are missing" | Put the named files in `private/maps/`; they are [not part of the disc or of this repository](running.md#files-the-runner-reads) |
 | "The game's files are missing" or "incomplete" | Select your disc image on the Play page, or remove the folder the message names |
 | "There is more than one game" | Keep one of the folders it names |
@@ -41,7 +41,7 @@ graphics card; `vulkaninfo --summary` (package `vulkan-tools` on Arch Linux) mus
 Xwayland has to be running.
 
 If the window stays blank or the picture is wrong, choose the other entry of Graphics system on the Display page, or start
-with `THAWMERE_GX_BACKEND=opengl` or `THAWMERE_GX_BACKEND=vulkan`.
+with `ALCHEMILLA_GX_BACKEND=opengl` or `ALCHEMILLA_GX_BACKEND=vulkan`.
 
 ## The game runs badly
 

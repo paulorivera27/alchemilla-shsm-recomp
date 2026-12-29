@@ -18,14 +18,14 @@ std::filesystem::path user_folder(const char* variable, std::string_view fallbac
 std::filesystem::path settings_file();
 
 /**
- * The bindings file as the runner finds it: THAWMERE_INPUT when it is set and not empty, else input.ini beside the
+ * The bindings file as the runner finds it: ALCHEMILLA_INPUT when it is set and not empty, else input.ini beside the
  * settings file; empty when there is no such folder.
  */
 std::filesystem::path input_file();
 
 /**
- * The console's save storage as the runner finds it: THAWMERE_NAND, else the nand folder of the user's data. Empty when
- * the variable is empty or there is no user folder; the game then has no saves.
+ * The console's save storage as the runner finds it: ALCHEMILLA_NAND, else the nand folder of the user's data. Empty
+ * when the variable is empty or there is no user folder; the game then has no saves.
  */
 std::filesystem::path storage_folder();
 

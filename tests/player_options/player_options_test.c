@@ -33,34 +33,34 @@ static void check_switch(bool (*option)(void), const char* name, const char* sta
     set(name, NULL);
 }
 
-/** Returns whether THAWMERE_MENU with this value (NULL for unset) gives the expected menu. */
+/** Returns whether ALCHEMILLA_MENU with this value (NULL for unset) gives the expected menu. */
 static bool menu_is(const char* value, PlayerMenu expected) {
-    set("THAWMERE_MENU", value);
+    set("ALCHEMILLA_MENU", value);
     return player_menu() == expected;
 }
 
-/** Returns whether THAWMERE_WINDOW set to value gives width x height. */
+/** Returns whether ALCHEMILLA_WINDOW set to value gives width x height. */
 static bool window_is(const char* value, uint32_t width, uint32_t height) {
-    set("THAWMERE_WINDOW", value);
+    set("ALCHEMILLA_WINDOW", value);
     const PlayerWindowSize size = player_window_size();
     return size.width == width && size.height == height;
 }
 
 /** Returns the shadow map size for a value of its variable. */
 static uint32_t shadow_size_of(const char* value) {
-    set("THAWMERE_SHADOWS", value);
+    set("ALCHEMILLA_SHADOWS", value);
     return player_shadow_size();
 }
 
 /** Returns the anisotropy for a value of its variable. */
 static int anisotropy_of(const char* value) {
-    set("THAWMERE_ANISOTROPY", value);
+    set("ALCHEMILLA_ANISOTROPY", value);
     return player_anisotropy();
 }
 
 /** Returns the volume for a value of its variable. */
 static uint32_t volume_of(const char* value) {
-    set("THAWMERE_VOLUME", value);
+    set("ALCHEMILLA_VOLUME", value);
     return player_volume();
 }
 
@@ -132,12 +132,12 @@ int main(void) {
         const char* name;
         const char* good;
     } options[] = {
-        {"THAWMERE_DISPLAY", "fullscreen"}, {"THAWMERE_WINDOW", "1280x720"}, {"THAWMERE_VSYNC", "1"},
-        {"THAWMERE_ANISOTROPY", "8"},       {"THAWMERE_SCALING", "area"},    {"THAWMERE_FPS", "1"},
-        {"THAWMERE_SKIP_INTRO", "1"},       {"THAWMERE_MENU", "start"},      {"THAWMERE_VOLUME", "50"},
-        {"THAWMERE_ANTIALIASING", "fxaa"},  {"THAWMERE_MSAA", "4x"},         {"THAWMERE_TEXTURES", "on"},
-        {"THAWMERE_SHADOWS", "2048"},       {"THAWMERE_TEXTURE_DUMPS", "1"}, {"THAWMERE_SHARPENING", "50"},
-        {"THAWMERE_GAMMA", "120"},          {"THAWMERE_FILM_GRAIN", "50"},   {"THAWMERE_FOV", "120"},
+        {"ALCHEMILLA_DISPLAY", "fullscreen"}, {"ALCHEMILLA_WINDOW", "1280x720"}, {"ALCHEMILLA_VSYNC", "1"},
+        {"ALCHEMILLA_ANISOTROPY", "8"},       {"ALCHEMILLA_SCALING", "area"},    {"ALCHEMILLA_FPS", "1"},
+        {"ALCHEMILLA_SKIP_INTRO", "1"},       {"ALCHEMILLA_MENU", "start"},      {"ALCHEMILLA_VOLUME", "50"},
+        {"ALCHEMILLA_ANTIALIASING", "fxaa"},  {"ALCHEMILLA_MSAA", "4x"},         {"ALCHEMILLA_TEXTURES", "on"},
+        {"ALCHEMILLA_SHADOWS", "2048"},       {"ALCHEMILLA_TEXTURE_DUMPS", "1"}, {"ALCHEMILLA_SHARPENING", "50"},
+        {"ALCHEMILLA_GAMMA", "120"},          {"ALCHEMILLA_FILM_GRAIN", "50"},   {"ALCHEMILLA_FOV", "120"},
     };
     for (size_t i = 0; i < COUNT(options); i++) {
         check(reports(read_all, options[i].name, "bad"), "a value not listed is reported with its variable");
@@ -146,16 +146,16 @@ int main(void) {
               "a listed, empty or unset value is not reported");
     }
 
-    check_switch(player_fullscreen, "THAWMERE_DISPLAY", "windowed", "fullscreen", "windowed unless fullscreen");
-    check_switch(player_vsync, "THAWMERE_VSYNC", "0", "1", "vsync off unless 1");
-    check_switch(player_area_scaling, "THAWMERE_SCALING", "smooth", "area", "smooth scaling unless area");
-    check_switch(player_fps_counter, "THAWMERE_FPS", "0", "1", "no counter unless 1");
-    check_switch(player_edge_smoothing, "THAWMERE_ANTIALIASING", "off", "fxaa", "no edge smoothing unless fxaa");
-    check_switch(player_multisampling, "THAWMERE_MSAA", "off", "4x", "one sample unless 4x");
-    check_switch(player_texture_pack, "THAWMERE_TEXTURES", "off", "on", "no texture pack unless on");
-    check_switch(player_texture_dumps, "THAWMERE_TEXTURE_DUMPS", "0", "1", "no texture dumps unless 1");
+    check_switch(player_fullscreen, "ALCHEMILLA_DISPLAY", "windowed", "fullscreen", "windowed unless fullscreen");
+    check_switch(player_vsync, "ALCHEMILLA_VSYNC", "0", "1", "vsync off unless 1");
+    check_switch(player_area_scaling, "ALCHEMILLA_SCALING", "smooth", "area", "smooth scaling unless area");
+    check_switch(player_fps_counter, "ALCHEMILLA_FPS", "0", "1", "no counter unless 1");
+    check_switch(player_edge_smoothing, "ALCHEMILLA_ANTIALIASING", "off", "fxaa", "no edge smoothing unless fxaa");
+    check_switch(player_multisampling, "ALCHEMILLA_MSAA", "off", "4x", "one sample unless 4x");
+    check_switch(player_texture_pack, "ALCHEMILLA_TEXTURES", "off", "on", "no texture pack unless on");
+    check_switch(player_texture_dumps, "ALCHEMILLA_TEXTURE_DUMPS", "0", "1", "no texture dumps unless 1");
 
-    check_switch(player_skip_intro, "THAWMERE_SKIP_INTRO", "0", "1", "the intro stays unless 1");
+    check_switch(player_skip_intro, "ALCHEMILLA_SKIP_INTRO", "0", "1", "the intro stays unless 1");
 
     check(menu_is(NULL, PLAYER_MENU_OFF) && menu_is("", PLAYER_MENU_OFF) && menu_is("0", PLAYER_MENU_OFF), "no menu");
     check(menu_is("1", PLAYER_MENU_ON) && menu_is("start", PLAYER_MENU_START), "a menu, open from the start or not");
@@ -185,17 +185,17 @@ int main(void) {
     for (size_t i = 0; i < COUNT(bad_anisotropy); i++)
         check(anisotropy_of(bad_anisotropy[i]) == 16, "any other number is 16");
 
-    check_range(player_sharpening, "THAWMERE_SHARPENING", 0, 100, 0, "sharpening from 0 to 100, else 0");
-    check_range(player_gamma, "THAWMERE_GAMMA", PLAYER_GAMMA_MIN, PLAYER_GAMMA_MAX, 100, "gamma, else 100");
-    check_range(player_film_grain, "THAWMERE_FILM_GRAIN", 0, 100, 100, "film grain from 0 to 100, else 100");
-    check_range(player_field_of_view, "THAWMERE_FOV", PLAYER_FIELD_OF_VIEW_MIN, PLAYER_FIELD_OF_VIEW_MAX, 100,
+    check_range(player_sharpening, "ALCHEMILLA_SHARPENING", 0, 100, 0, "sharpening from 0 to 100, else 0");
+    check_range(player_gamma, "ALCHEMILLA_GAMMA", PLAYER_GAMMA_MIN, PLAYER_GAMMA_MAX, 100, "gamma, else 100");
+    check_range(player_film_grain, "ALCHEMILLA_FILM_GRAIN", 0, 100, 100, "film grain from 0 to 100, else 100");
+    check_range(player_field_of_view, "ALCHEMILLA_FOV", PLAYER_FIELD_OF_VIEW_MIN, PLAYER_FIELD_OF_VIEW_MAX, 100,
                 "field of view, else 100");
-    set("THAWMERE_FOV", "79");
+    set("ALCHEMILLA_FOV", "79");
     check(player_field_of_view() == 100, "a field of view below the lowest is 100");
-    set("THAWMERE_FOV", NULL);
-    set("THAWMERE_GAMMA", "49");
+    set("ALCHEMILLA_FOV", NULL);
+    set("ALCHEMILLA_GAMMA", "49");
     check(player_gamma() == 100, "a gamma below the lowest is 100");
-    set("THAWMERE_GAMMA", NULL);
+    set("ALCHEMILLA_GAMMA", NULL);
 
     check(volume_of(NULL) == 100 && volume_of("") == 100, "100 by default");
     check(volume_of("0") == 0 && volume_of("35") == 35 && volume_of("100") == 100, "0 to 100");

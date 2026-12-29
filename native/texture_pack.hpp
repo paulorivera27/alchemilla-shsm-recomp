@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_TEXTURE_PACK_HPP
-#define THAWMERE_TEXTURE_PACK_HPP
+#ifndef ALCHEMILLA_TEXTURE_PACK_HPP
+#define ALCHEMILLA_TEXTURE_PACK_HPP
 
 #include <string>
 

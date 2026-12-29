@@ -1,8 +1,8 @@
 <div align="center">
 
-# Thawmere
+# Alchemilla
 
-A native Linux recompilation of a Wii game, built from your own disc
+An unofficial SHSM (Wii) recompilation for Linux. Requires your own copy of the game.
 
 ![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-4c6a92?style=flat-square)
 ![Platform: Linux x86-64](https://img.shields.io/badge/platform-Linux%20x86--64-4c6a92?style=flat-square)
@@ -17,11 +17,11 @@ A native Linux recompilation of a Wii game, built from your own disc
 
 ---
 
-**Thawmere runs *Silent Hill: Shattered Memories* (Wii) as a native Linux program.** It is a static recompilation: the
+**Alchemilla runs *Silent Hill: Shattered Memories* (Wii) as a native Linux program.** It is a static recompilation: the
 game's PowerPC code is translated to C ahead of time, compiled for your processor, and linked with native replacements
 for the console's system libraries. You build it on your own computer from your own disc.
 
-Thawmere is a **Linux-first project**: it is developed and tested on Linux, and Linux is the only system it supports
+Alchemilla is a **Linux-first project**: it is developed and tested on Linux, and Linux is the only system it supports
 today.
 
 > [!IMPORTANT]
@@ -78,10 +78,10 @@ It is developed on this computer. These are not minimum requirements; other hard
 
 Recompiling a game replaces the console's processor. The rest of the console still has to come from somewhere, and a
 common answer is to put an emulator's hardware layer underneath: the game's code is native, but it still talks to
-emulated chips. Thawmere replaces the console's system libraries instead, so the game's calls are answered by ordinary
+emulated chips. Alchemilla replaces the console's system libraries instead, so the game's calls are answered by ordinary
 native code.
 
-| When the game... | Typically, with emulated hardware | In Thawmere |
+| When the game... | Typically, with emulated hardware | In Alchemilla |
 |---|---|---|
 | plays a sound | An emulated sound processor, or a stand-in for its program, mixes the voices | A native mixer produces the sound |
 | reads the controller | An emulated Bluetooth adapter talks to an emulated Wii Remote | Native code turns your mouse, keys or gamepad into the controller's state |
@@ -234,14 +234,14 @@ The first build also downloads Dawn, Dear ImGui, RmlUi and Tracy into `build/`, 
 ## Quick start
 
 ```sh
-git clone <repository> thawmere
-cd thawmere
+git clone <repository> alchemilla
+cd alchemilla
 scripts/get-submodules.sh               # downloads the third-party code
 mkdir -p private/maps                   # put your disc image in private/
 scripts/extract-disc.sh                 # extracts the disc image
 scripts/build-linux.sh                  # translates and compiles the game, then builds the runner and the launcher
                                         # before the first start: put the map files in private/maps/
-build/linux-x86_64/launcher/thawmere-launcher
+build/linux-x86_64/launcher/alchemilla-launcher
 ```
 
 [Building](docs/building.md) goes through these steps one by one and lists every parameter of the scripts.
@@ -296,7 +296,7 @@ The compiled game module contains the game's code, so it cannot be shared. Your 
 Only the USA release.
 
 **Where are my saves and settings?**
-Saves are in `~/.local/share/Thawmere` and settings in `~/.config/Thawmere`. A new build leaves both alone.
+Saves are in `~/.local/share/Alchemilla` and settings in `~/.config/Alchemilla`. A new build leaves both alone.
 
 **Can I use texture packs?**
 Yes, PNG and DDS packs with the file names Dolphin uses. [Launcher](docs/launcher.md) says where they go.
@@ -305,7 +305,7 @@ Yes, PNG and DDS packs with the file names Dolphin uses. [Launcher](docs/launche
 Only Linux on x86-64 is supported.
 
 **Does it run without Vulkan?**
-It should. Thawmere looks for Vulkan and OpenGL at each start, takes Vulkan when it reaches your graphics card and
+It should. Alchemilla looks for Vulkan and OpenGL at each start, takes Vulkan when it reaches your graphics card and
 OpenGL otherwise, and the Display page offers what it found. OpenGL is new and has been tried on one AMD card only; Vulkan is what is played and
 tested. OpenGL draws through X11, which on Wayland means Xwayland.
 
@@ -349,14 +349,14 @@ game may be part of them.
 
 ## Use of AI tools
 
-Thawmere is developed with the help of AI tools. They were used for code, tests, analysis and documentation. The author
-directs the work, tests the game by playing it and decides what goes in. Automated tests, and for some parts
+Alchemilla is developed with the help of AI tools. They were used for code, tests, analysis and documentation. The
+author directs the work, tests the game by playing it and decides what goes in. Automated tests, and for some parts
 comparisons with the game's own code, are used to check the results. [Reuse and provenance](REUSE.md) says how the
 clean-room parts were written.
 
 ## Legal
 
-Thawmere is **not affiliated with or endorsed by Konami, Climax Studios or Nintendo**. All trademarks belong to their
+Alchemilla is **not affiliated with or endorsed by Konami, Climax Studios or Nintendo**. All trademarks belong to their
 owners.
 
 - Use only a copy of the game that you own. This project does not provide game files, keys or links to them.
@@ -366,7 +366,7 @@ owners.
 
 ## Credits
 
-Thawmere builds on [DolRecomp](https://github.com/ExpansionPak/DolRecomp), which translates the game,
+Alchemilla builds on [DolRecomp](https://github.com/ExpansionPak/DolRecomp), which translates the game,
 [RecompCore](https://github.com/ExpansionPak/RecompCore), which provides the processor runtime, and
 [Aurora](https://github.com/encounter/aurora) for graphics. It began on
 [ModernGekko](https://github.com/ExpansionPak/ModernGekko) by ExpansionPak, which brought the first two together.

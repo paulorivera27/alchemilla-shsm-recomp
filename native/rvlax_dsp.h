@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_RVLAX_DSP_H
-#define THAWMERE_RVLAX_DSP_H
+#ifndef ALCHEMILLA_RVLAX_DSP_H
+#define ALCHEMILLA_RVLAX_DSP_H
 
 #include "rvlax_layout.h"
 

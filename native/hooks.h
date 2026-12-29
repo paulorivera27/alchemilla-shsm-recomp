@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_HOOKS_H
-#define THAWMERE_HOOKS_H
+#ifndef ALCHEMILLA_HOOKS_H
+#define ALCHEMILLA_HOOKS_H
 
 #include "core/cpu.h"
 #include "sym_map.h"

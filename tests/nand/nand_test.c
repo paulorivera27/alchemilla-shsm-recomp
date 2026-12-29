@@ -360,7 +360,7 @@ static void start_root(const char* name, const char* id, bool init) {
     const char* root = host("%s", name);
     mkdir(root, 0700);
     nand_shutdown();
-    setenv("THAWMERE_NAND", root, 1);
+    setenv("ALCHEMILLA_NAND", root, 1);
     nand_setup(id, false);
     hooks_init(&g_map);
     nand_hooks_init(&g_map);
@@ -400,20 +400,20 @@ static void make_map(SymMap* map, int skip) {
 
 static void test_root_settings(void) {
     long mark = log_mark();
-    setenv("THAWMERE_NAND", "", 1);
+    setenv("ALCHEMILLA_NAND", "", 1);
     nand_setup("ZZZZ01", true);
     check(!nand_root_valid() && strcmp(nand_root_status(), "invalid (empty)") == 0,
-          "a set but empty THAWMERE_NAND is invalid, no fallback");
+          "a set but empty ALCHEMILLA_NAND is invalid, no fallback");
     check(logged_since(mark, "[nand] root: invalid (empty)"), "the start line gives the reason class");
     put_file(host("plainfile"), "x");
-    setenv("THAWMERE_NAND", host("plainfile"), 1);
+    setenv("ALCHEMILLA_NAND", host("plainfile"), 1);
     nand_setup("ZZZZ01", true);
     check(!nand_root_valid() && strcmp(nand_root_status(), "invalid (not a directory)") == 0,
-          "a THAWMERE_NAND that is not a directory is invalid");
-    setenv("THAWMERE_NAND", host("missing-dir"), 1);
+          "a ALCHEMILLA_NAND that is not a directory is invalid");
+    setenv("ALCHEMILLA_NAND", host("missing-dir"), 1);
     nand_setup("ZZZZ01", true);
-    check(!nand_root_valid() && !exists(host("missing-dir")), "a missing THAWMERE_NAND is invalid, not created");
-    unsetenv("THAWMERE_NAND");
+    check(!nand_root_valid() && !exists(host("missing-dir")), "a missing ALCHEMILLA_NAND is invalid, not created");
+    unsetenv("ALCHEMILLA_NAND");
 
     mkdir(host("xdg"), 0700);
     mkdir(host("home"), 0700);
@@ -421,32 +421,32 @@ static void test_root_settings(void) {
     setenv("XDG_DATA_HOME", host("xdg"), 1);
     nand_setup("ZZZZ01", false);
     check(!nand_root_valid() && strcmp(nand_root_status(), "invalid (unset outside a play session)") == 0 &&
-              !exists(host("xdg/Thawmere")),
+              !exists(host("xdg/Alchemilla")),
           "unset outside a play session is invalid and creates nothing");
-    unsetenv("THAWMERE_PAD");
+    unsetenv("ALCHEMILLA_PAD");
     check(!nand_play_session(false, false), "no play session outside window mode");
     check(!nand_play_session(true, true), "no play session with --limit");
-    setenv("THAWMERE_PAD", "", 1);
-    check(!nand_play_session(true, false), "no play session with THAWMERE_PAD set but empty");
-    setenv("THAWMERE_PAD", "1:0", 1);
-    check(!nand_play_session(true, false), "no play session with THAWMERE_PAD set");
-    unsetenv("THAWMERE_PAD");
-    check(nand_play_session(true, false), "a play session: window, no --limit, no THAWMERE_PAD");
+    setenv("ALCHEMILLA_PAD", "", 1);
+    check(!nand_play_session(true, false), "no play session with ALCHEMILLA_PAD set but empty");
+    setenv("ALCHEMILLA_PAD", "1:0", 1);
+    check(!nand_play_session(true, false), "no play session with ALCHEMILLA_PAD set");
+    unsetenv("ALCHEMILLA_PAD");
+    check(nand_play_session(true, false), "a play session: window, no --limit, no ALCHEMILLA_PAD");
 
-    mkdir(host("xdg/Thawmere"), 0755);
+    mkdir(host("xdg/Alchemilla"), 0755);
     nand_setup("ZZZZ01", true);
     struct stat st;
     check(nand_root_valid() && strcmp(nand_root_status(), "XDG_DATA_HOME default") == 0 &&
-              is_dir(host("xdg/Thawmere/nand")),
+              is_dir(host("xdg/Alchemilla/nand")),
           "the default comes from an absolute XDG_DATA_HOME");
-    check(stat(host("xdg/Thawmere/nand"), &st) == 0 && (st.st_mode & 0777) == 0700,
+    check(stat(host("xdg/Alchemilla/nand"), &st) == 0 && (st.st_mode & 0777) == 0700,
           "a missing default directory is made with mode 0700");
-    check(stat(host("xdg/Thawmere"), &st) == 0 && (st.st_mode & 0777) == 0755,
+    check(stat(host("xdg/Alchemilla"), &st) == 0 && (st.st_mode & 0777) == 0755,
           "an existing parent of the default is left as it is");
     setenv("XDG_DATA_HOME", "relative/xdg", 1);
     nand_setup("ZZZZ01", true);
     check(nand_root_valid() && strcmp(nand_root_status(), "HOME default") == 0 &&
-              is_dir(host("home/.local/share/Thawmere/nand")) && !exists("relative"),
+              is_dir(host("home/.local/share/Alchemilla/nand")) && !exists("relative"),
           "a relative XDG_DATA_HOME is ignored and HOME gives the default");
     unsetenv("XDG_DATA_HOME");
     unsetenv("HOME");
@@ -468,21 +468,21 @@ static void test_root_settings(void) {
         printf("cannot change directory\n");
         exit(2);
     }
-    setenv("THAWMERE_NAND", "rel", 1);
+    setenv("ALCHEMILLA_NAND", "rel", 1);
     nand_setup("ZZZZ01", false);
     if (chdir(cwd) != 0)
         exit(2);
     hooks_init(&g_map);
     nand_hooks_init(&g_map);
-    check(nand_root_valid() && strcmp(nand_root_status(), "THAWMERE_NAND") == 0,
-          "a relative THAWMERE_NAND is a valid root");
+    check(nand_root_valid() && strcmp(nand_root_status(), "ALCHEMILLA_NAND") == 0,
+          "a relative ALCHEMILLA_NAND is a valid root");
     check(call(F_INIT, 0, 0, 0, 0, 0, 0, 0) == OK && is_dir(host("rel%s", g_home)),
           "a relative root is resolved against the start directory, once");
     nand_shutdown();
 }
 
 static void test_invalid_root(void) {
-    unsetenv("THAWMERE_NAND");
+    unsetenv("ALCHEMILLA_NAND");
     nand_setup("ZZZZ01", false);
     hooks_init(&g_map);
     nand_hooks_init(&g_map);
@@ -745,7 +745,7 @@ static void test_safe(void) {
           "the safe-open buffer is never written");
     check(safe_close(0) == OK && strcmp(file_text(in_home("save")), "NEW-data") == 0,
           "the safe close commits the working copy");
-    check(!exists(in_home(".thawmere-work.save")), "no working file is left after the commit");
+    check(!exists(in_home(".alchemilla-work.save")), "no working file is left after the commit");
     check(safe_open("save", 1, A_READ) == OK && read_(1, BUFFER, 3) == 3 &&
               acall(F_SAFE_CLOSE_ASYNC, info(1), CALLBACK_FN, BLOCK, 0, 0, 0, 0) == OK,
           "a read-only safe open is a plain open and closes");
@@ -754,28 +754,28 @@ static void test_safe(void) {
 
     check(safe_open("save", 2, A_WRITE) == OK && write_(2, "PLAIN") == 5 && close_(2) == OK,
           "a plain close of a safe-open write handle is OK");
-    check(strcmp(file_text(in_home("save")), "NEW-data") == 0 && !exists(in_home(".thawmere-work.save")),
+    check(strcmp(file_text(in_home("save")), "NEW-data") == 0 && !exists(in_home(".alchemilla-work.save")),
           "it discards the working copy and leaves the original");
 
     check(safe_open("save", 3, A_RW) == OK && write_(3, "LOST") == 4, "a safe open left without a close");
     check(strcmp(file_text(in_home("save")), "NEW-data") == 0, "the original stays unchanged");
     put_file(in_home(".keepme"), "k");
-    put_file(in_home(".thawmere-work.zz"), "left over");
+    put_file(in_home(".alchemilla-work.zz"), "left over");
     if (mkdir(in_home("sub"), 0700) != 0)
         exit(2);
-    put_file(in_home("sub/.thawmere-work.q"), "left over");
-    if (mkdir(in_home(".thawmere-work.dd"), 0700) != 0)
+    put_file(in_home("sub/.alchemilla-work.q"), "left over");
+    if (mkdir(in_home(".alchemilla-work.dd"), 0700) != 0)
         exit(2);
     nand_shutdown();
-    check(exists(in_home(".thawmere-work.zz")), "a planted working file is in place before the next NANDInit");
+    check(exists(in_home(".alchemilla-work.zz")), "a planted working file is in place before the next NANDInit");
     start_root("r-safe", "ZZZZ01", true);
-    check(!exists(in_home(".thawmere-work.zz")) && !exists(in_home("sub/.thawmere-work.q")) &&
-              !exists(in_home(".thawmere-work.save")),
+    check(!exists(in_home(".alchemilla-work.zz")) && !exists(in_home("sub/.alchemilla-work.q")) &&
+              !exists(in_home(".alchemilla-work.save")),
           "NANDInit removes leftover working files in the home tree");
     check(exists(in_home(".keepme")) && strcmp(file_text(in_home("save")), "NEW-data") == 0,
           "it leaves a non-matching dot-file and the originals alone");
-    check(is_dir(in_home(".thawmere-work.dd")), "cleanup leaves a matching directory in place");
-    check(logged_since(0, "[nand] cleanup: \".thawmere-work.dd\" is not a regular file; left in place"),
+    check(is_dir(in_home(".alchemilla-work.dd")), "cleanup leaves a matching directory in place");
+    check(logged_since(0, "[nand] cleanup: \".alchemilla-work.dd\" is not a regular file; left in place"),
           "the matching directory left in place is reported");
 
     check(acall(F_SAFE_OPEN_ASYNC, str("nofile"), info(4), A_RW, 0, 0x100, CALLBACK_FN, BLOCK) == INVALID,
@@ -958,36 +958,37 @@ static void test_safe_edges(void) {
     check(safe_open("b2", 2, A_RW) == OK && write_(2, "TWO") == 3, "a write safe open of b2 on info 2");
     check(safe_open(nand_home("b1"), 3, A_RW) == OK, "a write safe open of b1 on info 3");
     check(safe_open("b1", 2, A_RW) == BUSY, "a BUSY refusal on an info that holds another write safe open");
-    check(exists(in_home(".thawmere-work.b2")) && safe_close(2) == OK && strcmp(file_text(in_home("b2")), "TWO") == 0,
+    check(exists(in_home(".alchemilla-work.b2")) && safe_close(2) == OK && strcmp(file_text(in_home("b2")), "TWO") == 0,
           "that info's handle and its working copy survive and commit");
     check(safe_open("b1", 3, A_RW) == OK && safe_close(3) == OK, "a write safe open on the same info is no conflict");
 
     put_file(in_home("rg"), "orig");
-    put_file(in_home(".thawmere-work.rg"), "stale-data");
+    put_file(in_home(".alchemilla-work.rg"), "stale-data");
     check(safe_open("rg", 4, A_RW) == OK && read_(4, BUFFER, 16) == 4 && memcmp(ram(BUFFER, 4), "orig", 4) == 0,
           "a leftover regular file at the working-copy name is replaced by a fresh copy");
-    check(safe_close(4) == OK && strcmp(file_text(in_home("rg")), "orig") == 0 && !exists(in_home(".thawmere-work.rg")),
+    check(safe_close(4) == OK && strcmp(file_text(in_home("rg")), "orig") == 0 &&
+              !exists(in_home(".alchemilla-work.rg")),
           "the replaced copy commits");
     put_file(in_home("lo"), "lo-data");
-    if (mkdir(in_home(".thawmere-work.lo"), 0700) != 0)
+    if (mkdir(in_home(".alchemilla-work.lo"), 0700) != 0)
         exit(2);
     mark = log_mark();
     check(safe_open("lo", 5, A_RW) == ACCESS, "a leftover directory at the working-copy name gives ACCESS");
     check(logged_since(mark, "[nand] NANDSafeOpenAsync path=\"lo\" -> ACCESS ("), "the refusal is reported");
-    check(is_dir(in_home(".thawmere-work.lo")) && strcmp(file_text(in_home("lo")), "lo-data") == 0,
+    check(is_dir(in_home(".alchemilla-work.lo")) && strcmp(file_text(in_home("lo")), "lo-data") == 0,
           "the leftover entry and the original are left as they are");
-    if (mkdir(in_home(".thawmere-work.nf"), 0700) != 0)
+    if (mkdir(in_home(".alchemilla-work.nf"), 0700) != 0)
         exit(2);
-    check(safe_open("nf", 5, A_RW) == NOEXISTS && is_dir(in_home(".thawmere-work.nf")),
+    check(safe_open("nf", 5, A_RW) == NOEXISTS && is_dir(in_home(".alchemilla-work.nf")),
           "a missing original with a leftover directory is NOEXISTS");
     put_file(in_home("other"), "other-data");
-    check(safe_open("other", 6, A_RW) == OK && write_(6, "CHANGED") == 7 && exists(in_home(".thawmere-work.other")),
+    check(safe_open("other", 6, A_RW) == OK && write_(6, "CHANGED") == 7 && exists(in_home(".alchemilla-work.other")),
           "a write safe open of another file on info 6");
     check(safe_open("lo", 6, A_RW) == ACCESS, "the same ACCESS on an info that held a write safe open");
-    check(read_(6, BUFFER, 1) == INVALID && !exists(in_home(".thawmere-work.other")) &&
+    check(read_(6, BUFFER, 1) == INVALID && !exists(in_home(".alchemilla-work.other")) &&
               strcmp(file_text(in_home("other")), "other-data") == 0,
           "that handle was closed and its working copy discarded, the original unchanged");
-    check(is_dir(in_home(".thawmere-work.lo")), "the leftover entry is kept");
+    check(is_dir(in_home(".alchemilla-work.lo")), "the leftover entry is kept");
     nand_shutdown();
 }
 
@@ -1024,9 +1025,9 @@ static void test_startup(void) {
           "the start-up export is a first init: it makes the home chain");
     check(create("a") == OK && open_("a", 0, A_RW) == OK && write_(0, "q") == 1,
           "calls work after the start-up init alone");
-    put_file(in_home(".thawmere-work.zz"), "x");
+    put_file(in_home(".alchemilla-work.zz"), "x");
     check(call(F_INIT, 0, 0, 0, 0, 0, 0, 0) == OK, "a NANDInit after the export returns OK");
-    check(exists(in_home(".thawmere-work.zz")) && seek(0, 0, 0) == 0 && read_(0, BUFFER, 1) == 1,
+    check(exists(in_home(".alchemilla-work.zz")) && seek(0, 0, 0) == 0 && read_(0, BUFFER, 1) == 1,
           "a NANDInit after the export changes nothing");
     close_(0);
     nand_report();
@@ -1035,10 +1036,10 @@ static void test_startup(void) {
 
     start_root("r-st2", "ZZZZ01", true);
     mark = log_mark();
-    put_file(in_home(".thawmere-work.yy"), "x");
+    put_file(in_home(".alchemilla-work.yy"), "x");
     check(open_("a", 0, A_READ) == NOEXISTS && create("a") == OK && open_("a", 0, A_RW) == OK,
           "state after a NANDInit");
-    check(nand_init_startup() == OK && nand_root_valid() && exists(in_home(".thawmere-work.yy")) &&
+    check(nand_init_startup() == OK && nand_root_valid() && exists(in_home(".alchemilla-work.yy")) &&
               write_(0, "r") == 1 && close_(0) == OK,
           "the export after a NANDInit returns OK and changes nothing");
     nand_report();
@@ -1051,7 +1052,7 @@ static void test_startup(void) {
           "the export before the root set-up gives an invalid root");
     check(logged_since(mark, "[nand] root: invalid (not set up)"), "the first-init line says not set up");
     mkdir(host("r-st3"), 0700);
-    setenv("THAWMERE_NAND", host("r-st3"), 1);
+    setenv("ALCHEMILLA_NAND", host("r-st3"), 1);
     nand_setup("ZZZZ01", false);
     hooks_init(&g_map);
     nand_hooks_init(&g_map);
@@ -1063,7 +1064,7 @@ static void test_startup(void) {
 
     nand_shutdown();
     mkdir(host("r-st4"), 0700);
-    setenv("THAWMERE_NAND", host("r-st4"), 1);
+    setenv("ALCHEMILLA_NAND", host("r-st4"), 1);
     nand_setup("ZZZZ01", false);
     hooks_init(&g_map);
     sc_hooks_init(&g_map);
@@ -1250,18 +1251,18 @@ static void test_host_read(void) {
     nand_shutdown();
 
     mark = log_mark();
-    setenv("THAWMERE_NAND_LOG", "1", 1);
+    setenv("ALCHEMILLA_NAND_LOG", "1", 1);
     start_root("r-hr5", "ZZZZ01", false);
     put_file(host("r-hr5/CONF"), "k");
     fd = nand_host_open_read("/CONF");
     check(logged_since(mark, "[nand] call host read (system)(path=\"/CONF\") -> 0 OK"),
-          "THAWMERE_NAND_LOG=1 adds one line per host read");
+          "ALCHEMILLA_NAND_LOG=1 adds one line per host read");
     if (fd >= 0)
         close(fd);
-    unsetenv("THAWMERE_NAND_LOG");
+    unsetenv("ALCHEMILLA_NAND_LOG");
     nand_shutdown();
 
-    unsetenv("THAWMERE_NAND");
+    unsetenv("ALCHEMILLA_NAND");
     nand_setup("ZZZZ01", false);
     mark = log_mark();
     check(nand_host_open_read("/CONF") == FATAL, "an invalid root gives FATAL_ERROR");
@@ -1404,7 +1405,7 @@ static void test_exchanged(void) {
                 check_open(g_hook_runs == 1u && !g_hook_failed && is_special(path, (Special)kind),
                            "the exchange ran once and its entry is left in place", (Special)kind, opener, access);
                 check_open(fifo_kept(), "nothing read from or written to it", (Special)kind, opener, access);
-                check_open(close_(0) == INVALID && !exists(in_home(".thawmere-work.x")),
+                check_open(close_(0) == INVALID && !exists(in_home(".alchemilla-work.x")),
                            "no handle and no working copy", (Special)kind, opener, access);
                 check_open(logged_since(mark, kind == DIRECTORY ? "-> INVALID (a directory)"
                                               : kind == SYMLINK ? "-> ACCESS (symbolic link in the path)"
@@ -1465,13 +1466,13 @@ static void test_planted(void) {
         const Special kind = kinds[k];
         u8 t = 0xFF;
         put_file(in_home("w"), "original");
-        make_special(in_home(".thawmere-work.w"), kind);
+        make_special(in_home(".alchemilla-work.w"), kind);
         check(safe_open("w", 0, A_WRITE) == ACCESS && safe_open("w", 0, A_RW) == ACCESS,
               "a FIFO at a leftover working-copy name gives ACCESS");
-        check(is_special(in_home(".thawmere-work.w"), kind) && fifo_kept() &&
+        check(is_special(in_home(".alchemilla-work.w"), kind) && fifo_kept() &&
                   strcmp(file_text(in_home("w")), "original") == 0,
               "the FIFO and the original are left as they were");
-        if (remove(in_home(".thawmere-work.w")) != 0)
+        if (remove(in_home(".alchemilla-work.w")) != 0)
             exit(2);
 
         make_special(in_home("m"), kind);
@@ -1523,7 +1524,7 @@ static void test_kept_descriptor(void) {
             put_file(in_home("r"), "abcd");
             g_hook_runs = 0;
             const s32 result = g_openers[opener].open("r", 0, access);
-            const int flags = flags_of(in_home(working ? ".thawmere-work.r" : "r"));
+            const int flags = flags_of(in_home(working ? ".alchemilla-work.r" : "r"));
             snprintf(what, sizeof(what), "%s access %u of a regular file: open, blocking, in its mode",
                      g_openers[opener].name, access);
             check(result == OK && g_hook_runs == 1u && flags >= 0 && !(flags & O_NONBLOCK) &&
@@ -1565,17 +1566,17 @@ static void test_log(void) {
     bool clean = true;
     for (u32 i = 0; i < sizeof(roots) / sizeof(roots[0]); i++)
         clean = clean && !logged_since(0, host("%s", roots[i]));
-    check(clean, "without THAWMERE_NAND_LOG no host root path reaches the log");
-    setenv("THAWMERE_NAND_LOG", "1", 1);
+    check(clean, "without ALCHEMILLA_NAND_LOG no host root path reaches the log");
+    setenv("ALCHEMILLA_NAND_LOG", "1", 1);
     start_root("r-log", "ZZZZ01", true);
     check(create("x") == OK && logged_since(mark, "[nand] call NANDPrivateCreate("),
-          "THAWMERE_NAND_LOG=1 adds one line per call");
+          "ALCHEMILLA_NAND_LOG=1 adds one line per call");
     nand_report();
     check(counted(mark, "NANDPrivateCreate", "OK 1"), "the report counts calls");
     start_root("r-log2", "ZZZZ01", false);
     check(nand_init_startup() == OK && logged_since(mark, "[nand] call init (start-up)() -> 0 OK"),
-          "THAWMERE_NAND_LOG=1 logs the start-up init under its label");
-    unsetenv("THAWMERE_NAND_LOG");
+          "ALCHEMILLA_NAND_LOG=1 logs the start-up init under its label");
+    unsetenv("ALCHEMILLA_NAND_LOG");
     nand_shutdown();
 }
 
@@ -1676,8 +1677,8 @@ static int run_tests(void) {
     events_set_runner(record_call);
     make_map(&g_map, -1);
     snprintf(g_home, sizeof(g_home), "/title/00010000/%02x%02x%02x%02x/data", 'Z', 'Z', 'Z', 'Z');
-    unsetenv("THAWMERE_NAND_LOG");
-    unsetenv("THAWMERE_PAD");
+    unsetenv("ALCHEMILLA_NAND_LOG");
+    unsetenv("ALCHEMILLA_PAD");
     unsetenv("XDG_DATA_HOME");
     setenv("HOME", g_base, 1);
 
@@ -1728,7 +1729,7 @@ static void print_log(void) {
 
 /** Runs the tests in a child process and removes the temporary directory however the child ends. */
 int main(void) {
-    snprintf(g_base, sizeof(g_base), "/tmp/thawmere-nand-test-XXXXXX");
+    snprintf(g_base, sizeof(g_base), "/tmp/alchemilla-nand-test-XXXXXX");
     if (!mkdtemp(g_base)) {
         perror("mkdtemp");
         return 2;

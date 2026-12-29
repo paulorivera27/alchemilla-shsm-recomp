@@ -786,7 +786,7 @@ static void test_wait_lines(void) {
         call_with("VIWaitForRetrace", HOOKS_RETURN_TRAP, STACK, 0, 0, 0, 0);
     check(count_since(mark, "without guard") == 16, "unguarded waits print at most 16 lines");
 
-    setenv("THAWMERE_VI_LOG", "1", 1);
+    setenv("ALCHEMILLA_VI_LOG", "1", 1);
     check(fresh(), "registration for the wait log");
     init_at(START_TB);
     mark = log_mark();
@@ -804,7 +804,7 @@ static void test_wait_lines(void) {
     check(count_since(mark, "unguarded (no free trap)") == 1 && count_since(mark, "() waiting") == 0,
           "a wait refused for a full trap table is logged as such");
     hooks_drop_returns(0);
-    unsetenv("THAWMERE_VI_LOG");
+    unsetenv("ALCHEMILLA_VI_LOG");
 }
 
 static void test_internal(void) {
@@ -833,7 +833,7 @@ static void test_internal(void) {
 }
 
 static void test_log(void) {
-    setenv("THAWMERE_VI_LOG", "1", 1);
+    setenv("ALCHEMILLA_VI_LOG", "1", 1);
     check(fresh(), "registration with logging on");
     long mark = log_mark();
     init_at(START_TB);
@@ -845,19 +845,19 @@ static void test_log(void) {
     check(count_since(mark, "[vi] VIInit") == 1 && count_since(mark, "[vi] VIFlush") == 1, "every call is logged");
     check(count_since(mark, "[vi] VIGetTvFormat") == 16 && count_since(mark, "[vi] VIGetRetraceCount") == 16,
           "the per-frame getters log only their first 16 calls");
-    setenv("THAWMERE_VI_LOG", "0", 1);
+    setenv("ALCHEMILLA_VI_LOG", "0", 1);
     mark = log_mark();
     check(fresh(), "registration with logging 0");
     init_at(START_TB);
     check(log_text(mark)[0] == 0, "logging 0 prints nothing");
-    setenv("THAWMERE_VI_LOG", "yes", 1);
+    setenv("ALCHEMILLA_VI_LOG", "yes", 1);
     mark = log_mark();
     check(fresh(), "registration with a bad logging value");
-    check(count_since(mark, "THAWMERE_VI_LOG \"yes\" is not 0 or 1; logging off") == 1,
+    check(count_since(mark, "ALCHEMILLA_VI_LOG \"yes\" is not 0 or 1; logging off") == 1,
           "a bad logging value is reported");
     init_at(START_TB);
     check(count_since(mark, "[vi] VIInit") == 0, "a bad logging value leaves logging off");
-    unsetenv("THAWMERE_VI_LOG");
+    unsetenv("ALCHEMILLA_VI_LOG");
 }
 
 #define STATE_AT_VERSION 16u
@@ -939,7 +939,7 @@ static void test_state(void) {
 }
 
 int main(void) {
-    snprintf(g_base, sizeof(g_base), "/tmp/thawmere-vi-test-XXXXXX");
+    snprintf(g_base, sizeof(g_base), "/tmp/alchemilla-vi-test-XXXXXX");
     if (!mkdtemp(g_base)) {
         perror("mkdtemp");
         return 2;
@@ -954,7 +954,7 @@ int main(void) {
     close(log_fd);
     setvbuf(stdout, NULL, _IOLBF, 0);
     test_fail_stream(stdout);
-    unsetenv("THAWMERE_VI_LOG");
+    unsetenv("ALCHEMILLA_VI_LOG");
 
     if (!cpu_init(&g_cpu))
         return 2;

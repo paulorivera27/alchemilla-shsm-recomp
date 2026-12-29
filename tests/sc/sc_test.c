@@ -328,7 +328,7 @@ static void start_with(const char* name, const u8* data, size_t length, const Sy
         put_bytes(host("%s/shared2/sys/SYSCONF", name), data, length);
     }
     nand_shutdown();
-    setenv("THAWMERE_NAND", root, 1);
+    setenv("ALCHEMILLA_NAND", root, 1);
     nand_setup("ZZZZ01", false);
     hooks_init(map);
     if (nand_hooks)
@@ -508,27 +508,27 @@ static void test_aspect(void) {
     b_begin(&narrow);
     b_byte(&narrow, "IPL.AR", 0);
 
-    setenv("THAWMERE_ASPECT", "4:3", 1);
+    setenv("ALCHEMILLA_ASPECT", "4:3", 1);
     start_builder("t-a1", &wide);
-    check(get(F_ASPECT) == 0 && !sc_aspect_wide(), "THAWMERE_ASPECT 4:3 wins over a stored 16:9");
-    setenv("THAWMERE_ASPECT", "16:9", 1);
+    check(get(F_ASPECT) == 0 && !sc_aspect_wide(), "ALCHEMILLA_ASPECT 4:3 wins over a stored 16:9");
+    setenv("ALCHEMILLA_ASPECT", "16:9", 1);
     check(get(F_ASPECT) == 0, "the choice is fixed at the start");
-    check(strstr(report_text(), "aspect from THAWMERE_ASPECT") != NULL, "the report names the setting");
+    check(strstr(report_text(), "aspect from ALCHEMILLA_ASPECT") != NULL, "the report names the setting");
     start_builder("t-a2", &narrow);
-    check(get(F_ASPECT) == 1 && sc_aspect_wide(), "THAWMERE_ASPECT 16:9 wins over a stored 4:3");
-    unsetenv("THAWMERE_ASPECT");
+    check(get(F_ASPECT) == 1 && sc_aspect_wide(), "ALCHEMILLA_ASPECT 16:9 wins over a stored 4:3");
+    unsetenv("ALCHEMILLA_ASPECT");
     start_builder("t-a3", &narrow);
     check(get(F_ASPECT) == 0 && !sc_aspect_wide() && strstr(report_text(), "aspect from IPL.AR") != NULL,
           "a stored 4:3 holds when the setting is unset");
-    setenv("THAWMERE_ASPECT", "", 1);
+    setenv("ALCHEMILLA_ASPECT", "", 1);
     start_builder("t-a4", &narrow);
     check(get(F_ASPECT) == 0 && !sc_aspect_wide(), "a stored 4:3 holds when the setting is empty");
-    setenv("THAWMERE_ASPECT", "5:4", 1);
+    setenv("ALCHEMILLA_ASPECT", "5:4", 1);
     const long mark = log_mark();
     start_builder("t-a5", &narrow);
-    check(get(F_ASPECT) == 1 && sc_aspect_wide() && logged_since(mark, "THAWMERE_ASPECT \"5:4\" is not 16:9 or 4:3"),
+    check(get(F_ASPECT) == 1 && sc_aspect_wide() && logged_since(mark, "ALCHEMILLA_ASPECT \"5:4\" is not 16:9 or 4:3"),
           "an invalid setting gives 16:9 and a report line, whatever is stored");
-    unsetenv("THAWMERE_ASPECT");
+    unsetenv("ALCHEMILLA_ASPECT");
     start("t-a6", NULL, 0);
     check(get(F_ASPECT) == 1 && sc_aspect_wide(), "no file and no setting give 16:9");
 }
@@ -636,7 +636,7 @@ static void test_unreadable(void) {
     mkdir(host("t-dir/shared2/sys"), 0700);
     mkdir(host("t-dir/shared2/sys/SYSCONF"), 0700);
     nand_shutdown();
-    setenv("THAWMERE_NAND", root, 1);
+    setenv("ALCHEMILLA_NAND", root, 1);
     nand_setup("ZZZZ01", false);
     hooks_init(&g_map);
     long mark = log_mark();
@@ -653,7 +653,7 @@ static void test_unreadable(void) {
     if (symlink(host("t-link-target"), host("t-link/shared2/sys/SYSCONF")) != 0)
         exit(2);
     nand_shutdown();
-    setenv("THAWMERE_NAND", root, 1);
+    setenv("ALCHEMILLA_NAND", root, 1);
     nand_setup("ZZZZ01", false);
     hooks_init(&g_map);
     mark = log_mark();
@@ -662,7 +662,7 @@ static void test_unreadable(void) {
           "a symbolic link in place of the file is unreadable");
 
     nand_shutdown();
-    setenv("THAWMERE_NAND", host("t-no-such-root"), 1);
+    setenv("ALCHEMILLA_NAND", host("t-no-such-root"), 1);
     nand_setup("ZZZZ01", false);
     hooks_init(&g_map);
     mark = log_mark();
@@ -818,8 +818,8 @@ static void test_log(void) {
     get(F_LNG);
     guard_buffer(DINF_SIZE);
     call(F_GET_DINF, OUT, 0, 0);
-    check(!logged_since(mark, "SCGetLanguage"), "without THAWMERE_SC_LOG a call prints no line");
-    setenv("THAWMERE_SC_LOG", "1", 1);
+    check(!logged_since(mark, "SCGetLanguage"), "without ALCHEMILLA_SC_LOG a call prints no line");
+    setenv("ALCHEMILLA_SC_LOG", "1", 1);
     start_builder("t-log1", &b);
     mark = log_mark();
     get(F_LNG);
@@ -827,19 +827,19 @@ static void test_log(void) {
     call(F_GET_DINF, OUT, 0, 0);
     call(F_SET_DINF, OUT, 0, 0);
     check(logged_since(mark, "[sc] SCGetLanguage() = 1") && logged_since(mark, "[sc] SCSetWpadSpeakerVolume(12) = 1"),
-          "THAWMERE_SC_LOG=1 prints one line per call with its arguments and answer");
+          "ALCHEMILLA_SC_LOG=1 prints one line per call with its arguments and answer");
     check(logged_since(mark, "[sc] SCGetBtDeviceInfoArray(size 1121) = 1") &&
               logged_since(mark, "[sc] SCSetBtDeviceInfoArray(size 1121) = 1"),
           "the array calls log their size and result");
     check(!logged_since(mark, "SECRETNAME"), "the array contents never reach the log");
-    setenv("THAWMERE_SC_LOG", "yes", 1);
+    setenv("ALCHEMILLA_SC_LOG", "yes", 1);
     mark = log_mark();
     start_builder("t-log2", &b);
-    check(logged_since(mark, "THAWMERE_SC_LOG \"yes\" is not 0 or 1") && !logged_since(mark, "[sc] SCGetLanguage"),
+    check(logged_since(mark, "ALCHEMILLA_SC_LOG \"yes\" is not 0 or 1") && !logged_since(mark, "[sc] SCGetLanguage"),
           "an invalid value is reported and logging stays off");
     get(F_LNG);
     check(!logged_since(mark, "[sc] SCGetLanguage"), "logging stays off after an invalid value");
-    unsetenv("THAWMERE_SC_LOG");
+    unsetenv("ALCHEMILLA_SC_LOG");
 }
 
 static void test_map(void) {
@@ -921,7 +921,7 @@ typedef struct {
 } Variable;
 
 static const Variable g_variables[] = {
-    {"THAWMERE_LANGUAGE",
+    {"ALCHEMILLA_LANGUAGE",
      "language",
      "IPL.LNG",
      F_LNG,
@@ -931,7 +931,7 @@ static const Variable g_variables[] = {
      {"klingon", "French", "french "},
      {"japanese", "english", "german", "french", "spanish", "italian", "dutch", "simplified-chinese",
       "traditional-chinese", "korean", NULL}},
-    {"THAWMERE_SOUND",
+    {"ALCHEMILLA_SOUND",
      "sound",
      "IPL.SND",
      F_SND,
@@ -940,7 +940,7 @@ static const Variable g_variables[] = {
      "mono, stereo, surround",
      {"2", "Mono", "mono "},
      {"mono", "stereo", "surround", NULL}},
-    {"THAWMERE_SCREENSAVER",
+    {"ALCHEMILLA_SCREENSAVER",
      "screen saver",
      "IPL.SSV",
      F_SSV,
@@ -1027,26 +1027,27 @@ static void test_variables(void) {
     for (u32 i = 0; i < sizeof(g_variables) / sizeof(g_variables[0]); i++)
         check_variable(&g_variables[i], &stored);
 
-    setenv("THAWMERE_SCREENSAVER", "on", 1);
+    setenv("ALCHEMILLA_SCREENSAVER", "on", 1);
     start("t-var-none", NULL, 0);
     check(sc_screen_saver_mode() == 1 && get(F_SSV) == 1, "the export gives the variable's screen saver mode");
-    setenv("THAWMERE_SCREENSAVER", "off", 1);
+    setenv("ALCHEMILLA_SCREENSAVER", "off", 1);
     start_builder("t-var-file", &stored);
     check(sc_screen_saver_mode() == 0 && get(F_SSV) == 0, "the export and the hook agree over a stored item");
-    unsetenv("THAWMERE_SCREENSAVER");
+    unsetenv("ALCHEMILLA_SCREENSAVER");
 
-    setenv("THAWMERE_LANGUAGE", "german", 1);
-    setenv("THAWMERE_SOUND", "mono", 1);
-    setenv("THAWMERE_SCREENSAVER", "on", 1);
+    setenv("ALCHEMILLA_LANGUAGE", "german", 1);
+    setenv("ALCHEMILLA_SOUND", "mono", 1);
+    setenv("ALCHEMILLA_SCREENSAVER", "on", 1);
     start("t-var-none", NULL, 0);
     check(get(F_LNG) == 2 && get(F_SND) == 0 && get(F_SSV) == 1 && get(F_ASPECT) == 1,
           "the three variables together each choose their own setting");
-    check(strstr(report_text(), "; aspect from default; language from THAWMERE_LANGUAGE; sound from THAWMERE_SOUND; "
-                                "screen saver from THAWMERE_SCREENSAVER\n") != NULL,
+    check(strstr(report_text(),
+                 "; aspect from default; language from ALCHEMILLA_LANGUAGE; sound from ALCHEMILLA_SOUND; "
+                 "screen saver from ALCHEMILLA_SCREENSAVER\n") != NULL,
           "the report names the three sources next to the aspect's");
-    unsetenv("THAWMERE_LANGUAGE");
-    unsetenv("THAWMERE_SOUND");
-    unsetenv("THAWMERE_SCREENSAVER");
+    unsetenv("ALCHEMILLA_LANGUAGE");
+    unsetenv("ALCHEMILLA_SOUND");
+    unsetenv("ALCHEMILLA_SCREENSAVER");
 
     Builder rejected;
     b_begin(&rejected);
@@ -1057,22 +1058,22 @@ static void test_variables(void) {
     check(strstr(report_text(), "; language from default; sound from default; screen saver from default\n") != NULL,
           "a stored item that is rejected is not named as the source");
 
-    setenv("THAWMERE_LANGUAGE", "german", 1);
-    setenv("THAWMERE_SOUND", "mono", 1);
-    setenv("THAWMERE_SCREENSAVER", "on", 1);
+    setenv("ALCHEMILLA_LANGUAGE", "german", 1);
+    setenv("ALCHEMILLA_SOUND", "mono", 1);
+    setenv("ALCHEMILLA_SCREENSAVER", "on", 1);
     const long mark = log_mark();
     start_builder("t-var-rejected", &rejected);
     check(get(F_LNG) == 2 && get(F_SND) == 0 && get(F_SSV) == 1, "the variables win over rejected stored items");
     check(!logged_since(mark, "IPL.LNG") && !logged_since(mark, "IPL.SND") && !logged_since(mark, "IPL.SSV") &&
               strstr(report_text(), "SC rejected") == NULL,
           "a rejected item its variable answers is noted nowhere");
-    unsetenv("THAWMERE_LANGUAGE");
-    unsetenv("THAWMERE_SOUND");
-    unsetenv("THAWMERE_SCREENSAVER");
+    unsetenv("ALCHEMILLA_LANGUAGE");
+    unsetenv("ALCHEMILLA_SOUND");
+    unsetenv("ALCHEMILLA_SCREENSAVER");
 }
 
 int main(void) {
-    snprintf(g_base, sizeof(g_base), "/tmp/thawmere-sc-test-XXXXXX");
+    snprintf(g_base, sizeof(g_base), "/tmp/alchemilla-sc-test-XXXXXX");
     if (!mkdtemp(g_base)) {
         perror("mkdtemp");
         return 2;
@@ -1099,12 +1100,12 @@ int main(void) {
     }
     events_set_runner(record_call);
     make_map(&g_map, -1);
-    unsetenv("THAWMERE_ASPECT");
-    unsetenv("THAWMERE_LANGUAGE");
-    unsetenv("THAWMERE_SOUND");
-    unsetenv("THAWMERE_SCREENSAVER");
-    unsetenv("THAWMERE_SC_LOG");
-    unsetenv("THAWMERE_NAND_LOG");
+    unsetenv("ALCHEMILLA_ASPECT");
+    unsetenv("ALCHEMILLA_LANGUAGE");
+    unsetenv("ALCHEMILLA_SOUND");
+    unsetenv("ALCHEMILLA_SCREENSAVER");
+    unsetenv("ALCHEMILLA_SC_LOG");
+    unsetenv("ALCHEMILLA_NAND_LOG");
     unsetenv("XDG_DATA_HOME");
     setenv("HOME", g_base, 1);
 

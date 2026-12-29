@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_RVLAX_HOOKS_H
-#define THAWMERE_RVLAX_HOOKS_H
+#ifndef ALCHEMILLA_RVLAX_HOOKS_H
+#define ALCHEMILLA_RVLAX_HOOKS_H
 
 #include "core/cpu.h"
 #include "state_io.h"
@@ -17,7 +17,7 @@ extern "C" {
  * that is neither replaced nor listed as pure is reported once per target. A function listed as pure runs as game code
  * under a guard: the voice array is copied at entry and compared at return, and a changed byte outside the voice passed
  * as argument 0 is reported. The library does not start unless every function of the table that is in the map is listed
- * as verified, and the four AI DMA functions it calls are in the map. THAWMERE_RVLAX_POISON (links, internal or all)
+ * as verified, and the four AI DMA functions it calls are in the map. ALCHEMILLA_RVLAX_POISON (links, internal or all)
  * makes init write invalid values into the library-internal words instead of zero. The functions the descriptor's
  * native_setters lists are replaced too, and then need to be listed as verified like the table's; they are not guarded
  * even when listed as pure. One whose entry is bad (see rvlax_layout_setter_problem, or not in the map) is reported and
@@ -72,7 +72,7 @@ void rvlax_hooks_state(StateIo* io);
 bool rvlax_active(void);
 
 /**
- * Prints the library's counters, the names left unhooked and the tripwire reports, then, with THAWMERE_RVLAX_DUMP=1,
+ * Prints the library's counters, the names left unhooked and the tripwire reports, then, with ALCHEMILLA_RVLAX_DUMP=1,
  * the host-side state (rvlax_dump); does nothing when off.
  */
 void rvlax_hooks_report(void);

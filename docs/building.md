@@ -18,8 +18,8 @@ Everything runs from the repository's folder. `<disc ID>` is the ID the game's d
 1. Get the source with its submodules:
 
    ```sh
-   git clone <repository> thawmere
-   cd thawmere
+   git clone <repository> alchemilla
+   cd alchemilla
    scripts/get-submodules.sh
    ```
 
@@ -52,8 +52,8 @@ Everything runs from the repository's folder. `<disc ID>` is the ID the game's d
 5. Start the launcher, or the runner without it:
 
    ```sh
-   build/linux-x86_64/launcher/thawmere-launcher
-   THAWMERE_GX=aurora build/linux-x86_64/native/thawmere-native
+   build/linux-x86_64/launcher/alchemilla-launcher
+   ALCHEMILLA_GX=aurora build/linux-x86_64/native/alchemilla-native
    ```
 
 ## Build parameters
@@ -67,7 +67,7 @@ Everything runs from the repository's folder. `<disc ID>` is the ID the game's d
 | `TOOLCHAIN` | `clang` | Compiler of the game module: `clang` or `gcc`. `gcc` builds without link-time optimisation and without a profile |
 | `PGO` | `1` | `1` uses the recorded profile when it matches, `0` ignores it |
 | `KEEP_MODULES` | `2` | Builds of the game module kept for each level, 1 or more; older ones are deleted. One takes about 1.2 GB |
-| `TARGETS` | `dolrecomp thawmere-native thawmere-launcher` | CMake targets to build before the game module, which needs `dolrecomp` |
+| `TARGETS` | `dolrecomp alchemilla-native alchemilla-launcher` | CMake targets to build before the game module, which needs `dolrecomp` |
 | `CC`, `CXX` | `clang`, `clang++` | Compilers of the runner and the launcher; they count for a new build directory |
 
 ```sh
@@ -78,7 +78,7 @@ PGO=0 KEEP_MODULES=1 scripts/build-linux.sh         # no profile, keep one modul
 After a change to the code of the runner or the launcher, CMake can build just that part:
 
 ```sh
-cmake --build build/linux-x86_64 --target thawmere-native thawmere-launcher
+cmake --build build/linux-x86_64 --target alchemilla-native alchemilla-launcher
 ```
 
 Everything the build makes is in `build/`; without that folder the next build starts from nothing.
@@ -143,7 +143,7 @@ scripts/build-linux.sh             # builds the module with the profile
 ```
 
 `module-profile.sh make` runs `private/pgo/train.sh`, which you write: a shell script that starts the runner with
-`--module "$MODULE"` one or more times over typical play (for example with `--retraces N` and `THAWMERE_PAD`) and lets
+`--module "$MODULE"` one or more times over typical play (for example with `--retraces N` and `ALCHEMILLA_PAD`) and lets
 every run end by itself. It must return 0; a run stopped by `--retraces` or `--limit` exits with 1, so check its `stop
 reason` line instead. Later builds use the profile while the game, the recompiler and its settings, the compiler and
 `MARCH` stay the same. Without a matching profile the build makes the module without one and prints why. `PGO=0`
@@ -179,6 +179,6 @@ The unit tests also run with the address and undefined behaviour sanitizers, in 
 FLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize=vptr,alignment"
 cmake -S . -B build/sanitize -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DBUILD_TESTING=OFF \
   -DGAME_DISC_ID=<disc id> -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS"
-cmake --build build/sanitize --target thawmere-tests
-ctest --test-dir build/sanitize -L thawmere --output-on-failure
+cmake --build build/sanitize --target alchemilla-tests
+ctest --test-dir build/sanitize -L alchemilla --output-on-failure
 ```

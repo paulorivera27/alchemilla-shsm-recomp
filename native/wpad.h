@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_WPAD_H
-#define THAWMERE_WPAD_H
+#ifndef ALCHEMILLA_WPAD_H
+#define ALCHEMILLA_WPAD_H
 
 #include "core/cpu.h"
 #include "host_input.h"
@@ -53,8 +53,8 @@ typedef struct WpadRaw {
 } WpadRaw;
 
 /**
- * Returns true when game-KPAD mode (the game's own KPAD runs on native WPAD) is requested: THAWMERE_GAME_KPAD=1. Unset,
- * empty or 0 is off; any other value is reported on stderr at each call and off is used.
+ * Returns true when game-KPAD mode (the game's own KPAD runs on native WPAD) is requested: ALCHEMILLA_GAME_KPAD=1.
+ * Unset, empty or 0 is off; any other value is reported on stderr at each call and off is used.
  */
 bool wpad_game_kpad_requested(void);
 
@@ -63,7 +63,7 @@ typedef enum WpadMode { WPAD_MODE_GAME_KPAD, WPAD_MODE_NATIVE_KPAD } WpadMode;
 
 /**
  * Reports on stderr each controller setting that is set to a non-empty value and has no effect in mode, and returns
- * how many were reported. With native KPAD: THAWMERE_WPAD_REST. In game-KPAD mode: THAWMERE_KPAD_LOG.
+ * how many were reported. With native KPAD: ALCHEMILLA_WPAD_REST. In game-KPAD mode: ALCHEMILLA_KPAD_LOG.
  */
 u32 wpad_report_ignored_settings(WpadMode mode);
 
@@ -81,12 +81,12 @@ bool wpad_parse_rest(const char* text, s16 out[3]);
 
 /**
  * Replaces the WPAD entry points and the Balance Board placeholders by name with native code. A valid script
- * (THAWMERE_PAD syntax with optional items, host_script_parse; text may be NULL) drives channel 0 through the host
- * input layer with the device type of THAWMERE_WPAD_DEVICE (a Nunchuk attached by default) until an extension item
- * changes it. THAWMERE_SPEAKER (0 or 1, default 1), THAWMERE_SPEAKER_GAIN (0 to 200 percent, default 100) and
- * THAWMERE_SPEAKER_MUTE (honour or ignore, default honour) set the speaker's live output; an invalid value is reported
- * and the default used. With WPAD_MODE_GAME_KPAD the game's KPAD connect-callback registration is watched, and the
- * script connects channel 0 when the game's first channel-0 registration of a function returns; with
+ * (ALCHEMILLA_PAD syntax with optional items, host_script_parse; text may be NULL) drives channel 0 through the host
+ * input layer with the device type of ALCHEMILLA_WPAD_DEVICE (a Nunchuk attached by default) until an extension item
+ * changes it. ALCHEMILLA_SPEAKER (0 or 1, default 1), ALCHEMILLA_SPEAKER_GAIN (0 to 200 percent, default 100) and
+ * ALCHEMILLA_SPEAKER_MUTE (honour or ignore, default honour) set the speaker's live output; an invalid value is
+ * reported and the default used. With WPAD_MODE_GAME_KPAD the game's KPAD connect-callback registration is watched, and
+ * the script connects channel 0 when the game's first channel-0 registration of a function returns; with
  * WPAD_MODE_NATIVE_KPAD that registration is native KPAD's, which calls wpad_script_connect. Returns false, hooking
  * nothing, when a name is missing from the map or already has a handler.
  */

@@ -140,7 +140,7 @@ static void test_guest_range(void) {
 
 int main(void) {
     test_guest_range();
-    char root[] = "/tmp/thawmere-dvd-test-XXXXXX";
+    char root[] = "/tmp/alchemilla-dvd-test-XXXXXX";
     if (!mkdtemp(root)) {
         perror("mkdtemp");
         return 2;

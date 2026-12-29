@@ -24,16 +24,16 @@ static bool read_number(const char* text, unsigned long* value, const char** res
     return true;
 }
 
-/** Reads THAWMERE_PICTURE_WIDTH (see picture_init). */
+/** Reads ALCHEMILLA_PICTURE_WIDTH (see picture_init). */
 static int width_from_env(void) {
-    const char* text = getenv("THAWMERE_PICTURE_WIDTH");
+    const char* text = getenv("ALCHEMILLA_PICTURE_WIDTH");
     if (!text || !*text)
         return PICTURE_LINE_SAMPLES;
     unsigned long value = 0;
     const char* rest = NULL;
     if (read_number(text, &value, &rest) && !*rest && value >= WIDTH_MIN && value <= PICTURE_LINE_SAMPLES)
         return (int)value;
-    fprintf(stderr, "[gx] THAWMERE_PICTURE_WIDTH \"%s\" is not a number from %lu to %d; using %d\n", text, WIDTH_MIN,
+    fprintf(stderr, "[gx] ALCHEMILLA_PICTURE_WIDTH \"%s\" is not a number from %lu to %d; using %d\n", text, WIDTH_MIN,
             PICTURE_LINE_SAMPLES, PICTURE_LINE_SAMPLES);
     return PICTURE_LINE_SAMPLES;
 }
@@ -53,7 +53,7 @@ PictureAspect picture_aspect(void) {
 }
 
 float picture_render_scale(void) {
-    return picture_scale_of(getenv("THAWMERE_RES"));
+    return picture_scale_of(getenv("ALCHEMILLA_RES"));
 }
 
 float picture_scale_of(const char* text) {
@@ -72,6 +72,6 @@ float picture_scale_of(const char* text) {
         if (strcmp(rest, "p") == 0 && value >= NATIVE_LINES && value <= LINES_MAX)
             return (float)value / (float)NATIVE_LINES;
     }
-    fprintf(stderr, "[gx] THAWMERE_RES \"%s\" is not auto, native, 1x-8x or 480p-3840p; using 1080p\n", text);
+    fprintf(stderr, "[gx] ALCHEMILLA_RES \"%s\" is not auto, native, 1x-8x or 480p-3840p; using 1080p\n", text);
     return default_scale;
 }

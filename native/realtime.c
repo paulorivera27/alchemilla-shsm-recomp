@@ -124,12 +124,12 @@ static void put_block(void* ctx, const int16_t* samples, uint32_t frames) {
 }
 
 void realtime_start(void) {
-    const char* pace = getenv("THAWMERE_PACE");
+    const char* pace = getenv("ALCHEMILLA_PACE");
     g_paced = true;
     if (pace && strcmp(pace, "0") == 0)
         g_paced = false;
     else if (pace && *pace && strcmp(pace, "1") != 0)
-        fprintf(stderr, "THAWMERE_PACE=%s is not 0 or 1; pacing to the wall clock\n", pace);
+        fprintf(stderr, "ALCHEMILLA_PACE=%s is not 0 or 1; pacing to the wall clock\n", pace);
     pace_init(&g_pace);
     g_volume = player_volume();
     g_started = true;

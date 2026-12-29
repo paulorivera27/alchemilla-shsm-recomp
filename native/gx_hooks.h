@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_GX_HOOKS_H
-#define THAWMERE_GX_HOOKS_H
+#ifndef ALCHEMILLA_GX_HOOKS_H
+#define ALCHEMILLA_GX_HOOKS_H
 
 #include "core/cpu.h"
 #include "state_io.h"
@@ -15,8 +15,8 @@ extern "C" {
  * Aurora's graphics API gets the same call, and the registers the two command streams produce are compared at each
  * draw and display-list call. Only names in the verified map at the symbol map's address are hooked; others are
  * reported. The layout file (key = value) supplies the library range, the state block pointer and the state words
- * the handlers read. Settings: THAWMERE_GX_OMIT (comma-separated names left unhooked), THAWMERE_GX_DUMP_AT=n and
- * THAWMERE_GX_DUMP_COUNT (default 60, at most 1000000) to print both streams from compare point n - 3. The viewport
+ * the handlers read. Settings: ALCHEMILLA_GX_OMIT (comma-separated names left unhooked), ALCHEMILLA_GX_DUMP_AT=n and
+ * ALCHEMILLA_GX_DUMP_COUNT (default 60, at most 1000000) to print both streams from compare point n - 3. The viewport
  * z scale and offset are read once, at the first viewport call. Returns false when a file cannot be read, a layout
  * key is missing or wrong (the optional by-name keys included) or GXInit cannot be hooked. Needs no window.
  */
@@ -30,12 +30,12 @@ bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
 bool gx_layout_render_mode(const char* layout_path, u32* tv_mode, u32* fb_width, u32* efb_height);
 
 /**
- * Returns whether THAWMERE_GX_BYNAME asks for the by-name mode: 1 on, 0 off; unset or empty gives fallback (on for
- * THAWMERE_GX=aurora, off for shadow); any other value is reported and gives fallback.
+ * Returns whether ALCHEMILLA_GX_BYNAME asks for the by-name mode: 1 on, 0 off; unset or empty gives fallback (on for
+ * ALCHEMILLA_GX=aurora, off for shadow); any other value is reported and gives fallback.
  */
 bool gx_byname_requested(bool fallback);
 
-/** Returns whether the GX library runs by name (the by-name mode of THAWMERE_GX=aurora). */
+/** Returns whether the GX library runs by name (the by-name mode of ALCHEMILLA_GX=aurora). */
 bool gx_byname_active(void);
 
 /**
@@ -98,17 +98,17 @@ bool gx_byname_draw_open(void);
 /**
  * Prints the hook, compare and mismatch counts, or in by-name mode the calls replaced per name, the vertex-count and
  * store-origin counters, the texture counters (texture cache invalidations included) and the tripwire count. With
- * THAWMERE_GX_BYNAME=1 the shadow mode becomes the by-name check: Aurora's GXInit runs before the game's, the replaced
- * names pass their calls to Aurora's API while the game's function still runs, its pipe bytes reach only the game's
- * stream, and every other pipe byte reaches both. In both by-name modes a replaced GXBegin is closed after the vertex
- * bytes that the CP vertex registers decoded from the bytes sent to Aurora give, and counts where Aurora's API state
- * gives another size. The check also compares each replaced GXBegin's vertex byte count with the one the game's vertex
- * registers give, and counts pipe stores made from inside replaced functions (the game's functions run there, so the
- * count is not zero). Every mode but by-name compares each GXGetProjectionv result with Aurora's projection and parses
- * each call's game stream after its first draw header too, counting the game bytes parsed there; the check also parses
- * Aurora's stream there and compares the texture copies found, while the plain shadow mode, whose Aurora stream has no
- * vertex bytes, only counts the game's copies there. The shadow and check modes also list the calls per hooked name
- * made from outside the GX library code range and the hooked names with none; the check does not count a call made
+ * ALCHEMILLA_GX_BYNAME=1 the shadow mode becomes the by-name check: Aurora's GXInit runs before the game's, the
+ * replaced names pass their calls to Aurora's API while the game's function still runs, its pipe bytes reach only the
+ * game's stream, and every other pipe byte reaches both. In both by-name modes a replaced GXBegin is closed after the
+ * vertex bytes that the CP vertex registers decoded from the bytes sent to Aurora give, and counts where Aurora's API
+ * state gives another size. The check also compares each replaced GXBegin's vertex byte count with the one the game's
+ * vertex registers give, and counts pipe stores made from inside replaced functions (the game's functions run there, so
+ * the count is not zero). Every mode but by-name compares each GXGetProjectionv result with Aurora's projection and
+ * parses each call's game stream after its first draw header too, counting the game bytes parsed there; the check also
+ * parses Aurora's stream there and compares the texture copies found, while the plain shadow mode, whose Aurora stream
+ * has no vertex bytes, only counts the game's copies there. The shadow and check modes also list the calls per hooked
+ * name made from outside the GX library code range and the hooked names with none; the check does not count a call made
  * while a replaced call is still open.
  */
 void gx_shadow_report(void);

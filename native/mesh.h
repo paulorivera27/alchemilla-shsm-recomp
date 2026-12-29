@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_MESH_H
-#define THAWMERE_MESH_H
+#ifndef ALCHEMILLA_MESH_H
+#define ALCHEMILLA_MESH_H
 
 #include "sym_map.h"
 
@@ -60,7 +60,7 @@ typedef struct {
 } MeshHooksStats;
 
 /**
- * Hooks the mesh functions by name unless THAWMERE_MESH is 0; a value other than 0, 1 and empty is reported. The skin
+ * Hooks the mesh functions by name unless ALCHEMILLA_MESH is 0; a value other than 0, 1 and empty is reported. The skin
  * functions need the layout file at layout_path (see mesh_layout.h), whose register values must stand for the formats
  * mesh_skin reads: weights in 1/128 and float vectors. Without a valid one they stay with the game and the report says
  * why. A name absent from the map leaves that function to the game. Clears the counts first. Returns false when a name

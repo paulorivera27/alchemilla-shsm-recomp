@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_INFLATE_HOOKS_H
-#define THAWMERE_INFLATE_HOOKS_H
+#ifndef ALCHEMILLA_INFLATE_HOOKS_H
+#define ALCHEMILLA_INFLATE_HOOKS_H
 
 #include "sym_map.h"
 
@@ -13,11 +13,11 @@ extern "C" {
 
 /**
  * Hooks the game's zlib inflate API by name: inflateInit_, inflateInit2_, inflateReset, inflate and inflateEnd. mode is
- * THAWMERE_ZLIB: NULL, empty or "native" runs each stream on host zlib-ng; "digest" does the same and folds the output
- * into a digest; "check" lets the game's zlib run, compares host zlib-ng with every inflate call and folds the game's
- * output; "game" hooks nothing. Any other value is reported and the default used. The stream calls are hooked before
- * the inits, so no stream binds unless all three are hooked. Returns false when a name is missing from the map, already
- * hooked or cannot be hooked; the game's zlib then runs. Ends every host stream and clears the counts first.
+ * ALCHEMILLA_ZLIB: NULL, empty or "native" runs each stream on host zlib-ng; "digest" does the same and folds the
+ * output into a digest; "check" lets the game's zlib run, compares host zlib-ng with every inflate call and folds the
+ * game's output; "game" hooks nothing. Any other value is reported and the default used. The stream calls are hooked
+ * before the inits, so no stream binds unless all three are hooked. Returns false when a name is missing from the map,
+ * already hooked or cannot be hooked; the game's zlib then runs. Ends every host stream and clears the counts first.
  */
 bool inflate_hooks_init(const SymMap* map, const char* mode);
 

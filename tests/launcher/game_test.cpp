@@ -70,12 +70,12 @@ SessionEnd run(const Scratch& scratch, const std::string& body, const Environmen
 
 /** The game gets the variables; its end is told apart; the log is kept once more. */
 void test_session(const Scratch& scratch) {
-    setenv("THAWMERE_GX", "shadow", 1);
-    setenv("THAWMERE_RES_OTHER", "kept", 1);
+    setenv("ALCHEMILLA_GX", "shadow", 1);
+    setenv("ALCHEMILLA_RES_OTHER", "kept", 1);
     const SessionEnd good = run(scratch,
-                                "echo \"$THAWMERE_GX $THAWMERE_RES $THAWMERE_RES_OTHER\"\n"
+                                "echo \"$ALCHEMILLA_GX $ALCHEMILLA_RES $ALCHEMILLA_RES_OTHER\"\n"
                                 "echo 'window size at the end: 800x600'\nexit 0\n",
-                                {{"THAWMERE_RES", "720p"}});
+                                {{"ALCHEMILLA_RES", "720p"}});
     check(good.message.empty() && good.window_size == "800x600", "a normal end");
     check(get(scratch / "state/game.log").starts_with("aurora 720p kept\n"), "the variables arrive");
 

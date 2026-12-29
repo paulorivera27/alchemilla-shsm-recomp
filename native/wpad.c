@@ -153,7 +153,7 @@ static NameCount* counter(const char* name) {
     return &g_counts[g_count_n++];
 }
 
-/** Counts a call and, with THAWMERE_WPAD_LOG=1, prints its first calls with arguments and result. */
+/** Counts a call and, with ALCHEMILLA_WPAD_LOG=1, prints its first calls with arguments and result. */
 static void note(const char* name, u32 argc, u32 a0, u32 a1, u32 a2, s64 result) {
     NameCount* c = counter(name);
     const u64 n = c ? ++c->calls : 0;
@@ -458,7 +458,7 @@ void wpad_store_sample(u32 channel) {
         c->motor_samples++;
 }
 
-/** Returns the device type the script presents now: its extension items, else THAWMERE_WPAD_DEVICE. */
+/** Returns the device type the script presents now: its extension items, else ALCHEMILLA_WPAD_DEVICE. */
 static u32 script_device(void) {
     return host_script_device(&g_input.script, timers_retraces(), g_script_device);
 }
@@ -494,7 +494,7 @@ static void script_step(void) {
  * Makes each channel no script drives follow the live devices (window mode, native KPAD only): it connects when a
  * device presents a controller on it (after WPADDisconnect only at a press of a button bound to it, the Classic
  * Controller's included), disconnects when none does, and changes its device type with the active profile. With
- * THAWMERE_WPAD_LOG=1 each change of the live buttons is written to stderr.
+ * ALCHEMILLA_WPAD_LOG=1 each change of the live buttons is written to stderr.
  */
 static void follow_live_devices(void) {
     if (!g_input.live || g_mode != WPAD_MODE_NATIVE_KPAD)
@@ -1142,12 +1142,12 @@ static const Binding g_bindings[] = {
 #define BINDING_COUNT (sizeof(g_bindings) / sizeof(g_bindings[0]))
 
 bool wpad_game_kpad_requested(void) {
-    const char* v = getenv("THAWMERE_GAME_KPAD");
+    const char* v = getenv("ALCHEMILLA_GAME_KPAD");
     if (!v || !*v || strcmp(v, "0") == 0)
         return false;
     if (strcmp(v, "1") == 0)
         return true;
-    fprintf(stderr, "THAWMERE_GAME_KPAD=%s is not 0 or 1; off\n", v);
+    fprintf(stderr, "ALCHEMILLA_GAME_KPAD=%s is not 0 or 1; off\n", v);
     return false;
 }
 
@@ -1158,8 +1158,8 @@ typedef struct ModeSetting {
 } ModeSetting;
 
 static const ModeSetting g_mode_settings[] = {
-    {"THAWMERE_WPAD_REST", WPAD_MODE_GAME_KPAD},
-    {"THAWMERE_KPAD_LOG", WPAD_MODE_NATIVE_KPAD},
+    {"ALCHEMILLA_WPAD_REST", WPAD_MODE_GAME_KPAD},
+    {"ALCHEMILLA_KPAD_LOG", WPAD_MODE_NATIVE_KPAD},
 };
 
 u32 wpad_report_ignored_settings(WpadMode mode) {
@@ -1301,13 +1301,13 @@ static bool register_hooks(const SymMap* map, WpadMode mode) {
 
 /** Reads the log switch, the sample rate, the scripted device and the running status from the environment. */
 static void read_settings(void) {
-    const char* log = getenv("THAWMERE_WPAD_LOG");
+    const char* log = getenv("ALCHEMILLA_WPAD_LOG");
     g_log = log && strcmp(log, "1") == 0;
     if (log && *log && !g_log && strcmp(log, "0") != 0)
-        fprintf(stderr, "THAWMERE_WPAD_LOG=%s is not 0 or 1; off\n", log);
-    g_rate = read_setting("THAWMERE_WPAD_RATE", WPAD_RATE_MIN, WPAD_RATE_MAX, WPAD_RATE_DEFAULT);
-    g_script_device = read_setting("THAWMERE_WPAD_DEVICE", WPAD_DEV_CORE, WPAD_DEV_CLASSIC, WPAD_DEV_NUNCHUK);
-    g_status_running = read_setting("THAWMERE_WPAD_STATUS", 0, 255, WPAD_STATUS_RUNNING_DEFAULT);
+        fprintf(stderr, "ALCHEMILLA_WPAD_LOG=%s is not 0 or 1; off\n", log);
+    g_rate = read_setting("ALCHEMILLA_WPAD_RATE", WPAD_RATE_MIN, WPAD_RATE_MAX, WPAD_RATE_DEFAULT);
+    g_script_device = read_setting("ALCHEMILLA_WPAD_DEVICE", WPAD_DEV_CORE, WPAD_DEV_CLASSIC, WPAD_DEV_NUNCHUK);
+    g_status_running = read_setting("ALCHEMILLA_WPAD_STATUS", 0, 255, WPAD_STATUS_RUNNING_DEFAULT);
 }
 
 /** Starts the host input with the default bindings and the pad script in script_text (NULL for none). */
@@ -1319,43 +1319,43 @@ static void start_input(const char* script_text) {
     g_script_valid = host_input_set_script(&g_input, script_text);
     if (!g_script_valid)
         fprintf(stderr,
-                "THAWMERE_PAD=%s is not a script (retrace:hexmask,...); ignored: headless no controller connects, "
+                "ALCHEMILLA_PAD=%s is not a script (retrace:hexmask,...); ignored: headless no controller connects, "
                 "in the window mode the live devices drive controller 1\n",
                 script_text);
 }
 
 /** Starts the speaker as its environment settings say. */
 static void start_speaker(void) {
-    const char* speaker = getenv("THAWMERE_SPEAKER");
+    const char* speaker = getenv("ALCHEMILLA_SPEAKER");
     const bool speaker_on = !speaker || strcmp(speaker, "0") != 0;
     if (speaker && speaker_on && strcmp(speaker, "1") != 0)
-        fprintf(stderr, "THAWMERE_SPEAKER=%s is not 0 or 1; 1 is used\n", speaker);
-    const char* mute = getenv("THAWMERE_SPEAKER_MUTE");
+        fprintf(stderr, "ALCHEMILLA_SPEAKER=%s is not 0 or 1; 1 is used\n", speaker);
+    const char* mute = getenv("ALCHEMILLA_SPEAKER_MUTE");
     const bool mute_ignored = mute && strcmp(mute, "ignore") == 0;
     if (mute && !mute_ignored && strcmp(mute, "honour") != 0)
-        fprintf(stderr, "THAWMERE_SPEAKER_MUTE=%s is not honour or ignore; honour is used\n", mute);
-    const char* gain = getenv("THAWMERE_SPEAKER_GAIN");
+        fprintf(stderr, "ALCHEMILLA_SPEAKER_MUTE=%s is not honour or ignore; honour is used\n", mute);
+    const char* gain = getenv("ALCHEMILLA_SPEAKER_GAIN");
     if (gain && !*gain)
-        fprintf(stderr, "THAWMERE_SPEAKER_GAIN= is not a number from 0 to %u (digits only); %u is used\n",
+        fprintf(stderr, "ALCHEMILLA_SPEAKER_GAIN= is not a number from 0 to %u (digits only); %u is used\n",
                 WPAD_GAIN_MAX, WPAD_GAIN_DEFAULT);
-    speaker_init(&g_speaker, speaker_on, read_setting("THAWMERE_SPEAKER_GAIN", 0, WPAD_GAIN_MAX, WPAD_GAIN_DEFAULT),
+    speaker_init(&g_speaker, speaker_on, read_setting("ALCHEMILLA_SPEAKER_GAIN", 0, WPAD_GAIN_MAX, WPAD_GAIN_DEFAULT),
                  g_volume);
     speaker_set_mute_ignored(&g_speaker, mute_ignored);
 }
 
-/** Lays the scripted controllers at rest, in game-KPAD mode with the raw counts of THAWMERE_WPAD_REST. */
+/** Lays the scripted controllers at rest, in game-KPAD mode with the raw counts of ALCHEMILLA_WPAD_REST. */
 static void set_rest(WpadMode mode) {
     for (u32 ch = 0; ch < WPAD_CHANNELS; ch++) {
         g_ch[ch].script_raw.acc[2] = (s16)WPAD_GRAVITY_UNIT;
         g_ch[ch].script_raw.ext_acc[2] = (s16)WPAD_GRAVITY_UNIT;
     }
-    const char* rest = mode == WPAD_MODE_GAME_KPAD ? getenv("THAWMERE_WPAD_REST") : NULL;
+    const char* rest = mode == WPAD_MODE_GAME_KPAD ? getenv("ALCHEMILLA_WPAD_REST") : NULL;
     if (!rest || !*rest)
         return;
     s16 v[3];
     if (!wpad_parse_rest(rest, v)) {
         fprintf(stderr,
-                "THAWMERE_WPAD_REST=%s is not x,y,z raw counts below 512 (digits, optional '-', no blanks); "
+                "ALCHEMILLA_WPAD_REST=%s is not x,y,z raw counts below 512 (digits, optional '-', no blanks); "
                 "0,0,%d is used\n",
                 rest, WPAD_GRAVITY_UNIT);
         return;

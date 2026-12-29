@@ -30,10 +30,10 @@ bool write_all(int fd, std::string_view text) {
 std::filesystem::path user_folder(const char* variable, std::string_view fallback) {
     const char* set = std::getenv(variable);
     if (set && set[0] == '/')
-        return std::filesystem::path(set) / "Thawmere";
+        return std::filesystem::path(set) / "Alchemilla";
     const char* home = std::getenv("HOME");
     if (home && home[0] == '/')
-        return std::filesystem::path(home) / fallback / "Thawmere";
+        return std::filesystem::path(home) / fallback / "Alchemilla";
     return {};
 }
 
@@ -43,7 +43,7 @@ std::filesystem::path settings_file() {
 }
 
 std::filesystem::path input_file() {
-    const char* set = std::getenv("THAWMERE_INPUT");
+    const char* set = std::getenv("ALCHEMILLA_INPUT");
     if (set && *set)
         return set;
     const std::filesystem::path folder = user_folder("XDG_CONFIG_HOME", ".config");
@@ -51,7 +51,7 @@ std::filesystem::path input_file() {
 }
 
 std::filesystem::path storage_folder() {
-    const char* set = std::getenv("THAWMERE_NAND");
+    const char* set = std::getenv("ALCHEMILLA_NAND");
     if (set) {
         std::error_code error;
         const std::filesystem::path folder =

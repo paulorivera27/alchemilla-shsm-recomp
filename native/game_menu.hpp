@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * @file
- * The menu over the running game (THAWMERE_MENU): the launcher's pages, shown by the runner. It knows whether the menu
- * is open and turns events into page keys; the window code shows it, holds the game and applies the options.
+ * The menu over the running game (ALCHEMILLA_MENU): the launcher's pages, shown by the runner. It knows whether the
+ * menu is open and turns events into page keys; the window code shows it, holds the game and applies the options.
  */
 #pragma once
 

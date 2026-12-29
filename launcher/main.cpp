@@ -43,7 +43,7 @@
 
 namespace {
 
-constexpr const char* kStateVariable = "THAWMERE_STATE_LOAD";
+constexpr const char* kStateVariable = "ALCHEMILLA_STATE_LOAD";
 constexpr const char* kStorageBusy =
     "The game is running, or another program is using its save folder. Close it first.";
 
@@ -253,8 +253,8 @@ void Launcher::play_from(const std::string& state) {
 }
 
 /**
- * Starts the game with this kind of menu (THAWMERE_MENU), from the save state in the file state unless that is empty; a
- * failure is kept as the end of the session.
+ * Starts the game with this kind of menu (ALCHEMILLA_MENU), from the save state in the file state unless that is empty;
+ * a failure is kept as the end of the session.
  */
 bool Launcher::start_session(std::string_view menu, const std::string& state) {
     take_request(m_request_file);
@@ -395,10 +395,10 @@ void Launcher::wait_for_event() const {
 int Launcher::run(const std::filesystem::path& cache) {
     const std::string cache_text = cache.string() + "/";
     AuroraConfig config{};
-    config.appName = "Thawmere";
+    config.appName = "Alchemilla";
     config.userPath = cache_text.c_str();
     config.cachePath = cache_text.c_str();
-    config.resourcesPath = THAWMERE_SOURCE_DIR "/launcher/ui/";
+    config.resourcesPath = ALCHEMILLA_SOURCE_DIR "/launcher/ui/";
     config.allowCpuAdapter = true;
     config.enableRmlUi = true;
     config.windowPosX = -1;
@@ -411,7 +411,7 @@ int Launcher::run(const std::filesystem::path& cache) {
     const std::optional<AuroraInfo> info = start_graphics(config, chosen == BACKEND_NULL ? BACKEND_AUTO : chosen);
     if (!info) {
         std::fprintf(stderr, "error: %s\n", kNoGraphics);
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Thawmere", kNoGraphics, nullptr);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Alchemilla", kNoGraphics, nullptr);
         return 1;
     }
     m_window = info->window;
@@ -459,7 +459,7 @@ bool take_lock(const std::filesystem::path& file) {
  * when the player chose it on the Saves page.
  */
 int main(int argc, char** argv) {
-    GamePaths paths{THAWMERE_SOURCE_DIR, THAWMERE_BUILD_DIR, THAWMERE_BUILD_DIR "/native/thawmere-native"};
+    GamePaths paths{ALCHEMILLA_SOURCE_DIR, ALCHEMILLA_BUILD_DIR, ALCHEMILLA_BUILD_DIR "/native/alchemilla-native"};
     bool window = false;
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--window") == 0) {

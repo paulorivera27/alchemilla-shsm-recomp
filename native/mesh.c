@@ -439,13 +439,13 @@ static bool hook_skin_4(CPUState* cpu) {
     return hook_skin(cpu, 4u);
 }
 
-/** Parses THAWMERE_MESH; an unknown value is reported and the native functions used. */
+/** Parses ALCHEMILLA_MESH; an unknown value is reported and the native functions used. */
 static bool native_requested(const char* mode) {
     if (!mode || !*mode || strcmp(mode, "1") == 0)
         return true;
     if (strcmp(mode, "0") == 0)
         return false;
-    fprintf(stderr, "[mesh] THAWMERE_MESH=%s is not 0 or 1; using native\n", mode);
+    fprintf(stderr, "[mesh] ALCHEMILLA_MESH=%s is not 0 or 1; using native\n", mode);
     return true;
 }
 
@@ -460,7 +460,7 @@ bool mesh_hooks_init(const SymMap* map, const char* layout_path) {
         {"mesh_skin_4", hook_skin_4, true},
     };
     memset(&g_stats, 0, sizeof(g_stats));
-    g_enabled = native_requested(getenv("THAWMERE_MESH"));
+    g_enabled = native_requested(getenv("ALCHEMILLA_MESH"));
     g_layout_error[0] = 0;
     if (!g_enabled)
         return true;

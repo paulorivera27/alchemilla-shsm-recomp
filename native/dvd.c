@@ -358,7 +358,7 @@ static void observe_queue_push(CPUState* cpu) {
 }
 
 void dvd_hooks_init(const SymMap* map) {
-    g_log_reads = getenv("THAWMERE_DVD") != NULL;
+    g_log_reads = getenv("ALCHEMILLA_DVD") != NULL;
     hooks_register(map, "DVDLowInit", dvd_low_init);
     hooks_register(map, "DVDReadAbsAsyncPrio", dvd_read_abs_async_prio);
     hooks_register(map, "DVDInquiryAsync", dvd_inquiry_async);

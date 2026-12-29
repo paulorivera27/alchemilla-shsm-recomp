@@ -1,6 +1,6 @@
 # Architecture
 
-How Thawmere is put together, for people who want to read or change the code. This page describes the project's own
+How Alchemilla is put together, for people who want to read or change the code. This page describes the project's own
 code. It gives no addresses or data layouts of the game, and changes to it should keep it that way.
 
 ## Overview
@@ -104,9 +104,9 @@ data layouts out of the source.
 
 | Mode | Purpose |
 |---|---|
-| Window (`THAWMERE_GX=aurora`) | Normal play |
+| Window (`ALCHEMILLA_GX=aurora`) | Normal play |
 | Headless (no value) | Fast runs without a picture, for tests |
-| Shadow (`THAWMERE_GX=shadow`) | Runs the game's graphics code and Aurora's side by side and compares the registers both produce |
+| Shadow (`ALCHEMILLA_GX=shadow`) | Runs the game's graphics code and Aurora's side by side and compares the registers both produce |
 
 ### Save states
 
@@ -119,7 +119,7 @@ game's own saves. They contain the game's memory and must not be shared.
 
 - The launcher passes the game's options to the runner as environment variables, so the runner can also be started with
   the same options from the command line. [Settings](settings.md) lists the variables.
-- The launcher starts the runner as a separate process. The menu pages are a library of their own (`thawmere-pages`),
+- The launcher starts the runner as a separate process. The menu pages are a library of their own (`alchemilla-pages`),
   which the runner also uses to show the same menu over the running game.
 - The logic (settings, controls, backups, save states, disc import) is kept apart from the pages, so that it can be
   tested without a window.

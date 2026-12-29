@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_SPEAKER_H
-#define THAWMERE_SPEAKER_H
+#ifndef ALCHEMILLA_SPEAKER_H
+#define ALCHEMILLA_SPEAKER_H
 
 #include <stdbool.h>
 #include <stdint.h>

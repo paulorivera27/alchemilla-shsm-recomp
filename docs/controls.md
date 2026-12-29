@@ -56,7 +56,7 @@ The bindings file decides what each key, mouse button and gamepad input does. Th
   the others do not move up, so `gamepad = 2` means slot 2, not the second gamepad still connected. stderr says which
   slot each gamepad got.
 - Bindings: `<target> = <input>, <input>, ...` (up to 8) or `none`; a line replaces the target's bindings.
-  Inputs: `key:<SDL scancode name>` (such as `key:Space`, `key:Left Shift`; `key:F5`, `key:F6`, `key:F8`, `key:F9`, `key:F11` and, with `THAWMERE_MENU=1`, `key:Escape` and `pad:guide` have no effect),
+  Inputs: `key:<SDL scancode name>` (such as `key:Space`, `key:Left Shift`; `key:F5`, `key:F6`, `key:F8`, `key:F9`, `key:F11` and, with `ALCHEMILLA_MENU=1`, `key:Escape` and `pad:guide` have no effect),
   `mouse:left|right|middle|x1|x2`,
   `pad:<button>` (`south`, `east`, `west`, `north`, `back`, `guide`, `start`, `lstick`, `rstick`, `lshoulder`,
   `rshoulder`, `dpup`, `dpdown`, `dpleft`, `dpright`), `pad:left|right` (sticks) and
@@ -153,6 +153,6 @@ The bindings file decides what each key, mouse button and gamepad input does. Th
 - Lines on stderr as things happen, so that they are there after a crash: each gamepad added and removed (slot, instance,
   name, type, or that it is not used); each connect, disconnect and change of profile or device type of a controller
   (retrace, channel, profile or `script` or `none`, device type); the bindings path, or that there is none. With
-  `THAWMERE_WPAD_LOG=1` also each change of a live controller's buttons.
+  `ALCHEMILLA_WPAD_LOG=1` also each change of a live controller's buttons.
 - End-of-run line per controller: host samples, samples with the pointer on, gestures fired (with the number of each) and
   inputs ignored.

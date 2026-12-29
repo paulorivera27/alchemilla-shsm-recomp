@@ -14,8 +14,8 @@ namespace launcher {
 inline constexpr char kNoGraphics[] =
     "No working graphics driver was found. Install the Vulkan driver of your graphics card and start again.";
 
-/** Returns the Aurora backend of a value of THAWMERE_GX_BACKEND: auto for none, an empty and, with a report, an unknown
- * one. */
+/** Returns the Aurora backend of a value of ALCHEMILLA_GX_BACKEND: auto for none, an empty and, with a report, an
+ * unknown one. */
 AuroraBackend graphics_choice(const char* name);
 
 /**
@@ -28,7 +28,7 @@ AuroraBackend graphics_choice(const char* name);
 std::optional<AuroraInfo> start_graphics(AuroraConfig& config, AuroraBackend wanted);
 
 /**
- * The values of THAWMERE_GX_BACKEND that work on this computer, auto first, as start_graphics found them. OpenGL is
+ * The values of ALCHEMILLA_GX_BACKEND that work on this computer, auto first, as start_graphics found them. OpenGL is
  * looked for when it is needed or when config has the menu.
  */
 std::vector<std::string_view> detected_graphics();

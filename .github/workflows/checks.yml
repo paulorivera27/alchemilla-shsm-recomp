@@ -50,6 +50,6 @@ jobs:
         run: |
           cmake -S . -B build/linux-x86_64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
-          cmake --build build/linux-x86_64 --target dolrecomp thawmere-native thawmere-launcher
+          cmake --build build/linux-x86_64 --target dolrecomp alchemilla-native alchemilla-launcher
       - name: Run the tests
         run: scripts/run-tests.sh

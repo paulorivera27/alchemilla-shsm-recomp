@@ -49,18 +49,18 @@ void test_environment(const Scratch& scratch) {
     Settings settings(scratch / "none.ini");
     check(settings.environment().empty(), "defaults set no variable");
     check(settings.choose(option("display.aspect"), "16:9"), "a valid value is taken");
-    check(passed(settings, "THAWMERE_ASPECT") == "16:9", "an explicit choice is passed on");
+    check(passed(settings, "ALCHEMILLA_ASPECT") == "16:9", "an explicit choice is passed on");
     check(settings.choose(option("display.aspect"), ""), "automatic can be chosen");
     check(settings.environment().empty(), "automatic sets no variable");
     check(!settings.choose(option("display.aspect"), "21:9"), "an unknown value is refused");
     check(settings.choose(option("saves.keep"), "5"), "a launcher option is taken");
     check(settings.environment().empty(), "a launcher option sets no variable");
     check(settings.choose(option("display.window"), kLastWindow), "last window size");
-    check(passed(settings, "THAWMERE_WINDOW") == "-", "no last size is known yet");
+    check(passed(settings, "ALCHEMILLA_WINDOW") == "-", "no last size is known yet");
     settings.remember_window("10x10");
-    check(passed(settings, "THAWMERE_WINDOW") == "-", "a size out of range is not remembered");
+    check(passed(settings, "ALCHEMILLA_WINDOW") == "-", "a size out of range is not remembered");
     settings.remember_window("1234x777");
-    check(passed(settings, "THAWMERE_WINDOW") == "1234x777", "the last size is passed on");
+    check(passed(settings, "ALCHEMILLA_WINDOW") == "1234x777", "the last size is passed on");
 }
 
 /** Steps stop at both ends; numbers go in steps and stay in range. */
@@ -84,17 +84,17 @@ void test_locked(const Scratch& scratch) {
     Settings settings(scratch / "none.ini");
     const Option& resolution = option("graphics.resolution");
     settings.choose(resolution, "720p");
-    setenv("THAWMERE_RES", "3x", 1);
+    setenv("ALCHEMILLA_RES", "3x", 1);
     check(Settings::is_locked(resolution) && settings.value(resolution) == "3x", "the variable wins");
     check(settings.label(resolution) == "3x", "its own text is shown");
-    check(passed(settings, "THAWMERE_RES") == "-", "it is inherited, not passed on");
+    check(passed(settings, "ALCHEMILLA_RES") == "-", "it is inherited, not passed on");
     check(!settings.choose(resolution, "480p") && !settings.step(resolution, 1), "a locked option does not change");
     settings.apply(presets().front());
     settings.reset(Page::Graphics);
     check(settings.current_preset() == nullptr, "a value of its own is no preset");
-    setenv("THAWMERE_RES", "", 1);
+    setenv("ALCHEMILLA_RES", "", 1);
     check(!Settings::is_locked(resolution) && settings.value(resolution) == "720p", "the choice is kept meanwhile");
-    unsetenv("THAWMERE_RES");
+    unsetenv("ALCHEMILLA_RES");
 }
 
 /** Presets are found by their values and leave the other options alone. */
@@ -170,13 +170,13 @@ void test_file(const Scratch& scratch) {
     Settings settings(file);
     check(settings.value(option("display.mode")) == "fullscreen", "a value is read");
     check(settings.value(option("display.vsync")) == "0", "a bad value gives the default");
-    check(passed(settings, "THAWMERE_VSYNC") == "-", "a bad value is not passed on");
+    check(passed(settings, "ALCHEMILLA_VSYNC") == "-", "a bad value is not passed on");
     settings.choose(option("display.window"), kLastWindow);
     settings.choose(option("audio.volume"), "40");
     check(settings.save(), "saved");
     const Settings again(file);
     check(again.value(option("audio.volume")) == "40", "a saved value comes back");
-    check(passed(again, "THAWMERE_WINDOW") == "900x700", "the last window size comes back");
+    check(passed(again, "ALCHEMILLA_WINDOW") == "900x700", "the last window size comes back");
     check(get(file).find("[controls]\nfuture = 1") != std::string::npos, "an unknown setting is kept");
     if (geteuid() != 0) {
         std::filesystem::permissions(file, std::filesystem::perms::none);
@@ -197,27 +197,27 @@ void test_language(const Scratch& scratch) {
         put(file, std::string("[system]\nlanguage = ") + gone + "\n");
         Settings settings(file);
         check(settings.value(language).empty() && settings.label(language) == "Automatic", "it shows Automatic");
-        check(passed(settings, "THAWMERE_LANGUAGE") == "-", "it is not passed on");
+        check(passed(settings, "ALCHEMILLA_LANGUAGE") == "-", "it is not passed on");
         check(settings.step(language, 1) && settings.value(language) == "english", "the next value is English");
     }
     for (const char* offered : {"english", "french", "spanish"}) {
         put(file, std::string("[system]\nlanguage = ") + offered + "\n");
-        check(passed(Settings(file), "THAWMERE_LANGUAGE") == offered, "an offered language is passed on");
+        check(passed(Settings(file), "ALCHEMILLA_LANGUAGE") == offered, "an offered language is passed on");
     }
 }
 
 /** The console's storage: the variable, without a slash at its end, else the user's data folder. */
 void test_storage() {
-    setenv("THAWMERE_NAND", "/some/where/nand/", 1);
+    setenv("ALCHEMILLA_NAND", "/some/where/nand/", 1);
     check(storage_folder() == "/some/where/nand", "a slash at the end is dropped");
-    setenv("THAWMERE_NAND", "", 1);
+    setenv("ALCHEMILLA_NAND", "", 1);
     check(storage_folder().empty(), "an empty variable is no storage");
-    unsetenv("THAWMERE_NAND");
+    unsetenv("ALCHEMILLA_NAND");
     setenv("XDG_DATA_HOME", "/data", 1);
-    check(storage_folder() == "/data/Thawmere/nand", "the user's data folder");
+    check(storage_folder() == "/data/Alchemilla/nand", "the user's data folder");
     setenv("XDG_DATA_HOME", "relative", 1);
     setenv("HOME", "/home/x", 1);
-    check(storage_folder() == "/home/x/.local/share/Thawmere/nand", "a relative data folder is ignored");
+    check(storage_folder() == "/home/x/.local/share/Alchemilla/nand", "a relative data folder is ignored");
 }
 
 /** Reading the file again takes another program's changes, and loses nothing when that is not possible. */
@@ -264,41 +264,41 @@ void test_session(const Scratch& scratch) {
     std::map<std::string, std::string> session;
     for (const auto& [name, value] : settings.session_environment("start"))
         session[name] = value;
-    check(session["THAWMERE_VOLUME"] == "40" && session["THAWMERE_MENU"] == "start", "a session has the menu");
+    check(session["ALCHEMILLA_VOLUME"] == "40" && session["ALCHEMILLA_MENU"] == "start", "a session has the menu");
     for (const auto& [name, value] : Settings(scratch / "none.ini").session_environment("start"))
-        check(name != "THAWMERE_MENU_OPTIONS" || value.empty(), "without choices the list is empty");
-    setenv("THAWMERE_MENU_OPTIONS", "", 1);
-    setenv("THAWMERE_VSYNC", "1", 1);
+        check(name != "ALCHEMILLA_MENU_OPTIONS" || value.empty(), "without choices the list is empty");
+    setenv("ALCHEMILLA_MENU_OPTIONS", "", 1);
+    setenv("ALCHEMILLA_VSYNC", "1", 1);
     check(Settings::is_locked(option("display.vsync")), "an empty list frees nothing");
-    unsetenv("THAWMERE_VSYNC");
-    setenv("THAWMERE_MENU", "0", 1);
+    unsetenv("ALCHEMILLA_VSYNC");
+    setenv("ALCHEMILLA_MENU", "0", 1);
     for (const auto& [name, value] : settings.session_environment("start"))
-        check(name != "THAWMERE_MENU", "the environment decides about the menu");
-    setenv("THAWMERE_MENU_OPTIONS", session["THAWMERE_MENU_OPTIONS"].c_str(), 1);
-    setenv("THAWMERE_VOLUME", "40", 1);
-    setenv("THAWMERE_VSYNC", "1", 1);
+        check(name != "ALCHEMILLA_MENU", "the environment decides about the menu");
+    setenv("ALCHEMILLA_MENU_OPTIONS", session["ALCHEMILLA_MENU_OPTIONS"].c_str(), 1);
+    setenv("ALCHEMILLA_VOLUME", "40", 1);
+    setenv("ALCHEMILLA_VSYNC", "1", 1);
     check(!Settings::is_locked(option("audio.volume")), "a variable from the settings locks nothing");
     check(settings.step(option("audio.volume"), 1) && settings.value(option("audio.volume")) == "45",
           "it can be changed, and the change counts");
     check(Settings::is_locked(option("display.vsync")), "a variable of the player locks its option");
-    for (const char* name : {"THAWMERE_MENU", "THAWMERE_MENU_OPTIONS", "THAWMERE_VOLUME", "THAWMERE_VSYNC"})
+    for (const char* name : {"ALCHEMILLA_MENU", "ALCHEMILLA_MENU_OPTIONS", "ALCHEMILLA_VOLUME", "ALCHEMILLA_VSYNC"})
         unsetenv(name);
-    setenv("THAWMERE_MENU_OPTIONS", "THAWMERE_VOLUME,THAWMERE_FPS", 1);
-    setenv("THAWMERE_VOLUME", "40", 1);
-    setenv("THAWMERE_FPS", "1", 1);
-    setenv("THAWMERE_VSYNC", "1", 1);
+    setenv("ALCHEMILLA_MENU_OPTIONS", "ALCHEMILLA_VOLUME,ALCHEMILLA_FPS", 1);
+    setenv("ALCHEMILLA_VOLUME", "40", 1);
+    setenv("ALCHEMILLA_FPS", "1", 1);
+    setenv("ALCHEMILLA_VSYNC", "1", 1);
     settings.choose(option("display.vsync"), "0");
     settings.choose(option("system.language"), "french");
     settings.reset(Page::Audio);
     settings.export_environment();
     const auto variable = [](const char* name) { return std::string(getenv(name) ? getenv(name) : "(none)"); };
-    check(variable("THAWMERE_LANGUAGE") == "french" && !Settings::is_locked(option("system.language")),
+    check(variable("ALCHEMILLA_LANGUAGE") == "french" && !Settings::is_locked(option("system.language")),
           "a setting changed before the game starts reaches it and stays free");
-    check(variable("THAWMERE_VOLUME") == "(none)", "a setting back at its default leaves the environment");
-    check(variable("THAWMERE_FPS") == "1", "an unchanged setting stays");
-    check(variable("THAWMERE_VSYNC") == "1" && Settings::is_locked(option("display.vsync")),
+    check(variable("ALCHEMILLA_VOLUME") == "(none)", "a setting back at its default leaves the environment");
+    check(variable("ALCHEMILLA_FPS") == "1", "an unchanged setting stays");
+    check(variable("ALCHEMILLA_VSYNC") == "1" && Settings::is_locked(option("display.vsync")),
           "a variable of the player stays as it is");
-    for (const char* name : {"THAWMERE_MENU_OPTIONS", "THAWMERE_LANGUAGE", "THAWMERE_FPS", "THAWMERE_VSYNC"})
+    for (const char* name : {"ALCHEMILLA_MENU_OPTIONS", "ALCHEMILLA_LANGUAGE", "ALCHEMILLA_FPS", "ALCHEMILLA_VSYNC"})
         unsetenv(name);
     int at_once = 0;
     int new_window = 0;

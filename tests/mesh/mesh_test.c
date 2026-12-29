@@ -758,12 +758,13 @@ static void test_stats(CPUState* cpu, const SymMap* map) {
     mesh_hooks_report();
 }
 
-/** Returns true when every mesh function is hooked (or none, when hooked is false) with THAWMERE_MESH set to value. */
+/** Returns true when every mesh function is hooked (or none, when hooked is false) with ALCHEMILLA_MESH set to value.
+ */
 static bool switch_gives(const SymMap* map, const char* value, bool hooked) {
     if (value)
-        setenv("THAWMERE_MESH", value, 1);
+        setenv("ALCHEMILLA_MESH", value, 1);
     else
-        unsetenv("THAWMERE_MESH");
+        unsetenv("ALCHEMILLA_MESH");
     hooks_init(map);
     bool ok = mesh_hooks_init(map, g_layout_path);
     for (u32 i = 0; i < map->count; i++)
@@ -808,7 +809,7 @@ int main(void) {
         test_skin(path);
         test_weights(path);
     }
-    unsetenv("THAWMERE_MESH");
+    unsetenv("ALCHEMILLA_MESH");
     hooks_init(&map);
     mesh_hooks_init(&map, g_layout_path);
     test_small_declines(&cpu);

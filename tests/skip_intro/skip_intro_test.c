@@ -14,7 +14,7 @@ static char g_error[128];
 
 /** Applies a list with this text to memory that holds 1 at 0x100 and 2 at 0x104. */
 static bool apply(const char* text) {
-    char path[] = "/tmp/thawmere-skip-intro-XXXXXX";
+    char path[] = "/tmp/alchemilla-skip-intro-XXXXXX";
     const int file = mkstemp(path);
     const size_t size = strlen(text);
     check(file >= 0 && write(file, text, size) == (ssize_t)size, "the list is written");

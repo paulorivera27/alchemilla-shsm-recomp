@@ -75,7 +75,7 @@ static void test_load(const char* path) {
 
     SymMap stale = {0};
     stale.count = 7;
-    check(!sym_map_load(&stale, "/nonexistent-thawmere-dir/missing.map"), "a missing file fails");
+    check(!sym_map_load(&stale, "/nonexistent-alchemilla-dir/missing.map"), "a missing file fails");
     check(stale.count == 0 && stale.entries == NULL, "a failed load still starts from an empty map");
 }
 
@@ -100,7 +100,7 @@ static void test_append(const char* path) {
           "appended entries are sorted into place");
 
     const u32 before = map.count;
-    check(!sym_map_append(&map, "/nonexistent-thawmere-dir/missing.map") && map.count == before,
+    check(!sym_map_append(&map, "/nonexistent-alchemilla-dir/missing.map") && map.count == before,
           "a missing file fails and leaves the map unchanged");
     sym_map_free(&map);
 }
@@ -146,7 +146,7 @@ static void test_many(const char* path) {
 int main(void) {
     const char* tmp = getenv("TMPDIR");
     char root[512];
-    snprintf(root, sizeof(root), "%s/thawmere-sym-map-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    snprintf(root, sizeof(root), "%s/alchemilla-sym-map-XXXXXX", tmp && *tmp ? tmp : "/tmp");
     if (!mkdtemp(root)) {
         fprintf(stderr, "FAIL: no temporary directory\n");
         return 1;

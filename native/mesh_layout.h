@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_MESH_LAYOUT_H
-#define THAWMERE_MESH_LAYOUT_H
+#ifndef ALCHEMILLA_MESH_LAYOUT_H
+#define ALCHEMILLA_MESH_LAYOUT_H
 
 #include "core/cpu.h"
 

@@ -195,7 +195,7 @@ void write_layout(const std::string& extra) {
 /** Starts a mode on a fresh hook table: by name next to a window, else shadow or, with check_mode, the check. */
 void start(bool byname, bool check_mode) {
     hooks_init(&g_map);
-    setenv("THAWMERE_GX_BYNAME", check_mode ? "1" : "0", 1);
+    setenv("ALCHEMILLA_GX_BYNAME", check_mode ? "1" : "0", 1);
     const bool started = byname ? gx_byname_init(&g_cpu, &g_map, g_map_path.c_str(), g_layout_path.c_str())
                                 : gx_shadow_init(&g_cpu, &g_map, g_map_path.c_str(), g_layout_path.c_str());
     check(started, "the mode starts");

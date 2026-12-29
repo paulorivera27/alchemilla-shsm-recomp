@@ -160,7 +160,7 @@ class Settings {
     Environment environment() const;
 
     /**
-     * environment() for a game with its own menu: also sets THAWMERE_MENU to the given value, unless the environment
+     * environment() for a game with its own menu: also sets ALCHEMILLA_MENU to the given value, unless the environment
      * decides that, and names the variables that come from these settings, so that the menu can change them.
      */
     Environment session_environment(std::string_view menu) const;

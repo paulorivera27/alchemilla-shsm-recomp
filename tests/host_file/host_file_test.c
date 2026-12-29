@@ -8,7 +8,7 @@
 #include <unistd.h>
 
 int main(void) {
-    char path[] = "/tmp/thawmere-host-file-XXXXXX";
+    char path[] = "/tmp/alchemilla-host-file-XXXXXX";
     const int fd = mkstemp(path);
     if (fd < 0)
         return 2;

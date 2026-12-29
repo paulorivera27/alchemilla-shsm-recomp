@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_STM_H
-#define THAWMERE_STM_H
+#ifndef ALCHEMILLA_STM_H
+#define ALCHEMILLA_STM_H
 
 #include "core/cpu.h"
 #include "sym_map.h"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_RVLAX_LAYOUT_H
-#define THAWMERE_RVLAX_LAYOUT_H
+#ifndef ALCHEMILLA_RVLAX_LAYOUT_H
+#define ALCHEMILLA_RVLAX_LAYOUT_H
 
 #include <stdbool.h>
 #include <stddef.h>

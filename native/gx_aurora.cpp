@@ -142,7 +142,7 @@ u64 g_skip_first = ~0ull;
 u64 g_skip_last = 0;
 u64 g_frames_forced;
 u64 g_skip_token_mismatches;
-/** THAWMERE_HITCH: the threshold, the running totals each frame is measured against, and the slow frames seen. */
+/** ALCHEMILLA_HITCH: the threshold, the running totals each frame is measured against, and the slow frames seen. */
 struct Hitch {
     u64 threshold_ms = 0;
     u64 reads = 0;
@@ -156,7 +156,7 @@ struct Hitch {
     std::chrono::steady_clock::duration worst{};
 };
 Hitch g_hitch;
-/** THAWMERE_MENU_TEST: the retrace after which the menu opens by itself, and the pictures shown until it closes. */
+/** ALCHEMILLA_MENU_TEST: the retrace after which the menu opens by itself, and the pictures shown until it closes. */
 struct MenuTest {
     u64 retrace = ~0ull;
     u64 pictures = 0;
@@ -310,9 +310,9 @@ void wait_at_dma() {
 
 /**
  * The draw sync token the decoder has reached. While the reached token trails the one the game set, the buffered
- * commands go to the decoder so the game never waits for commands nobody decodes; with THAWMERE_GX_TOKEN_WAIT the game
- * then waits until the decoder has decoded every command written so far, and a read still short of the token set after
- * that wait is counted (a wait cut short inside a by-name draw is counted as such, not as short).
+ * commands go to the decoder so the game never waits for commands nobody decodes; with ALCHEMILLA_GX_TOKEN_WAIT the
+ * game then waits until the decoder has decoded every command written so far, and a read still short of the token set
+ * after that wait is counted (a wait cut short inside a by-name draw is counted as such, not as short).
  */
 u32 decoder_token(u32 last_set) {
     const u32 reached = aurora::gx::fifo::reached_token();
@@ -330,20 +330,20 @@ u32 decoder_token(u32 last_set) {
     return reached;
 }
 
-/** The decode thread as THAWMERE_GX_THREAD asks for it: the default (unset, empty or not understood), on or off. */
+/** The decode thread as ALCHEMILLA_GX_THREAD asks for it: the default (unset, empty or not understood), on or off. */
 enum class ThreadChoice { Default, On, Off };
 
-/** Reads THAWMERE_GX_THREAD: on decodes the command stream on its own thread, off decodes at each present; unset, empty
- * or any other value (reported) is the default, the thread. */
+/** Reads ALCHEMILLA_GX_THREAD: on decodes the command stream on its own thread, off decodes at each present; unset,
+ * empty or any other value (reported) is the default, the thread. */
 ThreadChoice thread_from_env() {
-    const char* text = std::getenv("THAWMERE_GX_THREAD");
+    const char* text = std::getenv("ALCHEMILLA_GX_THREAD");
     if (!text || !*text)
         return ThreadChoice::Default;
     if (std::strcmp(text, "off") == 0)
         return ThreadChoice::Off;
     if (std::strcmp(text, "on") == 0)
         return ThreadChoice::On;
-    std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD \"%s\" is not on or off; using the default\n", text);
+    std::fprintf(stderr, "[gx] ALCHEMILLA_GX_THREAD \"%s\" is not on or off; using the default\n", text);
     return ThreadChoice::Default;
 }
 
@@ -356,17 +356,17 @@ bool thread_decided(ThreadChoice choice) {
     if (!explicit_on && (g_dump_retrace != ~0ull || g_drawlog_retrace != ~0ull)) {
         const bool both = g_dump_retrace != ~0ull && g_drawlog_retrace != ~0ull;
         std::printf("[gx] %s: commands are decoded at the present, without the decode thread\n",
-                    both ? "THAWMERE_GX_DUMP and THAWMERE_GX_DRAWLOG"
-                         : (g_dump_retrace != ~0ull ? "THAWMERE_GX_DUMP" : "THAWMERE_GX_DRAWLOG"));
+                    both ? "ALCHEMILLA_GX_DUMP and ALCHEMILLA_GX_DRAWLOG"
+                         : (g_dump_retrace != ~0ull ? "ALCHEMILLA_GX_DUMP" : "ALCHEMILLA_GX_DRAWLOG"));
         return false;
     }
     if (g_dump_retrace != ~0ull) {
-        std::fprintf(stderr, "[gx] THAWMERE_GX_DUMP needs THAWMERE_GX_THREAD=off; no dump is written\n");
+        std::fprintf(stderr, "[gx] ALCHEMILLA_GX_DUMP needs ALCHEMILLA_GX_THREAD=off; no dump is written\n");
         g_dump_retrace = ~0ull;
     }
     if (g_drawlog_retrace != ~0ull)
         std::printf(
-            "[gx] THAWMERE_GX_DRAWLOG with the decode thread: the frame after that retrace is captured, without "
+            "[gx] ALCHEMILLA_GX_DRAWLOG with the decode thread: the frame after that retrace is captured, without "
             "a copy readback\n");
     return true;
 }
@@ -416,9 +416,9 @@ bool write_png(const std::string& path, const uint8_t* rgba, uint32_t width, uin
     return std::fclose(file) == 0 && ok;
 }
 
-/** Reads THAWMERE_GX_SHOTS, a comma-separated list of retrace numbers, skipping entries that are not numbers. */
+/** Reads ALCHEMILLA_GX_SHOTS, a comma-separated list of retrace numbers, skipping entries that are not numbers. */
 void parse_shots() {
-    const char* list = std::getenv("THAWMERE_GX_SHOTS");
+    const char* list = std::getenv("ALCHEMILLA_GX_SHOTS");
     for (const char* p = list; p && *p;) {
         char* end = nullptr;
         const unsigned long long retrace = std::strtoull(p, &end, 10);
@@ -452,40 +452,40 @@ u64 clamp_burst_setting(const char* name, u64 value) {
 }
 
 /**
- * Reads THAWMERE_GX_DUMP (write the frame's command bytes), THAWMERE_GX_DRAWLOG (log its copies and draws),
- * THAWMERE_GX_DRAWLOG_COPY (the logged frame's shot shows that copy, counted from 0, instead of the picture) and
- * THAWMERE_GX_CAPTURE_BURST / THAWMERE_GX_CAPTURE_STRIDE (captures per trigger, 1 to 240, and the gap between them in
- * presents; a value out of range is reported and falls back to 1). The trigger is the capture key or
- * THAWMERE_GX_DRAWLOG with the decode thread; THAWMERE_GX_DRAWLOG without the thread captures one frame.
+ * Reads ALCHEMILLA_GX_DUMP (write the frame's command bytes), ALCHEMILLA_GX_DRAWLOG (log its copies and draws),
+ * ALCHEMILLA_GX_DRAWLOG_COPY (the logged frame's shot shows that copy, counted from 0, instead of the picture) and
+ * ALCHEMILLA_GX_CAPTURE_BURST / ALCHEMILLA_GX_CAPTURE_STRIDE (captures per trigger, 1 to 240, and the gap between them
+ * in presents; a value out of range is reported and falls back to 1). The trigger is the capture key or
+ * ALCHEMILLA_GX_DRAWLOG with the decode thread; ALCHEMILLA_GX_DRAWLOG without the thread captures one frame.
  */
 void parse_dump() {
     u64 burst = 1;
     u64 stride = 1;
-    parse_number("THAWMERE_GX_CAPTURE_BURST", burst);
-    parse_number("THAWMERE_GX_CAPTURE_STRIDE", stride);
-    g_burst_count = clamp_burst_setting("THAWMERE_GX_CAPTURE_BURST", burst);
-    g_burst_stride = clamp_burst_setting("THAWMERE_GX_CAPTURE_STRIDE", stride);
-    parse_number("THAWMERE_GX_DUMP", g_dump_retrace);
-    parse_number("THAWMERE_GX_DRAWLOG", g_drawlog_retrace);
+    parse_number("ALCHEMILLA_GX_CAPTURE_BURST", burst);
+    parse_number("ALCHEMILLA_GX_CAPTURE_STRIDE", stride);
+    g_burst_count = clamp_burst_setting("ALCHEMILLA_GX_CAPTURE_BURST", burst);
+    g_burst_stride = clamp_burst_setting("ALCHEMILLA_GX_CAPTURE_STRIDE", stride);
+    parse_number("ALCHEMILLA_GX_DUMP", g_dump_retrace);
+    parse_number("ALCHEMILLA_GX_DRAWLOG", g_drawlog_retrace);
     u64 copy = ~0ull;
-    parse_number("THAWMERE_GX_DRAWLOG_COPY", copy);
+    parse_number("ALCHEMILLA_GX_DRAWLOG_COPY", copy);
     if (copy == ~0ull)
         return;
     if (copy >= UINT32_MAX)
-        std::fprintf(stderr, "[gx] THAWMERE_GX_DRAWLOG_COPY %llu is too large; ignored\n",
+        std::fprintf(stderr, "[gx] ALCHEMILLA_GX_DRAWLOG_COPY %llu is too large; ignored\n",
                      static_cast<unsigned long long>(copy));
     else if (g_drawlog_retrace == ~0ull)
-        std::fprintf(stderr, "[gx] THAWMERE_GX_DRAWLOG_COPY needs THAWMERE_GX_DRAWLOG; ignored\n");
+        std::fprintf(stderr, "[gx] ALCHEMILLA_GX_DRAWLOG_COPY needs ALCHEMILLA_GX_DRAWLOG; ignored\n");
     else
         g_drawlog_copy = static_cast<u32>(copy);
 }
 
 /**
- * Reads THAWMERE_GX_SKIP, a retrace or a range of retraces "first-last": the frames that follow the presents at those
+ * Reads ALCHEMILLA_GX_SKIP, a retrace or a range of retraces "first-last": the frames that follow the presents at those
  * retraces are not begun, as when no frame can be opened (a test of state-only decoding).
  */
 void parse_skip() {
-    const char* text = std::getenv("THAWMERE_GX_SKIP");
+    const char* text = std::getenv("ALCHEMILLA_GX_SKIP");
     if (!text || !*text)
         return;
     char* end = nullptr;
@@ -499,7 +499,7 @@ void parse_skip() {
         valid = *second >= '0' && *second <= '9' && errno != ERANGE && last >= first;
     }
     if (!valid || *end) {
-        std::fprintf(stderr, "[gx] THAWMERE_GX_SKIP \"%s\" is not a retrace or a range first-last; ignored\n", text);
+        std::fprintf(stderr, "[gx] ALCHEMILLA_GX_SKIP \"%s\" is not a retrace or a range first-last; ignored\n", text);
         return;
     }
     g_skip_first = first;
@@ -507,9 +507,9 @@ void parse_skip() {
     std::printf("[gx] frames after the presents at retraces %llu to %llu are not begun\n", first, last);
 }
 
-/** Reads THAWMERE_MENU_TEST, "<retrace>:<pictures>"; an invalid value is reported and ignored. */
+/** Reads ALCHEMILLA_MENU_TEST, "<retrace>:<pictures>"; an invalid value is reported and ignored. */
 void parse_menu_test() {
-    const char* text = std::getenv("THAWMERE_MENU_TEST");
+    const char* text = std::getenv("ALCHEMILLA_MENU_TEST");
     if (!text || !*text)
         return;
     unsigned long long retrace = 0;
@@ -521,12 +521,12 @@ void parse_menu_test() {
         std::sscanf(text, "%19llu:%5u%c", &retrace, &pictures, &rest) == 2 && pictures > 0)
         g_menu_test = {retrace, pictures};
     else
-        std::fprintf(stderr, "[gx] THAWMERE_MENU_TEST \"%s\" is not <retrace>:<pictures>; ignored\n", text);
+        std::fprintf(stderr, "[gx] ALCHEMILLA_MENU_TEST \"%s\" is not <retrace>:<pictures>; ignored\n", text);
 }
 
 /**
  * Measures the frame that ends with this present: from the end of the previous present to end. When it took longer than
- * THAWMERE_HITCH milliseconds, prints one [hitch] line: the frame time, the game's retraces signalled since the
+ * ALCHEMILLA_HITCH milliseconds, prints one [hitch] line: the frame time, the game's retraces signalled since the
  * previous present (a count, not wall time), the end time in seconds of the monotonic clock (the clock of `perf record
  * -k CLOCK_MONOTONIC`), then that time split into the time between presents (the game, less the sleeps and waits that
  * follow), the pacing and audio-queue sleeps, with the decode thread its waits at syncs, locked-cache DMA, window
@@ -676,34 +676,35 @@ bool env_asks(const char* name) {
 }
 
 /**
- * Reads THAWMERE_GX_TOKEN_WAIT: 1 makes a draw sync token read wait for the decoder while the token it has reached
+ * Reads ALCHEMILLA_GX_TOKEN_WAIT: 1 makes a draw sync token read wait for the decoder while the token it has reached
  * trails the one the game set, so the game sees the token as it does without the decode thread; 0, unset or empty is
  * off; any other value is reported and ignored.
  */
 bool token_wait_from_env() {
-    const char* text = std::getenv("THAWMERE_GX_TOKEN_WAIT");
+    const char* text = std::getenv("ALCHEMILLA_GX_TOKEN_WAIT");
     if (!text || !*text || std::strcmp(text, "0") == 0)
         return false;
     if (std::strcmp(text, "1") == 0) {
         std::printf("[gx] draw sync token reads wait for the decoder\n");
         return true;
     }
-    std::fprintf(stderr, "[gx] THAWMERE_GX_TOKEN_WAIT \"%s\" is not 0 or 1; ignored\n", text);
+    std::fprintf(stderr, "[gx] ALCHEMILLA_GX_TOKEN_WAIT \"%s\" is not 0 or 1; ignored\n", text);
     return false;
 }
 
 /**
- * Reads THAWMERE_GX_THREAD_STRESS: the longest piece, 1 to 4096 bytes, in which the command bytes are handed to the
+ * Reads ALCHEMILLA_GX_THREAD_STRESS: the longest piece, 1 to 4096 bytes, in which the command bytes are handed to the
  * decode thread, to prove that a command may be split anywhere. Returns 0 (off) for an unset, empty or invalid value.
  */
 u32 stress_from_env() {
-    const char* text = std::getenv("THAWMERE_GX_THREAD_STRESS");
+    const char* text = std::getenv("ALCHEMILLA_GX_THREAD_STRESS");
     if (!text || !*text)
         return 0;
     char* end = nullptr;
     const unsigned long value = std::strtoul(text, &end, 10);
     if (*end || value < 1 || value > 4096) {
-        std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD_STRESS \"%s\" is not a number from 1 to 4096; using off\n", text);
+        std::fprintf(stderr, "[gx] ALCHEMILLA_GX_THREAD_STRESS \"%s\" is not a number from 1 to 4096; using off\n",
+                     text);
         return 0;
     }
     return static_cast<u32>(value);
@@ -843,10 +844,10 @@ void pump_menu_events() {
 }
 
 /**
- * Starts a capture asked for by the capture key (or, with the decode thread, by THAWMERE_GX_DRAWLOG) once a frame is
+ * Starts a capture asked for by the capture key (or, with the decode thread, by ALCHEMILLA_GX_DRAWLOG) once a frame is
  * open: the decoder is idle after the present, so the draw log is switched on for the whole next frame, which the next
- * present logs to stderr and saves as a screenshot. A burst (THAWMERE_GX_CAPTURE_BURST captures, one every
- * THAWMERE_GX_CAPTURE_STRIDE presents, skipped frames counted) repeats the capture after the trigger; a new key press
+ * present logs to stderr and saves as a screenshot. A burst (ALCHEMILLA_GX_CAPTURE_BURST captures, one every
+ * ALCHEMILLA_GX_CAPTURE_STRIDE presents, skipped frames counted) repeats the capture after the trigger; a new key press
  * or trigger restarts it.
  */
 void start_capture(u64 retrace) {
@@ -879,7 +880,7 @@ bool end_capture() {
 }
 
 /**
- * Opens the next frame if none is open, unless THAWMERE_GX_SKIP names the retrace of the present before it. Without a
+ * Opens the next frame if none is open, unless ALCHEMILLA_GX_SKIP names the retrace of the present before it. Without a
  * frame the decoder runs in state-only mode until the next present.
  */
 void begin_frame(u64 retrace) {
@@ -906,7 +907,7 @@ float overlay_text_size() {
 }
 
 /**
- * Counts a rendered frame and, with THAWMERE_FPS, draws the frames per second in the top left corner of the window,
+ * Counts a rendered frame and, with ALCHEMILLA_FPS, draws the frames per second in the top left corner of the window,
  * over the picture and outside every screenshot. The number is the mean of the last half second or more; none is drawn
  * before the first one. Call while a frame is open.
  */
@@ -1206,7 +1207,7 @@ const char* present_mode_name() {
 /** Starts Aurora with its window and, when start names a beginning, the menu; false when there is no window. */
 bool open_window(std::optional<GameMenuStart> start) {
     AuroraConfig config{};
-    config.appName = "Thawmere";
+    config.appName = "Alchemilla";
     config.allowCpuAdapter = true;
     const PlayerWindowSize size = player_window_size();
     config.windowWidth = size.width;
@@ -1226,7 +1227,7 @@ bool open_window(std::optional<GameMenuStart> start) {
         config.resourcesPath = game_menu_resources();
     }
     const std::optional<AuroraInfo> started =
-        launcher::start_graphics(config, launcher::graphics_choice(std::getenv("THAWMERE_GX_BACKEND")));
+        launcher::start_graphics(config, launcher::graphics_choice(std::getenv("ALCHEMILLA_GX_BACKEND")));
     if (!started) {
         std::fprintf(stderr, "error: %s\n", launcher::kNoGraphics);
         return false;
@@ -1285,9 +1286,9 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
     parse_dump();
     parse_skip();
     parse_menu_test();
-    parse_number("THAWMERE_HITCH", g_hitch.threshold_ms);
+    parse_number("ALCHEMILLA_HITCH", g_hitch.threshold_ms);
     if (g_hitch.threshold_ms > 60000) {
-        std::fprintf(stderr, "[gx] THAWMERE_HITCH %" PRIu64 " is over 60000 ms; ignored\n", g_hitch.threshold_ms);
+        std::fprintf(stderr, "[gx] ALCHEMILLA_HITCH %" PRIu64 " is over 60000 ms; ignored\n", g_hitch.threshold_ms);
         g_hitch.threshold_ms = 0;
     }
     const PlayerMenu menu = player_menu();
@@ -1300,7 +1301,7 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
     }
     g_open = true;
     if (!(g_window.menu && menu == PLAYER_MENU_ON) && g_menu_test.pictures > 0) {
-        std::fprintf(stderr, "[gx] THAWMERE_MENU_TEST needs the menu (THAWMERE_MENU=1); ignored\n");
+        std::fprintf(stderr, "[gx] ALCHEMILLA_MENU_TEST needs the menu (ALCHEMILLA_MENU=1); ignored\n");
         g_menu_test = {};
     }
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
@@ -1332,18 +1333,19 @@ bool gx_aurora_init(CPUState* cpu, const SymMap* map, const char* shot_dir, bool
         g_token_wait = token_wait_from_env();
         g_stress_span = stress_from_env();
         if (g_stress_span && gx_byname_active()) {
-            std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD_STRESS needs the game's own GX code (THAWMERE_GX_BYNAME=0); "
-                                 "ignored\n");
+            std::fprintf(stderr,
+                         "[gx] ALCHEMILLA_GX_THREAD_STRESS needs the game's own GX code (ALCHEMILLA_GX_BYNAME=0); "
+                         "ignored\n");
             g_stress_span = 0;
         }
         if (g_stress_span)
             std::printf("[gx] decode stress: command bytes go to the decoder in pieces of 1 to %u bytes\n",
                         g_stress_span);
     } else {
-        if (env_asks("THAWMERE_GX_THREAD_STRESS"))
-            std::fprintf(stderr, "[gx] THAWMERE_GX_THREAD_STRESS needs the decode thread; ignored\n");
-        if (env_asks("THAWMERE_GX_TOKEN_WAIT"))
-            std::fprintf(stderr, "[gx] THAWMERE_GX_TOKEN_WAIT needs the decode thread; ignored\n");
+        if (env_asks("ALCHEMILLA_GX_THREAD_STRESS"))
+            std::fprintf(stderr, "[gx] ALCHEMILLA_GX_THREAD_STRESS needs the decode thread; ignored\n");
+        if (env_asks("ALCHEMILLA_GX_TOKEN_WAIT"))
+            std::fprintf(stderr, "[gx] ALCHEMILLA_GX_TOKEN_WAIT needs the decode thread; ignored\n");
     }
     gx_hooks_set_decode(&ops);
     gx_sync_set_decode(&ops);
@@ -1452,7 +1454,7 @@ void gx_aurora_report(void) {
     report_window_size();
     const aurora::gx::fifo::StateOnlyCounts state_only = aurora::gx::fifo::state_only_counts();
     std::printf(
-        "Without frame : %" PRIu64 " not begun by THAWMERE_GX_SKIP; skipped %" PRIu64 " draws, %" PRIu64
+        "Without frame : %" PRIu64 " not begun by ALCHEMILLA_GX_SKIP; skipped %" PRIu64 " draws, %" PRIu64
         " copies, %" PRIu64 " Aurora commands; %" PRIu64 " presents without frame where the reached token differs from "
         "the last set\n",
         g_frames_forced, state_only.draws, state_only.copies, state_only.auroraCommands, g_skip_token_mismatches);

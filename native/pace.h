@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_PACE_H
-#define THAWMERE_PACE_H
+#ifndef ALCHEMILLA_PACE_H
+#define ALCHEMILLA_PACE_H
 
 #include <stdbool.h>
 #include <stdint.h>

@@ -486,7 +486,7 @@ void hooks_report(const SymMap* map) {
         return;
     u32 lo = 0;
     u32 hi = 0xFFFFFFFFu;
-    const char* range = getenv("THAWMERE_CALLS_RANGE");
+    const char* range = getenv("ALCHEMILLA_CALLS_RANGE");
     const bool ranged = range && sscanf(range, "%x-%x", &lo, &hi) == 2;
     qsort(g_log, g_log_count, sizeof(g_log[0]), call_compare);
     printf("\ncall targets: %u distinct\n", g_log_count);

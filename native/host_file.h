@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_HOST_FILE_H
-#define THAWMERE_HOST_FILE_H
+#ifndef ALCHEMILLA_HOST_FILE_H
+#define ALCHEMILLA_HOST_FILE_H
 
 #include <stddef.h>
 #include <stdint.h>

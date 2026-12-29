@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_THREADS_H
-#define THAWMERE_THREADS_H
+#ifndef ALCHEMILLA_THREADS_H
+#define ALCHEMILLA_THREADS_H
 
 #include "core/cpu.h"
 #include "sym_map.h"

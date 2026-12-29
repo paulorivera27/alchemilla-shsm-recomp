@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_NAND_H
-#define THAWMERE_NAND_H
+#ifndef ALCHEMILLA_NAND_H
+#define ALCHEMILLA_NAND_H
 
 #include "core/cpu.h"
 #include "state_io.h"
@@ -27,7 +27,7 @@ typedef int (*NandSpaceFn)(int root_fd, NandHostSpace* space);
 typedef void (*NandOpenFn)(int dir_fd, const char* name);
 
 /**
- * Chooses the host root from THAWMERE_NAND, or in a play session from the default data directory, opens its
+ * Chooses the host root from ALCHEMILLA_NAND, or in a play session from the default data directory, opens its
  * directory descriptor and prints the start line. disc_id gives the home directory (its first four characters).
  * An unusable setting leaves the root invalid: the run goes on and every call but NANDInit fails. After the first
  * init it is reported and ignored.
@@ -36,7 +36,7 @@ void nand_setup(const char* disc_id, bool play_session);
 
 /**
  * Returns true for a play session, the only run that may use the default root: window mode, no --limit argument and
- * THAWMERE_PAD not set at all.
+ * ALCHEMILLA_PAD not set at all.
  */
 bool nand_play_session(bool window_mode, bool limit_given);
 

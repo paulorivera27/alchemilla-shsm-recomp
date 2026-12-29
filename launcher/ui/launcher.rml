@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <rml>
 <head>
-    <title>Thawmere</title>
+    <title>Alchemilla</title>
     <link type="text/rcss" href="launcher.rcss"/>
 </head>
 <body>
     <div id="side">
-        <div id="brand">Thawmere</div>
+        <div id="brand">Alchemilla</div>
         <div id="tabs"></div>
         <div id="spring"></div>
         <div class="item tab" id="leave" action="quit">Quit</div>

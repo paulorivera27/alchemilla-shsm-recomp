@@ -487,7 +487,7 @@ static bool check_end(CPUState* cpu) {
     return false;
 }
 
-/** Parses THAWMERE_ZLIB; an unknown value is reported and the default used. */
+/** Parses ALCHEMILLA_ZLIB; an unknown value is reported and the default used. */
 static ZlibMode parse_mode(const char* mode) {
     if (!mode || !*mode || strcmp(mode, "native") == 0)
         return MODE_NATIVE;
@@ -497,7 +497,7 @@ static ZlibMode parse_mode(const char* mode) {
         return MODE_CHECK;
     if (strcmp(mode, "game") == 0)
         return MODE_GAME;
-    fprintf(stderr, "[zlib] THAWMERE_ZLIB=%s is not native, digest, check or game; using native\n", mode);
+    fprintf(stderr, "[zlib] ALCHEMILLA_ZLIB=%s is not native, digest, check or game; using native\n", mode);
     return MODE_NATIVE;
 }
 

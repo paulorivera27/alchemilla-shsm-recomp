@@ -94,7 +94,7 @@ static void put_file(const char* path, const void* data, size_t size) {
 
 /** A state file reads back, replaces an earlier one and is refused for another game or when it was changed or cut. */
 static void test_file(void) {
-    char folder[] = "/tmp/thawmere-state-XXXXXX";
+    char folder[] = "/tmp/alchemilla-state-XXXXXX";
     CHECK(mkdtemp(folder) != NULL);
     char path[256];
     snprintf(path, sizeof(path), "%s/a/b/slot.state", folder);

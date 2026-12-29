@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_EVENTS_H
-#define THAWMERE_EVENTS_H
+#ifndef ALCHEMILLA_EVENTS_H
+#define ALCHEMILLA_EVENTS_H
 
 #include "core/cpu.h"
 #include "state_io.h"

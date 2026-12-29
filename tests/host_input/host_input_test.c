@@ -614,7 +614,7 @@ static void test_long_lines(void) {
 
 /** The file written on first start, the Classic selection and the order of an extension line. */
 static void test_written_file(void) {
-    char dir[] = "/tmp/thawmere-host-input-XXXXXX";
+    char dir[] = "/tmp/alchemilla-host-input-XXXXXX";
     if (!mkdtemp(dir)) {
         test_fail("a scratch folder");
         return;
@@ -710,7 +710,7 @@ static void test_out_of_memory(void) {
     check(strstr(slurp(report, text, sizeof(text)), "out of memory") != NULL, "and says so");
     fclose(report);
 
-    char path[] = "/tmp/thawmere-host-input-oom-XXXXXX";
+    char path[] = "/tmp/alchemilla-host-input-oom-XXXXXX";
     const int fd = mkstemp(path);
     check(fd >= 0, "a scratch file");
     if (fd < 0)

@@ -108,9 +108,9 @@ static const char* const g_switch_words[] = {"off", "on"};
 #define SC_WORDS(words) words, sizeof(words) / sizeof((words)[0])
 
 static const Setting g_settings[] = {
-    {ROW_LANGUAGE, "language", "THAWMERE_LANGUAGE", SC_WORDS(g_language_words)},
-    {ROW_SOUND, "sound", "THAWMERE_SOUND", SC_WORDS(g_sound_words)},
-    {ROW_SCREEN_SAVER, "screen saver", "THAWMERE_SCREENSAVER", SC_WORDS(g_switch_words)},
+    {ROW_LANGUAGE, "language", "ALCHEMILLA_LANGUAGE", SC_WORDS(g_language_words)},
+    {ROW_SOUND, "sound", "ALCHEMILLA_SOUND", SC_WORDS(g_sound_words)},
+    {ROW_SCREEN_SAVER, "screen saver", "ALCHEMILLA_SCREENSAVER", SC_WORDS(g_switch_words)},
 };
 
 #define SC_SETTING_COUNT (sizeof(g_settings) / sizeof(g_settings[0]))
@@ -228,7 +228,7 @@ static Lookup g_note[ROW_COUNT];
 static Row g_note_order[ROW_COUNT];
 static u32 g_note_count;
 
-/** Prints one line per call, with the call's name and the text given, when THAWMERE_SC_LOG=1. */
+/** Prints one line per call, with the call's name and the text given, when ALCHEMILLA_SC_LOG=1. */
 static void log_call(Fn fn, const char* format, ...) __attribute__((format(printf, 2, 3)));
 static void log_call(Fn fn, const char* format, ...) {
     if (!g_log)
@@ -470,18 +470,18 @@ static const char* setting_source_text(const Setting* setting) {
     return stored_scalar(setting->row, &value) == LOOKUP_OK ? g_rows[setting->row].name : "default";
 }
 
-/** Chooses the aspect ratio once, from THAWMERE_ASPECT, then the stored setting, then 16:9. */
+/** Chooses the aspect ratio once, from ALCHEMILLA_ASPECT, then the stored setting, then 16:9. */
 static void choose_aspect(void) {
     g_aspect_wide = true;
     g_aspect_source = ASPECT_DEFAULT;
     g_aspect_reason = LOOKUP_MISSING;
-    const char* env = getenv("THAWMERE_ASPECT");
+    const char* env = getenv("ALCHEMILLA_ASPECT");
     if (env && *env) {
         g_aspect_source = ASPECT_ENV;
         if (strcmp(env, "4:3") == 0) {
             g_aspect_wide = false;
         } else if (strcmp(env, "16:9") != 0) {
-            fprintf(stderr, "[sc] THAWMERE_ASPECT \"%s\" is not 16:9 or 4:3; using 16:9\n", env);
+            fprintf(stderr, "[sc] ALCHEMILLA_ASPECT \"%s\" is not 16:9 or 4:3; using 16:9\n", env);
             g_aspect_source = ASPECT_ENV_INVALID;
         }
         return;
@@ -499,9 +499,9 @@ static void choose_aspect(void) {
 static const char* aspect_source_text(void) {
     switch (g_aspect_source) {
     case ASPECT_ENV:
-        return "THAWMERE_ASPECT";
+        return "ALCHEMILLA_ASPECT";
     case ASPECT_ENV_INVALID:
-        return "default (THAWMERE_ASPECT invalid)";
+        return "default (ALCHEMILLA_ASPECT invalid)";
     case ASPECT_FILE:
         return "IPL.AR";
     default:
@@ -844,12 +844,12 @@ static void reset_state(void) {
     g_aspect_wide = true;
 }
 
-/** Reads THAWMERE_SC_LOG: 1 logs every call, unset or 0 does not; any other value is reported and ignored. */
+/** Reads ALCHEMILLA_SC_LOG: 1 logs every call, unset or 0 does not; any other value is reported and ignored. */
 static void read_log_setting(void) {
-    const char* text = getenv("THAWMERE_SC_LOG");
+    const char* text = getenv("ALCHEMILLA_SC_LOG");
     g_log = text && strcmp(text, "1") == 0;
     if (text && *text && strcmp(text, "0") != 0 && strcmp(text, "1") != 0)
-        fprintf(stderr, "[sc] THAWMERE_SC_LOG \"%s\" is not 0 or 1; logging off\n", text);
+        fprintf(stderr, "[sc] ALCHEMILLA_SC_LOG \"%s\" is not 0 or 1; logging off\n", text);
 }
 
 void sc_hooks_init(const SymMap* map) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_INTERP_H
-#define THAWMERE_INTERP_H
+#ifndef ALCHEMILLA_INTERP_H
+#define ALCHEMILLA_INTERP_H
 
 #include "core/cpu.h"
 #include "state_io.h"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_SKIP_INTRO_H
-#define THAWMERE_SKIP_INTRO_H
+#ifndef ALCHEMILLA_SKIP_INTRO_H
+#define ALCHEMILLA_SKIP_INTRO_H
 
 #include "core/cpu.h"
 

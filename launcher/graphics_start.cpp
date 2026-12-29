@@ -164,7 +164,7 @@ AuroraBackend graphics_choice(const char* name) {
         return BACKEND_OPENGLES;
     if (choice == "null")
         return BACKEND_NULL;
-    std::fprintf(stderr, "[gx] unknown THAWMERE_GX_BACKEND \"%s\", using auto\n", name);
+    std::fprintf(stderr, "[gx] unknown ALCHEMILLA_GX_BACKEND \"%s\", using auto\n", name);
     return BACKEND_AUTO;
 }
 
@@ -195,7 +195,7 @@ std::optional<AuroraInfo> start_graphics(AuroraConfig& config, AuroraBackend wan
         if (wanted == BACKEND_OPENGLES && !opengl)
             std::fprintf(stderr, "[gx] OpenGL does not work here (it needs X11 or Xwayland), using Vulkan\n");
     }
-    char name[] = "thawmere";
+    char name[] = "alchemilla";
     char* arguments[] = {name, nullptr};
     const AuroraInfo info = aurora_initialize(1, arguments, &config);
     if (info.window && (wanted == BACKEND_NULL || shows_pictures(info.backend))) {

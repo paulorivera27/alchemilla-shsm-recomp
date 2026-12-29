@@ -7,20 +7,20 @@
 /** Returns whether the picture's shape for a console setting and a width value (NULL for unset) is width:height. */
 static bool shape_is(bool wide, const char* value, int width, int height) {
     if (value)
-        setenv("THAWMERE_PICTURE_WIDTH", value, 1);
+        setenv("ALCHEMILLA_PICTURE_WIDTH", value, 1);
     else
-        unsetenv("THAWMERE_PICTURE_WIDTH");
+        unsetenv("ALCHEMILLA_PICTURE_WIDTH");
     picture_init(wide);
     const PictureAspect a = picture_aspect();
     return a.height > 0 && a.width * height == a.height * width;
 }
 
-/** Returns the render scale for a THAWMERE_RES value (NULL for unset). */
+/** Returns the render scale for a ALCHEMILLA_RES value (NULL for unset). */
 static float scale_of(const char* value) {
     if (value)
-        setenv("THAWMERE_RES", value, 1);
+        setenv("ALCHEMILLA_RES", value, 1);
     else
-        unsetenv("THAWMERE_RES");
+        unsetenv("ALCHEMILLA_RES");
     return picture_render_scale();
 }
 

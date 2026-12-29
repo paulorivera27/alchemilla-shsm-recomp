@@ -560,9 +560,9 @@ static void test_settings(CPUState* cpu) {
         check(!wpad_parse_rest(bad_rest[i], r) && r[0] == 9 && r[1] == 9 && r[2] == 9, "a malformed rest is refused");
     check(wpad_parse_rest("-511,0,511", r) && r[0] == -511 && r[1] == 0 && r[2] == 511, "a rest within range parses");
 
-    setenv("THAWMERE_WPAD_RATE", " 200", 1);
-    setenv("THAWMERE_WPAD_STATUS", "-0", 1);
-    setenv("THAWMERE_WPAD_REST", "1, 2,3", 1);
+    setenv("ALCHEMILLA_WPAD_RATE", " 200", 1);
+    setenv("ALCHEMILLA_WPAD_STATUS", "-0", 1);
+    setenv("ALCHEMILLA_WPAD_REST", "1, 2,3", 1);
     start(NULL);
     check(wpad_sample_period() == TIMERS_TIMEBASE_HZ / 100u, "a rate with a blank falls back to 100");
     call(cpu, "WPADInit", 0, 0, 0);
@@ -570,9 +570,9 @@ static void test_settings(CPUState* cpu) {
     WpadRaw raw;
     wpad_script_raw(0, &raw);
     check(raw.acc[0] == 0 && raw.acc[1] == 0 && raw.acc[2] == 100, "a rest with a blank falls back to 0,0,100");
-    setenv("THAWMERE_WPAD_RATE", "200", 1);
-    setenv("THAWMERE_WPAD_STATUS", "5", 1);
-    setenv("THAWMERE_WPAD_REST", "-5,6,-7", 1);
+    setenv("ALCHEMILLA_WPAD_RATE", "200", 1);
+    setenv("ALCHEMILLA_WPAD_STATUS", "5", 1);
+    setenv("ALCHEMILLA_WPAD_REST", "-5,6,-7", 1);
     start(NULL);
     check(wpad_sample_period() == TIMERS_TIMEBASE_HZ / 200u, "a rate of 200 is used");
     call(cpu, "WPADInit", 0, 0, 0);
@@ -581,13 +581,13 @@ static void test_settings(CPUState* cpu) {
     check(raw.acc[0] == -5 && raw.acc[1] == 6 && raw.acc[2] == -7 && raw.ext_acc[2] == -7, "a rest of -5,6,-7 is used");
     check(wpad_report_ignored_settings(WPAD_MODE_NATIVE_KPAD) == 1,
           "of three settings set, native KPAD ignores the rest");
-    unsetenv("THAWMERE_WPAD_RATE");
-    unsetenv("THAWMERE_WPAD_STATUS");
-    setenv("THAWMERE_WPAD_REST", "", 1);
+    unsetenv("ALCHEMILLA_WPAD_RATE");
+    unsetenv("ALCHEMILLA_WPAD_STATUS");
+    setenv("ALCHEMILLA_WPAD_REST", "", 1);
     check(wpad_report_ignored_settings(WPAD_MODE_NATIVE_KPAD) == 0, "unset or empty settings are not reported");
-    unsetenv("THAWMERE_WPAD_REST");
-    const char* all[] = {"THAWMERE_WPAD_LOG",    "THAWMERE_WPAD_RATE", "THAWMERE_WPAD_STATUS",
-                         "THAWMERE_WPAD_DEVICE", "THAWMERE_WPAD_REST", "THAWMERE_KPAD_LOG"};
+    unsetenv("ALCHEMILLA_WPAD_REST");
+    const char* all[] = {"ALCHEMILLA_WPAD_LOG",    "ALCHEMILLA_WPAD_RATE", "ALCHEMILLA_WPAD_STATUS",
+                         "ALCHEMILLA_WPAD_DEVICE", "ALCHEMILLA_WPAD_REST", "ALCHEMILLA_KPAD_LOG"};
     for (u32 i = 0; i < sizeof(all) / sizeof(all[0]); i++)
         setenv(all[i], "1", 1);
     check(wpad_report_ignored_settings(WPAD_MODE_GAME_KPAD) == 1, "game-KPAD mode ignores the KPAD log");
@@ -883,7 +883,7 @@ static bool silent(const s16* block, u32 frames) {
 
 /** The observed encoder's PCM is queued at an accepted send of its buffer and mixed into the output. */
 static void test_speaker_tap(CPUState* cpu) {
-    char dir[] = "/tmp/thawmere-wpad-test-XXXXXX";
+    char dir[] = "/tmp/alchemilla-wpad-test-XXXXXX";
     if (!mkdtemp(dir)) {
         test_fail("a scratch folder");
         return;
@@ -957,18 +957,18 @@ static void test_speaker_tap(CPUState* cpu) {
     wpad_speaker_set_live(false);
 }
 
-/** THAWMERE_SPEAKER_MUTE=ignore: what the game sends to a muted speaker is played. */
+/** ALCHEMILLA_SPEAKER_MUTE=ignore: what the game sends to a muted speaker is played. */
 static void test_speaker_mute_ignored(CPUState* cpu) {
-    char dir[] = "/tmp/thawmere-wpad-test-XXXXXX";
+    char dir[] = "/tmp/alchemilla-wpad-test-XXXXXX";
     if (!mkdtemp(dir)) {
         test_fail("a scratch folder");
         return;
     }
     char path[128];
     snprintf(path, sizeof(path), "%s/verified.map", dir);
-    setenv("THAWMERE_SPEAKER_MUTE", "ignore", 1);
+    setenv("ALCHEMILLA_SPEAKER_MUTE", "ignore", 1);
     start_native(cpu, NULL);
-    unsetenv("THAWMERE_SPEAKER_MUTE");
+    unsetenv("ALCHEMILLA_SPEAKER_MUTE");
     check(write_verified(path, addr("WENCGetEncodeData")) && wpad_speaker_tap_init(&g_map, path),
           "the encoder is observed");
     remove(path);
@@ -1150,17 +1150,17 @@ static void test_speaker_settings(CPUState* cpu) {
         const char* value;
         bool reported;
     } cases[] = {
-        {"THAWMERE_SPEAKER", "", true},
-        {"THAWMERE_SPEAKER", "2", true},
-        {"THAWMERE_SPEAKER", "0", false},
-        {"THAWMERE_SPEAKER", "1", false},
-        {"THAWMERE_SPEAKER_GAIN", "", true},
-        {"THAWMERE_SPEAKER_GAIN", "900", true},
-        {"THAWMERE_SPEAKER_GAIN", "50", false},
-        {"THAWMERE_SPEAKER_MUTE", "", true},
-        {"THAWMERE_SPEAKER_MUTE", "off", true},
-        {"THAWMERE_SPEAKER_MUTE", "honour", false},
-        {"THAWMERE_SPEAKER_MUTE", "ignore", false},
+        {"ALCHEMILLA_SPEAKER", "", true},
+        {"ALCHEMILLA_SPEAKER", "2", true},
+        {"ALCHEMILLA_SPEAKER", "0", false},
+        {"ALCHEMILLA_SPEAKER", "1", false},
+        {"ALCHEMILLA_SPEAKER_GAIN", "", true},
+        {"ALCHEMILLA_SPEAKER_GAIN", "900", true},
+        {"ALCHEMILLA_SPEAKER_GAIN", "50", false},
+        {"ALCHEMILLA_SPEAKER_MUTE", "", true},
+        {"ALCHEMILLA_SPEAKER_MUTE", "off", true},
+        {"ALCHEMILLA_SPEAKER_MUTE", "honour", false},
+        {"ALCHEMILLA_SPEAKER_MUTE", "ignore", false},
     };
     static char text[1024];
     for (u32 i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -1171,7 +1171,7 @@ static void test_speaker_settings(CPUState* cpu) {
         check((strstr(text, cases[i].name) != NULL) == cases[i].reported, "an invalid speaker setting is reported");
         report_text(text, sizeof(text));
         const bool ignored =
-            strcmp(cases[i].name, "THAWMERE_SPEAKER_MUTE") == 0 && strcmp(cases[i].value, "ignore") == 0;
+            strcmp(cases[i].name, "ALCHEMILLA_SPEAKER_MUTE") == 0 && strcmp(cases[i].value, "ignore") == 0;
         check(strstr(text, ignored ? "mute ignored" : "mute honoured") != NULL, "only ignore ignores mute");
         unsetenv(cases[i].name);
     }
@@ -1179,13 +1179,13 @@ static void test_speaker_settings(CPUState* cpu) {
 
 /** Every invalid setting and the pad script are reported once at the start, in a fixed order. */
 static void test_start_reports(void) {
-    static const char* const names[] = {"THAWMERE_WPAD_LOG",     "THAWMERE_WPAD_RATE", "THAWMERE_WPAD_DEVICE",
-                                        "THAWMERE_WPAD_STATUS",  "THAWMERE_SPEAKER",   "THAWMERE_SPEAKER_MUTE",
-                                        "THAWMERE_SPEAKER_GAIN", "THAWMERE_WPAD_REST"};
+    static const char* const names[] = {"ALCHEMILLA_WPAD_LOG",     "ALCHEMILLA_WPAD_RATE", "ALCHEMILLA_WPAD_DEVICE",
+                                        "ALCHEMILLA_WPAD_STATUS",  "ALCHEMILLA_SPEAKER",   "ALCHEMILLA_SPEAKER_MUTE",
+                                        "ALCHEMILLA_SPEAKER_GAIN", "ALCHEMILLA_WPAD_REST"};
     static const char* const order[] = {
-        "THAWMERE_WPAD_LOG=bad ",     "THAWMERE_WPAD_RATE=bad ",    "THAWMERE_WPAD_DEVICE=bad ",
-        "THAWMERE_WPAD_STATUS=bad ",  "THAWMERE_PAD=bad ",          "THAWMERE_SPEAKER=bad ",
-        "THAWMERE_SPEAKER_MUTE=bad ", "THAWMERE_SPEAKER_GAIN=bad ", "THAWMERE_WPAD_REST=bad "};
+        "ALCHEMILLA_WPAD_LOG=bad ",     "ALCHEMILLA_WPAD_RATE=bad ",    "ALCHEMILLA_WPAD_DEVICE=bad ",
+        "ALCHEMILLA_WPAD_STATUS=bad ",  "ALCHEMILLA_PAD=bad ",          "ALCHEMILLA_SPEAKER=bad ",
+        "ALCHEMILLA_SPEAKER_MUTE=bad ", "ALCHEMILLA_SPEAKER_GAIN=bad ", "ALCHEMILLA_WPAD_REST=bad "};
     static char text[4096];
     for (u32 i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         setenv(names[i], "bad", 1);
@@ -1207,7 +1207,7 @@ static void test_start_reports(void) {
 /** 8: the live evidence lines on stderr. */
 static void test_evidence(CPUState* cpu) {
     static char text[4096];
-    setenv("THAWMERE_WPAD_LOG", "1", 1);
+    setenv("ALCHEMILLA_WPAD_LOG", "1", 1);
     HostInput* in = start_native(cpu, NULL);
     check(host_config_parse(&in->config, "", NULL) == 0, "the default bindings");
     const int saved = capture_begin();
@@ -1242,7 +1242,7 @@ static void test_evidence(CPUState* cpu) {
         tick(cpu);
     capture_end(again, text, sizeof(text));
     check(count_of(text, "ch0 connected, profile script, device type 1\n") == 1, "the script's channel");
-    unsetenv("THAWMERE_WPAD_LOG");
+    unsetenv("ALCHEMILLA_WPAD_LOG");
 }
 
 #define STATE_AT_VERSION 16u
@@ -1412,7 +1412,7 @@ static bool speaker_sounds(void) {
 
 /** The speaker: the mute and an encoder call not yet sent are loaded, the queues are emptied. */
 static void test_state_speaker(CPUState* cpu) {
-    char dir[] = "/tmp/thawmere-wpad-test-XXXXXX";
+    char dir[] = "/tmp/alchemilla-wpad-test-XXXXXX";
     if (!mkdtemp(dir)) {
         test_fail("a scratch folder");
         return;

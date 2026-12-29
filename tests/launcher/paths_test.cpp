@@ -15,7 +15,7 @@ namespace {
 
 /** Clears every variable the folders depend on. */
 void clear_variables() {
-    for (const char* name : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "THAWMERE_INPUT", "THAWMERE_NAND"})
+    for (const char* name : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "ALCHEMILLA_INPUT", "ALCHEMILLA_NAND"})
         unsetenv(name);
 }
 
@@ -28,33 +28,33 @@ void test_folders() {
     setenv("HOME", "home", 1);
     check(settings_file().empty(), "a relative home folder does not count");
     setenv("HOME", "/home/player", 1);
-    check(settings_file() == "/home/player/.config/Thawmere/settings.ini", "the settings below the home folder");
-    check(input_file() == "/home/player/.config/Thawmere/input.ini", "the controls below the home folder");
-    check(storage_folder() == "/home/player/.local/share/Thawmere/nand", "the saves below the home folder");
-    check(states_folder() == "/home/player/.local/share/Thawmere/states", "the save states below the home folder");
-    check(textures_folder() == "/home/player/.local/share/Thawmere/textures", "the texture pack below it too");
-    check(copies_folder() == "/home/player/.local/share/Thawmere/backups", "the copies beside the saves");
+    check(settings_file() == "/home/player/.config/Alchemilla/settings.ini", "the settings below the home folder");
+    check(input_file() == "/home/player/.config/Alchemilla/input.ini", "the controls below the home folder");
+    check(storage_folder() == "/home/player/.local/share/Alchemilla/nand", "the saves below the home folder");
+    check(states_folder() == "/home/player/.local/share/Alchemilla/states", "the save states below the home folder");
+    check(textures_folder() == "/home/player/.local/share/Alchemilla/textures", "the texture pack below it too");
+    check(copies_folder() == "/home/player/.local/share/Alchemilla/backups", "the copies beside the saves");
 
     setenv("XDG_CONFIG_HOME", "config", 1);
-    check(settings_file() == "/home/player/.config/Thawmere/settings.ini", "a relative XDG folder does not count");
+    check(settings_file() == "/home/player/.config/Alchemilla/settings.ini", "a relative XDG folder does not count");
     setenv("XDG_CONFIG_HOME", "/config", 1);
     setenv("XDG_DATA_HOME", "/data", 1);
-    check(settings_file() == "/config/Thawmere/settings.ini", "the XDG folder comes first");
-    check(storage_folder() == "/data/Thawmere/nand", "for the saves too");
+    check(settings_file() == "/config/Alchemilla/settings.ini", "the XDG folder comes first");
+    check(storage_folder() == "/data/Alchemilla/nand", "for the saves too");
 
-    setenv("THAWMERE_INPUT", "/elsewhere/keys.ini", 1);
+    setenv("ALCHEMILLA_INPUT", "/elsewhere/keys.ini", 1);
     check(input_file() == "/elsewhere/keys.ini", "a variable names the controls");
-    setenv("THAWMERE_INPUT", "", 1);
-    check(input_file() == "/config/Thawmere/input.ini", "an empty one does not");
+    setenv("ALCHEMILLA_INPUT", "", 1);
+    check(input_file() == "/config/Alchemilla/input.ini", "an empty one does not");
 }
 
 void test_storage_variable() {
-    setenv("THAWMERE_NAND", "/saves/nand/", 1);
+    setenv("ALCHEMILLA_NAND", "/saves/nand/", 1);
     check(storage_folder() == "/saves/nand", "a slash at the end does not count");
     check(copies_folder() == "/saves/backups", "the copies stay beside the saves");
-    setenv("THAWMERE_NAND", "nand", 1);
+    setenv("ALCHEMILLA_NAND", "nand", 1);
     check(storage_folder() == fs::current_path() / "nand", "a relative folder is made absolute");
-    setenv("THAWMERE_NAND", "", 1);
+    setenv("ALCHEMILLA_NAND", "", 1);
     check(storage_folder().empty() && copies_folder().empty(), "an empty variable means no saves");
 }
 

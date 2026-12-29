@@ -50,7 +50,7 @@ static void forget(const char* build, const char* directory) {
 int main(void) {
     const char* tmp = getenv("TMPDIR");
     char build[512];
-    snprintf(build, sizeof(build), "%s/thawmere-module-path-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    snprintf(build, sizeof(build), "%s/alchemilla-module-path-XXXXXX", tmp && *tmp ? tmp : "/tmp");
     if (!mkdtemp(build)) {
         fprintf(stderr, "FAIL: no temporary directory\n");
         return 1;

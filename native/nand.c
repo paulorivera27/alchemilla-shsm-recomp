@@ -66,7 +66,7 @@
 #define STATUS_SIZE 0x08u
 #define BLOCK_SIZE_GUEST 0xB8u
 
-#define WORK_PREFIX ".thawmere-work."
+#define WORK_PREFIX ".alchemilla-work."
 #define CLEAN_DEPTH_MAX 16u
 #define REMOVE_DEPTH_MAX 64u
 #define COPY_CHUNK 65536u
@@ -1569,10 +1569,10 @@ void nand_setup(const char* disc_id, bool play_session) {
     g_root_fd = -1;
     g_root_valid = false;
     g_setup_done = true;
-    const char* log = getenv("THAWMERE_NAND_LOG");
+    const char* log = getenv("ALCHEMILLA_NAND_LOG");
     g_log = log && strcmp(log, "1") == 0;
     if (log && *log && strcmp(log, "0") != 0 && strcmp(log, "1") != 0)
-        fprintf(stderr, "[nand] THAWMERE_NAND_LOG \"%s\" is not 0 or 1; logging off\n", log);
+        fprintf(stderr, "[nand] ALCHEMILLA_NAND_LOG \"%s\" is not 0 or 1; logging off\n", log);
     g_have_home = disc_id && strlen(disc_id) >= 4u;
     for (u32 i = 0; g_have_home && i < 4u; i++)
         g_have_home = disc_id[i] > 0x20 && disc_id[i] < 0x7F;
@@ -1584,7 +1584,7 @@ void nand_setup(const char* disc_id, bool play_session) {
         snprintf(g_home[3], sizeof(g_home[3]), "data");
         snprintf(g_home_text, sizeof(g_home_text), "/%s/%s/%s/%s", g_home[0], g_home[1], g_home[2], g_home[3]);
     }
-    const char* setting = getenv("THAWMERE_NAND");
+    const char* setting = getenv("ALCHEMILLA_NAND");
     if (!g_have_home) {
         root_invalid("no disc ID");
     } else if (setting) {
@@ -1594,7 +1594,7 @@ void nand_setup(const char* disc_id, bool play_session) {
             root_invalid("not a directory");
         } else {
             g_root_valid = true;
-            snprintf(g_root_status, sizeof(g_root_status), "THAWMERE_NAND");
+            snprintf(g_root_status, sizeof(g_root_status), "ALCHEMILLA_NAND");
         }
         if (g_log)
             fprintf(stderr, "[nand] root path: %s\n", setting);
@@ -1604,9 +1604,9 @@ void nand_setup(const char* disc_id, bool play_session) {
         const char* xdg = getenv("XDG_DATA_HOME");
         const char* home = getenv("HOME");
         if (xdg && xdg[0] == '/')
-            open_default_root(xdg, "/Thawmere/nand", "XDG_DATA_HOME default");
+            open_default_root(xdg, "/Alchemilla/nand", "XDG_DATA_HOME default");
         else if (home && home[0] == '/')
-            open_default_root(home, "/.local/share/Thawmere/nand", "HOME default");
+            open_default_root(home, "/.local/share/Alchemilla/nand", "HOME default");
         else
             root_invalid("no home variable");
     }
@@ -1617,7 +1617,7 @@ void nand_setup(const char* disc_id, bool play_session) {
 }
 
 bool nand_play_session(bool window_mode, bool limit_given) {
-    return window_mode && !limit_given && getenv("THAWMERE_PAD") == NULL;
+    return window_mode && !limit_given && getenv("ALCHEMILLA_PAD") == NULL;
 }
 
 const char* nand_root_status(void) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_GXFIFO_H
-#define THAWMERE_GXFIFO_H
+#ifndef ALCHEMILLA_GXFIFO_H
+#define ALCHEMILLA_GXFIFO_H
 
 #include "core/cpu.h"
 #include "state_io.h"

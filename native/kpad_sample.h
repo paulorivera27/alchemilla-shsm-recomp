@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_KPAD_SAMPLE_H
-#define THAWMERE_KPAD_SAMPLE_H
+#ifndef ALCHEMILLA_KPAD_SAMPLE_H
+#define ALCHEMILLA_KPAD_SAMPLE_H
 
 #include <stdbool.h>
 #include <stdint.h>

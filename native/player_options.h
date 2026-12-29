@@ -4,8 +4,8 @@
  * The player's options, each read from one environment variable. Unset or empty is the default; any other value that is
  * not listed is reported on stderr and the default used.
  */
-#ifndef THAWMERE_PLAYER_OPTIONS_H
-#define THAWMERE_PLAYER_OPTIONS_H
+#ifndef ALCHEMILLA_PLAYER_OPTIONS_H
+#define ALCHEMILLA_PLAYER_OPTIONS_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -39,64 +39,64 @@ typedef struct {
     uint32_t height;
 } PlayerWindowSize;
 
-/** THAWMERE_DISPLAY: true for fullscreen, false for windowed (the default). */
+/** ALCHEMILLA_DISPLAY: true for fullscreen, false for windowed (the default). */
 bool player_fullscreen(void);
 
-/** THAWMERE_WINDOW: <width>x<height> within the limits above; default 1920x1080. */
+/** ALCHEMILLA_WINDOW: <width>x<height> within the limits above; default 1920x1080. */
 PlayerWindowSize player_window_size(void);
 
-/** THAWMERE_VSYNC: 0 or 1; default off. */
+/** ALCHEMILLA_VSYNC: 0 or 1; default off. */
 bool player_vsync(void);
 
 /**
- * THAWMERE_ANISOTROPY: 16, 8 or 4, the samples used where the game asks for its highest filtering, and half of them
+ * ALCHEMILLA_ANISOTROPY: 16, 8 or 4, the samples used where the game asks for its highest filtering, and half of them
  * where it asks for the middle level; default 16.
  */
 uint16_t player_anisotropy(void);
 
-/** THAWMERE_SCALING: true for area, false for smooth (the default). */
+/** ALCHEMILLA_SCALING: true for area, false for smooth (the default). */
 bool player_area_scaling(void);
 
-/** THAWMERE_MSAA: true for 4x, false for off (the default). */
+/** ALCHEMILLA_MSAA: true for 4x, false for off (the default). */
 bool player_multisampling(void);
 
-/** THAWMERE_SHADOWS: the side of the shadow map in texels, or 0 for auto (the default), the scale of the picture. */
+/** ALCHEMILLA_SHADOWS: the side of the shadow map in texels, or 0 for auto (the default), the scale of the picture. */
 uint32_t player_shadow_size(void);
 
-/** THAWMERE_TEXTURES: true for on, false for off (the default). */
+/** ALCHEMILLA_TEXTURES: true for on, false for off (the default). */
 bool player_texture_pack(void);
 
-/** THAWMERE_TEXTURE_DUMPS: true for 1, false for 0 (the default). */
+/** ALCHEMILLA_TEXTURE_DUMPS: true for 1, false for 0 (the default). */
 bool player_texture_dumps(void);
 
-/** THAWMERE_ANTIALIASING: true for fxaa, false for off (the default). */
+/** ALCHEMILLA_ANTIALIASING: true for fxaa, false for off (the default). */
 bool player_edge_smoothing(void);
 
-/** THAWMERE_SHARPENING: 0 to 100 percent; default 0. */
+/** ALCHEMILLA_SHARPENING: 0 to 100 percent; default 0. */
 uint32_t player_sharpening(void);
 
-/** THAWMERE_GAMMA: 50 to 200 percent, brighter middle tones above 100; default 100. */
+/** ALCHEMILLA_GAMMA: 50 to 200 percent, brighter middle tones above 100; default 100. */
 uint32_t player_gamma(void);
 
-/** THAWMERE_FOV: 80 to 150 percent of the width the game's scene camera sees; default 100. */
+/** ALCHEMILLA_FOV: 80 to 150 percent of the width the game's scene camera sees; default 100. */
 uint32_t player_field_of_view(void);
 
-/** THAWMERE_FILM_GRAIN: 0 to 100 percent of the game's own film grain; default 100. */
+/** ALCHEMILLA_FILM_GRAIN: 0 to 100 percent of the game's own film grain; default 100. */
 uint32_t player_film_grain(void);
 
-/** THAWMERE_SKIP_INTRO: 0 or 1; default off. */
+/** ALCHEMILLA_SKIP_INTRO: 0 or 1; default off. */
 bool player_skip_intro(void);
 
-/** THAWMERE_FPS: 0 or 1; default off. */
+/** ALCHEMILLA_FPS: 0 or 1; default off. */
 bool player_fps_counter(void);
 
 /** The menu over the game: none, opened by the player, or open from the start with the game running behind it. */
 typedef enum { PLAYER_MENU_OFF, PLAYER_MENU_ON, PLAYER_MENU_START } PlayerMenu;
 
-/** THAWMERE_MENU: 0, 1 or start; default 0. */
+/** ALCHEMILLA_MENU: 0, 1 or start; default 0. */
 PlayerMenu player_menu(void);
 
-/** THAWMERE_VOLUME: 0 to 100 percent; default 100. */
+/** ALCHEMILLA_VOLUME: 0 to 100 percent; default 100. */
 uint32_t player_volume(void);
 
 /**

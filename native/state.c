@@ -80,9 +80,9 @@ static bool slot_path(char* path) {
     const char* home = getenv("HOME");
     int n = -1;
     if (data && data[0] == '/')
-        n = snprintf(path, PATH_SIZE, "%s/Thawmere/states/%s-%u.state", data, g_disc_id, g_slot);
+        n = snprintf(path, PATH_SIZE, "%s/Alchemilla/states/%s-%u.state", data, g_disc_id, g_slot);
     else if (home && home[0] == '/')
-        n = snprintf(path, PATH_SIZE, "%s/.local/share/Thawmere/states/%s-%u.state", home, g_disc_id, g_slot);
+        n = snprintf(path, PATH_SIZE, "%s/.local/share/Alchemilla/states/%s-%u.state", home, g_disc_id, g_slot);
     return n > 0 && n < PATH_SIZE;
 }
 
@@ -127,23 +127,23 @@ static bool set_path(Request* request, const char* name, const char* path) {
     return true;
 }
 
-/** Reads THAWMERE_STATE_LOAD and THAWMERE_STATE_SAVE. */
+/** Reads ALCHEMILLA_STATE_LOAD and ALCHEMILLA_STATE_SAVE. */
 static void read_settings(void) {
-    const char* load = getenv("THAWMERE_STATE_LOAD");
+    const char* load = getenv("ALCHEMILLA_STATE_LOAD");
     if (load && *load) {
         g_load = (Request){.wanted = true, .at_start = true};
-        if (set_path(&g_load, "THAWMERE_STATE_LOAD", load))
+        if (set_path(&g_load, "ALCHEMILLA_STATE_LOAD", load))
             read_load();
     }
-    const char* save = getenv("THAWMERE_STATE_SAVE");
+    const char* save = getenv("ALCHEMILLA_STATE_SAVE");
     if (save && *save) {
         char* end = NULL;
         const u64 retrace = strtoull(save, &end, 10);
         if (end == save || *end != ':' || !end[1]) {
-            fprintf(stderr, "THAWMERE_STATE_SAVE=%s is not retrace:file; ignored\n", save);
+            fprintf(stderr, "ALCHEMILLA_STATE_SAVE=%s is not retrace:file; ignored\n", save);
         } else {
             g_timed_save = (Request){.wanted = true, .from_retrace = retrace};
-            set_path(&g_timed_save, "THAWMERE_STATE_SAVE", end + 1);
+            set_path(&g_timed_save, "ALCHEMILLA_STATE_SAVE", end + 1);
         }
     }
     refresh_wanted();

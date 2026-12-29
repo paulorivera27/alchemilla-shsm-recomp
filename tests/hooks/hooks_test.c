@@ -526,7 +526,7 @@ static void test_reports(CPUState* cpu, SymMap* map, const char* path) {
     char text[4096];
     hooks_init(map);
     reset_counters();
-    unsetenv("THAWMERE_CALLS_RANGE");
+    unsetenv("ALCHEMILLA_CALLS_RANGE");
     hooks_register(map, "fn_a", replaced);
     call_site(cpu, CALLER, 0x1000, 1);
 
@@ -554,10 +554,10 @@ static void test_reports(CPUState* cpu, SymMap* map, const char* path) {
           "a handled target is marked with its count");
     check(first && first < strstr(text, "80001300"), "the most called target comes first");
 
-    setenv("THAWMERE_CALLS_RANGE", "80001300-80001400", 1);
+    setenv("ALCHEMILLA_CALLS_RANGE", "80001300-80001400", 1);
     capture_stdout(path, hooks_report, map, text, sizeof(text));
     check(strstr(text, "80001300") && !strstr(text, "fn_a"), "a range limits the report");
-    unsetenv("THAWMERE_CALLS_RANGE");
+    unsetenv("ALCHEMILLA_CALLS_RANGE");
     hooks_enable_log(false);
     capture_stdout(path, hooks_report, map, text, sizeof(text));
     check(text[0] == '\0', "the report is empty again once logging stops");
@@ -598,7 +598,7 @@ int main(void) {
 
     const char* tmp = getenv("TMPDIR");
     char root[512];
-    snprintf(root, sizeof(root), "%s/thawmere-hooks-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    snprintf(root, sizeof(root), "%s/alchemilla-hooks-XXXXXX", tmp && *tmp ? tmp : "/tmp");
     if (!mkdtemp(root)) {
         fprintf(stderr, "FAIL: no temporary directory\n");
         return 1;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_DVD_H
-#define THAWMERE_DVD_H
+#ifndef ALCHEMILLA_DVD_H
+#define ALCHEMILLA_DVD_H
 
 #include "core/cpu.h"
 #include "sym_map.h"

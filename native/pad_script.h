@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_PAD_SCRIPT_H
-#define THAWMERE_PAD_SCRIPT_H
+#ifndef ALCHEMILLA_PAD_SCRIPT_H
+#define ALCHEMILLA_PAD_SCRIPT_H
 
 #include <stdbool.h>
 #include <stdint.h>

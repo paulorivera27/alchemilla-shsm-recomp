@@ -116,7 +116,7 @@ typedef struct Options {
     bool retraces_given;
 } Options;
 
-/** The graphics mode THAWMERE_GX asks for. */
+/** The graphics mode ALCHEMILLA_GX asks for. */
 typedef enum GraphicsMode { GRAPHICS_NONE, GRAPHICS_AURORA, GRAPHICS_SHADOW } GraphicsMode;
 
 /** The private files a run reads, from the command line or at their default places. */
@@ -506,7 +506,7 @@ static void report(CPUState* cpu, RunStop stop) {
                                     "stalled (same state, interrupts disabled)",
                                     "quiet: no hardware access, replaced call or non-timer callback for a long stretch",
                                     "the game switched the console off or restarted it"};
-    printf("\n=== thawmere-native report ===\n");
+    printf("\n=== alchemilla-native report ===\n");
     printf("stop reason   : %s\n", reasons[stop]);
     printf("emulated time : %.3f s (timebase %" PRIu64 ", %" PRIu64 " idle skips)\n",
            (double)cpu->timebase / (double)TIMERS_TIMEBASE_HZ, cpu->timebase, g_rt.idle_skips);
@@ -558,7 +558,7 @@ static void peek(CPUState* cpu, const char* list) {
 static bool default_game(char* out, size_t size) {
     glob_t found;
     bool ok = false;
-    if (glob(THAWMERE_SOURCE_DIR "/private/extracted/*/sys/main.dol", 0, NULL, &found) == 0 && found.gl_pathc == 1) {
+    if (glob(ALCHEMILLA_SOURCE_DIR "/private/extracted/*/sys/main.dol", 0, NULL, &found) == 0 && found.gl_pathc == 1) {
         const size_t length = strlen(found.gl_pathv[0]) - strlen("/sys/main.dol");
         if (length < size) {
             memcpy(out, found.gl_pathv[0], length);
@@ -593,7 +593,7 @@ static void private_file(char out[PATH_SIZE], const char* given, const char* dis
     if (given)
         snprintf(out, PATH_SIZE, "%s", given);
     else
-        snprintf(out, PATH_SIZE, THAWMERE_SOURCE_DIR "/private/maps/%s.%s", disc_id, kind);
+        snprintf(out, PATH_SIZE, ALCHEMILLA_SOURCE_DIR "/private/maps/%s.%s", disc_id, kind);
 }
 
 /** Fills files for the game disc_id. */
@@ -606,7 +606,7 @@ static void find_files(RunFiles* files, const Options* options, const char* disc
     private_file(files->mesh_layout, options->mesh_layout, disc_id, "mesh-layout");
 }
 
-/** Leaves out the screens before the title when THAWMERE_SKIP_INTRO asks for it. */
+/** Leaves out the screens before the title when ALCHEMILLA_SKIP_INTRO asks for it. */
 static void skip_intro(CPUState* cpu, const char* disc_id) {
     if (!player_skip_intro())
         return;
@@ -616,7 +616,7 @@ static void skip_intro(CPUState* cpu, const char* disc_id) {
     if (skip_intro_apply(cpu, list, error, sizeof(error)))
         printf("skip intro    : on\n");
     else
-        fprintf(stderr, "THAWMERE_SKIP_INTRO: %s cannot be used: %s; the intro stays\n", list, error);
+        fprintf(stderr, "ALCHEMILLA_SKIP_INTRO: %s cannot be used: %s; the intro stays\n", list, error);
 }
 
 /** Releases the disc files, the symbol map, the module (when handle is set), MEM2 and the CPU. */
@@ -745,7 +745,7 @@ static int load_game_module(const char* given, const char* disc_id, void** handl
         snprintf(module_path, sizeof(module_path), "%s", given);
     } else {
         const ModuleChoice choice =
-            module_default_path(THAWMERE_BUILD_DIR, THAWMERE_SOURCE_DIR, disc_id, module_path, sizeof(module_path));
+            module_default_path(ALCHEMILLA_BUILD_DIR, ALCHEMILLA_SOURCE_DIR, disc_id, module_path, sizeof(module_path));
         if (choice == MODULE_NONE) {
             fprintf(stderr, "error: no built module for %s; run scripts/build-linux.sh or pass --module\n", disc_id);
             return 2;
@@ -780,8 +780,8 @@ static bool start_libraries(CPUState* cpu, const RunFiles* files, const char* di
                             bool gx_stand_ins, bool play_session) {
     hooks_init(&g_rt.map);
     os_hooks_init(&g_rt.map);
-    if (getenv("THAWMERE_RVLAX"))
-        fprintf(stderr, "THAWMERE_RVLAX is no longer a setting (the native audio library is always on); ignored\n");
+    if (getenv("ALCHEMILLA_RVLAX"))
+        fprintf(stderr, "ALCHEMILLA_RVLAX is no longer a setting (the native audio library is always on); ignored\n");
     if (!rvlax_hooks_init(cpu, &g_rt.map, files->ax_layout)) {
         fprintf(stderr, "error: the native audio library cannot start (reason above); stopping\n");
         return false;
@@ -790,9 +790,9 @@ static bool start_libraries(CPUState* cpu, const RunFiles* files, const char* di
         fprintf(stderr, "error: the native AI library cannot start (reason above); stopping\n");
         return false;
     }
-    const char* capture = getenv("THAWMERE_AUDIO_SINK_FILE");
+    const char* capture = getenv("ALCHEMILLA_AUDIO_SINK_FILE");
     if (capture)
-        audio_sink_to_wav(THAWMERE_SOURCE_DIR "/private", capture);
+        audio_sink_to_wav(ALCHEMILLA_SOURCE_DIR "/private", capture);
     nand_setup(disc_id, play_session);
     if (gx_stand_ins)
         gx_hooks_init(&g_rt.map);
@@ -806,7 +806,7 @@ static bool start_libraries(CPUState* cpu, const RunFiles* files, const char* di
     sc_hooks_init(&g_rt.map);
     dvd_hooks_init(&g_rt.map);
     nand_hooks_init(&g_rt.map);
-    inflate_hooks_init(&g_rt.map, getenv("THAWMERE_ZLIB"));
+    inflate_hooks_init(&g_rt.map, getenv("ALCHEMILLA_ZLIB"));
     mesh_hooks_init(&g_rt.map, files->mesh_layout);
     return true;
 }
@@ -815,7 +815,7 @@ static bool start_libraries(CPUState* cpu, const RunFiles* files, const char* di
 static bool start_controllers(CPUState* cpu, const RunFiles* files) {
     const WpadMode wpad_mode = wpad_game_kpad_requested() ? WPAD_MODE_GAME_KPAD : WPAD_MODE_NATIVE_KPAD;
     wpad_report_ignored_settings(wpad_mode);
-    if (!wpad_hooks_init(&g_rt.map, getenv("THAWMERE_PAD"), wpad_mode))
+    if (!wpad_hooks_init(&g_rt.map, getenv("ALCHEMILLA_PAD"), wpad_mode))
         return false;
     if (wpad_mode == WPAD_MODE_NATIVE_KPAD) {
         if (!kpad_hooks_init(cpu, &g_rt.map, files->verified_map, files->kpad_layout))
@@ -836,7 +836,7 @@ static bool start_graphics(CPUState* cpu, const RunFiles* files, GraphicsMode mo
         return false;
     camera_hooks_init(&g_rt.map, files->verified_map);
     if ((byname && !gx_byname_init(cpu, &g_rt.map, files->verified_map, files->gx_layout)) ||
-        !gx_aurora_init(cpu, &g_rt.map, THAWMERE_SOURCE_DIR "/private/shots", is_interrupted))
+        !gx_aurora_init(cpu, &g_rt.map, ALCHEMILLA_SOURCE_DIR "/private/shots", is_interrupted))
         return false;
     realtime_start();
     host_sdl_start();
@@ -846,27 +846,27 @@ static bool start_graphics(CPUState* cpu, const RunFiles* files, GraphicsMode mo
 
 /** Returns the graphics mode of the run and reports the settings that have no effect in it. */
 static GraphicsMode graphics_mode(void) {
-    const char* text = getenv("THAWMERE_GX");
+    const char* text = getenv("ALCHEMILLA_GX");
     if (text && strcmp(text, "aurora") == 0)
         return GRAPHICS_AURORA;
-    const char* pace = getenv("THAWMERE_PACE");
+    const char* pace = getenv("ALCHEMILLA_PACE");
     if (pace && *pace)
-        fprintf(stderr, "THAWMERE_PACE needs THAWMERE_GX=aurora; ignored\n");
+        fprintf(stderr, "ALCHEMILLA_PACE needs ALCHEMILLA_GX=aurora; ignored\n");
     if (text && strcmp(text, "shadow") == 0)
         return GRAPHICS_SHADOW;
     if (text && *text)
-        fprintf(stderr, "THAWMERE_GX=%s is not a mode (use aurora or shadow); running headless\n", text);
+        fprintf(stderr, "ALCHEMILLA_GX=%s is not a mode (use aurora or shadow); running headless\n", text);
     if (gx_byname_requested(false))
-        fprintf(stderr, "THAWMERE_GX_BYNAME needs THAWMERE_GX=aurora or shadow; ignored\n");
+        fprintf(stderr, "ALCHEMILLA_GX_BYNAME needs ALCHEMILLA_GX=aurora or shadow; ignored\n");
     return GRAPHICS_NONE;
 }
 
 /** Applies the diagnostic settings of the hooks. */
 static void start_diagnostics(void) {
-    hooks_add_skips(getenv("THAWMERE_SKIP"));
-    hooks_add_watches(getenv("THAWMERE_WATCH"));
-    hooks_enable_log(getenv("THAWMERE_CALLS") != NULL);
-    const char* tail = getenv("THAWMERE_TAIL");
+    hooks_add_skips(getenv("ALCHEMILLA_SKIP"));
+    hooks_add_watches(getenv("ALCHEMILLA_WATCH"));
+    hooks_enable_log(getenv("ALCHEMILLA_CALLS") != NULL);
+    const char* tail = getenv("ALCHEMILLA_TAIL");
     hooks_enable_tail(tail ? (u32)strtoul(tail, NULL, 0) : 0u);
 }
 
@@ -915,7 +915,7 @@ static void finish_run(CPUState* cpu, RunStop stop) {
     host_sdl_stop();
     realtime_stop();
     gx_aurora_shutdown();
-    peek(cpu, getenv("THAWMERE_PEEK"));
+    peek(cpu, getenv("ALCHEMILLA_PEEK"));
 }
 
 int main(int argc, char** argv) {
@@ -964,7 +964,7 @@ int main(int argc, char** argv) {
     const bool limited = options.limit_given || options.retraces_given;
     const bool play_session = nand_play_session(mode == GRAPHICS_AURORA, limited);
     const bool byname = mode == GRAPHICS_AURORA && gx_byname_requested(true);
-    const char* trace = getenv("THAWMERE_TRACE");
+    const char* trace = getenv("ALCHEMILLA_TRACE");
     g_rt.trace_budget = trace ? strtoull(trace, NULL, 0) : 0;
     if (!start_libraries(&cpu, &files, boot.disc_id, mode, !byname, play_session) || !start_controllers(&cpu, &files))
         return stop_before_run(&cpu, handle, 2);

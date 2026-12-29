@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_AUDIO_H
-#define THAWMERE_AUDIO_H
+#ifndef ALCHEMILLA_AUDIO_H
+#define ALCHEMILLA_AUDIO_H
 
 #include "audio_sink.h"
 #include "core/cpu.h"

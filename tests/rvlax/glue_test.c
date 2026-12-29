@@ -426,13 +426,13 @@ static void test_native_setters(CPUState* cpu) {
     check(none == 0 && calls == calls_before + RVLAX_SETTER_COUNT && voice_holds(cpu, 0, NULL, 0, 0),
           "without the key every function stays guarded game code");
     check(!strstr(report_text(), "rvlax setters"), "and the report has no setter line");
-    check(!strstr(report_text(), "rvlax depop"), "without THAWMERE_RVLAX_DUMP the report has no state dump");
-    setenv("THAWMERE_RVLAX_DUMP", "yes", 1);
-    check(!strstr(report_text(), "rvlax depop"), "an unknown THAWMERE_RVLAX_DUMP value dumps nothing");
-    check(strstr(report_stream(2), "[rvlax] THAWMERE_RVLAX_DUMP=yes ignored (0 or 1)\n"), "and is reported");
-    setenv("THAWMERE_RVLAX_DUMP", "1", 1);
-    check(strstr(report_text(), "rvlax depop   : main and aux"), "THAWMERE_RVLAX_DUMP=1 appends the state dump");
-    unsetenv("THAWMERE_RVLAX_DUMP");
+    check(!strstr(report_text(), "rvlax depop"), "without ALCHEMILLA_RVLAX_DUMP the report has no state dump");
+    setenv("ALCHEMILLA_RVLAX_DUMP", "yes", 1);
+    check(!strstr(report_text(), "rvlax depop"), "an unknown ALCHEMILLA_RVLAX_DUMP value dumps nothing");
+    check(strstr(report_stream(2), "[rvlax] ALCHEMILLA_RVLAX_DUMP=yes ignored (0 or 1)\n"), "and is reported");
+    setenv("ALCHEMILLA_RVLAX_DUMP", "1", 1);
+    check(strstr(report_text(), "rvlax depop   : main and aux"), "ALCHEMILLA_RVLAX_DUMP=1 appends the state dump");
+    unsetenv("ALCHEMILLA_RVLAX_DUMP");
 
     check(!start(cpu, &map, "no-such-layout-file"), "a missing descriptor keeps the setters from starting");
     bool hooked = false;
@@ -639,10 +639,10 @@ int main(void) {
 
     SymMap map = make_map(-1);
     check(start(&cpu, &map, write_layout(FULL, "AXInit", "")) && rvlax_active(), "starts with no switch set");
-    setenv("THAWMERE_RVLAX", "0", 1);
+    setenv("ALCHEMILLA_RVLAX", "0", 1);
     check(start(&cpu, &map, write_layout(FULL, "AXInit", "")) && rvlax_active(),
-          "a leftover THAWMERE_RVLAX=0 does not keep it from starting");
-    unsetenv("THAWMERE_RVLAX");
+          "a leftover ALCHEMILLA_RVLAX=0 does not keep it from starting");
+    unsetenv("ALCHEMILLA_RVLAX");
 
     check(!start(&cpu, &map, "no-such-layout-file"), "a missing descriptor keeps it from starting");
     check(!call(&cpu, FN_AXINIT, 0, 0, 0) && !rvlax_active(), "nothing is hooked when it cannot start");

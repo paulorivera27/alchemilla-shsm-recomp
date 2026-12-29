@@ -2098,14 +2098,14 @@ bool gx_layout_render_mode(const char* layout_path, u32* tv_mode, u32* fb_width,
 }
 
 bool gx_byname_requested(bool fallback) {
-    const char* text = std::getenv("THAWMERE_GX_BYNAME");
+    const char* text = std::getenv("ALCHEMILLA_GX_BYNAME");
     if (!text || !*text)
         return fallback;
     if (std::strcmp(text, "0") == 0)
         return false;
     if (std::strcmp(text, "1") == 0)
         return true;
-    std::fprintf(stderr, "[gx] THAWMERE_GX_BYNAME=%s is not 0 or 1; the by-name mode is %s\n", text,
+    std::fprintf(stderr, "[gx] ALCHEMILLA_GX_BYNAME=%s is not 0 or 1; the by-name mode is %s\n", text,
                  fallback ? "on" : "off");
     return fallback;
 }
@@ -2120,7 +2120,7 @@ bool gx_byname_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
     if (!load_files(verified_map_path, layout_path, &verified))
         return false;
     g_mode = Mode::ByName;
-    g_store_origin_byname = parse_setting("THAWMERE_GX_STORE_ORIGIN", 0, 1) == 1;
+    g_store_origin_byname = parse_setting("ALCHEMILLA_GX_STORE_ORIGIN", 0, 1) == 1;
     check_replace_list();
     if (g_layout.replace.count("GXBegin") && !g_layout.has_dirty_state) {
         std::fprintf(stderr, "[gx] byname_replace lists GXBegin, which needs the layout key dirty_state\n");
@@ -2196,13 +2196,13 @@ bool register_check_sync(const SymMap* map, const std::map<std::string, uint32_t
 /** Hooks every table entry for the shadow and check modes. Returns false when GXInit cannot be hooked. */
 bool register_shadow_hooks(const SymMap* map, const std::map<std::string, uint32_t>& verified) {
     g_table_size = static_cast<u32>(sizeof kHooks / sizeof kHooks[0]);
-    const std::set<std::string> omitted = gx_layout::split_names(std::getenv("THAWMERE_GX_OMIT"));
+    const std::set<std::string> omitted = gx_layout::split_names(std::getenv("ALCHEMILLA_GX_OMIT"));
     for (const std::string& name : omitted) {
         bool known = false;
         for (const HookDef& hook : kHooks)
             known = known || name == hook.name;
         if (!known)
-            std::fprintf(stderr, "[gx] THAWMERE_GX_OMIT names %s, which is not a hook; ignored\n", name.c_str());
+            std::fprintf(stderr, "[gx] ALCHEMILLA_GX_OMIT names %s, which is not a hook; ignored\n", name.c_str());
     }
     bool init_hooked = false;
     for (const HookDef& hook : kHooks) {
@@ -2243,15 +2243,15 @@ bool gx_shadow_init(CPUState* cpu, const SymMap* map, const char* verified_map_p
         if (!register_check_sync(map, verified))
             return false;
     }
-    g_dump_at = parse_setting("THAWMERE_GX_DUMP_AT", 0, UINT64_MAX);
-    g_dump_count = static_cast<u32>(parse_setting("THAWMERE_GX_DUMP_COUNT", 60, 1000000));
+    g_dump_at = parse_setting("ALCHEMILLA_GX_DUMP_AT", 0, UINT64_MAX);
+    g_dump_count = static_cast<u32>(parse_setting("ALCHEMILLA_GX_DUMP_COUNT", 60, 1000000));
     gxfifo_enable(on_pipe, nullptr);
     std::printf("[gx] %s mode, %u of %u GX functions hooked", g_mode == Mode::Check ? "by-name check" : "shadow",
                 g_hooked, g_table_size);
     if (!g_refused.empty() || !g_clashes.empty() || !g_missing.empty() || !g_omitted.empty())
         std::printf(" (%zu not in the verified map at the mapped address, %zu already hooked elsewhere, %zu not in the "
                     "symbol map, %zu left "
-                    "out by THAWMERE_GX_OMIT)",
+                    "out by ALCHEMILLA_GX_OMIT)",
                     g_refused.size(), g_clashes.size(), g_missing.size(), g_omitted.size());
     if (g_mode == Mode::Check)
         std::printf(", %zu replaced by name", g_layout.replace.size());
@@ -2277,7 +2277,7 @@ void report_byname_checks() {
         std::printf("; %" PRIu64 " sizes compared with the game's vertex registers, %" PRIu64 " differ",
                     g_begin_size_checked, g_begin_size_mismatch);
     if (g_mode == Mode::ByName && !g_store_origin_byname) {
-        std::printf("\nstore origin  : not counted (THAWMERE_GX_STORE_ORIGIN=1 counts it)\n");
+        std::printf("\nstore origin  : not counted (ALCHEMILLA_GX_STORE_ORIGIN=1 counts it)\n");
         return;
     }
     std::printf("\nstore origin  : %" PRIu64 " pipe stores checked, from inside replaced functions:", g_stores_checked);

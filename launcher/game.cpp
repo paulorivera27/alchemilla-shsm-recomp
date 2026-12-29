@@ -131,7 +131,7 @@ std::vector<std::string> known_discs(const GamePaths& paths) {
 GameFiles find_game(const GamePaths& paths) {
     GameFiles files;
     if (access(paths.runner.c_str(), X_OK) != 0)
-        files.missing.push_back({"Thawmere is not completely set up.", "Follow \"Quick start\" in the README."});
+        files.missing.push_back({"Alchemilla is not completely set up.", "Follow \"Quick start\" in the README."});
     const std::vector<fs::path> games = extracted_games(paths.source);
     if (games.empty()) {
         files.needs_disc = true;
@@ -218,7 +218,7 @@ bool Session::start(const fs::path& runner, const Environment& variables, std::s
     fs::create_directories(m_log.parent_path(), ignored);
     fs::rename(m_log, m_log.string() + ".previous", ignored);
 
-    std::vector<std::string> text = {"THAWMERE_GX=aurora"};
+    std::vector<std::string> text = {"ALCHEMILLA_GX=aurora"};
     for (const auto& [name, value] : variables)
         text.push_back(name + "=" + value);
     std::vector<char*> environment;

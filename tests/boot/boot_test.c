@@ -27,7 +27,7 @@
 
 static const char* const g_files[] = {"sys/boot.bin", "sys/bi2.bin", "sys/fst.bin", "tmd.bin"};
 
-static char g_root[] = "/tmp/thawmere-boot-test-XXXXXX";
+static char g_root[] = "/tmp/alchemilla-boot-test-XXXXXX";
 static CPUState g_cpu;
 
 /** Writes size bytes of the given value under the root, with the byte at `at` set to `byte`. */

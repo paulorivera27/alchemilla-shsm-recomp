@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_HOST_SDL_H
-#define THAWMERE_HOST_SDL_H
+#ifndef ALCHEMILLA_HOST_SDL_H
+#define ALCHEMILLA_HOST_SDL_H
 
 #include <SDL3/SDL_events.h>
 #include <stdbool.h>
@@ -11,8 +11,8 @@ extern "C" {
 #endif
 
 /**
- * Writes the bindings file path into out: THAWMERE_INPUT when set and not empty, else
- * $XDG_CONFIG_HOME/Thawmere/input.ini when XDG_CONFIG_HOME is absolute, else ~/.config/Thawmere/input.ini (the
+ * Writes the bindings file path into out: ALCHEMILLA_INPUT when set and not empty, else
+ * $XDG_CONFIG_HOME/Alchemilla/input.ini when XDG_CONFIG_HOME is absolute, else ~/.config/Alchemilla/input.ini (the
  * folders are made with mode 0700 when missing). Set but empty is reported and the default path used. Returns false
  * when no path can be made.
  */

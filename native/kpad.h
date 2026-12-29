@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_KPAD_H
-#define THAWMERE_KPAD_H
+#ifndef ALCHEMILLA_KPAD_H
+#define ALCHEMILLA_KPAD_H
 
 #include "kpad_sample.h"
 #include "kpad_tuning.h"

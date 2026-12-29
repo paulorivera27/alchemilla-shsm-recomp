@@ -719,9 +719,9 @@ static bool reservation_in_mem1(u32 address) {
     return physical < MEM1_SIZE && RVLAX_RESERVE_BYTES <= MEM1_SIZE - physical;
 }
 
-/** Maps the THAWMERE_RVLAX_POISON setting to core flags. */
+/** Maps the ALCHEMILLA_RVLAX_POISON setting to core flags. */
 static u32 poison_from_env(void) {
-    const char* value = getenv("THAWMERE_RVLAX_POISON");
+    const char* value = getenv("ALCHEMILLA_RVLAX_POISON");
     if (!value || !*value)
         return RVLAX_POISON_NONE;
     if (strcmp(value, "links") == 0)
@@ -730,7 +730,7 @@ static u32 poison_from_env(void) {
         return RVLAX_POISON_INTERNAL;
     if (strcmp(value, "all") == 0)
         return RVLAX_POISON_LINKS | RVLAX_POISON_INTERNAL;
-    fprintf(stderr, "[rvlax] THAWMERE_RVLAX_POISON=%s ignored (links, internal or all)\n", value);
+    fprintf(stderr, "[rvlax] ALCHEMILLA_RVLAX_POISON=%s ignored (links, internal or all)\n", value);
     return RVLAX_POISON_NONE;
 }
 
@@ -916,11 +916,11 @@ void rvlax_hooks_report(void) {
             printf(" %s", g_unhooked[i]);
         printf("\n");
     }
-    const char* dump = getenv("THAWMERE_RVLAX_DUMP");
+    const char* dump = getenv("ALCHEMILLA_RVLAX_DUMP");
     if (!dump || !*dump || strcmp(dump, "0") == 0)
         return;
     if (strcmp(dump, "1") == 0)
         rvlax_dump(&g_rx);
     else
-        fprintf(stderr, "[rvlax] THAWMERE_RVLAX_DUMP=%s ignored (0 or 1)\n", dump);
+        fprintf(stderr, "[rvlax] ALCHEMILLA_RVLAX_DUMP=%s ignored (0 or 1)\n", dump);
 }

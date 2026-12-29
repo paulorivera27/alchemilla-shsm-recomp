@@ -31,7 +31,7 @@ static_assert(kStateSlots == STATE_SLOTS);
 
 /** Where the runner finds the game when no other folder is given; the runner itself is this program. */
 GamePaths game_paths() {
-    return {THAWMERE_SOURCE_DIR, THAWMERE_BUILD_DIR, "/proc/self/exe"};
+    return {ALCHEMILLA_SOURCE_DIR, ALCHEMILLA_BUILD_DIR, "/proc/self/exe"};
 }
 
 /** The pages over the game, and what they ask for. */
@@ -291,7 +291,7 @@ void GameMenu::settings_changed() {
 } // namespace
 
 const char* game_menu_resources() {
-    return THAWMERE_SOURCE_DIR "/launcher/ui/";
+    return ALCHEMILLA_SOURCE_DIR "/launcher/ui/";
 }
 
 bool game_menu_only_disc_missing() {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_CAMERA_H
-#define THAWMERE_CAMERA_H
+#ifndef ALCHEMILLA_CAMERA_H
+#define ALCHEMILLA_CAMERA_H
 
 #include "sym_map.h"
 

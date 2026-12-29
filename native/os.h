@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_OS_H
-#define THAWMERE_OS_H
+#ifndef ALCHEMILLA_OS_H
+#define ALCHEMILLA_OS_H
 
 #include "sym_map.h"
 

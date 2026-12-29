@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_BOOT_H
-#define THAWMERE_BOOT_H
+#ifndef ALCHEMILLA_BOOT_H
+#define ALCHEMILLA_BOOT_H
 
 #include "core/cpu.h"
 #include "gxruntime/loader.h"

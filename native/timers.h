@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_TIMERS_H
-#define THAWMERE_TIMERS_H
+#ifndef ALCHEMILLA_TIMERS_H
+#define ALCHEMILLA_TIMERS_H
 
 #include "core/cpu.h"
 #include "sym_map.h"

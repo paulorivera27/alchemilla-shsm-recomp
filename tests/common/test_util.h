@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_TEST_UTIL_H
-#define THAWMERE_TEST_UTIL_H
+#ifndef ALCHEMILLA_TEST_UTIL_H
+#define ALCHEMILLA_TEST_UTIL_H
 
 #include <stdbool.h>
 #include <stdio.h>

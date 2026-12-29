@@ -13,7 +13,7 @@
 #                       request, 0 (unoptimised, build/.../modules; the runner falls back to it when no level 3 module
 #                       is recorded); "0" alone for a faster first build, "0 3" for both
 #   TOOLCHAIN=clang     compiler for the game module; clang adds link-time optimisation, gcc does not
-#   TARGETS=...         cmake targets to build (default: dolrecomp thawmere-native thawmere-launcher)
+#   TARGETS=...         cmake targets to build (default: dolrecomp alchemilla-native alchemilla-launcher)
 #   PGO=1               1 optimises the level 3 module with the profile of scripts/module-profile.sh when there is a
 #                       matching one, and says so when there is not; 0 ignores the profile
 #   KEEP_MODULES=2      game module builds kept per level after a build: the active one and the newest others; older
@@ -71,7 +71,7 @@ scripts/apply-patches.sh
 
 cmake -S . -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DGAME_DISC_ID="$DISC_ID" \
   -DCMAKE_C_FLAGS="-march=$MARCH" -DCMAKE_CXX_FLAGS="-march=$MARCH"
-cmake --build "$OUT" --target ${TARGETS:-dolrecomp thawmere-native thawmere-launcher}
+cmake --build "$OUT" --target ${TARGETS:-dolrecomp alchemilla-native alchemilla-launcher}
 
 # build_module LEVEL DIR [FLAGS]: builds the game module of one level into build/.../DIR with extra compiler flags.
 build_module() {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_STATE_FILE_H
-#define THAWMERE_STATE_FILE_H
+#ifndef ALCHEMILLA_STATE_FILE_H
+#define ALCHEMILLA_STATE_FILE_H
 
 #include <stdbool.h>
 #include <stddef.h>

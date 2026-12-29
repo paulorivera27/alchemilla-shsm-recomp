@@ -34,7 +34,7 @@ static const char* const g_names[NAME_COUNT] = {"DVDLowInit", "DVDReadAbsAsyncPr
 static const char* const g_files[] = {"sys/boot.bin", "sys/fst.bin", "files/sub/in.bin", "files/last.bin"};
 static const char* const g_folders[] = {"files/sub", "files", "sys"};
 
-static char g_root[] = "/tmp/thawmere-dvd-hooks-XXXXXX";
+static char g_root[] = "/tmp/alchemilla-dvd-hooks-XXXXXX";
 static CPUState g_cpu;
 static u32 g_calls;
 static u32 g_result;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_KPAD_HOOKS_H
-#define THAWMERE_KPAD_HOOKS_H
+#ifndef ALCHEMILLA_KPAD_HOOKS_H
+#define ALCHEMILLA_KPAD_HOOKS_H
 
 #include "core/cpu.h"
 #include "kpad.h"
@@ -15,7 +15,7 @@ extern "C" {
  * name with native KPAD on top of native WPAD (which wpad_hooks_init must have started with WPAD_MODE_NATIVE_KPAD).
  * Each name must be a row of the verified map file at verified_path with the same address as in map, and have no
  * handler yet; otherwise nothing is hooked and false is returned. At the first KPADInit the tuning numbers are read by
- * name through the layout file at layout_path (the loader's report on stderr). THAWMERE_KPAD_LOG=1 logs the set-up
+ * name through the layout file at layout_path (the loader's report on stderr). ALCHEMILLA_KPAD_LOG=1 logs the set-up
  * calls on stderr.
  */
 bool kpad_hooks_init(CPUState* cpu, const SymMap* map, const char* verified_path, const char* layout_path);

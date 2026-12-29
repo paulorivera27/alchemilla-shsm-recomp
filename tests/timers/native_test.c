@@ -264,7 +264,7 @@ static void test_message(void) {
 }
 
 int main(void) {
-    snprintf(g_base, sizeof(g_base), "/tmp/thawmere-timers-test-XXXXXX");
+    snprintf(g_base, sizeof(g_base), "/tmp/alchemilla-timers-test-XXXXXX");
     if (!mkdtemp(g_base)) {
         perror("mkdtemp");
         return 2;

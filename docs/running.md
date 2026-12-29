@@ -3,7 +3,7 @@
 The runner can be started without the launcher. This page lists its options, the files it reads and their formats.
 
 ```sh
-build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*_recomp.so>] \
+build/linux-x86_64/native/alchemilla-native [--game <extracted dir>] [--module <g*_recomp.so>] \
   [--map FILE] [--verified-map FILE] [--ax-layout FILE] [--kpad-layout FILE] \
   [--mesh-layout FILE] [--limit N] [--retraces N]
 ```
@@ -17,10 +17,10 @@ build/linux-x86_64/native/thawmere-native [--game <extracted dir>] [--module <g*
 | `--ax-layout FILE` | The audio layout descriptor |
 | `--kpad-layout FILE` | The controller tuning layout |
 | `--mesh-layout FILE` | The mesh layout |
-| `--limit N` | Dispatch limit (decimal, or hexadecimal with `0x`; anything else ends the start with exit status 2) after which the run stops (default 200000000; none in a play session, which a window run with `THAWMERE_NAND` set also is when nothing else rules it out); giving it also rules out a play session (see `THAWMERE_NAND` in [Settings](settings.md)) |
-| `--retraces N` | Stops the run at the N-th signalled retrace (same number forms as `--limit`), so runs of different module builds end at the same retrace; without `--limit` there is then no dispatch limit. Giving it also rules out a play session (see `THAWMERE_NAND` in [Settings](settings.md)) |
+| `--limit N` | Dispatch limit (decimal, or hexadecimal with `0x`; anything else ends the start with exit status 2) after which the run stops (default 200000000; none in a play session, which a window run with `ALCHEMILLA_NAND` set also is when nothing else rules it out); giving it also rules out a play session (see `ALCHEMILLA_NAND` in [Settings](settings.md)) |
+| `--retraces N` | Stops the run at the N-th signalled retrace (same number forms as `--limit`), so runs of different module builds end at the same retrace; without `--limit` there is then no dispatch limit. Giving it also rules out a play session (see `ALCHEMILLA_NAND` in [Settings](settings.md)) |
 
-The run is headless unless `THAWMERE_GX=aurora` is set, and prints a report when it stops: stop reason, call stack and
+The run is headless unless `ALCHEMILLA_GX=aurora` is set, and prints a report when it stops: stop reason, call stack and
 every hardware register access by device. Ctrl-C, `SIGTERM` and `SIGHUP` (a closed terminal) stop the run and print the
 report, and so does closing the window. A game that switches the console off or restarts it ends the run the same way,
 with that as the stop reason. The exit status is 0 when one of these ended the run or the game went idle with nothing
@@ -34,10 +34,10 @@ A window run while trying things out, with the bindings file kept inside `privat
 own configuration:
 
 ```sh
-THAWMERE_GX=aurora THAWMERE_INPUT=private/input.ini build/linux-x86_64/native/thawmere-native
+ALCHEMILLA_GX=aurora ALCHEMILLA_INPUT=private/input.ini build/linux-x86_64/native/alchemilla-native
 ```
 
-Without `THAWMERE_INPUT` the bindings file is read from, and on the first start written to, your configuration folder.
+Without `ALCHEMILLA_INPUT` the bindings file is read from, and on the first start written to, your configuration folder.
 
 ## Files the runner reads
 
@@ -50,14 +50,14 @@ Without options the runner takes these. `<disc ID>` is the game's disc ID.
 | Symbol map | `private/maps/<disc ID>.map` | `--map` | `address size name` per line, built on your machine with `tools/sdk_symbols` |
 | Verified map | `private/maps/<disc ID>.verified.map` | `--verified-map` | Same format; overrides the symbol map |
 | Audio layout descriptor | `private/maps/<disc ID>.ax-layout` | `--ax-layout` | Required: when it is missing, a check of the native audio library fails or the native AI library cannot start, the runner stops with exit code 2 and the reason. Format: `native/rvlax_layout.h` |
-| Graphics layout descriptor | `private/maps/<disc ID>.gx-layout` | none | Required with `THAWMERE_GX=shadow` and with `THAWMERE_GX=aurora` (the native video library needs its three render mode keys, and the by-name mode more); the headless run does not read it. Format: `native/gx_layout.hpp`; the names of the required keys are in `native/gx_layout.cpp` |
+| Graphics layout descriptor | `private/maps/<disc ID>.gx-layout` | none | Required with `ALCHEMILLA_GX=shadow` and with `ALCHEMILLA_GX=aurora` (the native video library needs its three render mode keys, and the by-name mode more); the headless run does not read it. Format: `native/gx_layout.hpp`; the names of the required keys are in `native/gx_layout.cpp` |
 | Controller tuning layout | `private/maps/<disc ID>.kpad-layout` | `--kpad-layout` | Read when the controller library starts; format below |
 | Mesh layout | `private/maps/<disc ID>.mesh-layout` | `--mesh-layout` | Needed for native vertex skinning; without a valid one the game skins its meshes and the report says why; format below |
-| Skip intro list | `private/maps/<disc ID>.skip-intro` | none | Read with `THAWMERE_SKIP_INTRO=1`; format below |
+| Skip intro list | `private/maps/<disc ID>.skip-intro` | none | Read with `ALCHEMILLA_SKIP_INTRO=1`; format below |
 
 ## Skip intro list
 
-`THAWMERE_SKIP_INTRO` changes a few words of the loaded game before it starts. Each line is `address expected value`,
+`ALCHEMILLA_SKIP_INTRO` changes a few words of the loaded game before it starts. Each line is `address expected value`,
 in hexadecimal; `#` starts a comment. Every address must be a multiple of 4 in main memory (MEM1) and hold its expected
 word. On any fault nothing is changed, the intro stays, and stderr names the line.
 

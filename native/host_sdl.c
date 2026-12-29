@@ -51,13 +51,13 @@ static bool make_folder(const char* path) {
 }
 
 bool host_sdl_bindings_path(char* out, size_t size) {
-    const char* given = getenv("THAWMERE_INPUT");
+    const char* given = getenv("ALCHEMILLA_INPUT");
     if (given && *given) {
         snprintf(out, size, "%s", given);
         return strlen(given) < size;
     }
     if (given)
-        fprintf(stderr, "THAWMERE_INPUT is set but empty; the default bindings path is used\n");
+        fprintf(stderr, "ALCHEMILLA_INPUT is set but empty; the default bindings path is used\n");
     char folder[PATH_SIZE];
     const char* xdg = getenv("XDG_CONFIG_HOME");
     const char* home = getenv("HOME");
@@ -72,7 +72,7 @@ bool host_sdl_bindings_path(char* out, size_t size) {
     if (!make_folder(folder))
         return false;
     const size_t n = strlen(folder);
-    snprintf(folder + n, sizeof(folder) - n, "/Thawmere");
+    snprintf(folder + n, sizeof(folder) - n, "/Alchemilla");
     if (!make_folder(folder))
         return false;
     snprintf(out, size, "%s/input.ini", folder);
@@ -130,11 +130,11 @@ static void update_cursor(const HostInput* input) {
         g_cursor_hidden = !SDL_ShowCursor();
 }
 
-/** Reads THAWMERE_INPUT_LOG: 1 is on, unset or 0 off; any other value is reported and off. */
+/** Reads ALCHEMILLA_INPUT_LOG: 1 is on, unset or 0 off; any other value is reported and off. */
 static bool read_log_switch(void) {
-    const char* text = getenv("THAWMERE_INPUT_LOG");
+    const char* text = getenv("ALCHEMILLA_INPUT_LOG");
     if (text && strcmp(text, "0") != 0 && strcmp(text, "1") != 0)
-        fprintf(stderr, "THAWMERE_INPUT_LOG=%s is not 0 or 1; off\n", text);
+        fprintf(stderr, "ALCHEMILLA_INPUT_LOG=%s is not 0 or 1; off\n", text);
     return text && strcmp(text, "1") == 0;
 }
 

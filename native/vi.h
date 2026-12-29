@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_VI_H
-#define THAWMERE_VI_H
+#ifndef ALCHEMILLA_VI_H
+#define ALCHEMILLA_VI_H
 
 #include "core/cpu.h"
 #include "hooks.h"
@@ -35,7 +35,7 @@ typedef void (*ViConfigureFn)(u32 tv_mode, u32 fb_width, u32 efb_height);
  * and scan mode are answered from the native state and the tick), the display settings (a render mode applies at once
  * and reaches configure; pan, frame buffer and black become current at the first retrace after VIFlush; none of them
  * changes the picture) and the encoder setters, which do nothing. The video library's internal functions are replaced
- * by reporting stubs that return 0. THAWMERE_VI_LOG=1 prints one stderr line per call.
+ * by reporting stubs that return 0. ALCHEMILLA_VI_LOG=1 prints one stderr line per call.
  *
  * Returns false, after one stderr line per reason and with nothing hooked, when a function is not usable, the layout is
  * missing, the wait queue cannot be reserved, or OSSleepThread, OSWakeupThread or __OSUnmaskInterrupts is missing or

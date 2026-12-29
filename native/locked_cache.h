@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_LOCKED_CACHE_H
-#define THAWMERE_LOCKED_CACHE_H
+#ifndef ALCHEMILLA_LOCKED_CACHE_H
+#define ALCHEMILLA_LOCKED_CACHE_H
 
 #include "core/cpu.h"
 #include "state_io.h"

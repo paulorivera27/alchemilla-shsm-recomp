@@ -968,7 +968,7 @@ static void write_binding(const HostProfile* p, const char* key, FILE* out) {
 
 void host_config_write(const HostConfig* config, FILE* out) {
     fprintf(out,
-            "# Thawmere input bindings. Every line below that starts with '#' and no blank is a default, kept as a\n"
+            "# Alchemilla input bindings. Every line below that starts with '#' and no blank is a default, kept as a\n"
             "# comment. To change one, remove its '#' and the '#' of its section header above it, then restart.\n"
             "# A section header alone changes nothing. An invalid line is reported and ignored as a whole.\n"
             "# Host inputs: key:<key name>, mouse:<left|right|middle|x1|x2>, pad:<button|left|right|axis>.\n"

@@ -139,7 +139,7 @@ static bool g_callback_reported[2];
 static bool g_gamma_reported;
 static u32 g_wait_lines[WAIT_LINE_KINDS];
 
-/** Prints one line per call, with the call's name and the text given, when THAWMERE_VI_LOG=1. */
+/** Prints one line per call, with the call's name and the text given, when ALCHEMILLA_VI_LOG=1. */
 static void log_call(ViFn fn, const char* format, ...) __attribute__((format(printf, 2, 3)));
 static void log_call(ViFn fn, const char* format, ...) {
     if (!g_log)
@@ -166,12 +166,12 @@ static bool wait_line_allowed(WaitLine kind) {
     return g_wait_lines[kind]++ < LINES_MAX;
 }
 
-/** Reads THAWMERE_VI_LOG: 1 logs every call, unset or 0 does not; any other value is reported and ignored. */
+/** Reads ALCHEMILLA_VI_LOG: 1 logs every call, unset or 0 does not; any other value is reported and ignored. */
 static void read_log_setting(void) {
-    const char* text = getenv("THAWMERE_VI_LOG");
+    const char* text = getenv("ALCHEMILLA_VI_LOG");
     g_log = text && strcmp(text, "1") == 0;
     if (text && *text && strcmp(text, "0") != 0 && strcmp(text, "1") != 0)
-        fprintf(stderr, "[vi] THAWMERE_VI_LOG \"%s\" is not 0 or 1; logging off\n", text);
+        fprintf(stderr, "[vi] ALCHEMILLA_VI_LOG \"%s\" is not 0 or 1; logging off\n", text);
 }
 
 /** Returns the TV format held in low memory, or 0 when it is above the largest format; sets bad when it was. */

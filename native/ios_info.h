@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#ifndef THAWMERE_IOS_INFO_H
-#define THAWMERE_IOS_INFO_H
+#ifndef ALCHEMILLA_IOS_INFO_H
+#define ALCHEMILLA_IOS_INFO_H
 
 #include "core/types.h"
 

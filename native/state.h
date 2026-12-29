@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef THAWMERE_STATE_H
-#define THAWMERE_STATE_H
+#ifndef ALCHEMILLA_STATE_H
+#define ALCHEMILLA_STATE_H
 
 #include "state_io.h"
 
@@ -16,11 +16,11 @@ extern bool g_state_wanted;
 
 /**
  * Prepares save states for the game disc_id. runner_state moves what the run loop keeps for itself. Reads
- * THAWMERE_STATE_LOAD, a state file to go on from once the game has started its libraries, and THAWMERE_STATE_SAVE,
+ * ALCHEMILLA_STATE_LOAD, a state file to go on from once the game has started its libraries, and ALCHEMILLA_STATE_SAVE,
  * "retrace:file", a state to save at the first quiet moment from that retrace on.
  *
- * States are files in $XDG_DATA_HOME/Thawmere/states (else ~/.local/share/Thawmere/states): <game ID>-<slot>.state, and
- * <game ID>-<slot>-before.state for the one the slot held before. launcher/states.hpp lists them by these names. A
+ * States are files in $XDG_DATA_HOME/Alchemilla/states (else ~/.local/share/Alchemilla/states): <game ID>-<slot>.state,
+ * and <game ID>-<slot>-before.state for the one the slot held before. launcher/states.hpp lists them by these names. A
  * state holds the console's memory and the state of every native library; it holds no save files, which stay as they
  * are.
  */
@@ -46,7 +46,7 @@ bool state_request_save_slot(uint32_t slot);
 
 /**
  * Asks for a load from the file at path and makes slot the current one, unless it is 0. A patient load goes on trying
- * while the game is still starting, as THAWMERE_STATE_LOAD does. Returns false, and keeps the slot, when the file
+ * while the game is still starting, as ALCHEMILLA_STATE_LOAD does. Returns false, and keeps the slot, when the file
  * cannot be used or while another load or a save to a slot waits.
  */
 bool state_request_load_file(const char* path, uint32_t slot, bool patient);

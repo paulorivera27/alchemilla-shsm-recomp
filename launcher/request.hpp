@@ -8,7 +8,7 @@
 namespace launcher {
 
 /** The variable that names the request file to the game; without it the menu cannot ask for anything. */
-inline constexpr const char* kRequestVariable = "THAWMERE_MENU_REQUEST";
+inline constexpr const char* kRequestVariable = "ALCHEMILLA_MENU_REQUEST";
 
 /** Restart starts the game again, Restore does so after putting back the copy of the save with the given name. */
 enum class RequestKind { None, Restart, Restore };
