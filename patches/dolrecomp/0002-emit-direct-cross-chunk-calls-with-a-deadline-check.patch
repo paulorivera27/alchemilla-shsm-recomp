@@ -1,8 +1,8 @@
 diff --git a/src/app/pipeline.c b/src/app/pipeline.c
-index 512d020..a62c4b2 100644
+index d5cb313..c31bbf5 100644
 --- a/src/app/pipeline.c
 +++ b/src/app/pipeline.c
-@@ -1398,10 +1398,29 @@ int emit_code_sections_split(const LoadedCodeSection* sections,
+@@ -2758,10 +2758,29 @@ int emit_code_sections_split(const LoadedCodeSection* sections,
              file_count++;
          }
  
@@ -24,15 +24,15 @@ index 512d020..a62c4b2 100644
 +        }
 +
          u32 active_jobs = effective_chunk_jobs(section_job_count, jobs);
-         printf("  writing %u chunks with %u job%s\n",
-                section_job_count, active_jobs, active_jobs == 1 ? "" : "s");
+         printf("  writing %u chunks with %u job%s\n", section_job_count,
+                active_jobs, active_jobs == 1 ? "" : "s");
          if (!run_chunk_jobs(chunk_jobs, section_job_count, jobs)) {
 +            emit_set_chunk_table(NULL, 0);
 +            free(chunk_starts);
              smc_analysis_free(&smc);
              function_list_free(&funcs);
              free(chunk_jobs);
-@@ -1410,6 +1429,8 @@ int emit_code_sections_split(const LoadedCodeSection* sections,
+@@ -2770,6 +2789,8 @@ int emit_code_sections_split(const LoadedCodeSection* sections,
              fclose(manifest);
              return 0;
          }

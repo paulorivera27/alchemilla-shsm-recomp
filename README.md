@@ -236,7 +236,7 @@ The first build also downloads Dawn, Dear ImGui, RmlUi and Tracy into `build/`, 
 ```sh
 git clone <repository> thawmere
 cd thawmere
-git submodule update --init --depth 1
+scripts/get-submodules.sh               # downloads the third-party code
 mkdir -p private/maps                   # put your disc image in private/
 scripts/extract-disc.sh                 # extracts the disc image
 scripts/build-linux.sh                  # translates and compiles the game, then builds the runner and the launcher

@@ -9,6 +9,7 @@ proposed, checked, and then merged by a person.
 | Part | Where its version is written | How it moves |
 |---|---|---|
 | Aurora, RecompCore, DolRecomp | The commits of the submodules in `extern/` | Pull requests of Dependabot, or by hand |
+| tomlc17 | The commit of the submodule in DolRecomp | Together with DolRecomp |
 | Dawn, imgui, RmlUi, Tracy, and fmt when the system has none | Aurora's CMake files, most with a checksum | Together with Aurora, which chose versions that work together |
 | SDL3 and zlib-ng, when the system has none or an older one | `cmake/sdl3.cmake` and `cmake/zlib-ng.cmake`, with checksums | By hand |
 | `nodtool` | `scripts/extract-disc.sh`, with checksums | By hand |
@@ -40,6 +41,10 @@ automatically: the checks have no copy of the game, and so cannot tell whether i
    git -C extern/aurora fetch origin main
    git -C extern/aurora checkout <new commit>
    ```
+
+   DolRecomp has a submodule of its own that moves with it: also run
+   `git -C extern/DolRecomp submodule update --init --depth 1`. Then stage the move with `git add extern/<name>`;
+   until then `scripts/get-submodules.sh` would take the submodule back to the version before.
 
 2. Run `scripts/apply-patches.sh`. It applies the patches in order and stops at the first that no longer fits. Change the
    files in `extern/` so that they do what that patch did, write the patch again, and run the script again for the next:

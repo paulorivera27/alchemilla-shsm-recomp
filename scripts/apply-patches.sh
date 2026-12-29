@@ -43,15 +43,17 @@ series_matches() {
   return 0
 }
 
+# need_submodule FOLDER: stops the script when the submodule in FOLDER is not downloaded.
+need_submodule() {
+  [ -e "$1/.git" ] || { echo "$1 is not downloaded yet; run: scripts/get-submodules.sh" >&2; exit 1; }
+}
+
 apply_set() {
   repo="$1"
   dir="$2"
   set -- "$ROOT"/patches/"$dir"/*.patch
   [ -f "$1" ] || return 0
-  if [ ! -e "$repo/.git" ]; then
-    echo "$repo is not downloaded yet; run: git submodule update --init --depth 1" >&2
-    exit 1
-  fi
+  need_submodule "$repo"
   total=$#
   for patch in "$@"; do
     if ! grep -q -e '^--- a/' -e '^+++ b/' "$patch" ||
@@ -71,7 +73,8 @@ apply_set() {
   if [ "$done_count" -lt 0 ]; then
     echo "patches/$dir: the files the series touches match neither HEAD nor HEAD with a leading part of it:" >&2
     echo "$files" | sed 's/^/  /' >&2
-    echo "Restore them (git -C $repo checkout -- <files>) and run again." >&2
+    echo "After a pull that moved the submodule, run scripts/get-submodules.sh; otherwise restore them" >&2
+    echo "(git -C $repo checkout -- <files>) and run again." >&2
     exit 1
   fi
   shift "$done_count"
@@ -83,4 +86,11 @@ apply_set() {
 
 apply_set "$ROOT/extern/RecompCore" recompcore
 apply_set "$ROOT/extern/DolRecomp" dolrecomp
+need_submodule "$ROOT/extern/DolRecomp/extern/tomlc17"
+if [ "$(git -C "$ROOT/extern/DolRecomp/extern/tomlc17" rev-parse HEAD)" != \
+     "$(git -C "$ROOT/extern/DolRecomp" rev-parse HEAD:extern/tomlc17)" ]; then
+  echo "extern/DolRecomp/extern/tomlc17 is not the version DolRecomp names; run:" >&2
+  echo "git -C extern/DolRecomp submodule update --init --depth 1" >&2
+  exit 1
+fi
 apply_set "$ROOT/extern/aurora" aurora

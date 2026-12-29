@@ -20,7 +20,7 @@ Everything runs from the repository's folder. `<disc ID>` is the ID the game's d
    ```sh
    git clone <repository> thawmere
    cd thawmere
-   git submodule update --init --depth 1
+   scripts/get-submodules.sh
    ```
 
 2. Put your disc image in `private/` and extract it:
@@ -91,6 +91,7 @@ Everything the build makes is in `build/`; without that folder the next build st
 | `scripts/module-profile.sh make` | Records a profile of the game for the next build. Variables: `MARCH`, `TRAIN` (the training script, by default `private/pgo/train.sh`) and `OUT` (the build directory) |
 | `scripts/module-profile.sh flags` | Prints the compiler flags of the recorded profile, or why there is none that matches |
 | `scripts/run-tests.sh` | Builds and runs all tests; `BUILD` names another build directory |
+| `scripts/get-submodules.sh` | Downloads the submodules the build needs, without the large ones of RecompCore; run it again after a pull that moved one |
 | `scripts/apply-patches.sh` | Applies `patches/` to the submodules; part of every build |
 | `scripts/check-updates.sh [SUBMODULE...]` | Lists newer versions of the submodules and the patches that still fit them; changes nothing. See [Updating](updating.md) |
 | `scripts/ci-packages.sh` | Installs the packages for the checks on GitHub, on Ubuntu 26.04; needs root |

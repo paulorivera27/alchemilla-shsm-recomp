@@ -41,7 +41,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Get the submodules
-        run: git submodule update --init --depth 1
+        run: scripts/get-submodules.sh
       - name: Install the packages
         run: sudo scripts/ci-packages.sh
       - name: Apply the patches

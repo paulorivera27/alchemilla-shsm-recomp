@@ -129,6 +129,7 @@ game's own saves. They contain the game's memory and must not be shared.
 Three submodules in `extern/`, each pinned to one commit, bring the third-party code: DolRecomp translates the game,
 RecompCore has the processor runtime and the template the game module is built with, and Aurora draws. Of RecompCore
 only `GXRuntime/`, `module-template/` and the headers of `StaticRecomp/` are used; its own submodules are not needed.
+DolRecomp brings one small submodule, tomlc17, which `scripts/get-submodules.sh` also downloads.
 Changes to the three are kept as patch files in `patches/` and applied by the build, so that the difference from the
 original stays visible. [patches/README.md](../patches/README.md) describes them.
 
