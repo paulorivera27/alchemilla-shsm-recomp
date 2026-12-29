@@ -678,7 +678,7 @@ static void test_remote(void) {
     for (uint32_t i = 0; i < RVLAX_REMOTE_CAPACITY / 18u + 3u; i++)
         rvlax_frame(&g_rx);
     check(rvlax_remote_left(&g_rx) == RVLAX_REMOTE_CAPACITY, "overflow leaves exactly the capacity");
-    check(RVLAX_REMOTE_CAPACITY >= 40 + 4 * 18, "capacity covers the largest request seen plus four frames");
+    check(RVLAX_REMOTE_CAPACITY >= 40 + 4 * 18, "capacity covers a request of 40 samples plus four frames");
     check(rvlax_remote_get(&g_rx, 1, SCRATCH, 1000) == RVLAX_REMOTE_CAPACITY, "a read returns the capacity");
 
     started("");

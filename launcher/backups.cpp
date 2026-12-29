@@ -161,8 +161,7 @@ bool read_name(const std::string& name, SaveCopy& copy) {
 
 /**
  * The first part of a new copy's name, YYYYMMDD-HHMMSS-NN-, from the present time in UTC. When the newest copy's name
- * is not older, because the clock was set back or in the same second, it is the next name after that one: the order of
- * the names is always the order the copies were made in.
+ * is not older, it is the next name after that one: the order of the names is always the order the copies were made in.
  */
 std::string next_prefix(const std::vector<SaveCopy>& newest_first) {
     std::time_t moment = std::time(nullptr);

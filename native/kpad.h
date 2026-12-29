@@ -141,7 +141,7 @@ void kpad_core_set_tuning(KpadCore* core, const KpadTuning* tuning);
 /**
  * Connects channel with device_type: the queue is emptied, the button state cleared (buttons held now are reported
  * as pressed), the movement quantities of the last record set to 0, and the pointer counts as lost. The device type of
- * the last read stays, so that a connect with the same one gives no format record.
+ * the last read stays; a connect with the same one gives no format record.
  */
 void kpad_core_connect(KpadCore* core, uint32_t channel, uint32_t device_type);
 

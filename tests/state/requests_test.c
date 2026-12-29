@@ -55,7 +55,7 @@ void timers_state(StateIo* io) {
     move_value(io, "timers", &g_module, false);
 }
 
-/** Refuses once, so that putting the earlier values back works. */
+/** Refuses once. */
 void gx_aurora_state(StateIo* io) {
     const bool refuse = g_refuse_last_module;
     if (state_loading(io))

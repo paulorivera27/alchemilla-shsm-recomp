@@ -304,8 +304,8 @@ static void reader_store(const Reader* r, RvlaxDevice* d) {
 
 /**
  * Produces the 96 converted samples of a voice into out. A conversion ratio above RATIO_LIMIT (16.0 input samples per
- * output sample in 16.16 fixed point) is replaced by RATIO_LIMIT and counted once for the voice-frame; the limit is a
- * robustness bound, and the none converter ignores the ratio.
+ * output sample in 16.16 fixed point) is replaced by RATIO_LIMIT and counted once for the voice-frame. The none
+ * converter ignores the ratio.
  */
 static void convert(RvlaxDevice* d, Reader* r, const RvlaxDspEnv* env, int32_t out[RVLAX_DSP_SAMPLES]) {
     uint32_t type = rvlax_device_get16(d, RVLAX_PARAM_CONVERTER_TYPE);

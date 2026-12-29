@@ -60,8 +60,7 @@ static void unregister_state_event(CPUState* cpu) {
 }
 
 /**
- * Asks the runner to end the run and leaves the program counter at entry, the replaced function itself, so that its
- * caller does not continue.
+ * Asks the runner to end the run and leaves the program counter at entry, the replaced function itself.
  */
 static void stop_at(CPUState* cpu, u32 entry) {
     g_stops++;

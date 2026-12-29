@@ -47,7 +47,7 @@ extern "C" {
 namespace {
 
 constexpr float kZMax = 16777215.0f;
-/** Marks the identity of a texture that refuses a blank replacement, so that it is not cached as one that takes it. */
+/** Marks the identity of a texture that refuses a blank replacement. */
 constexpr u32 kRefusesBlank = 0x80000000u;
 
 enum class Mode { Shadow, Check, ByName };
@@ -860,8 +860,7 @@ struct FilmGrain {
 /**
  * Repacks a guest GXTexObj into Aurora's and loads it into texture map id. A colour-index texture whose palette name is
  * recorded gets the recorded register after Aurora's own registers; otherwise Aurora sends its register. A map id past
- * the last map is counted and nothing is sent. A blank picture of a texture pack does not stand in for the
- * film grain, so that the grain setting has a grain to scale.
+ * the last map is counted and nothing is sent. A blank picture of a texture pack does not stand in for the film grain.
  */
 void load_texobj(u32 obj, u32 id) {
     if (id >= GX_MAX_TEXMAP) {
@@ -1141,10 +1140,8 @@ void copy_written_size(u32* width, u32* height) {
 }
 
 /**
- * Sends Aurora a copy destination of the size the copy writes, as Aurora's raw command decoder derives it. The
- * hardware has no destination height and takes only the row stride from the destination width, so a destination
- * declared larger than the source would otherwise give Aurora a texture larger than the
- * one the copy fills. Counts copies whose declared width differs from the written width.
+ * Sends Aurora a copy destination of the size the copy writes, as Aurora's raw command decoder derives it, whatever
+ * size the game declared. Counts copies whose declared width differs from the written width.
  */
 void size_copy_destination() {
     if (!g_copy_src_valid || !g_copy_dst_valid)

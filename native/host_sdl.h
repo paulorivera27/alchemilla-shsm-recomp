@@ -28,7 +28,7 @@ void host_sdl_start(void);
 
 /**
  * Reads the bindings file again and puts it into force in the running game. Call it while the input is taken away from
- * the game (host_sdl_set_away), so that nothing is held.
+ * the game (host_sdl_set_away).
  */
 void host_sdl_reload(void);
 

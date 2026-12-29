@@ -601,7 +601,7 @@ static void test_rules(void) {
           "a read-only open outside home is NOEXISTS");
     check(status(g_home) == OK && type(g_home, &t) == OK && t == 2, "home itself counts as inside for reads");
 
-    check(open_("/shared2/x", 0, 0) == INVALID, "NANDOpen of /shared2/x with access 0 is INVALID (step 3)");
+    check(open_("/shared2/x", 0, 0) == INVALID, "NANDOpen of /shared2/x with access 0 is INVALID");
     check(open_("/shared2/x", 0, A_READ) == ACCESS, "a read-only public open of /shared2 is ACCESS");
     check(open_("/shared2", 0, A_READ) == ACCESS, "the public refusal covers /shared2 itself");
     check(popen_("/shared2/x", 0, A_READ) == NOEXISTS, "NANDPrivateOpen of /shared2/x is NOEXISTS");
@@ -718,9 +718,10 @@ static void test_files(void) {
     check(p[0x88] == A_RW && p[0x89] == 0xAA && rest, "the access byte at 0x88 and nothing past it");
     check(ram(a - 8u, 8)[0] == 0xAA && ram(a - 8u, 8)[7] == 0xAA, "nothing before the info");
 
-    check(open_("s", 5, 0) == INVALID && read_(5, BUFFER, 1) == 0, "a re-open failing in step 3 keeps the handle");
+    check(open_("s", 5, 0) == INVALID && read_(5, BUFFER, 1) == 0,
+          "a re-open refused for its arguments keeps the handle");
     check(open_("absent", 5, A_READ) == NOEXISTS && read_(5, BUFFER, 1) == INVALID,
-          "a re-open failing in step 5 leaves the info closed");
+          "a re-open that finds no file leaves the info closed");
     check(open_("s", 5, A_READ) == OK && open_("s", 5, A_READ) == OK && close_(5) == OK && close_(5) == INVALID,
           "a successful re-open replaces the handle");
     nand_shutdown();
@@ -778,7 +779,7 @@ static void test_safe(void) {
           "the matching directory left in place is reported");
 
     check(acall(F_SAFE_OPEN_ASYNC, str("nofile"), info(4), A_RW, 0, 0x100, CALLBACK_FN, BLOCK) == INVALID,
-          "a safe open of a missing file with a null buffer is INVALID (step 3)");
+          "a safe open of a missing file with a null buffer is INVALID");
     check(acall(F_SAFE_OPEN_ASYNC, str("save"), info(4), A_RW, BUFFER, 0, CALLBACK_FN, BLOCK) == INVALID,
           "a safe open with size 0 is INVALID");
     check(safe_open("/shared2/x", 4, A_READ) == ACCESS, "a public safe open on /shared2 is ACCESS");

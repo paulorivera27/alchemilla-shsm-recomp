@@ -371,7 +371,7 @@ static void finish(Call* c, s32 result) {
 }
 
 /**
- * Copies a path call's guest string for the report and the step-3 check; readable when covered up to its NUL or
+ * Copies a path call's guest string for the report and the pointer check; readable when covered up to its NUL or
  * 64 bytes.
  */
 static void load_path(Call* c, u32 address) {
@@ -429,7 +429,7 @@ static bool begin(Call* c, CPUState* cpu, NandCall id) {
     return true;
 }
 
-/** Step 3 for the command block of an async call: it must be covered by guest memory. */
+/** Pointer check for the command block of an async call: it must be covered by guest memory. */
 static bool block_ok(Call* c) {
     if (g_calls[c->id].callback_arg < 0 || guest(c->cpu, c->block, BLOCK_SIZE_GUEST))
         return true;
@@ -437,7 +437,7 @@ static bool block_ok(Call* c) {
     return false;
 }
 
-/** Step 3 for a guest pointer to size bytes; sets the reason when it is not covered. */
+/** Pointer check for a guest pointer to size bytes; sets the reason when it is not covered. */
 static bool pointer_ok(Call* c, u32 address, u32 size, const char* what) {
     if (guest(c->cpu, address, size))
         return true;
@@ -445,7 +445,7 @@ static bool pointer_ok(Call* c, u32 address, u32 size, const char* what) {
     return false;
 }
 
-/** Step 3 for the path argument: its guest string must be covered up to its end or 64 bytes. */
+/** Pointer check for the path argument: its guest string must be covered up to its end or 64 bytes. */
 static bool path_ok(Call* c) {
     if (c->path_readable)
         return true;
@@ -519,7 +519,7 @@ static bool in_home(const NandPath* p, bool home_itself) {
     return true;
 }
 
-/** Step 4 for a path call: resolve and validate, the private area for public calls, then the write or read rule. */
+/** Path checks of a path call: resolve and validate, the private area for public calls, then the write or read rule. */
 static s32 check_path(Call* c, NandPath* p, PathUse use) {
     const s32 resolved = resolve(c, p);
     if (resolved != NAND_RESULT_OK)
@@ -940,7 +940,7 @@ static void do_safe_open(CPUState* cpu, NandCall id) {
     finish(&c, open_file(&c, &p, info, (u8)access, true));
 }
 
-/** Step 3 for a handle call: the info must be covered and have an open handle. Returns it or NULL. */
+/** Checks the file info of a call on an open file: it must be covered and have an open handle. Returns it or NULL. */
 static Handle* handle_for(Call* c) {
     const u32 info = c->args[0];
     if (!pointer_ok(c, info, INFO_SIZE, "file info"))

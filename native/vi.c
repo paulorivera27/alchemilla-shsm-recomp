@@ -293,8 +293,8 @@ static void wait_done(CPUState* cpu, void* context) {
 
 /**
  * VIWaitForRetrace: puts the calling thread to sleep on the wait queue until the next signalled retrace. External
- * interrupts are held off from here until the thread sleeps, so that no retrace slips in between; the caller's enable
- * bit comes back when the sleep returns. When no return trap is free the wait goes unguarded and is counted.
+ * interrupts are held off from here until the thread sleeps; the caller's enable bit comes back when the sleep returns.
+ * When no return trap is free the wait goes unguarded and is counted.
  */
 static void handle_wait(CPUState* cpu) {
     count_call(VI_FN_WAIT);

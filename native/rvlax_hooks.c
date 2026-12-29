@@ -462,8 +462,7 @@ static const u8* array_bytes(CPUState* cpu) {
 
 /**
  * Compares the voice array with the copy taken when a pure function was entered; reports a write outside its voice.
- * When the array is not wholly mapped the call is counted as not checked. The depth decrement is also made by the
- * sweep at the next entry; it is kept so that the depth is exact between calls.
+ * When the array is not wholly mapped the call is counted as not checked.
  */
 static void guard_exit(CPUState* cpu, void* context) {
     GuardSlot* slot = (GuardSlot*)context;
@@ -576,7 +575,7 @@ static bool is_listed_setter(const RvlaxLayout* layout, const char* name) {
 
 /**
  * Picks the functions of the descriptor's native_setters list to replace. A bad entry is reported and stays game code;
- * so is one whose map address is that of a function already replaced, which is noted so that no guard is put there.
+ * so is one whose map address is that of a function already replaced, which is noted and gets no guard.
  * Returns false, with the reason printed, when a usable one fails a check every replaced function must pass.
  */
 static bool choose_setters(const SymMap* map, const RvlaxLayout* layout) {

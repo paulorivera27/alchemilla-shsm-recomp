@@ -41,7 +41,7 @@ class PageHost {
     virtual bool in_game_window() const { return in_game(); }
     /** True while the game runs behind the pages and waits for play(); only in the game. */
     virtual bool waiting() const { return false; }
-    /** True when restart() and restore() work in the game, because the launcher waits for its end. */
+    /** True when restart() and restore() work in the game. */
     virtual bool can_restart() const { return false; }
     /** Ends the game and starts it again; only in the game. */
     virtual void restart() {}
@@ -130,7 +130,7 @@ class Pages : private Rml::EventListener, private ControlsHost {
 
     /**
      * Shows how far the import of the disc image is and builds the page again when its step has changed. The end of
-     * the import moves the focus to the page's tab, so that a press meant for Cancel starts nothing.
+     * the import moves the focus to the page's tab.
      */
     void show_import();
 

@@ -217,7 +217,6 @@ add_subdirectory("${AURORA}" aurora EXCLUDE_FROM_ALL SYSTEM)
 thawmere_add_test(menu-keys menu_keys/menu_keys_test.cpp menu_keys.cpp)
 target_include_directories(thawmere-menu-keys-test PRIVATE
   "$<TARGET_PROPERTY:${AURORA_SDL3_TARGET},INTERFACE_INCLUDE_DIRECTORIES>")
-# The SDL input layer is tested against fake SDL entry points: the headers only, no SDL library.
 thawmere_add_test(host-sdl host_sdl/host_sdl_test.c host_sdl.c host_input.c pad_script.c)
 target_include_directories(thawmere-host-sdl-test PRIVATE
   "$<TARGET_PROPERTY:${AURORA_SDL3_TARGET},INTERFACE_INCLUDE_DIRECTORIES>")

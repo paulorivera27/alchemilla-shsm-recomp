@@ -163,7 +163,7 @@ static void test_edges(void) {
     check(none, "taps inside one read give trigger 0 on every record");
 }
 
-/** Pushes n rest samples whose acc x is base + i / 100, so that records can be told apart. */
+/** Pushes n rest samples whose acc x is base + i / 100. */
 static void push_marked(KpadCore* core, uint32_t base, uint32_t n) {
     for (uint32_t i = 0; i < n; i++) {
         KpadHostSample h = rest_host(KPAD_DEV_NUNCHUK);

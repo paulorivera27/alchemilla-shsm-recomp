@@ -1591,7 +1591,7 @@ static void clear_profile_state(HostProfile* p) {
     memset(&p->hold, 0, sizeof(p->hold));
 }
 
-/** Forgets which gesture inputs of the live channels are held, so that one still held is a press. */
+/** Forgets which gesture inputs of the live channels are held; one still held then counts as a press. */
 static void clear_held_gestures(HostInput* input) {
     for (uint32_t ch = scripted(input, 0) ? 1u : 0u; ch < HOST_CHANNELS; ch++)
         for (uint32_t g = 0; g < HOST_GESTURE_INPUTS; g++)

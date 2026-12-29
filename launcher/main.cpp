@@ -272,9 +272,8 @@ bool Launcher::storage_busy() {
 }
 
 /**
- * Takes over what the ended session left: the settings, its save and the menu's request. A restore copies the present
- * save itself, as an automatic copy before it could push the chosen one out of the list; the restored save is copied
- * after it. The session may have imported the game's files. Returns whether the game is to start again.
+ * Takes over what the ended session left: the settings, the game's files, its save and the menu's request. A restore
+ * copies the present save first and the restored save after it. Returns whether the game is to start again.
  */
 bool Launcher::finish_session() {
     m_settings.reload();
@@ -456,8 +455,8 @@ bool take_lock(const std::filesystem::path& file) {
 } // namespace
 
 /**
- * --window opens the launcher's own window at once. A game starts from a save state only when the player chose one on
- * the Saves page, so an inherited one is dropped.
+ * --window opens the launcher's own window at once. An inherited save state is dropped: a game starts from one only
+ * when the player chose it on the Saves page.
  */
 int main(int argc, char** argv) {
     GamePaths paths{THAWMERE_SOURCE_DIR, THAWMERE_BUILD_DIR, THAWMERE_BUILD_DIR "/native/thawmere-native"};

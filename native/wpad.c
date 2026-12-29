@@ -893,8 +893,7 @@ static void save_config(CPUState* cpu) {
 
 /**
  * Queues the simple-sync callback set now, if any, for the next retrace with (finished 1, controllers found 0): no
- * pairing exists, so every sync finishes at once and finds nothing. The two values are a placeholder, not yet
- * measured against the game.
+ * pairing exists, so every sync finishes at once and finds nothing.
  */
 static void sync_finished(void) {
     if (g_sync_cb)
@@ -1075,8 +1074,7 @@ bool wpad_script_connect(void) {
 
 /**
  * Filter on the game's KPAD connect-callback registration: lets it run and, for the first channel-0 registration of
- * a function while a script is set, connects the script controller when it returns, so that KPAD's handler never
- * runs inside the registration.
+ * a function while a script is set, connects the script controller when it returns.
  */
 static bool kpad_set_connect_callback(CPUState* cpu) {
     const u32 channel = hook_arg(cpu, 0);

@@ -2307,7 +2307,7 @@ static void test_flick(void) {
     check(whole_motion(&in, HOST_GESTURE_LEFT), "the movement after it counts");
 }
 
-/** Lets 0.3 s pass, so that no earlier mouse movement counts any more, and returns the last sample. */
+/** Lets 0.3 s pass and returns the last sample. */
 static KpadHostSample pause_mouse(HostInput* in) {
     return periods(in, 30);
 }

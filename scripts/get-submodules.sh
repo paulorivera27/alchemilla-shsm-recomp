@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Downloads the third-party code the build needs: the submodules in extern/, and the one DolRecomp brings itself.
-# The submodules of RecompCore are left out: they are large and nothing here uses them.
+# The submodules of RecompCore are left out.
 # Run it again after a pull that moved a submodule: the changes in that submodule, normally the patches the next build
 # applies again, are first set aside with git stash.
 # It checks out the commits this repository names. A submodule moved by hand goes back, unless the move is staged

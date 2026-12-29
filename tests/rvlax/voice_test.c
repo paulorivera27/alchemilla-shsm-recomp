@@ -295,7 +295,7 @@ static void byte_at(uint32_t physical, uint32_t value) {
     g_image[physical] = (uint8_t)value;
 }
 
-/** Writes the parameter-area defaults of the specification's preamble and the common PCM16 data fields. */
+/** Writes the parameter-area defaults of the voice tests and the common PCM16 data fields. */
 static void defaults(uint32_t v) {
     w16(pa(v, P_TYPE), 2);
     w32(pa(v, P_CONTROL), 1);
@@ -2118,7 +2118,7 @@ static void test_biquad(void) {
     check(all_l(1234) && g_rx.counters.dsp.biquad_voices == 1, "any non-zero on word enables the biquad");
 }
 
-/** Runs the biquad of the specification on n inputs: state is x1, x2, y1, y2; coef is b0, b1, b2, a1, a2. */
+/** Runs a reference biquad on n inputs: state is x1, x2, y1, y2; coef is b0, b1, b2, a1, a2. */
 static void biquad_reference(const int32_t* in, uint32_t n, const int32_t coef[5], int64_t state[4], int32_t* out,
                              uint32_t* ties, uint32_t* clamps) {
     for (uint32_t j = 0; j < n; j++) {

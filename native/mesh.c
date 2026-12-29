@@ -211,7 +211,7 @@ static inline __m256d load_weight(const u8* p) {
     return _mm256_set1_pd((double)*p * WEIGHT_SCALE);
 }
 
-/** mesh_skin for n influences; n is a constant at every call so that each count gets its own loop. */
+/** mesh_skin for n influences; n is a constant at every call. */
 static inline __attribute__((always_inline)) void skin_simd(const MeshSkin* s, u32 n) {
     const u8* weights = s->weights;
     const u8* indices = s->indices;

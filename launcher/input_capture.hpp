@@ -15,9 +15,9 @@ namespace launcher {
 enum class CaptureState { Idle, Waiting, Taken, Refused, Cancelled };
 
 /**
- * Takes the first input pressed after start() and let go again, so that nothing of it is left over for the pages. With
- * the motion button held, a button of the gamepad is taken together with it; let go alone, the motion button is itself
- * the input. Escape and the Guide button cancel, and so does a while without a press.
+ * Takes the first input pressed after start() and let go again. With the motion button held, a button of the gamepad is
+ * taken together with it; let go alone, the motion button is itself the input. Escape and the Guide button cancel, and
+ * so does a while without a press.
  */
 class InputCapture {
   public:

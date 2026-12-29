@@ -64,9 +64,9 @@ typedef struct KpadTuning {
 typedef const uint8_t* (*KpadTuningRead)(void* context, uint32_t address);
 
 /**
- * Sets every value to rvlpad's generic value, chosen from the meaning of each number: no dead zones, the full width of
- * each raw field as upper bound (127 Nunchuk stick, 32767 Classic sticks, 255 triggers), no acceleration limit, a
- * follow rate of 0.125; every reason to KPAD_TUNE_NO_FILE.
+ * Sets every value to rvlpad's generic value: no dead zones, the full width of each raw field as upper bound (127
+ * Nunchuk stick, 32767 Classic sticks, 255 triggers), no acceleration limit, a follow rate of 0.125; every reason to
+ * KPAD_TUNE_NO_FILE.
  */
 void kpad_tuning_generic(KpadTuning* tuning);
 
