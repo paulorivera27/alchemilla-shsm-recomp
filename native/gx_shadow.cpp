@@ -60,45 +60,51 @@ uint32_t attr_size(uint32_t type, uint32_t direct) {
     }
 }
 
-/** Returns the byte size of the payload following an Aurora extension subcommand, or -1 if unknown. */
+/** Returns the byte size of the payload following an Aurora extension subcommand, or -1 if unknown or cut off. */
 long aurora_payload(uint16_t sub, const uint8_t* p, size_t avail) {
-    if (sub >= 0x10 && sub <= 0x1F)
+    if (sub >= kAuroraLoadArrayBase && sub <= kAuroraLoadArrayBase + 0xF)
         return 13;
     switch (sub) {
-    case 0x01:
-        return 24;
-    case 0x02:
-        return 16;
-    case 0x20:
-    case 0x22:
-        return avail >= 2 ? 2 + be16(p) : -1;
-    case 0x21:
+    case kAuroraDebugGroupPop:
+    case kAuroraEndOffscreen:
         return 0;
-    case 0x30:
-        return 34;
-    case 0x31:
-        return 23;
-    case 0x32:
-    case 0x33:
+    case kAuroraSetDrawsBlocking:
+        return 1;
+    case kAuroraDestroyTexObj:
+    case kAuroraDestroyTlut:
         return 4;
-    case 0x34:
+    case kAuroraDestroyCopyTex:
+    case kAuroraLoadCopyDest:
+    case kAuroraBeginOffscreen:
         return 8;
-    case 0x35:
-        return 16;
-    case 0x36:
+    case kAuroraSetTexImgPtr:
+        return 9;
+    case kAuroraLoadCopyDst:
         return 13;
-    case 0x37:
-        return 8;
-    case 0x38:
-        return 0;
-    case 0x39:
-        return 8;
-    case 0x3A:
-        return 0;
-    case 0x3B:
+    case kAuroraLoadScissorRender:
+    case kAuroraLoadCopySrc:
+    case kAuroraLoadDispCopySrc:
+    case kAuroraLoadCopyPart:
         return 16;
-    case 0x1000:
+    case kAuroraSetPolygonOffset:
         return 20;
+    case kAuroraLoadTlut:
+        return 23;
+    case kAuroraLoadViewportRender:
+        return 24;
+    case kAuroraClear:
+        return 25;
+    case kAuroraLoadTexObj:
+        return 34;
+    case kAuroraLoadProjectionFull:
+        return 64;
+    case kAuroraDebugGroupPush:
+    case kAuroraDebugMarkerInsert:
+        return avail >= 2 ? 2 + be16(p) : -1;
+    case kAuroraReadbackCapturePeeks:
+        return avail >= 20 ? 21 + 13 * static_cast<long>(be32(p + 16)) : -1;
+    case kAuroraReadbackCaptureCopies:
+        return avail >= 20 ? 20 + 16 * static_cast<long>(be32(p + 16)) : -1;
     default:
         return -1;
     }
@@ -427,18 +433,18 @@ bool parse_indexed_draw(Stream& s, const uint8_t* p, size_t avail) {
 
 /** Records what Aurora's state command sub with the payload p sets in the registers. */
 void apply_aurora(Stream& s, uint16_t sub, const uint8_t* p) {
-    if (sub >= 0x10 && sub <= 0x1F && s.to_phys) {
+    if (sub >= kAuroraLoadArrayBase && sub <= kAuroraLoadArrayBase + 0xF && s.to_phys) {
         const void* host = reinterpret_cast<const void*>(static_cast<uintptr_t>(be64(p)));
         s.file.cp_write(static_cast<uint8_t>(0xA0 | (sub & 0xF)), s.to_phys(host), s.who);
-    } else if (sub == 0x36) {
+    } else if (sub == kAuroraLoadCopyDst) {
         s.file.ext_copy_dst = true;
         s.file.ext_dst_width = be32(p);
         s.file.ext_dst_height = be32(p + 4);
         s.file.ext_dst_format = be32(p + 8);
-    } else if (sub == 0x37 && s.to_phys) {
+    } else if (sub == kAuroraLoadCopyDest && s.to_phys) {
         s.file.ext_copy_dest = true;
         s.file.ext_dest = s.to_phys(reinterpret_cast<const void*>(static_cast<uintptr_t>(be64(p))));
-    } else if (sub == 0x35) {
+    } else if (sub == kAuroraLoadCopySrc) {
         const uint32_t left_px = be32(p), top = be32(p + 4), wd = be32(p + 8), ht = be32(p + 12);
         s.file.bp_write(0x49u << 24 | (top & 0x3FF) << 10 | (left_px & 0x3FF), s.who);
         s.file.bp_write(0x4Au << 24 | ((ht - 1) & 0x3FF) << 10 | ((wd - 1) & 0x3FF), s.who);
@@ -451,9 +457,9 @@ bool parse_aurora(Stream& s) {
     const uint16_t sub = be16(s.data + s.pos + 1);
     const uint8_t* p = s.data + s.pos + 3;
     const size_t avail = s.left() - 3;
-    if (sub == 0x40)
+    if (sub == kAuroraDrawSized)
         return parse_sized_draw(s, p, avail);
-    if (sub == 0x41)
+    if (sub == kAuroraDrawIndexed)
         return parse_indexed_draw(s, p, avail);
     const long payload = aurora_payload(sub, p, avail);
     if (payload < 0)

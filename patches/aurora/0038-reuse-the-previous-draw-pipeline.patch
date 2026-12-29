@@ -1,5 +1,5 @@
 diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
-index 1d2a988..6b711d9 100644
+index 38402fb..13ae5a2 100644
 --- a/lib/gfx/pipeline_cache.cpp
 +++ b/lib/gfx/pipeline_cache.cpp
 @@ -458,7 +458,9 @@ static void remember_pipeline_config(ShaderType type, const Config& config, uint
@@ -32,7 +32,7 @@ index 1d2a988..6b711d9 100644
        switch (priority) {
        case PipelinePriority::Background:
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index f1840c3..c698116 100644
+index 885b419..4eb817b 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
 @@ -27,6 +27,7 @@
@@ -43,25 +43,29 @@ index f1840c3..c698116 100644
  #include <span>
  #include <vector>
  
-@@ -808,9 +809,14 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -819,12 +820,17 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
      const bool hadPipeline = cache.hasPipeline;
      const auto prevSampledTextures = cache.shaderInfo.sampledTextures;
      const auto prevSampledIndTextures = cache.shaderInfo.sampledIndTextures;
 -    populate_pipeline_config(cache.config, prim, fmt);
 -    cache.shaderInfo = build_shader_info(cache.config.shaderConfig);
--    cache.pipelineRef = gfx::pipeline_ref(cache.config);
 +    PipelineConfig config{};
 +    populate_pipeline_config(config, prim, fmt);
 +    if (!hadPipeline || cache.targetLayoutKey != targetLayoutKey ||
 +        std::memcmp(&cache.config, &config, sizeof(config)) != 0) {
 +      cache.config = config;
 +      cache.shaderInfo = build_shader_info(config.shaderConfig);
+ #ifndef NDEBUG
+-    validate_shader_config(cache.config.shaderConfig, cache.shaderInfo, g_gxState.numTexGens);
++      validate_shader_config(config.shaderConfig, cache.shaderInfo, g_gxState.numTexGens);
+ #endif
+-    cache.pipelineRef = gfx::pipeline_ref(cache.config);
 +      cache.pipelineRef = gfx::pipeline_ref(config);
 +    }
      cache.targetLayoutKey = targetLayoutKey;
      cache.fmt = fmt;
      cache.lineMode = lineMode;
-@@ -1460,11 +1466,6 @@ void handle_aurora(ByteReader& reader) noexcept {
+@@ -1530,11 +1536,6 @@ void handle_aurora(ByteReader& reader) noexcept {
    }
  }
  
@@ -91,7 +95,7 @@ index 2cfb209..cea461e 100644
  
  /**
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index 7a15b83..5d2c295 100644
+index 15dcde5..55bd31a 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
 @@ -1,4 +1,5 @@
@@ -100,7 +104,7 @@ index 7a15b83..5d2c295 100644
  
  #include "pipeline.hpp"
  #include "texture.hpp"
-@@ -487,23 +488,20 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
+@@ -483,23 +484,20 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
      }
      return factor;
    };
@@ -138,16 +142,16 @@ index 7a15b83..5d2c295 100644
  }
  
  GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
-@@ -619,6 +617,7 @@ void initialize() noexcept {
+@@ -615,6 +613,7 @@ void initialize() noexcept {
  
  void shutdown() noexcept {
    // TODO we should probably store this all in g_state.gx instead
 +  fifo::clear_draw_cache();
-   sSamplerBindGroupLayout = {};
    sTextureBindGroupLayout = {};
-   {
+   for (auto& item : g_gxState.textures) {
+     item.ref.reset();
 diff --git a/tests/gx_dl_test.cpp b/tests/gx_dl_test.cpp
-index c8995a7..a4c516c 100644
+index 7c2fbd7..3f3d080 100644
 --- a/tests/gx_dl_test.cpp
 +++ b/tests/gx_dl_test.cpp
 @@ -2,6 +2,7 @@
@@ -216,10 +220,10 @@ index c8995a7..a4c516c 100644
  
  /**
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 94522dc..85dd24e 100644
+index f5f4609..4124584 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -122,10 +122,17 @@ namespace aurora::gx {
+@@ -127,11 +127,18 @@ namespace aurora::gx {
  uint32_t g_testPipelineBuildCount = 0;
  void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept {
    ++g_testPipelineBuildCount;
@@ -227,11 +231,12 @@ index 94522dc..85dd24e 100644
  }
  GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept { return {}; }
 -ShaderInfo build_shader_info(const ShaderConfig& config) noexcept { return {}; }
--gfx::Range build_uniform(const ShaderInfo& info) noexcept { return {.size = 1}; }
 +uint32_t g_testShaderInfoBuilds = 0;
 +uint32_t g_testUniformSize = 0;
 +/** Returns an info whose uniformSize is the number of builds so far, so a test can tell which build a draw used. */
 +ShaderInfo build_shader_info(const ShaderConfig& config) noexcept { return {.uniformSize = ++g_testShaderInfoBuilds}; }
+ void validate_shader_config(const ShaderConfig& config, const ShaderInfo& info, u32 numTexGens) noexcept {}
+-gfx::Range build_uniform(const ShaderInfo& info) noexcept { return {.size = 1}; }
 +gfx::Range build_uniform(const ShaderInfo& info) noexcept {
 +  g_testUniformSize = info.uniformSize;
 +  return {.size = 1};
@@ -239,7 +244,7 @@ index 94522dc..85dd24e 100644
  void resolve_sampled_textures(const ShaderInfo& info) noexcept {}
  } // namespace aurora::gx
  
-@@ -163,6 +170,7 @@ RenderTargetLayout get_render_target_layout() noexcept {
+@@ -180,6 +187,7 @@ RenderTargetLayout get_render_target_layout() noexcept {
  
  // --- Pipeline/draw command stubs ---
  namespace aurora::gfx {
@@ -247,7 +252,7 @@ index 94522dc..85dd24e 100644
  template <>
  PipelineRef pipeline_ref<clear::PipelineConfig>(const clear::PipelineConfig& config) {
    return 0;
-@@ -173,7 +181,8 @@ void push_draw_command<clear::DrawData>(clear::DrawData data) {
+@@ -190,7 +198,8 @@ void push_draw_command<clear::DrawData>(clear::DrawData data) {
  }
  template <>
  PipelineRef pipeline_ref<gx::PipelineConfig>(const gx::PipelineConfig& config) {

@@ -1,16 +1,16 @@
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index cfa1f47..ced4e3a 100644
+index c6d43e8..1301403 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -23,7 +23,6 @@
+@@ -25,7 +25,6 @@
  
  #include "gamepad.hpp"
  #include "internal.hpp"
 -#include "thread.hpp"
  #include "window.hpp"
+ #include "input/lifecycle.hpp"
  
- #include <SDL3/SDL_filesystem.h>
-@@ -173,10 +172,6 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+@@ -193,10 +192,6 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
  #endif
  
    window::show_window();
@@ -22,7 +22,7 @@ index cfa1f47..ced4e3a 100644
  #ifdef AURORA_ENABLE_GX
    gfx::initialize();
 diff --git a/lib/gfx/render_worker.cpp b/lib/gfx/render_worker.cpp
-index 3594976..d2c166f 100644
+index 4c334fe..9689c3d 100644
 --- a/lib/gfx/render_worker.cpp
 +++ b/lib/gfx/render_worker.cpp
 @@ -196,11 +196,7 @@ void initialize() {

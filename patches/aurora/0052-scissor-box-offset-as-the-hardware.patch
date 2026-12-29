@@ -1,0 +1,78 @@
+diff --git a/lib/dolphin/gx/GXCull.cpp b/lib/dolphin/gx/GXCull.cpp
+index 32bcfa6..b850417 100644
+--- a/lib/dolphin/gx/GXCull.cpp
++++ b/lib/dolphin/gx/GXCull.cpp
+@@ -24,8 +24,8 @@ void GXSetScissor(u32 left, u32 top, u32 width, u32 height) {
+ void GXSetScissorBoxOffset(s32 x, s32 y) {
+   u32 reg = 0;
+ 
+-  u32 hx = (x + static_cast<u32>(kViewOffset)) >> 1;
+-  u32 hy = (y + static_cast<u32>(kViewOffset)) >> 1;
++  u32 hx = (x - static_cast<u32>(kViewOffset)) >> 1;
++  u32 hy = (y - static_cast<u32>(kViewOffset)) >> 1;
+   SET_REG_FIELD(0, reg, 10, 0, hx);
+   SET_REG_FIELD(0, reg, 10, 10, hy);
+   SET_REG_FIELD(0, reg, 8, 24, 0x59);
+diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
+index 49a2e66..02a6f35 100644
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -250,20 +250,19 @@ void bp_tev_ind(u8 reg, u32 value) noexcept {
+   s.indTexAddPrev = reg_get(value, 1, 20) != 0;
+ }
+ 
+-// Scissor (0x20/0x21)
++/** Scissor (0x20/0x21). The box offset (0x59) holds half the offset, with the 342 the corners are written with. */
+ void bp_scissor(u8, u32) noexcept {
+   const u32 scis0 = g_gxState.bpRegCache[0x20];
+   const u32 scis1 = g_gxState.bpRegCache[0x21];
+ 
+   const u32 boxOffset = g_gxState.bpRegCache[0x59];
+-  // The box offset fields are signed 9-bit values and also halved, like the viewport registers. Sign extend.
+-  const s32 offsX = static_cast<s32>(reg_get(boxOffset, 10, 0)) << 23 >> 22;
+-  const s32 offsY = static_cast<s32>(reg_get(boxOffset, 10, 10)) << 23 >> 22;
++  const s32 offsX = static_cast<s32>(reg_get(boxOffset, 10, 0)) * 2;
++  const s32 offsY = static_cast<s32>(reg_get(boxOffset, 10, 10)) * 2;
+ 
+-  const s32 tp = static_cast<s32>(reg_get(scis0, 11, 0)) + offsY;
+-  const s32 lf = static_cast<s32>(reg_get(scis0, 11, 12)) + offsX;
+-  const s32 bm = static_cast<s32>(reg_get(scis1, 11, 0)) + offsY;
+-  const s32 rt = static_cast<s32>(reg_get(scis1, 11, 12)) + offsX;
++  const s32 tp = static_cast<s32>(reg_get(scis0, 11, 0)) - offsY;
++  const s32 lf = static_cast<s32>(reg_get(scis0, 11, 12)) - offsX;
++  const s32 bm = static_cast<s32>(reg_get(scis1, 11, 0)) - offsY;
++  const s32 rt = static_cast<s32>(reg_get(scis1, 11, 12)) - offsX;
+   const s32 wd = std::max(rt - lf + 1, 0);
+   const s32 ht = std::max(bm - tp + 1, 0);
+   apply_logical_scissor({lf, tp, wd, ht});
+diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
+index 8877d73..c387469 100644
+--- a/tests/gx_fifo_test.cpp
++++ b/tests/gx_fifo_test.cpp
+@@ -2719,6 +2719,26 @@ TEST_F(GXFifoTest, Scissor_EncodesBpAndDecodesLogicalState) {
+   EXPECT_EQ(g_gxState.logicalScissor.height, 240);
+ }
+ 
++TEST_F(GXFifoTest, ScissorBoxOffset_IsHalvedWithTheOriginAdded) {
++  GXSetScissorBoxOffset(0, 0);
++  const std::vector<u8> origin = {0x61, 0x59, 0x02, 0xAC, 0xAB};
++  EXPECT_EQ(capture_fifo(), origin);
++}
++
++TEST_F(GXFifoTest, ScissorBoxOffset_MovesTheScissorBack) {
++  GXSetScissor(16, 24, 320, 240);
++  GXSetScissorBoxOffset(200, -100);
++  const auto bytes = capture_fifo();
++
++  reset_gx_state();
++  decode_fifo(bytes);
++
++  EXPECT_EQ(g_gxState.logicalScissor.x, 16 - 200);
++  EXPECT_EQ(g_gxState.logicalScissor.y, 24 + 100);
++  EXPECT_EQ(g_gxState.logicalScissor.width, 320);
++  EXPECT_EQ(g_gxState.logicalScissor.height, 240);
++}
++
+ TEST_F(GXFifoTest, GetViewportShadowState) {
+   f32 vp[6]{};
+ 

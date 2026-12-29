@@ -1,0 +1,43 @@
+diff --git a/lib/dolphin/gx/GXTransform.cpp b/lib/dolphin/gx/GXTransform.cpp
+index adf14b8..90f2f12 100644
+--- a/lib/dolphin/gx/GXTransform.cpp
++++ b/lib/dolphin/gx/GXTransform.cpp
+@@ -2,8 +2,6 @@
+ #include "__gx.h"
+ #include "dolphin/mtx/GeoTypes.h"
+ 
+-#include <algorithm>
+-
+ static inline void CacheProjectionVector(const f32* ptr, GXProjectionType type) {
+   __gx->projType = type;
+   for (int i = 0; i < 6; ++i) {
+@@ -144,8 +142,8 @@ void GXSetViewportJitter(float left, float top, float width, float height, float
+   sy = -height / 2.0f;
+   ox = 342.0f + (left + width / 2.0f);
+   oy = 342.0f + (top + height / 2.0f);
+-  zmin = std::clamp(__gx->zScale * nearZ + __gx->zOffset, 0.0f, 1.6777215e7f);
+-  zmax = std::clamp(__gx->zScale * farZ + __gx->zOffset, 0.0f, 1.6777215e7f);
++  zmin = __gx->zScale * nearZ + __gx->zOffset;
++  zmax = __gx->zScale * farZ + __gx->zOffset;
+   sz = zmax - zmin;
+   oz = zmax;
+ 
+diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
+index c387469..8414c29 100644
+--- a/tests/gx_fifo_test.cpp
++++ b/tests/gx_fifo_test.cpp
+@@ -2739,6 +2739,14 @@ TEST_F(GXFifoTest, ScissorBoxOffset_MovesTheScissorBack) {
+   EXPECT_EQ(g_gxState.logicalScissor.height, 240);
+ }
+ 
++TEST_F(GXFifoTest, Viewport_DepthRangeIsNotClamped) {
++  GXSetViewport(0.f, 0.f, 640.f, 480.f, 0.f, 16777216.f / 16777215.f);
++  decode_fifo(capture_fifo());
++
++  EXPECT_GT(g_gxState.logicalViewport.zfar, 1.f);
++  EXPECT_EQ(g_gxState.logicalViewport.znear, 0.f);
++}
++
+ TEST_F(GXFifoTest, GetViewportShadowState) {
+   f32 vp[6]{};
+ 

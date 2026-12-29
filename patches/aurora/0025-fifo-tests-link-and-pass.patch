@@ -1,17 +1,17 @@
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 03f5f33..c19d4d1 100644
+index 04e10d1..b23b3cd 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -7,6 +7,8 @@
+@@ -6,6 +6,8 @@
+ #include "gfx/clear.hpp"
  #include "gfx/frame_packet.hpp"
  #include "gfx/resources.hpp"
- #include "gfx/depth_peek.hpp"
 +#include "gfx/efb_readback.hpp"
 +#include "gfx/frame.hpp"
+ #include "gfx/readback/gpu.hpp"
  #include "gfx/recording.hpp"
  #include "gfx/tex_copy_conv.hpp"
- #include "gfx/tex_palette_conv.hpp"
-@@ -321,3 +323,23 @@ void aurora::gfx::push_debug_group(std::string) {}
+@@ -334,3 +336,23 @@ void aurora::gfx::push_debug_group(std::string) {}
  void push_debug_group(const char*) {}
  void pop_debug_group() {}
  void aurora::gfx::insert_debug_marker(std::string) {}

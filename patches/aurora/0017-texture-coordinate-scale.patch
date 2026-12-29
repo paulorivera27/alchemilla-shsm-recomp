@@ -1,25 +1,5 @@
-diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index 24f0895..542c6fe 100644
---- a/lib/dolphin/gx/GXFrameBuffer.cpp
-+++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -36,12 +36,14 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
-   const auto rect = map_logical_scissor(g_gxState.texCopySrc);
-   const auto [dstWidth, dstHeight] = scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
-   const auto texCopyFmt = g_gxState.texCopyFmt;
--  const auto copy = texture::resolve_copy_texture({
-+  auto& copy = texture::resolve_copy_texture({
-       .dest = dest,
-       .width = dstWidth,
-       .height = dstHeight,
-       .format = texCopyFmt,
-   });
-+  copy.width = g_gxState.texCopyDstWidth;
-+  copy.height = g_gxState.texCopyDstHeight;
- 
-   const auto clearColor = clear && g_gxState.colorUpdate;
-   const auto clearAlpha = clear && g_gxState.alphaUpdate && efb_has_alpha(g_gxState.pixelFmt);
 diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
-index dfdeb8c..47d1d40 100644
+index 1f6f2ad..95cd253 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
 @@ -144,6 +144,9 @@ struct TextureBind {
@@ -32,21 +12,8 @@ index dfdeb8c..47d1d40 100644
  
    TextureBind() noexcept = default;
    TextureBind(const GXTexObj_& obj, TextureHandle handle, uint64_t bindGeneration = 0) noexcept
-diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index b82268d..c509d24 100644
---- a/lib/gx/gx.hpp
-+++ b/lib/gx/gx.hpp
-@@ -328,6 +328,8 @@ struct GXState {
-     gfx::TextureHandle handle;
-     u32 revision = 0;
-     CopyTextureKey key;
-+    u32 width = 0;
-+    u32 height = 0;
- 
-     operator bool() const noexcept { return handle.operator bool(); }
-   };
 diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
-index bd59e92..bbf37bd 100644
+index 636f91c..4244c9b 100644
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
 @@ -80,6 +80,16 @@ std::string alpha_bump_sel(size_t stageIdx, const ShaderConfig& config, const Te
@@ -66,7 +33,7 @@ index bd59e92..bbf37bd 100644
  bool uses_texture_sample(const TevStage& stage) noexcept {
    if (stage.texMapId == GX_TEXMAP_NULL) {
      return false;
-@@ -1455,7 +1465,8 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+@@ -1420,7 +1430,8 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
        }
  
        // Don't convert to/from texel space if we can avoid it
@@ -76,7 +43,7 @@ index bd59e92..bbf37bd 100644
  
        // Wrap base coord and combine with the indirect translation.
        auto wrap_comp = [](GXIndTexWrap wrap, std::string&& coord) -> std::string {
-@@ -1482,7 +1493,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+@@ -1447,7 +1458,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
        if (hasBaseCoord) {
          u32 texCoordId = underlying(stage.texCoordId);
          if (useSimpleCoords) {
@@ -85,7 +52,7 @@ index bd59e92..bbf37bd 100644
          } else {
            fragmentFnPre +=
                fmt::format("\n    var ind{0}_texel = tex{1}_uv * ubuf.texcoord_scale[{1}].xy;", i, texCoordId);
-@@ -1530,7 +1541,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+@@ -1495,7 +1506,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
      CHECK(stage.texCoordId != GX_TEXCOORD_NULL, "unmapped texcoord for stage {}", i);
      if (uvIn.empty()) {
        // No indirect texturing
@@ -95,7 +62,7 @@ index bd59e92..bbf37bd 100644
      fragmentFnPre +=
          fmt::format("\n    var sampled{0} = textureSampleBias(tex{1}, tex{1}_samp, {2}, ubuf.tex{1}_size_bias.z);", i,
 diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
-index c74bd6d..3d2d24f 100644
+index bccde64..3b31694 100644
 --- a/lib/gx/shader_info.cpp
 +++ b/lib/gx/shader_info.cpp
 @@ -2,6 +2,7 @@
@@ -103,11 +70,11 @@ index c74bd6d..3d2d24f 100644
  #include "../gfx/recording.hpp"
  
 +#include <algorithm>
+ #include <atomic>
  #include <cmath>
  
- #include <tracy/Tracy.hpp>
-@@ -13,8 +14,8 @@ constexpr Module Log{"aurora::gx"};
- bool is_alpha_bump_channel(GXChannelID id) { return id == GX_ALPHA_BUMP || id == GX_ALPHA_BUMPN; }
+@@ -27,8 +28,8 @@ Light normalize_light_dir(Light light) {
+ }
  
  Vec4<float> texture_size_bias(const gfx::TextureBind& tex) {
 -  auto width = static_cast<float>(tex.texObj.width());

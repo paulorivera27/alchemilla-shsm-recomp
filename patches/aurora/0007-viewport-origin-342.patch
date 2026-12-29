@@ -1,8 +1,8 @@
 diff --git a/lib/dolphin/gx/GXTransform.cpp b/lib/dolphin/gx/GXTransform.cpp
-index f443204..d882fc0 100644
+index d56f31d..adf14b8 100644
 --- a/lib/dolphin/gx/GXTransform.cpp
 +++ b/lib/dolphin/gx/GXTransform.cpp
-@@ -140,8 +140,8 @@ void GXSetViewportJitter(float left, float top, float width, float height, float
+@@ -142,8 +142,8 @@ void GXSetViewportJitter(float left, float top, float width, float height, float
  
    sx = width / 2.0f;
    sy = -height / 2.0f;
@@ -10,11 +10,11 @@ index f443204..d882fc0 100644
 -  oy = 340.0f + (top + height / 2.0f);
 +  ox = 342.0f + (left + width / 2.0f);
 +  oy = 342.0f + (top + height / 2.0f);
-   zmin = 1.6777215e7f * nearZ;
-   zmax = 1.6777215e7f * farZ;
+   zmin = std::clamp(__gx->zScale * nearZ + __gx->zOffset, 0.0f, 1.6777215e7f);
+   zmax = std::clamp(__gx->zScale * farZ + __gx->zOffset, 0.0f, 1.6777215e7f);
    sz = zmax - zmin;
 diff --git a/lib/gfx/gxcore_draw.cpp b/lib/gfx/gxcore_draw.cpp
-index 4456cfc..27b9906 100644
+index f7ab1f4..c157cde 100644
 --- a/lib/gfx/gxcore_draw.cpp
 +++ b/lib/gfx/gxcore_draw.cpp
 @@ -518,8 +518,8 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
@@ -29,10 +29,10 @@ index 4456cfc..27b9906 100644
          .height = height,
          .znear = (oz - sz) / 1.6777215e7f,
 diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
-index a010a46..b811c85 100644
+index aa66fbf..7fa0628 100644
 --- a/lib/gx/regs.cpp
 +++ b/lib/gx/regs.cpp
-@@ -1064,8 +1064,8 @@ void xf_load_viewport(const u8* data) noexcept {
+@@ -1082,8 +1082,8 @@ void xf_load_viewport(const u8* data) noexcept {
    f32 width = sx * 2.0f;
    f32 height = -sy * 2.0f;
    set_logical_viewport({

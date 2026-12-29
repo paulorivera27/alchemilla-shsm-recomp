@@ -1691,12 +1691,40 @@ H(GXSetClipMode) {
     return leave();
 }
 
+static_assert(gx_shadow::kAuroraLoadViewportRender == GX_AURORA_LOAD_VIEWPORT_RENDER);
+static_assert(gx_shadow::kAuroraLoadScissorRender == GX_AURORA_LOAD_SCISSOR_RENDER);
+static_assert(gx_shadow::kAuroraLoadProjectionFull == GX_AURORA_LOAD_PROJECTION_FULL);
+static_assert(gx_shadow::kAuroraSetPolygonOffset == GX2_SET_POLYGON_OFFSET);
+static_assert(gx_shadow::kAuroraLoadArrayBase == GX_AURORA_LOAD_ARRAYBASE);
+static_assert(gx_shadow::kAuroraDebugGroupPush == GX_AURORA_DEBUG_GROUP_PUSH);
+static_assert(gx_shadow::kAuroraDebugGroupPop == GX_AURORA_DEBUG_GROUP_POP);
+static_assert(gx_shadow::kAuroraDebugMarkerInsert == GX_AURORA_DEBUG_MARKER_INSERT);
+static_assert(gx_shadow::kAuroraLoadTexObj == GX_AURORA_LOAD_TEXOBJ);
+static_assert(gx_shadow::kAuroraLoadTlut == GX_AURORA_LOAD_TLUT);
+static_assert(gx_shadow::kAuroraDestroyTexObj == GX_AURORA_DESTROY_TEXOBJ);
+static_assert(gx_shadow::kAuroraDestroyTlut == GX_AURORA_DESTROY_TLUT);
+static_assert(gx_shadow::kAuroraDestroyCopyTex == GX_AURORA_DESTROY_COPY_TEX);
+static_assert(gx_shadow::kAuroraLoadCopySrc == GX_AURORA_LOAD_COPY_SRC);
+static_assert(gx_shadow::kAuroraLoadCopyDst == GX_AURORA_LOAD_COPY_DST);
+static_assert(gx_shadow::kAuroraLoadCopyDest == GX_AURORA_LOAD_COPY_DEST);
+static_assert(gx_shadow::kAuroraSetTexImgPtr == GX_AURORA_SET_TEX_IMG_PTR);
+static_assert(gx_shadow::kAuroraBeginOffscreen == GX_AURORA_BEGIN_OFFSCREEN);
+static_assert(gx_shadow::kAuroraEndOffscreen == GX_AURORA_END_OFFSCREEN);
+static_assert(gx_shadow::kAuroraLoadDispCopySrc == GX_AURORA_LOAD_DISP_COPY_SRC);
+static_assert(gx_shadow::kAuroraDrawSized == GX_AURORA_DRAW_SIZED);
+static_assert(gx_shadow::kAuroraDrawIndexed == GX_AURORA_DRAW_INDEXED);
+static_assert(gx_shadow::kAuroraSetDrawsBlocking == GX_AURORA_SET_DRAWS_BLOCKING);
+static_assert(gx_shadow::kAuroraReadbackCapturePeeks == GX_AURORA_READBACK_CAPTURE_PEEKS);
+static_assert(gx_shadow::kAuroraReadbackCaptureCopies == GX_AURORA_READBACK_CAPTURE_COPIES);
+static_assert(gx_shadow::kAuroraClear == GX_AURORA_CLEAR);
+static_assert(gx_shadow::kAuroraLoadCopyPart == GX_AURORA_LOAD_COPY_PART);
+
 constexpr const char* kInitHook = "GXInit";
 
 /**
  * Names the by-name modes never replace: GXInit starts the library and its FIFO (Aurora's GXInit runs first instead);
- * GXSetMisc, GXLoadTlut, GXClearBoundingBox, GXSetScissorBoxOffset and GXSetZTexture have no Aurora counterpart that
- * sends their registers.
+ * GXSetMisc, GXLoadTlut, GXClearBoundingBox and GXSetZTexture have no Aurora counterpart that sends their registers;
+ * the game's GXSetScissorBoxOffset sends its one register itself.
  */
 const char* const kNeverReplaced[] = {
     "GXInit", "GXSetMisc", "GXLoadTlut", "GXClearBoundingBox", "GXSetScissorBoxOffset", "GXSetZTexture"};

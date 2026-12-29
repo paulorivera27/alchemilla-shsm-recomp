@@ -1,11 +1,11 @@
 diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
-index 92b734f..5bee9bc 100644
+index c51fb6a..db9038c 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
-@@ -93,6 +93,11 @@ typedef struct {
-   bool pauseOnFocusLost;
-   bool allowTextureDumps;
-   bool allowCpuAdapter;
+@@ -147,6 +147,11 @@ typedef struct {
+    * If false, the EFB contents at aurora_end_frame are presented.
+    */
+   bool emulateXfb;
 +  /*
 +   * Creates the RmlUi context, when Aurora is built with AURORA_ENABLE_RMLUI. Without it no UI is recorded or drawn and
 +   * events go to the application only.
@@ -15,17 +15,15 @@ index 92b734f..5bee9bc 100644
    int32_t windowPosY;
    uint32_t windowWidth;
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 46f5229..027ac21 100644
+index aaafa1c..85fb20a 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -192,7 +192,9 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
- #endif
+@@ -101,7 +101,7 @@ void initialize_ui(const AuroraWindowSize& size) {
+   }
  
  #ifdef AURORA_ENABLE_RMLUI
--  rmlui::initialize(size);
-+  if (g_config.enableRmlUi) {
-+    rmlui::initialize(size);
-+  }
+-  if (!rmlui::is_initialized()) {
++  if (g_config.enableRmlUi && !rmlui::is_initialized()) {
+     rmlui::initialize(size);
+   }
  #endif
- 
-   g_initialFrame = true;

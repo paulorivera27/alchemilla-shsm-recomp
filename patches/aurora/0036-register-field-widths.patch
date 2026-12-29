@@ -1,27 +1,27 @@
 diff --git a/lib/dolphin/gx/GXCull.cpp b/lib/dolphin/gx/GXCull.cpp
-index 0611778..a61826c 100644
+index e884c51..32bcfa6 100644
 --- a/lib/dolphin/gx/GXCull.cpp
 +++ b/lib/dolphin/gx/GXCull.cpp
-@@ -4,10 +4,10 @@
- extern "C" {
+@@ -6,10 +6,10 @@ extern "C" {
+ constexpr s32 kViewOffset = -342;
  
  void GXSetScissor(u32 left, u32 top, u32 width, u32 height) {
--  const u32 tp = top + 342;
--  const u32 lf = left + 342;
+-  const u32 tp = top - static_cast<u32>(kViewOffset);
+-  const u32 lf = left - static_cast<u32>(kViewOffset);
 -  const u32 bm = tp + height - 1;
 -  const u32 rt = lf + width - 1;
-+  const u32 tp = (top + 342) & 0x7FF;
-+  const u32 lf = (left + 342) & 0x7FF;
++  const u32 tp = (top - static_cast<u32>(kViewOffset)) & 0x7FF;
++  const u32 lf = (left - static_cast<u32>(kViewOffset)) & 0x7FF;
 +  const u32 bm = (tp + height - 1) & 0x7FF;
 +  const u32 rt = (lf + width - 1) & 0x7FF;
  
    SET_REG_FIELD(0, __gx->suScis0, 11, 0, tp);
    SET_REG_FIELD(0, __gx->suScis0, 11, 12, lf);
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index 4f0a53f..30cda84 100644
+index a7d6bf2..d0a60db 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -290,7 +290,7 @@ void GXSetCopyClear(GXColor color, u32 depth) {
+@@ -330,7 +330,7 @@ void GXSetCopyClear(GXColor color, u32 depth) {
  
    // BP 0x51: clear Z (24-bit)
    u32 reg2 = 0;
@@ -31,10 +31,10 @@ index 4f0a53f..30cda84 100644
    GX_WRITE_RAS_REG(reg2);
    __gx->bpSent = 1;
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index 3fc0b07..c02d0d9 100644
+index 833fc64..7d12df0 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -2646,6 +2646,12 @@ TEST_F(GXFifoTest, ViewportRender_EncodesAuroraOverride) {
+@@ -2751,6 +2751,12 @@ TEST_F(GXFifoTest, ViewportRender_EncodesAuroraOverride) {
    EXPECT_FLOAT_EQ(g_gxState.renderViewport.height, 720.0f);
  }
  
@@ -47,7 +47,7 @@ index 3fc0b07..c02d0d9 100644
  TEST_F(GXFifoTest, ScissorRender_EncodesAuroraOverride) {
    GXSetScissorRender(100, 40, 800, 600);
    auto bytes = capture_fifo();
-@@ -3632,6 +3638,14 @@ TEST_F(GXFifoTest, CopyClear_ColorAndDepth) {
+@@ -3757,6 +3763,14 @@ TEST_F(GXFifoTest, CopyClear_ColorAndDepth) {
    EXPECT_EQ(g_gxState.clearDepth, 0x00ABCDEFu);
  }
  

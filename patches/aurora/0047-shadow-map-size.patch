@@ -1,5 +1,5 @@
 diff --git a/include/aurora/gfx.h b/include/aurora/gfx.h
-index 71f7690..0f636f9 100644
+index 5bf14ea..5ed2963 100644
 --- a/include/aurora/gfx.h
 +++ b/include/aurora/gfx.h
 @@ -41,6 +41,13 @@ const AuroraStats* aurora_get_stats();
@@ -17,10 +17,10 @@ index 71f7690..0f636f9 100644
   * Totals of the last ended frame, summed over every packet of it (a frame split for staging room has several):
   * draws, textures created and texture upload bytes. Published by aurora_end_frame; read on the thread that calls it,
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index b301ab2..95f1557 100644
+index 888b2bb..4fefcb7 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -100,8 +100,12 @@ static void resolve_copy(const gfx::TextureHandle& texture, const gfx::ClipRect&
+@@ -101,8 +101,12 @@ static void resolve_copy(const gfx::TextureHandle& texture, const gfx::ClipRect&
    const auto clearColor = clear && g_gxState.colorUpdate;
    const auto clearAlpha = clear && g_gxState.alphaUpdate && efb_has_alpha(g_gxState.pixelFmt);
    const auto clearDepth = clear && g_gxState.depthUpdate;
@@ -33,7 +33,7 @@ index b301ab2..95f1557 100644
  }
  
  /**
-@@ -183,7 +187,31 @@ static gfx::ClipRect place_copy_part(const void* dest, u32 dstWidth, u32 dstHeig
+@@ -185,7 +189,31 @@ static gfx::ClipRect place_copy_part(const void* dest, u32 dstWidth, u32 dstHeig
                          static_cast<float>(wholeHeight) / static_cast<float>(height));
  }
  
@@ -65,19 +65,35 @@ index b301ab2..95f1557 100644
    const auto rect = map_logical_scissor(g_gxState.texCopySrc);
    const auto [dstWidth, dstHeight] = scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
    const auto texCopyFmt = g_gxState.texCopyFmt;
+@@ -220,6 +248,7 @@ void copy_disp(GXBool clear) noexcept {
+     return;
+   }
+ 
++  gfx::cancel_shadow_pass();
+   const auto rect = map_logical_scissor(g_gxState.dispCopySrc);
+   const auto clearColor = clear && g_gxState.colorUpdate;
+   const auto clearAlpha = clear && g_gxState.alphaUpdate && efb_has_alpha(g_gxState.pixelFmt);
+@@ -229,6 +258,7 @@ void copy_disp(GXBool clear) noexcept {
+ 
+ void clear_efb(const gfx::ClipRect& logicalRect, bool wholeTarget, bool clearColor, bool clearAlpha, bool clearDepth,
+                GXColor color, u32 z) noexcept {
++  gfx::cancel_shadow_pass();
+   gfx::ClipRect rect;
+   if (wholeTarget) {
+     const auto [width, height] = gfx::get_render_target_size();
 diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
-index 336b489..5eb824b 100644
+index e142198..97a748f 100644
 --- a/lib/gfx/recording.cpp
 +++ b/lib/gfx/recording.cpp
-@@ -8,6 +8,7 @@
- #include "clear.hpp"
+@@ -9,6 +9,7 @@
  #include "pipeline_cache.hpp"
+ #include "readback/readback.hpp"
  #include "render_worker.hpp"
 +#include "shadow_target.hpp"
  #include "tex_copy_conv.hpp"
  #include "tex_palette_conv.hpp"
  #include "texture.hpp"
-@@ -26,6 +27,7 @@
+@@ -27,6 +28,7 @@
  
  #include <algorithm>
  #include <array>
@@ -118,8 +134,8 @@ index 336b489..5eb824b 100644
  struct OffscreenCacheKey {
    uint32_t width;
    uint32_t height;
-@@ -611,6 +639,115 @@ void enqueue_pass(FramePacket& frame, uint32_t passIndex) {
-   enqueue_op(frame, opIndex);
+@@ -699,6 +727,115 @@ present::Request record_present(present::TargetSnapshot target, webgpu::TextureW
+   };
  }
  
 +/** Makes the target of the shadow maps size pixels large with the framebuffer's sample count, unless it is already. */
@@ -234,7 +250,7 @@ index 336b489..5eb824b 100644
  /** Points the recorder at an empty packet. */
  void start_packet(FramePacket& packet, size_t frameSlot) {
    CHECK(!g_recorder.active(), "A recording session is already active");
-@@ -658,6 +795,12 @@ void begin_recording(FramePacket& packet, size_t frameSlot, bool repeated) {
+@@ -754,6 +891,12 @@ void begin_recording(FramePacket& packet, size_t frameSlot, bool repeated) {
    g_recorder.splitMergedDrawCount = 0;
    g_recorder.packetTotals = {};
    g_recorder.suspendedEfbPass.reset();
@@ -247,7 +263,7 @@ index 336b489..5eb824b 100644
  
    current_render_passes().emplace_back();
    auto& pass = current_render_passes()[0];
-@@ -701,6 +844,11 @@ bool close_pass_for_split() {
+@@ -825,6 +968,11 @@ bool close_pass_for_split() {
        .hasDepth = active.hasDepth,
        .hasStencil = active.hasStencil,
    };
@@ -259,8 +275,8 @@ index 336b489..5eb824b 100644
    next.commands.reserve(128);
    for (uint32_t i = 0; i < next.colorAttachmentCount; ++i) {
      next.colorAttachments[i].loadOp = wgpu::LoadOp::Load;
-@@ -784,6 +932,8 @@ void shutdown_recording() {
-   }
+@@ -912,6 +1060,8 @@ void shutdown_recording() {
+   g_xfb = {};
    g_recorder.currentRenderPass = UINT32_MAX;
    g_offscreenCache.clear();
 +  report_shadow_maps();
@@ -268,7 +284,7 @@ index 336b489..5eb824b 100644
    g_recorder.offscreenColor = {};
    g_recorder.offscreenDepth = {};
    g_recorder.suspendedEfbPass.reset();
-@@ -888,6 +1038,7 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
+@@ -1028,6 +1178,7 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
  
  void queue_texture_copy(wgpu::TexelCopyTextureInfo src, wgpu::TexelCopyTextureInfo dst, wgpu::Extent3D size) {
    ZoneScoped;
@@ -276,7 +292,7 @@ index 336b489..5eb824b 100644
    auto& frame = current_frame_packet();
    if (g_recorder.currentRenderPass != UINT32_MAX) {
      enqueue_pass(frame, g_recorder.currentRenderPass);
-@@ -907,6 +1058,7 @@ void queue_texture_copy(wgpu::TexelCopyTextureInfo src, wgpu::TexelCopyTextureIn
+@@ -1047,6 +1198,7 @@ void queue_texture_copy(wgpu::TexelCopyTextureInfo src, wgpu::TexelCopyTextureIn
  
  void begin_color_pass(const ColorPassDescriptor& desc) {
    ZoneScoped;
@@ -284,8 +300,8 @@ index 336b489..5eb824b 100644
    auto& frame = current_frame_packet();
    if (g_recorder.currentRenderPass != UINT32_MAX) {
      enqueue_pass(frame, g_recorder.currentRenderPass);
-@@ -1005,11 +1157,83 @@ PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
-   return find_pipeline(config, get_render_target_layout());
+@@ -1145,6 +1297,75 @@ PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
+   return find_pipeline(config, get_render_target_layout(), gx::g_gxState.drawsBlocking);
  }
  
 +uint32_t shadow_map_size() noexcept { return g_shadowMapSize.load(std::memory_order_relaxed); }
@@ -357,18 +373,10 @@ index 336b489..5eb824b 100644
 +  gx::refresh_render_state();
 +}
 +
- void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
-                        Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat,
-                        GXPixelFmt sourceFormat, ClipRect dstRect, CopyWriteback writeback) {
-   // Resolve current render pass
-   auto& prevPass = current_render_passes()[g_recorder.currentRenderPass];
-+  if (g_shadowPass.active && !g_shadowPass.split) {
-+    widen_wipe(prevPass);
-+  }
-   prevPass.resolveTarget = std::move(texture);
-   prevPass.resolveRect = rect;
-   prevPass.resolveDstRect = dstRect;
-@@ -1066,6 +1290,12 @@ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bo
+ static bool push_clear_draw(ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
+                             Vec4<float> clearColorValue, float clearDepthValue) {
+   if (rect.width <= 0 || rect.height <= 0 || !(clearColor || clearAlpha || clearDepth)) {
+@@ -1210,6 +1431,12 @@ static void resume_pass_after_copy(const RenderPass& prevPass, ClipRect rect, bo
      sceneColor.clear = true;
      sceneColor.clearValue = clearColorValue;
    }
@@ -381,7 +389,17 @@ index 336b489..5eb824b 100644
    newPass.commands.reserve(2048);
    current_render_passes().emplace_back(std::move(newPass));
    ++g_recorder.currentRenderPass;
-@@ -1165,6 +1395,8 @@ void begin_offscreen(uint32_t width, uint32_t height) {
+@@ -1225,6 +1452,9 @@ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bo
+                        GXPixelFmt sourceFormat, ClipRect dstRect, CopyWriteback writeback) {
+   // Resolve current render pass
+   auto& prevPass = current_render_passes()[g_recorder.currentRenderPass];
++  if (g_shadowPass.active && !g_shadowPass.split) {
++    widen_wipe(prevPass);
++  }
+   prevPass.resolveTarget = std::move(texture);
+   prevPass.resolveRect = rect;
+   prevPass.resolveDstRect = dstRect;
+@@ -1338,6 +1568,8 @@ void begin_offscreen(uint32_t width, uint32_t height) {
    AURORA_ASSERT(g_recorder.active() && g_recorder.currentRenderPass != UINT32_MAX,
                  "begin_offscreen called outside of an active recording frame");
  
@@ -390,7 +408,7 @@ index 336b489..5eb824b 100644
    if (g_recorder.inOffscreen) {
      finish_current_offscreen();
    } else {
-@@ -1215,6 +1447,7 @@ bool resolve_pass(const ResolveDesc& desc, ResolvedTargets& out) {
+@@ -1427,6 +1659,7 @@ bool resolve_pass(const ResolveDesc& desc, ResolvedTargets& out) {
      wantDepth = false;
    }
  
@@ -398,7 +416,7 @@ index 336b489..5eb824b 100644
    auto& prevPass = current_render_passes()[g_recorder.currentRenderPass];
    const uint32_t width = prevPass.colorAttachments[SceneColorAttachmentIndex].size.width;
    const uint32_t height = prevPass.colorAttachments[SceneColorAttachmentIndex].size.height;
-@@ -1294,6 +1527,7 @@ bool push_encoder_task(EncoderTaskId type, const void* payload, size_t payloadSi
+@@ -1596,6 +1829,7 @@ bool push_encoder_task(EncoderTaskId type, const void* payload, size_t payloadSi
    // pass that loads the existing contents. EFB writes persist into the continuation, so
    // content keeps the sealed pass alive even without a consumer.
    auto& frame = current_frame_packet();
@@ -406,7 +424,7 @@ index 336b489..5eb824b 100644
    auto& prevPass = current_render_passes()[g_recorder.currentRenderPass];
    prevPass.discardable = !prevPass.has_consumer() && !prevPass.has_content();
    enqueue_pass(frame, g_recorder.currentRenderPass);
-@@ -1354,6 +1588,7 @@ void finish() {
+@@ -1656,6 +1890,7 @@ void finish() {
      return;
    }
    AURORA_ASSERT(!g_recorder.inOffscreen, "finish called while offscreen rendering is active");
@@ -414,7 +432,7 @@ index 336b489..5eb824b 100644
    if (g_recorder.currentRenderPass != UINT32_MAX) {
      auto& frame = current_frame_packet();
      frame.uniforms.append_zeroes(gx::MaxUniformSize);
-@@ -1466,3 +1701,6 @@ void pop_debug_group() {
+@@ -1766,3 +2001,6 @@ void pop_debug_group() {
  }
  
  const AuroraFrameTotals* aurora_get_frame_totals() { return &aurora::gfx::g_recorder.frameTotals; }
@@ -422,10 +440,10 @@ index 336b489..5eb824b 100644
 +  aurora::gfx::g_shadowMapSize.store(texels, std::memory_order_relaxed);
 +}
 diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
-index bbc3de1..d122a36 100644
+index ae884f2..d93872c 100644
 --- a/lib/gfx/recording.hpp
 +++ b/lib/gfx/recording.hpp
-@@ -96,6 +96,25 @@ void end_color_pass();
+@@ -108,6 +108,25 @@ void end_color_pass();
  void queue_texture_copy(wgpu::TexelCopyTextureInfo src, wgpu::TexelCopyTextureInfo dst, wgpu::Extent3D size);
  void begin_offscreen(uint32_t width, uint32_t height);
  void end_offscreen();
@@ -503,10 +521,10 @@ index 0000000..07e1fbc
 +}
 +} // namespace aurora::gfx::shadow_target
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 9d85a62..2d92279 100644
+index 89eb8bf..d8b8d5a 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -775,8 +775,13 @@ static gfx::StagingDemand draw_demand(u32 vtxBytes, u32 maxIndices,
+@@ -786,8 +786,13 @@ static gfx::StagingDemand draw_demand(u32 vtxBytes, u32 maxIndices,
    return demand;
  }
  
@@ -522,10 +540,10 @@ index 9d85a62..2d92279 100644
      return true;
    }
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index 5d2c295..ddd9bbc 100644
+index 55bd31a..9d7f958 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
-@@ -312,6 +312,9 @@ void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
+@@ -308,6 +308,9 @@ void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
      g_gxState.dirty |= DirtyUniform;
    }
    g_gxState.logicalViewport = viewport;
@@ -535,7 +553,7 @@ index 5d2c295..ddd9bbc 100644
    set_render_viewport(map_logical_viewport(viewport));
  }
  
-@@ -324,6 +327,11 @@ void set_render_viewport(const gfx::Viewport& viewport) noexcept {
+@@ -320,6 +323,11 @@ void set_render_viewport(const gfx::Viewport& viewport) noexcept {
    gfx::set_viewport(viewport);
  }
  
@@ -548,10 +566,10 @@ index 5d2c295..ddd9bbc 100644
    g_gxState.logicalScissor = scissor;
    set_render_scissor(map_logical_scissor(g_gxState.logicalScissor));
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index 8d62bf8..cb6c4d6 100644
+index 22a2097..7540d9b 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
-@@ -469,6 +469,8 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept;
+@@ -471,6 +471,8 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept;
  void set_logical_viewport(const gfx::Viewport& viewport) noexcept;
  void set_render_viewport(const gfx::Viewport& viewport) noexcept;
  void set_logical_scissor(const gfx::ClipRect& scissor) noexcept;
@@ -559,12 +577,12 @@ index 8d62bf8..cb6c4d6 100644
 +void refresh_render_state() noexcept;
  void set_render_scissor(const gfx::ClipRect& scissor) noexcept;
  void copy_tex(const void* dest, GXBool clear) noexcept;
- /**
+ void copy_disp(GXBool clear) noexcept;
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index cb63a92..fee178b 100644
+index b180754..8b2031b 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -368,7 +368,7 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
+@@ -324,7 +324,7 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
    };
  }
  
@@ -574,31 +592,31 @@ index cb63a92..fee178b 100644
        .width = width,
        .height = height,
 diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
-index 9a5b63a..c6c43bc 100644
+index edbf51d..f3a22e0 100644
 --- a/lib/webgpu/gpu.hpp
 +++ b/lib/webgpu/gpu.hpp
-@@ -69,6 +69,8 @@ bool refresh_surface(bool recreate = true);
- void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight, bool force = false);
+@@ -68,6 +68,8 @@ void shutdown();
+ void resize_efb(uint32_t width, uint32_t height);
  TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool multisampled);
  bool enable_normal_buffer();
 +/** Creates a depth texture of the framebuffer's depth format and sample count. */
 +TextureWithSampler create_depth_texture(uint32_t width, uint32_t height);
- /** Returns the texture that is shown: the framebuffer, or its displayed rows once copy_displayed_rows has run. */
- const TextureWithSampler& present_source() noexcept;
- /** Copies the displayed rows out of a framebuffer that has more; the present and the readbacks read the copy. */
+ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source);
+ void set_resampler(AuroraSampler sampler) noexcept;
+ AuroraSampler get_resampler() noexcept;
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index 7610adb..9e9f30f 100644
+index 6673d5d..558d147 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -8,6 +8,7 @@
- #include "__gx.h"
+@@ -9,6 +9,7 @@
+ #include "gx/regs.hpp"
  
  #include "../lib/dolphin/vi/vi_internal.hpp"
 +#include "../lib/gfx/shadow_target.hpp"
  #include "gx/recomp.hpp"
  
  #include <algorithm>
-@@ -3932,6 +3933,69 @@ TEST(CopyPartRect, ScalesThePlaceAndStaysInside) {
+@@ -4028,6 +4029,69 @@ TEST(CopyPartRect, ScalesThePlaceAndStaysInside) {
    EXPECT_TRUE((copy_part_rect(0, 0, 800, 600, 720, 540, 2.25f, 2.25f) == ClipRect{0, 0, 720, 540}));
  }
  
@@ -669,10 +687,10 @@ index 7610adb..9e9f30f 100644
    alignas(32) u8 image[64]{};
    alignas(32) u8 positions[96]{};
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index cbea7e7..79db285 100644
+index 42d0076..995ea28 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -110,6 +110,7 @@ void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
+@@ -115,6 +115,7 @@ void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
    set_render_viewport(map_logical_viewport(viewport));
  }
  void set_render_viewport(const gfx::Viewport& viewport) noexcept { g_gxState.renderViewport = viewport; }
@@ -680,7 +698,7 @@ index cbea7e7..79db285 100644
  void set_logical_scissor(const gfx::ClipRect& scissor) noexcept {
    g_gxState.logicalScissor = scissor;
    set_render_scissor(map_logical_scissor(scissor));
-@@ -189,6 +190,15 @@ RenderTargetLayout get_render_target_layout() noexcept {
+@@ -206,6 +207,15 @@ RenderTargetLayout get_render_target_layout() noexcept {
  // --- Pipeline/draw command stubs ---
  namespace aurora::gfx {
  uint32_t g_testPipelineLookups = 0;

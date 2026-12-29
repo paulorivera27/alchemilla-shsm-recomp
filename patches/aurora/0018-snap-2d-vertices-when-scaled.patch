@@ -1,8 +1,8 @@
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index 7775b50..8ae92f7 100644
+index 55e261b..f544733 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
-@@ -302,8 +302,8 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
+@@ -298,8 +298,8 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
  }
  
  void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
@@ -14,7 +14,7 @@ index 7775b50..8ae92f7 100644
    }
    g_gxState.logicalViewport = viewport;
 diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
-index bbf37bd..8dba30f 100644
+index 4244c9b..8b10b32 100644
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
 @@ -90,6 +90,24 @@ static std::string texel_scaled_uv(u32 coord, u32 map) {
@@ -42,7 +42,7 @@ index bbf37bd..8dba30f 100644
  bool uses_texture_sample(const TevStage& stage) noexcept {
    if (stage.texMapId == GX_TEXMAP_NULL) {
      return false;
-@@ -1067,6 +1085,9 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+@@ -1047,6 +1065,9 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
          "\n    let clip_base = select(clip_a, clip_b, use_b);"
          "\n    out.pos = vec4f(clip_base.xy + offset_ndc * clip_base.w, clip_base.zw);";
    }
@@ -52,7 +52,7 @@ index bbf37bd..8dba30f 100644
    vtxXfrAttrsPre += fmt::format(
        "\n    let nrm_tmp = vec4f({}, 0.0) * ubuf.nrm_mtx[in_pnmtxidx];"
        "\n    let mv_nrm = select(nrm_tmp, normalize(nrm_tmp), dot(nrm_tmp, nrm_tmp) > 1e-10);",
-@@ -2038,7 +2059,10 @@ var<immediate> imm: Immediate;
+@@ -2003,7 +2024,10 @@ var<immediate> imm: Immediate;
  
  struct Uniform {{
      render_viewport_size: vec2f,
@@ -65,10 +65,10 @@ index bbf37bd..8dba30f 100644
  @group(0) @binding(0)
  var<storage, read> vbuf: array<u32>;
 diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
-index 3d2d24f..4e89653 100644
+index 3b31694..f3ae7ac 100644
 --- a/lib/gx/shader_info.cpp
 +++ b/lib/gx/shader_info.cpp
-@@ -220,8 +220,8 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
+@@ -234,8 +234,8 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
    ZoneScoped;
  
    ShaderInfo info{
@@ -79,7 +79,7 @@ index 3d2d24f..4e89653 100644
    };
  
    if (config.lineMode != 0) {
-@@ -377,6 +377,12 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
+@@ -476,6 +476,12 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
    buf.append<f32>(g_gxState.renderViewport.height);
    buf.append<f32>(g_gxState.logicalViewport.width);
    buf.append<f32>(g_gxState.logicalViewport.height);

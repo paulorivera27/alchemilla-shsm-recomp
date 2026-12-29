@@ -28,7 +28,7 @@ project licence or that of the code they patch. This file records only licence a
 |---|---|---|
 | RecompCore, with GXRuntime | [`cf8ceb8`](https://github.com/ExpansionPak/RecompCore/commit/cf8ceb81b47d6172164cd0572f57aa7624719f33) | Submodule `extern/RecompCore` |
 | DolRecomp | [`02e27ac`](https://github.com/ExpansionPak/DolRecomp/commit/02e27aca1c408cfcb2a4079a3a5b5ab3ae39d340) | Submodule `extern/DolRecomp`, with tomlc17 [`8d3766d`](https://github.com/cktan/tomlc17/commit/8d3766ddafa6515417f4885ae6878ef69fac401e) |
-| Aurora | [`e0df896`](https://github.com/encounter/aurora/commit/e0df8962d6f6091afcf26dd8aacbee13a24a55e2) | Submodule `extern/aurora`; `patches/aurora/` changes it |
+| Aurora | [`f77492f`](https://github.com/encounter/aurora/commit/f77492f74b0a81895511220bafa6bdc7e8bb9734) | Submodule `extern/aurora`; `patches/aurora/` changes it |
 
 ## Code from the author's earlier project
 

@@ -1,21 +1,18 @@
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 776b3a6..5299285 100644
+index 4c82c24..459e412 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -230,6 +230,8 @@ uint32_t viewport_extent(float value) noexcept {
- 
- bool vsync_enabled() noexcept { return g_vsyncEnabled.load(std::memory_order_acquire); }
+@@ -203,24 +203,18 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
+   return select_present_mode({capabilities.presentModes, capabilities.presentModeCount}, vsync);
+ }
  
 +/** Prefers Mailbox with and without vsync: it shows whole pictures, and a new one replaces the waiting one instead of
 + * queueing for a refresh that a hidden window may not get. */
- wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilities) noexcept {
-   const auto supports = [&capabilities](const wgpu::PresentMode candidate) {
-     for (size_t i = 0; i < capabilities.presentModeCount; ++i) {
-@@ -239,20 +241,12 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
-     }
-     return false;
+ wgpu::PresentMode select_present_mode(std::span<const wgpu::PresentMode> modes, bool vsync) noexcept {
+   const auto supports = [modes](const wgpu::PresentMode candidate) {
+     return std::ranges::any_of(modes, [&](const wgpu::PresentMode mode) { return mode == candidate; });
    };
--  if (vsync_enabled()) {
+-  if (vsync) {
 -    if (supports(wgpu::PresentMode::FifoRelaxed)) {
 -      return wgpu::PresentMode::FifoRelaxed;
 -    }
@@ -32,17 +29,17 @@ index 776b3a6..5299285 100644
 +    return wgpu::PresentMode::Mailbox;
    }
 -  return wgpu::PresentMode::Fifo;
-+  const auto fallback = vsync_enabled() ? wgpu::PresentMode::FifoRelaxed : wgpu::PresentMode::Immediate;
++  const auto fallback = vsync ? wgpu::PresentMode::FifoRelaxed : wgpu::PresentMode::Immediate;
 +  return supports(fallback) ? fallback : wgpu::PresentMode::Fifo;
  }
  
  TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool multisampled) {
-@@ -1181,8 +1175,6 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
-   if (!frameBufferChanged) {
-     return;
+@@ -1099,8 +1093,6 @@ void resize_efb(uint32_t width, uint32_t height) {
+   TextureWithSampler previous;
+   if (g_frameBuffer.view) {
+     gfx::gpu_synchronize();
+-    gx::clear_copy_texture_cache();
+-    gfx::clear_caches();
+     previous = g_frameBuffer;
    }
--  gx::clear_copy_texture_cache();
--  gfx::clear_caches();
-   const TextureWithSampler previous = single_sampled_frame_buffer();
    g_frameBuffer = create_render_texture(width, targetHeight, true);
-   g_frameBufferResolved = create_render_texture(width, targetHeight, false);

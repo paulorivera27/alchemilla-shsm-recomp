@@ -1,8 +1,8 @@
 diff --git a/cmake/aurora_core.cmake b/cmake/aurora_core.cmake
-index d41cf96..24d109f 100644
+index e11bf15..0ab17f8 100644
 --- a/cmake/aurora_core.cmake
 +++ b/cmake/aurora_core.cmake
-@@ -109,6 +109,7 @@ if (AURORA_ENABLE_GX)
+@@ -117,6 +117,7 @@ if (AURORA_ENABLE_GX)
      endif ()
      if (DAWN_ENABLE_DESKTOP_GL OR DAWN_ENABLE_OPENGLES)
          target_compile_definitions(aurora_core PRIVATE DAWN_ENABLE_BACKEND_OPENGL)
@@ -116,10 +116,10 @@ index 0000000..6fb08ce
 +
 +} // namespace aurora::webgpu
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index c9e845c..24af92e 100644
+index 8b2031b..0e140f1 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -32,6 +32,9 @@
+@@ -35,6 +35,9 @@
  #include "../dawn/TracyPlatform.hpp"
  #include <dawn/native/DawnNative.h>
  #endif
@@ -129,19 +129,16 @@ index c9e845c..24af92e 100644
  
  namespace aurora::webgpu {
  static Module Log("aurora::gpu");
-@@ -234,7 +237,8 @@ uint32_t viewport_extent(float value) noexcept {
- bool vsync_enabled() noexcept { return g_vsyncEnabled.load(std::memory_order_acquire); }
+@@ -212,13 +215,15 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
+ }
  
  /** Prefers Mailbox with and without vsync: it shows whole pictures, and a new one replaces the waiting one instead of
 - * queueing for a refresh that a hidden window may not get. */
 + * queueing for a refresh that a hidden window may not get. Metal and OpenGL wait for the refresh in Mailbox too: Dawn
 + * lets go of it there only for Immediate. */
- wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilities) noexcept {
-   const auto supports = [&capabilities](const wgpu::PresentMode candidate) {
-     for (size_t i = 0; i < capabilities.presentModeCount; ++i) {
-@@ -244,8 +248,9 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
-     }
-     return false;
+ wgpu::PresentMode select_present_mode(std::span<const wgpu::PresentMode> modes, bool vsync) noexcept {
+   const auto supports = [modes](const wgpu::PresentMode candidate) {
+     return std::ranges::any_of(modes, [&](const wgpu::PresentMode mode) { return mode == candidate; });
    };
 -  // Dawn only disables CAMetalLayer displaySyncEnabled for Immediate on Metal
 -  if (g_backendType != wgpu::BackendType::Metal && supports(wgpu::PresentMode::Mailbox)) {
@@ -150,8 +147,8 @@ index c9e845c..24af92e 100644
 +  if (!mailboxWaits && supports(wgpu::PresentMode::Mailbox)) {
      return wgpu::PresentMode::Mailbox;
    }
-   const auto fallback = vsync_enabled() ? wgpu::PresentMode::FifoRelaxed : wgpu::PresentMode::Immediate;
-@@ -822,7 +827,17 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+   const auto fallback = vsync ? wgpu::PresentMode::FifoRelaxed : wgpu::PresentMode::Immediate;
+@@ -779,7 +784,17 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
      return false;
    }
    {

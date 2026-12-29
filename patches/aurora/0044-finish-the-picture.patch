@@ -1,8 +1,8 @@
 diff --git a/cmake/aurora_core.cmake b/cmake/aurora_core.cmake
-index a4e9720..d41cf96 100644
+index bdc3d0e..e11bf15 100644
 --- a/cmake/aurora_core.cmake
 +++ b/cmake/aurora_core.cmake
-@@ -81,6 +81,7 @@ endif ()
+@@ -89,6 +89,7 @@ endif ()
  if (AURORA_ENABLE_GX)
      target_compile_definitions(aurora_core PUBLIC AURORA_ENABLE_GX WEBGPU_DAWN)
      target_sources(aurora_core PRIVATE
@@ -11,10 +11,10 @@ index a4e9720..d41cf96 100644
              lib/webgpu/gpu_cache.cpp
              lib/webgpu/gpu_prof.cpp
 diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
-index 4eca333..6922de9 100644
+index 0943908..aebe81f 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
-@@ -152,6 +152,15 @@ void aurora_set_timescale(float scale);
+@@ -208,6 +208,15 @@ void aurora_set_timescale(float scale);
  
  SDL_Window* aurora_get_window();
  AuroraWindowSize aurora_get_window_size();
@@ -28,13 +28,13 @@ index 4eca333..6922de9 100644
 +/** Sets the finish from the next picture on. Pictures read back from the framebuffer do not have it. */
 +void aurora_set_picture_finish(const AuroraPictureFinish* finish);
  
- AuroraBackend aurora_get_backend();
- const AuroraBackend* aurora_get_available_backends(size_t* count);
+ /** Replaces the primary surface. NULL detaches to headless. */
+ bool aurora_set_surface(const AuroraSurfaceDesc* desc);
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index b9d6402..cfa1f47 100644
+index 98ac14d..c6d43e8 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -11,6 +11,7 @@
+@@ -13,6 +13,7 @@
  #include "gx/gx.hpp"
  #include "gx/texture.hpp"
  #include "imgui.hpp"
@@ -42,16 +42,7 @@ index b9d6402..cfa1f47 100644
  #include "webgpu/gpu.hpp"
  #include "webgpu/gpu_prof.hpp"
  #include <webgpu/webgpu_cpp.h>
-@@ -315,7 +316,7 @@ void end_frame() noexcept {
-         presentBindGroup = rmlBindGroup;
-       } else {
-         const auto& resampledSource = webgpu::resample_present_source(encoder, viewport);
--        presentBindGroup = webgpu::create_copy_bind_group(resampledSource);
-+        presentBindGroup = webgpu::create_copy_bind_group(webgpu::sharpen_and_correct(encoder, resampledSource));
-       }
-       {
-         const std::array attachments{
-@@ -478,6 +479,13 @@ void aurora_set_background_input(bool value) {
+@@ -407,6 +408,13 @@ void aurora_set_background_input(bool value) {
    aurora::g_config.allowJoystickBackgroundEvents = value;
    aurora::window::set_background_input(value);
  }
@@ -65,9 +56,109 @@ index b9d6402..cfa1f47 100644
  void aurora_set_resampler(AuroraSampler sampler) {
  #ifdef AURORA_ENABLE_GX
    aurora::webgpu::set_resampler(sampler);
+diff --git a/lib/gfx/encoding.cpp b/lib/gfx/encoding.cpp
+index ff0061e..3c12b26 100644
+--- a/lib/gfx/encoding.cpp
++++ b/lib/gfx/encoding.cpp
+@@ -13,6 +13,7 @@
+ #ifdef AURORA_ENABLE_RMLUI
+ #include "../rmlui/pipeline.hpp"
+ #endif
++#include "../webgpu/finish.hpp"
+ #include "../webgpu/gpu.hpp"
+ #include "../webgpu/gpu_prof.hpp"
+ 
+@@ -454,8 +455,8 @@ void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op)
+     break;
+   case FrameOpType::Resample:
+     if (op.resampleTask != nullptr) {
+-      const auto& [source, destination, uniformRange] = *op.resampleTask;
+-      webgpu::resample(cmd, source, destination, resources().uniformBuffer, uniformRange.offset);
++      const auto& [source, destination, uniformRange, primary] = *op.resampleTask;
++      webgpu::resample(cmd, primary ? webgpu::smooth_edges(cmd, source) : source, destination, resources().uniformBuffer, uniformRange.offset);
+     }
+     break;
+   }
+diff --git a/lib/gfx/frame_packet.hpp b/lib/gfx/frame_packet.hpp
+index 1318eff..cdc7237 100644
+--- a/lib/gfx/frame_packet.hpp
++++ b/lib/gfx/frame_packet.hpp
+@@ -186,6 +186,8 @@ struct ResampleTask {
+   webgpu::TextureWithSampler source;
+   webgpu::TextureWithSampler destination;
+   Range uniformRange;
++  /** Set for the picture of the window, whose edges are smoothed first when that is on. */
++  bool primary = false;
+ };
+ 
+ enum class FrameOpType : uint8_t {
+diff --git a/lib/gfx/present_target.cpp b/lib/gfx/present_target.cpp
+index 672fb8f..292bab8 100644
+--- a/lib/gfx/present_target.cpp
++++ b/lib/gfx/present_target.cpp
+@@ -3,6 +3,7 @@
+ #include "efb.hpp"
+ #include "frame.hpp"
+ #include "render_worker.hpp"
++#include "../webgpu/finish.hpp"
+ #include "../webgpu/gpu_prof.hpp"
+ #include "../internal.hpp"
+ #include "../window.hpp"
+@@ -401,6 +402,11 @@ void submit(const Request& request) {
+       .colorAttachments = &attachment,
+       .timestampWrites = webgpu::gpu_prof::pass_writes("Present blit"),
+   };
++  const auto bindGroup =
++      request.rmlBindGroup && !request.rmlOverlay
++          ? request.rmlBindGroup
++          : webgpu::create_copy_bind_group(request.primary ? webgpu::sharpen_and_correct(encoder, request.source)
++                                                           : request.source);
+   auto pass = encoder.BeginRenderPass(&passDesc);
+   const auto& viewport = request.viewport;
+   pass.SetViewport(viewport.left, viewport.top, viewport.width, viewport.height, 0.f, 1.f);
+@@ -410,8 +416,7 @@ void submit(const Request& request) {
+                       scissor_coord(std::ceil(viewport.top + viewport.height), height) - y);
+ 
+   pass.SetPipeline(webgpu::copy_pipeline(snapshot.format));
+-  pass.SetBindGroup(0, request.rmlBindGroup && !request.rmlOverlay ? request.rmlBindGroup
+-                                                                   : webgpu::create_copy_bind_group(request.source));
++  pass.SetBindGroup(0, bindGroup);
+   pass.Draw(3);
+   if (request.rmlBindGroup && request.rmlOverlay) {
+     pass.SetPipeline(webgpu::copy_pipeline(snapshot.format, true));
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index ec53ebd..e142198 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -650,7 +650,7 @@ const webgpu::TextureWithSampler& acquire_xfb(uint32_t width, uint32_t height, w
+ }
+ 
+ present::Request record_present(present::TargetSnapshot target, webgpu::TextureWithSampler source,
+-                                bool resample = true) {
++                                bool resample = true, bool primary = false) {
+   auto& frame = current_frame_packet();
+   const auto viewport = webgpu::calculate_present_viewport(target.size.native_fb_width, target.size.native_fb_height,
+                                                            source.size.width, source.size.height);
+@@ -686,6 +686,7 @@ present::Request record_present(present::TargetSnapshot target, webgpu::TextureW
+       .source = std::move(source),
+       .destination = destination,
+       .uniformRange = uniform,
++      .primary = primary,
+   });
+   const auto opIndex = static_cast<uint32_t>(frame.ops.size());
+   frame.ops.emplace_back(capture_frame_op(frame, FrameOpType::Resample, taskIndex));
+@@ -790,7 +791,7 @@ void record_xfb_present(imgui::DrawData drawData, wgpu::BindGroup rmlBindGroup,
+   }
+ 
+   const bool resample = !rmlBindGroup || rmlOverlay;
+-  auto request = record_present(efb.xfb, xfb_present_source(), resample);
++  auto request = record_present(efb.xfb, xfb_present_source(), resample, true);
+   request.primary = true;
+   request.imguiDrawData = std::move(drawData);
+   request.rmlBindGroup = std::move(rmlBindGroup);
 diff --git a/lib/webgpu/finish.cpp b/lib/webgpu/finish.cpp
 new file mode 100644
-index 0000000..999b7dc
+index 0000000..19a6d7e
 --- /dev/null
 +++ b/lib/webgpu/finish.cpp
 @@ -0,0 +1,343 @@
@@ -306,7 +397,7 @@ index 0000000..999b7dc
 +  const auto module = g_device.CreateShaderModule(&moduleDescriptor);
 +  const auto make_pipeline = [&](const char* label, const char* entryPoint) {
 +    const wgpu::ColorTargetState target{
-+        .format = g_graphicsConfig.surfaceConfiguration.format,
++        .format = g_efbFormat,
 +        .writeMask = wgpu::ColorWriteMask::All,
 +    };
 +    const wgpu::FragmentState fragment{
@@ -440,7 +531,7 @@ index 0000000..55a73c9
 +
 +} // namespace aurora::webgpu
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 5299285..d061730 100644
+index 459e412..1d9b3d0 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
 @@ -1,5 +1,7 @@
@@ -451,20 +542,11 @@ index 5299285..d061730 100644
  #include <algorithm>
  #include <atomic>
  #include <array>
-@@ -674,7 +676,7 @@ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source) {
- }
- 
- const TextureWithSampler& resample_present_source(const wgpu::CommandEncoder& encoder, const Viewport& viewport) {
--  const auto& source = present_source();
-+  const auto& source = smooth_edges(encoder, present_source());
-   const uint32_t width = viewport_extent(viewport.width);
-   const uint32_t height = viewport_extent(viewport.height);
-   if (!g_resampledFrameBuffer.view || g_resampledFrameBuffer.size.width != width ||
-@@ -1100,6 +1102,7 @@ void shutdown() {
+@@ -1042,6 +1044,7 @@ void shutdown() {
+   g_CopyPipelines.clear();
    g_ResampleBindGroupLayout = {};
    g_ResamplePipeline = {};
-   g_ResampleUniformBuffer = {};
 +  shutdown_picture_finish();
-   g_resampledFrameBuffer = {};
    g_frameBuffer = {};
    g_frameBufferResolved = {};
+   g_displayedRows = {};

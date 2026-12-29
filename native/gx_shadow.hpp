@@ -11,6 +11,37 @@
 
 namespace gx_shadow {
 
+/** The subcommands of Aurora's command stream that parse reads; gx_hooks.cpp checks them against Aurora's header. */
+enum AuroraCommand : uint16_t {
+    kAuroraLoadViewportRender = 0x01,
+    kAuroraLoadScissorRender = 0x02,
+    kAuroraLoadProjectionFull = 0x03,
+    kAuroraLoadArrayBase = 0x10,
+    kAuroraDebugGroupPush = 0x20,
+    kAuroraDebugGroupPop = 0x21,
+    kAuroraDebugMarkerInsert = 0x22,
+    kAuroraLoadTexObj = 0x30,
+    kAuroraLoadTlut = 0x31,
+    kAuroraDestroyTexObj = 0x32,
+    kAuroraDestroyTlut = 0x33,
+    kAuroraDestroyCopyTex = 0x34,
+    kAuroraLoadCopySrc = 0x35,
+    kAuroraLoadCopyDst = 0x36,
+    kAuroraLoadCopyDest = 0x37,
+    kAuroraSetTexImgPtr = 0x38,
+    kAuroraBeginOffscreen = 0x39,
+    kAuroraEndOffscreen = 0x3A,
+    kAuroraLoadDispCopySrc = 0x3B,
+    kAuroraDrawSized = 0x40,
+    kAuroraDrawIndexed = 0x41,
+    kAuroraSetDrawsBlocking = 0x42,
+    kAuroraReadbackCapturePeeks = 0x50,
+    kAuroraReadbackCaptureCopies = 0x51,
+    kAuroraClear = 0x52,
+    kAuroraLoadCopyPart = 0x60,
+    kAuroraSetPolygonOffset = 0x1000,
+};
+
 /** Returns guest memory for a physical range, or nullptr. */
 using ResolveFn = const uint8_t* (*)(uint32_t physical, uint32_t size);
 

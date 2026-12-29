@@ -14,7 +14,7 @@ index 0177d18..bbb36c2 100644
  bool retail_texture_has_mips(const GXTexObj_& obj) noexcept {
    switch (GXTexObj_::get_bits(obj.mode0, 3, 5)) {
 diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
-index f18efa9..a010a46 100644
+index 8d72872..aa66fbf 100644
 --- a/lib/gx/regs.cpp
 +++ b/lib/gx/regs.cpp
 @@ -68,7 +68,7 @@ GXPixelFmt decode_pixel_fmt(u32 peCtrl, u32 cmode1) noexcept {

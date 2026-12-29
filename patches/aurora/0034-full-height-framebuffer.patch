@@ -1,20 +1,20 @@
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index bbc137f..46f5229 100644
+index aa7f198..aaafa1c 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -305,6 +305,7 @@ void end_frame() noexcept {
-       }
-     }
- 
-+    webgpu::copy_displayed_rows(encoder);
-     const bool canPresent = currentTexture && currentView;
-     if (canPresent) {
-       wgpu::BindGroup presentBindGroup;
+@@ -286,6 +286,7 @@ void end_frame() noexcept {
+   gx::fifo::end_frame();
+   gx::texture::end_frame();
+   gfx::finish();
++  gfx::detail::record_displayed_rows();
+   imgui::DrawData drawData;
+   if (g_imguiFrame) {
+     drawData = imgui::freeze();
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index a4c52bd..4f0a53f 100644
+index 1dc9123..a7d6bf2 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -18,16 +18,14 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
+@@ -19,16 +19,14 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
      return {logicalWidth, logicalHeight};
    }
  
@@ -37,13 +37,13 @@ index a4c52bd..4f0a53f 100644
  }
  
 diff --git a/lib/dolphin/vi/vi.cpp b/lib/dolphin/vi/vi.cpp
-index 73139fb..dfcfb87 100644
+index 9d3d8c5..c3a0a56 100644
 --- a/lib/dolphin/vi/vi.cpp
 +++ b/lib/dolphin/vi/vi.cpp
-@@ -31,6 +31,11 @@ void configure(const GXRenderModeObj* rm) noexcept {
- Vec2<uint32_t> configured_fb_size() noexcept {
-   return render_mode_size();
+@@ -29,6 +29,11 @@ void configure(const GXRenderModeObj* rm) noexcept {
  }
+ 
+ Vec2<uint32_t> configured_fb_size() noexcept { return render_mode_size(); }
 +
 +Vec2<uint32_t> efb_size() noexcept {
 +  const auto size = render_mode_size();
@@ -82,44 +82,51 @@ index a711c3f..36320d3 100644
 +/** Returns the size of the embedded framebuffer: the configured width and at least EfbRows rows. */
 +Vec2<uint32_t> efb_size() noexcept;
  } // namespace aurora::vi
-diff --git a/lib/gfx/depth_peek.cpp b/lib/gfx/depth_peek.cpp
-index 08f7743..d50c636 100644
---- a/lib/gfx/depth_peek.cpp
-+++ b/lib/gfx/depth_peek.cpp
-@@ -211,14 +211,16 @@ Params make_params(wgpu::Extent3D sourceSize, Vec2<uint32_t> dstSize) noexcept {
-     return params;
-   }
+diff --git a/lib/gfx/efb.cpp b/lib/gfx/efb.cpp
+index 01ef255..c8681f4 100644
+--- a/lib/gfx/efb.cpp
++++ b/lib/gfx/efb.cpp
+@@ -175,6 +175,7 @@ State capture_state() {
+       .size = applied_size(),
+       .color = webgpu::g_frameBuffer,
+       .resolvedColor = webgpu::g_frameBufferResolved,
++      .displayedRows = webgpu::g_displayedRows,
+       .depth = webgpu::g_depthBuffer,
+       .normal = webgpu::g_normalBuffer,
+       .layout = scene_render_target_layout(),
+diff --git a/lib/gfx/efb.hpp b/lib/gfx/efb.hpp
+index 84a501b..1a441af 100644
+--- a/lib/gfx/efb.hpp
++++ b/lib/gfx/efb.hpp
+@@ -8,14 +8,22 @@ struct State {
+   AuroraWindowSize size{};
+   webgpu::TextureWithSampler color;
+   webgpu::TextureWithSampler resolvedColor;
++  /** The shown rows of a framebuffer that has more; empty otherwise. */
++  webgpu::TextureWithSampler displayedRows;
+   webgpu::TextureWithSampler depth;
+   webgpu::TextureWithSampler normal;
+   RenderTargetLayout layout;
+   present::TargetSnapshot xfb;
  
--  const auto logicalSize = vi::configured_fb_size();
--  if (logicalSize.x == 0 || logicalSize.y == 0 || sourceSize.width == 0 || sourceSize.height == 0) {
-+  const auto logicalSize = vi::efb_size();
-+  const uint32_t shownRows = vi::configured_fb_size().y;
-+  if (logicalSize.x == 0 || shownRows == 0 || sourceSize.width == 0 || sourceSize.height == 0) {
-     return params;
+-  const webgpu::TextureWithSampler& present_source() const noexcept {
++  /** Returns the whole framebuffer with one sample per pixel. */
++  const webgpu::TextureWithSampler& single_sampled() const noexcept {
+     return layout.sampleCount > 1 ? resolvedColor : color;
    }
++
++  /** Returns the texture that is shown: the framebuffer, or its shown rows once record_displayed_rows has run. */
++  const webgpu::TextureWithSampler& present_source() const noexcept {
++    return displayedRows.texture ? displayedRows : single_sampled();
++  }
+ };
  
-   const bool stretch = gx::g_gxState.viewportPolicy == AURORA_VIEWPORT_STRETCH;
-   const float scaleX = static_cast<float>(sourceSize.width) / static_cast<float>(logicalSize.x);
--  const float scaleY = static_cast<float>(sourceSize.height) / static_cast<float>(logicalSize.y);
-+  const auto displayRows = static_cast<float>(vi::displayed_rows(sourceSize.height, shownRows));
-+  const float scaleY = displayRows / static_cast<float>(shownRows);
-   const float scale = std::min(scaleX, scaleY);
-   params.scaleX = stretch ? scaleX : scale;
-   params.scaleY = stretch ? scaleY : scale;
-@@ -357,7 +359,7 @@ void encode_frame_snapshot(const wgpu::CommandEncoder& cmd, const wgpu::TextureV
-     g_nextSnapshotTime = now + SnapshotInterval;
-   }
- 
--  const auto dstSize = vi::configured_fb_size();
-+  const auto dstSize = vi::efb_size();
-   if (!depthView || dstSize.x == 0 || dstSize.y == 0 || sourceSize.width == 0 || sourceSize.height == 0) {
-     return;
-   }
+ void initialize(const AuroraSurfaceDesc& desc);
 diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
-index 7208b7d..6292c75 100644
+index 2f183c8..d88cc97 100644
 --- a/lib/gfx/recording.cpp
 +++ b/lib/gfx/recording.cpp
-@@ -11,6 +11,7 @@
+@@ -12,6 +12,7 @@
  #include "tex_copy_conv.hpp"
  #include "tex_palette_conv.hpp"
  #include "texture.hpp"
@@ -127,7 +134,22 @@ index 7208b7d..6292c75 100644
  #include "../gx/command_processor.hpp"
  #include "../gx/fifo.hpp"
  #include "../gx/gx.hpp"
-@@ -969,7 +970,7 @@ Vec2<uint32_t> get_render_target_size() noexcept {
+@@ -764,6 +765,14 @@ void begin_recording(FramePacket& packet, size_t frameSlot) {
+   push_command(CommandType::SetScissor, Command::Data{.setScissor = g_recorder.cachedScissor});
+ }
+ 
++void record_displayed_rows() {
++  const auto& efb = current_frame_packet().efb;
++  if (efb.displayedRows.texture) {
++    queue_texture_copy({.texture = efb.single_sampled().texture}, {.texture = efb.displayedRows.texture},
++                       efb.displayedRows.size);
++  }
++}
++
+ webgpu::TextureWithSampler xfb_present_source() {
+   return g_xfb.view ? g_xfb : current_frame_packet().efb.present_source();
+ }
+@@ -1100,7 +1109,7 @@ Vec2<uint32_t> get_render_target_size() noexcept {
      return {size.width, size.height};
    }
    const auto windowSize = window::get_window_size();
@@ -136,11 +158,24 @@ index 7208b7d..6292c75 100644
  }
  
  void set_viewport(const Viewport& cmd) noexcept {
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index 2a89951..68ab716 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -19,6 +19,8 @@ struct RecordedFrame {
+ void begin_recording(FramePacket& packet, size_t frameSlot);
+ void prepare_recording();
+ webgpu::TextureWithSampler xfb_present_source();
++/** Copies the shown rows out of a framebuffer that has more; the present and the readbacks read the copy. */
++void record_displayed_rows();
+ void record_xfb_present(imgui::DrawData drawData, wgpu::BindGroup rmlBindGroup, bool rmlOverlay);
+ /** Closes the recorded packet; the last one of a frame also ends the frame's debug groups. */
+ RecordedFrame end_recording(bool endOfFrame);
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index 8ae92f7..7a15b83 100644
+index f544733..15dcde5 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
-@@ -241,7 +241,20 @@ void update() noexcept {
+@@ -237,7 +237,20 @@ void update() noexcept {
  }
  
  Vec2<uint32_t> logical_fb_size() noexcept {
@@ -162,7 +197,7 @@ index 8ae92f7..7a15b83 100644
  }
  
  gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept {
-@@ -249,14 +262,10 @@ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcep
+@@ -245,14 +258,10 @@ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcep
      return logicalViewport;
    }
  
@@ -179,7 +214,7 @@ index 8ae92f7..7a15b83 100644
    return {
        .left = logicalViewport.left * scaleX,
        .top = logicalViewport.top * scaleY,
-@@ -272,26 +281,21 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
+@@ -268,26 +277,21 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
      return logicalScissor;
    }
  
@@ -214,7 +249,7 @@ index 8ae92f7..7a15b83 100644
    return {
        .x = mappedLeft,
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index 152c97b..bb15810 100644
+index 9a1f0b8..4e6c37f 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
 @@ -7,6 +7,7 @@
@@ -225,7 +260,7 @@ index 152c97b..bb15810 100644
  #include <type_traits>
  #include <cstring>
  #include <bitset>
-@@ -453,6 +454,14 @@ void evict_copy_texture(const void* dest) noexcept;
+@@ -455,6 +456,14 @@ void evict_copy_texture(const void* dest) noexcept;
  void evict_texture_object(u32 texObjId) noexcept;
  void evict_tlut_object(u32 tlutObjId) noexcept;
  Vec2<uint32_t> logical_fb_size() noexcept;
@@ -240,75 +275,84 @@ index 152c97b..bb15810 100644
  gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept;
  gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept;
  void set_logical_viewport(const gfx::Viewport& viewport) noexcept;
+diff --git a/lib/gx/readback.cpp b/lib/gx/readback.cpp
+index ec815cf..2f45ac4 100644
+--- a/lib/gx/readback.cpp
++++ b/lib/gx/readback.cpp
+@@ -91,7 +91,7 @@ GXBool capture_peeks(AuroraReadbackStream stream, const AuroraReadbackPeekReques
+   if (!validate_capture(stream, requests, count)) {
+     return GX_FALSE;
+   }
+-  const auto logical = vi::configured_fb_size();
++  const auto logical = vi::efb_size();
+   for (u32 i = 0; i < count; ++i) {
+     const auto& request = requests[i];
+     if (request.kind != AURORA_READBACK_PEEK_Z && request.kind != AURORA_READBACK_PEEK_ARGB) {
+@@ -210,7 +210,7 @@ void handle_capture_peeks(ByteReader& reader, bool record) {
+     fail("EFB capture inside an offscreen framebuffer is unsupported");
+     return;
+   }
+-  const auto logical = vi::configured_fb_size();
++  const auto logical = vi::efb_size();
+   if (logical.x == 0 || logical.y == 0 || capture.width == 0 || capture.height == 0) {
+     fail("EFB size is unknown");
+     return;
+@@ -220,13 +220,14 @@ void handle_capture_peeks(ByteReader& reader, bool record) {
+     return;
+   }
+   const bool native = g_gxState.viewportPolicy == AURORA_VIEWPORT_NATIVE;
++  const uint32_t shownRows = vi::configured_fb_size().y;
+   const EfbGatherParams params{
+       .jobCount = header.count,
+       .totalWords = header.count,
+       .scaleNumX = native ? 1 : capture.width,
+       .scaleDenX = native ? 1 : logical.x,
+-      .scaleNumY = native ? 1 : capture.height,
+-      .scaleDenY = native ? 1 : logical.y,
++      .scaleNumY = native ? 1 : vi::displayed_rows(capture.height, shownRows),
++      .scaleDenY = native ? 1 : shownRows,
+       .targetWidth = capture.width,
+       .targetHeight = capture.height,
+   };
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index cb1204e..9d5dba6 100644
+index 46efeb7..a1af12d 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -17,6 +17,7 @@
+@@ -18,6 +18,7 @@
  #include <magic_enum.hpp>
  #include <webgpu/webgpu_cpp.h>
  
 +#include "../dolphin/vi/vi_internal.hpp"
  #include "../gx/gx.hpp"
+ #include "../gfx/efb.hpp"
  #include "../gfx/frame.hpp"
- #include "../gfx/recording.hpp"
-@@ -40,6 +41,7 @@ wgpu::BackendType g_backendType;
+@@ -43,6 +44,7 @@ wgpu::BackendType g_backendType;
  GraphicsConfig g_graphicsConfig;
  TextureWithSampler g_frameBuffer;
  TextureWithSampler g_frameBufferResolved;
-+static TextureWithSampler g_displayedRows;
++TextureWithSampler g_displayedRows;
  TextureWithSampler g_depthBuffer;
  TextureWithSampler g_normalBuffer;
  
-@@ -309,10 +311,23 @@ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool m
-   };
- }
- 
--const TextureWithSampler& present_source() noexcept {
-+static const TextureWithSampler& single_sampled_frame_buffer() noexcept {
-   return g_graphicsConfig.msaaSamples > 1 ? g_frameBufferResolved : g_frameBuffer;
- }
- 
-+const TextureWithSampler& present_source() noexcept {
-+  return g_displayedRows.texture ? g_displayedRows : single_sampled_frame_buffer();
-+}
-+
-+void copy_displayed_rows(const wgpu::CommandEncoder& encoder) {
-+  if (!g_displayedRows.texture) {
-+    return;
-+  }
-+  const wgpu::TexelCopyTextureInfo source{.texture = single_sampled_frame_buffer().texture};
-+  const wgpu::TexelCopyTextureInfo target{.texture = g_displayedRows.texture};
-+  encoder.CopyTextureToTexture(&source, &target, &g_displayedRows.size);
-+}
-+
- void set_resampler(AuroraSampler sampler) noexcept {
-   switch (sampler) {
-   case SAMPLER_AREA:
-@@ -1094,6 +1109,7 @@ void shutdown() {
-   g_resampledFrameBuffer = {};
+@@ -1048,6 +1050,7 @@ void shutdown() {
+   g_ResamplePipeline = {};
    g_frameBuffer = {};
    g_frameBufferResolved = {};
 +  g_displayedRows = {};
    g_depthBuffer = {};
    g_normalBuffer = {};
    g_graphicsConfig.normalBuffer = false;
-@@ -1118,9 +1134,11 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
-   if (!g_surface || !g_device || width == 0 || height == 0 || nativeHeight == 0 || nativeWidth == 0) {
-     return;
-   }
+@@ -1059,16 +1062,20 @@ void shutdown() {
+ }
+ 
+ void resize_efb(uint32_t width, uint32_t height) {
 +  const uint32_t targetHeight = vi::target_rows(height, vi::configured_fb_size().y);
-   const bool sizeChanged = g_graphicsConfig.surfaceConfiguration.width != nativeWidth ||
-                            g_graphicsConfig.surfaceConfiguration.height != nativeHeight ||
--                           g_frameBuffer.size.width != width || g_frameBuffer.size.height != height;
-+                           g_frameBuffer.size.width != width || g_frameBuffer.size.height != targetHeight ||
-+                           present_source().size.height != height;
-   if (!force && !sizeChanged) {
++  const uint32_t shownHeight = g_displayedRows.texture ? g_displayedRows.size.height : g_frameBuffer.size.height;
+   if (!g_device || !width || !height ||
+-      (g_frameBuffer.size.width == width && g_frameBuffer.size.height == height && g_frameBuffer.view)) {
++      (g_frameBuffer.size.width == width && g_frameBuffer.size.height == targetHeight && shownHeight == height &&
++       g_frameBuffer.view)) {
      return;
-   }
-@@ -1132,12 +1150,13 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
-     window::SurfaceLock surfaceLock;
-     g_surface.Configure(&surfaceConfiguration);
    }
 -  g_frameBuffer = create_render_texture(width, height, true);
 -  g_frameBufferResolved = create_render_texture(width, height, false);
@@ -321,38 +365,81 @@ index cb1204e..9d5dba6 100644
 +    g_normalBuffer = create_normal_texture(width, targetHeight);
    }
 +  g_displayedRows = targetHeight > height ? create_render_texture(width, height, false) : TextureWithSampler{};
-   g_CopyBindGroup = create_copy_bind_group(present_source());
  }
+ } // namespace aurora::webgpu
  
 diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
-index a1ce5c0..9a5b63a 100644
+index 62d4040..edbf51d 100644
 --- a/lib/webgpu/gpu.hpp
 +++ b/lib/webgpu/gpu.hpp
-@@ -69,7 +69,10 @@ bool refresh_surface(bool recreate = true);
- void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight, bool force = false);
+@@ -50,6 +50,8 @@ extern wgpu::BackendType g_backendType;
+ extern GraphicsConfig g_graphicsConfig;
+ extern TextureWithSampler g_frameBuffer;
+ extern TextureWithSampler g_frameBufferResolved;
++/** The shown rows of a framebuffer that has more, copied out of it at the end of a frame; empty otherwise. */
++extern TextureWithSampler g_displayedRows;
+ extern TextureWithSampler g_depthBuffer;
+ extern TextureWithSampler g_normalBuffer;
+ extern wgpu::Instance g_instance;
+@@ -62,6 +64,7 @@ extern bool g_dualSourceBlendingSupported;
+ 
+ bool initialize(AuroraBackend backend, bool allowCpu);
+ void shutdown();
++/** Fits the framebuffer to a shown picture of width x height; the rows that are not shown follow below it. */
+ void resize_efb(uint32_t width, uint32_t height);
  TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool multisampled);
  bool enable_normal_buffer();
-+/** Returns the texture that is shown: the framebuffer, or its displayed rows once copy_displayed_rows has run. */
- const TextureWithSampler& present_source() noexcept;
-+/** Copies the displayed rows out of a framebuffer that has more; the present and the readbacks read the copy. */
-+void copy_displayed_rows(const wgpu::CommandEncoder& encoder);
- wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source);
- void set_resampler(AuroraSampler sampler) noexcept;
- AuroraSampler get_resampler() noexcept;
+diff --git a/tests/gfx_readback_test.cpp b/tests/gfx_readback_test.cpp
+index 30a2e55..951f87e 100644
+--- a/tests/gfx_readback_test.cpp
++++ b/tests/gfx_readback_test.cpp
+@@ -15,6 +15,7 @@
+ #include "gx/readback.hpp"
+ #include "gx/texture.hpp"
+ #include "webgpu/gpu.hpp"
++#include "dolphin/vi/vi_internal.hpp"
+ 
+ #include <dolphin/gx.h>
+ 
+@@ -283,6 +284,7 @@ constexpr auto ColorFormat = wgpu::TextureFormat::RGBA8Unorm;
+ constexpr auto DepthFormat = wgpu::TextureFormat::Depth32Float;
+ constexpr uint32_t EfbWidth = 640;
+ constexpr uint32_t EfbHeight = 480;
++constexpr uint32_t TargetRows = vi::target_rows(EfbHeight, EfbHeight);
+ 
+ webgpu::TextureWithSampler create_target(wgpu::TextureFormat format, wgpu::TextureUsage usage, uint32_t width,
+                                          uint32_t height, const char* label) {
+@@ -355,10 +357,14 @@ protected:
+     webgpu::g_frameBuffer = create_target(ColorFormat,
+                                           wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding |
+                                               wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst,
+-                                          EfbWidth, EfbHeight, "Test EFB");
++                                          EfbWidth, TargetRows, "Test EFB");
++    webgpu::g_displayedRows = create_target(ColorFormat,
++                                            wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopySrc |
++                                                wgpu::TextureUsage::CopyDst,
++                                            EfbWidth, EfbHeight, "Test EFB displayed rows");
+     webgpu::g_depthBuffer =
+         create_target(DepthFormat, wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding, EfbWidth,
+-                      EfbHeight, "Test EFB Depth");
++                      TargetRows, "Test EFB Depth");
+     static const std::string cachePath = ::testing::TempDir();
+     g_config.cachePath = cachePath.c_str();
+     g_config.userPath = cachePath.c_str();
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index 1fbd3c1..7cd02f6 100644
+index b76fc9c..26eb9c0 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -7,6 +7,8 @@
- #include "gx_test_common.hpp"
+@@ -8,6 +8,8 @@
  #include "__gx.h"
+ #include "gx/regs.hpp"
  
 +#include "../lib/dolphin/vi/vi_internal.hpp"
 +
  #include <algorithm>
  #include <atomic>
  #include <bit>
-@@ -3931,3 +3933,34 @@ TEST_F(GXFifoTest, StreamedFifo_VariableAuroraCommandsWaitForTheirBytes) {
+@@ -4041,3 +4043,34 @@ TEST_F(GXFifoTest, StreamedFifo_VariableAuroraCommandsWaitForTheirBytes) {
    EXPECT_EQ(aurora::gx::fifo::process_stream(unknown, 2).bytesProcessed, 0u);
    EXPECT_EQ(aurora::gx::fifo::process_stream(unknown, sizeof(unknown)).bytesProcessed, sizeof(unknown));
  }
@@ -387,8 +474,38 @@ index 1fbd3c1..7cd02f6 100644
 +    }
 +  }
 +}
+diff --git a/tests/gx_readback_test.cpp b/tests/gx_readback_test.cpp
+index 9e3bc8e..c2ca0e3 100644
+--- a/tests/gx_readback_test.cpp
++++ b/tests/gx_readback_test.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "gfx/readback/copy_layout.hpp"
+ #include "gfx/recording.hpp"
++#include "dolphin/vi/vi_internal.hpp"
+ #include "gx/readback.hpp"
+ 
+ #include <dolphin/gx/GXAurora.h>
+@@ -69,7 +70,7 @@ protected:
+   void SetUp() override {
+     GXFifoTest::SetUp();
+     rb::set_supported(true);
+-    stub::readbackCapture = {.active = true, .width = 640, .height = 480};
++    stub::readbackCapture = {.active = true, .width = 640, .height = vi::target_rows(480, 480)};
+     stub::readbackJobs.clear();
+     stub::readbackJobEfb.clear();
+     stub::readbackJobCopies.clear();
+@@ -336,7 +337,7 @@ TEST_F(AuroraReadbackTest, StoredAlphaWithoutAlphaFormatIsUnsupported) {
+ 
+ TEST_F(AuroraReadbackTest, UpscaledTargetMapsLogicalSampleCenters) {
+   stub::readbackCapture.width = 1920;
+-  stub::readbackCapture.height = 1440;
++  stub::readbackCapture.height = vi::target_rows(1440, 480);
+   capture_and_complete({z(0, 639, 479), z(1, 0, 0)});
+   u32 value = 0;
+   ASSERT_TRUE(read(0, value));
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 1076f4d..94522dc 100644
+index c1fa9f7..f5f4609 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
 @@ -65,6 +65,7 @@ void set_viewport_policy(AuroraViewportPolicy policy) noexcept {}
@@ -399,7 +516,7 @@ index 1076f4d..94522dc 100644
  void configure(const GXRenderModeObj*) noexcept {}
  } // namespace aurora::vi
  
-@@ -101,6 +102,7 @@ void evict_copy_texture(const void* dest) noexcept {
+@@ -106,6 +107,7 @@ void evict_copy_texture(const void* dest) noexcept {
  }
  void shutdown() noexcept {}
  Vec2<uint32_t> logical_fb_size() noexcept { return {640, 480}; }

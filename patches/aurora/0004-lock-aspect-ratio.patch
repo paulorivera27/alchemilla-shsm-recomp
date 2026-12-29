@@ -1,27 +1,144 @@
 diff --git a/lib/dolphin/vi/vi.cpp b/lib/dolphin/vi/vi.cpp
-index 4c8dddc..73139fb 100644
+index 2f74fa1..9d3d8c5 100644
 --- a/lib/dolphin/vi/vi.cpp
 +++ b/lib/dolphin/vi/vi.cpp
-@@ -52,4 +52,6 @@ void VISetWindowSize(uint32_t width, uint32_t height) { aurora::window::set_wind
+@@ -50,4 +50,6 @@ void VISetWindowSize(uint32_t width, uint32_t height) { aurora::window::set_wind
  void VISetWindowPosition(uint32_t x, uint32_t y) { aurora::window::set_window_position(x, y); }
  void VICenterWindow() { aurora::window::center_window(); }
  void VISetFrameBufferScale(float scale) { aurora::window::set_frame_buffer_scale(scale); }
 +void VILockAspectRatio(int width, int height) { aurora::window::set_frame_buffer_aspect_lock(width, height); }
 +void VIUnlockAspectRatio() { aurora::window::set_frame_buffer_aspect_lock(0, 0); }
  }
+diff --git a/lib/gfx/efb.cpp b/lib/gfx/efb.cpp
+index 6764311..4142f8d 100644
+--- a/lib/gfx/efb.cpp
++++ b/lib/gfx/efb.cpp
+@@ -16,6 +16,7 @@ AuroraWindowSize g_displaySize{};
+ std::optional<State> g_applied;
+ float g_scale = 0.f;
+ bool g_aspectFit = false;
++float g_aspectLock = 0.f;
+ 
+ uint32_t extent(double value) {
+   return static_cast<uint32_t>(std::clamp(std::round(value), 1.0, static_cast<double>(UINT32_MAX)));
+@@ -35,7 +36,7 @@ AuroraWindowSize display_size(uint32_t width, uint32_t height, float scale) {
+ } // namespace
+ 
+ AuroraWindowSize calculate_size(AuroraWindowSize size, uint32_t baseWidth, uint32_t baseHeight,
+-                                float frameBufferScale, bool aspectFit) noexcept {
++                                float frameBufferScale, bool aspectFit, float aspectLock) noexcept {
+   baseWidth = std::max(1u, baseWidth);
+   baseHeight = std::max(1u, baseHeight);
+   if (!std::isfinite(size.scale) || size.scale <= 0.f) {
+@@ -52,11 +53,13 @@ AuroraWindowSize calculate_size(AuroraWindowSize size, uint32_t baseWidth, uint3
+   }
+   const double baseAspect = static_cast<double>(baseWidth) / baseHeight;
+   const double nativeAspect = static_cast<double>(nativeWidth) / nativeHeight;
++  const bool fit = aspectFit || aspectLock > 0.f;
++  const double fitAspect = aspectLock > 0.f ? static_cast<double>(aspectLock) : baseAspect;
+ 
+   if (std::isfinite(frameBufferScale) && frameBufferScale > 0.f) {
+     size.fb_width = extent(baseWidth * static_cast<double>(frameBufferScale));
+     size.fb_height = extent(baseHeight * static_cast<double>(frameBufferScale));
+-    if (!aspectFit) {
++    if (!fit) {
+       if (nativeAspect >= baseAspect) {
+         size.fb_width = extent(size.fb_height * nativeAspect);
+       } else {
+@@ -66,11 +69,11 @@ AuroraWindowSize calculate_size(AuroraWindowSize size, uint32_t baseWidth, uint3
+   } else {
+     size.fb_width = nativeWidth;
+     size.fb_height = nativeHeight;
+-    if (aspectFit) {
+-      if (nativeAspect > baseAspect) {
+-        size.fb_width = extent(nativeHeight * baseAspect);
++    if (fit) {
++      if (nativeAspect > fitAspect) {
++        size.fb_width = extent(nativeHeight * fitAspect);
+       } else {
+-        size.fb_height = extent(nativeWidth / baseAspect);
++        size.fb_height = extent(nativeWidth / fitAspect);
+       }
+     }
+   }
+@@ -84,6 +87,7 @@ void initialize(const AuroraSurfaceDesc& desc) {
+   g_applied.reset();
+   g_scale = 0.f;
+   g_aspectFit = false;
++  g_aspectLock = 0.f;
+ }
+ 
+ void shutdown() {
+@@ -117,10 +121,20 @@ bool set_aspect_fit(bool fit) {
+   return true;
+ }
+ 
++bool set_aspect_lock(float aspect) {
++  std::lock_guard lock{g_configMutex};
++  if (g_aspectLock == aspect) {
++    return false;
++  }
++
++  g_aspectLock = aspect;
++  return true;
++}
++
+ AuroraWindowSize resolve_size(AuroraWindowSize size) {
+   const auto [baseWidth, baseHeight] = vi::configured_fb_size();
+   std::lock_guard lock{g_configMutex};
+-  return calculate_size(size, baseWidth, baseHeight, g_scale, g_aspectFit);
++  return calculate_size(size, baseWidth, baseHeight, g_scale, g_aspectFit, g_aspectLock);
+ }
+ 
+ AuroraWindowSize pending_size() {
+@@ -137,7 +151,7 @@ AuroraWindowSize pending_size() {
+     }
+   }
+ 
+-  return calculate_size(size, baseWidth, baseHeight, g_scale, g_aspectFit);
++  return calculate_size(size, baseWidth, baseHeight, g_scale, g_aspectFit, g_aspectLock);
+ }
+ 
+ AuroraWindowSize applied_size() {
+@@ -177,7 +191,7 @@ State prepare_frame(bool commit) {
+         size.native_fb_height = baseHeight;
+       }
+     }
+-    size = calculate_size(size, baseWidth, baseHeight, g_scale, g_aspectFit);
++    size = calculate_size(size, baseWidth, baseHeight, g_scale, g_aspectFit, g_aspectLock);
+   }
+ 
+   webgpu::resize_efb(size.fb_width, size.fb_height);
+diff --git a/lib/gfx/efb.hpp b/lib/gfx/efb.hpp
+index 98f4951..1014dd4 100644
+--- a/lib/gfx/efb.hpp
++++ b/lib/gfx/efb.hpp
+@@ -28,9 +28,11 @@ AuroraWindowSize applied_size();
+ AuroraWindowSize pending_size();
+ AuroraWindowSize resolve_size(AuroraWindowSize size);
+ AuroraWindowSize calculate_size(AuroraWindowSize size, uint32_t baseWidth, uint32_t baseHeight,
+-                                float frameBufferScale, bool aspectFit) noexcept;
++                                float frameBufferScale, bool aspectFit, float aspectLock = 0.f) noexcept;
+ void set_display_size(uint32_t width, uint32_t height, float scale);
+ bool set_scale(float scale);
+ bool set_aspect_fit(bool fit);
++/** Sets the aspect ratio the picture is fitted to instead of the render mode's; 0 for none. */
++bool set_aspect_lock(float aspect);
+ 
+ } // namespace aurora::gfx::efb
 diff --git a/lib/window.cpp b/lib/window.cpp
-index cf84de3..7d0aa3e 100644
+index 8ff7027..321c50f 100644
 --- a/lib/window.cpp
 +++ b/lib/window.cpp
-@@ -47,6 +47,7 @@ SDL_Window* g_window;
- SDL_Renderer* g_renderer;
+@@ -55,6 +55,7 @@ SDL_Renderer* g_renderer;
+ #ifndef AURORA_ENABLE_GX
  float g_frameBufferScale = 0.f;
  bool g_frameBufferAspectFit = false;
 +float g_frameBufferAspectLock = 0.f;
- AuroraWindowSize g_windowSize;
- std::vector<AuroraEvent> g_events;
- std::deque<std::string> g_eventStrings;
-@@ -487,15 +488,18 @@ AuroraWindowSize get_window_size() {
+ #endif
+ SDL_InitFlags g_initializedSubsystems = 0;
+ std::mutex g_eventMutex;
+@@ -576,15 +577,18 @@ AuroraWindowSize refresh_window_size() {
      fb_w = scaledW;
      fb_h = scaledH;
    }
@@ -45,29 +162,34 @@ index cf84de3..7d0aa3e 100644
  
    const float scale = SDL_GetWindowDisplayScale(g_window);
    return {
-@@ -612,6 +616,16 @@ void set_frame_buffer_aspect_fit(bool fit) {
-   request_frame_buffer_resize();
+@@ -800,6 +804,21 @@ void set_frame_buffer_aspect_fit(bool fit) {
+   notify_frame_buffer_change();
  }
  
 +void set_frame_buffer_aspect_lock(int width, int height) {
 +  const float aspect = width > 0 && height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 0.f;
++#ifdef AURORA_ENABLE_GX
++  if (!gfx::efb::set_aspect_lock(aspect)) {
++    return;
++  }
++#else
 +  if (g_frameBufferAspectLock == aspect) {
 +    return;
 +  }
-+
 +  g_frameBufferAspectLock = aspect;
-+  request_frame_buffer_resize();
++#endif
++  notify_frame_buffer_change();
 +}
 +
  void set_background_input(bool value) { SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, value ? "1" : "0"); }
  
  } // namespace aurora::window
 diff --git a/lib/window.hpp b/lib/window.hpp
-index 51257ea..4ada0b2 100644
+index 518610e..0246255 100644
 --- a/lib/window.hpp
 +++ b/lib/window.hpp
-@@ -50,5 +50,6 @@ void center_window();
- void request_frame_buffer_resize();
+@@ -68,5 +68,6 @@ void center_window();
+ void notify_frame_buffer_change();
  void set_frame_buffer_scale(float scale);
  void set_frame_buffer_aspect_fit(bool fit);
 +void set_frame_buffer_aspect_lock(int width, int height);

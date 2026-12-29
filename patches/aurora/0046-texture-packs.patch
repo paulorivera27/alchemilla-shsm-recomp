@@ -1,8 +1,8 @@
 diff --git a/cmake/aurora_gx.cmake b/cmake/aurora_gx.cmake
-index a910125..04877ad 100644
+index ae672b0..323b60d 100644
 --- a/cmake/aurora_gx.cmake
 +++ b/cmake/aurora_gx.cmake
-@@ -17,6 +17,7 @@ add_library(aurora_gx STATIC
+@@ -23,6 +23,7 @@ add_library(aurora_gx STATIC
          lib/gfx/texture_format.cpp
          lib/gfx/texture_convert.cpp
          lib/gfx/texture_replacement.cpp
@@ -834,7 +834,7 @@ index 0000000..fb1c34e
 +std::optional<texture::TextureSourceKey> parse_replacement_filename(std::string_view filename) noexcept;
 +} // namespace aurora::gfx::texture_replacement
 diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
-index 8dba30f..63e47e8 100644
+index 8b10b32..6f4c885 100644
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
 @@ -596,6 +596,9 @@ std::string vtx_attr(const ShaderConfig& config, GXAttr attr) {
@@ -993,19 +993,19 @@ index 07c9f0d..473a74e 100644
        continue;
      }
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index d15284a..aa96a3c 100644
+index e305d77..f02568f 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -126,6 +126,9 @@ if (AURORA_ENABLE_GX)
+@@ -139,6 +139,9 @@ if (AURORA_ENABLE_GX)
      # Copy read-back tile layout
      ../lib/gfx/copy_writeback_tiles.cpp
      copy_writeback_test.cpp
 +    # Names of replacement files
 +    ../lib/gfx/texture_replacement_name.cpp
 +    texture_replacement_name_test.cpp
+     gx_readback_test.cpp
    )
  
-   if (AURORA_RECOMP_TEST_SOURCES)
 diff --git a/tests/gx_texture_cache_test.cpp b/tests/gx_texture_cache_test.cpp
 index 6a9f5a9..d00bf2e 100644
 --- a/tests/gx_texture_cache_test.cpp

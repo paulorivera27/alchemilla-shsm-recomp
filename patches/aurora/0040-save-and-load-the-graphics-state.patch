@@ -1,5 +1,5 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index c698116..f33e45d 100644
+index 4eb817b..6eb11ff 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
 @@ -229,6 +229,11 @@ void apply_logical_viewport(const gfx::Viewport& viewport) noexcept {
@@ -60,7 +60,7 @@ index db85dba..5ba9ad5 100644
  const uint8_t* get_buffer_data();
  uint32_t get_buffer_size();
 diff --git a/lib/gx/recomp.cpp b/lib/gx/recomp.cpp
-index af05f12..e797da3 100644
+index af05f12..35d03cb 100644
 --- a/lib/gx/recomp.cpp
 +++ b/lib/gx/recomp.cpp
 @@ -1,9 +1,15 @@
@@ -79,7 +79,7 @@ index af05f12..e797da3 100644
  
  namespace aurora::gx::recomp {
  namespace {
-@@ -31,8 +37,175 @@ std::uint32_t max_lod_for_buffer_size(const GXTexObj_& obj) noexcept {
+@@ -31,8 +37,190 @@ std::uint32_t max_lod_for_buffer_size(const GXTexObj_& obj) noexcept {
    }
    return std::min<std::uint32_t>(static_cast<std::uint32_t>(lod) + 1u, 255u);
  }
@@ -123,6 +123,21 @@ index af05f12..e797da3 100644
 +    obj.tlutDataVersion = 0;
 +    obj.set_no_cache(true);
 +  }
++}
++
++/**
++ * Moves the shadow registers of the GX functions as version 1 of the state holds them: without the alpha read mode and
++ * the depth scale and offset, which keep their values in a load.
++ */
++void move_shadow_registers(const StateTransfer& io, __GXData_struct& shadow) {
++  using Shadow = __GXData_struct;
++  static_assert(offsetof(Shadow, genMode) == offsetof(Shadow, alphaRead) + sizeof(shadow.alphaRead));
++  static_assert(offsetof(Shadow, fgRange) == offsetof(Shadow, zScale) + sizeof(shadow.zScale) + sizeof(shadow.zOffset));
++  auto* bytes = reinterpret_cast<u8*>(&shadow);
++  const auto move_part = [&](std::size_t first, std::size_t end) { io.value(io.user, bytes + first, end - first); };
++  move_part(0, offsetof(Shadow, alphaRead));
++  move_part(offsetof(Shadow, genMode), offsetof(Shadow, zScale));
++  move_part(offsetof(Shadow, fgRange), sizeof(Shadow));
 +}
 +
 +/** The fog registers as version 1 of the state holds them: without the range adjustment, which a load decodes again. */
@@ -208,7 +223,7 @@ index af05f12..e797da3 100644
 +  if (!io.loading && !registers_valid(gx)) {
 +    return false;
 +  }
-+  move_values(io, *__gx);
++  move_shadow_registers(io, *__gx);
 +  move_registers(io, gx);
 +  move_values(io, gx.loadedTextureTlutValid, gx.loadedTextureTlutTmemOffsets, gx.loadedTextureTlutFormats);
 +  for (auto& obj : gx.loadedTextures) {
@@ -313,18 +328,18 @@ index 226492d..07c9f0d 100644
  
  void apply_pending_invalidations() noexcept {
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index b6a3019..7610adb 100644
+index 003b501..6673d5d 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -8,6 +8,7 @@
- #include "__gx.h"
+@@ -9,6 +9,7 @@
+ #include "gx/regs.hpp"
  
  #include "../lib/dolphin/vi/vi_internal.hpp"
 +#include "gx/recomp.hpp"
  
  #include <algorithm>
  #include <atomic>
-@@ -4028,3 +4029,74 @@ TEST(FramebufferRows, FullCopyKeepsItsRowsAtEveryHeight) {
+@@ -4138,3 +4139,74 @@ TEST(FramebufferRows, FullCopyKeepsItsRowsAtEveryHeight) {
      }
    }
  }
@@ -400,10 +415,10 @@ index b6a3019..7610adb 100644
 +  EXPECT_EQ(g_gxState.numTevStages, 5u);
 +}
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 85dd24e..bf54885 100644
+index 4124584..b7d1a47 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -362,3 +362,8 @@ namespace aurora::gfx::efb_readback {
+@@ -374,3 +374,8 @@ namespace aurora::gfx::efb_readback {
  bool can_read(wgpu::TextureFormat format) noexcept { return false; }
  void read_texture_once(wgpu::Texture texture, wgpu::TextureFormat format, uint32_t width, uint32_t height) noexcept {}
  } // namespace aurora::gfx::efb_readback

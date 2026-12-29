@@ -1,5 +1,5 @@
 diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
-index 600a430..dfdeb8c 100644
+index 7485f82..1f6f2ad 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
 @@ -1,4 +1,6 @@

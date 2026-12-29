@@ -1,0 +1,16 @@
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 97a748f..a9a0969 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -1292,9 +1292,10 @@ void push_draw_command(clear::DrawData data) {
+   push_draw_command(make_draw_command<clear::render>(data));
+ }
+ 
++/** Clears wait for their pipeline: one that is left out leaves the old picture under everything drawn after it. */
+ template <>
+ PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
+-  return find_pipeline(config, get_render_target_layout(), gx::g_gxState.drawsBlocking);
++  return find_pipeline(config, get_render_target_layout(), true);
+ }
+ 
+ uint32_t shadow_map_size() noexcept { return g_shadowMapSize.load(std::memory_order_relaxed); }

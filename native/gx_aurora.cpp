@@ -27,6 +27,7 @@ extern "C" {
 #include <aurora/aurora.h>
 #include <aurora/event.h>
 #include <aurora/gfx.h>
+#include <aurora/gfx.hpp>
 #include <aurora/rmlui.hpp>
 #include <dolphin/vi.h>
 #include <imgui.h>
@@ -34,6 +35,7 @@ extern "C" {
 #include <RmlUi/Core/Context.h>
 #include <SDL3/SDL_events.h>
 
+#include "gfx/present_target.hpp"
 #include "gx/fifo.hpp"
 #include "gx/recomp.hpp"
 #include "webgpu/gpu.hpp"
@@ -1187,7 +1189,7 @@ void display_copied(CPUState*, void*) {
 
 /** Names how finished frames reach the screen. */
 const char* present_mode_name() {
-    switch (aurora::webgpu::g_graphicsConfig.surfaceConfiguration.presentMode) {
+    switch (aurora::gfx::present::snapshot(aurora::gfx::xfb_target(), true).presentMode) {
     case wgpu::PresentMode::Fifo:
         return "a wait for each refresh (fifo)";
     case wgpu::PresentMode::FifoRelaxed:

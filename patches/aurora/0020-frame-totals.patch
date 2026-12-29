@@ -24,10 +24,10 @@ index 70fa2c1..5998e2e 100644
  
  void aurora_enable_vsync(bool enabled);
 diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
-index 039f846..6892cc0 100644
+index ee2c6a4..3daa019 100644
 --- a/lib/gfx/recording.cpp
 +++ b/lib/gfx/recording.cpp
-@@ -53,6 +53,9 @@ struct FrameRecorder {
+@@ -54,6 +54,9 @@ struct FrameRecorder {
    /** Draws of the current frame's packets already submitted by a split. */
    uint32_t splitDrawCount = 0;
    uint32_t splitMergedDrawCount = 0;
@@ -37,7 +37,7 @@ index 039f846..6892cc0 100644
    uint32_t indexedDrawCount = 0;
    uint32_t cleanIndexedDrawCount = 0;
    uint64_t storageRegrowBytes = 0;
-@@ -650,6 +653,7 @@ void begin_recording(FramePacket& packet, size_t frameSlot) {
+@@ -745,6 +748,7 @@ void begin_recording(FramePacket& packet, size_t frameSlot) {
    start_packet(packet, frameSlot);
    g_recorder.splitDrawCount = 0;
    g_recorder.splitMergedDrawCount = 0;
@@ -45,7 +45,7 @@ index 039f846..6892cc0 100644
    g_recorder.suspendedEfbPass.reset();
  
    current_render_passes().emplace_back();
-@@ -733,6 +737,13 @@ RecordedFrame end_recording(bool endOfFrame) {
+@@ -848,6 +852,13 @@ RecordedFrame end_recording(bool endOfFrame) {
    frame.stats.lastIndexSize = frame.indices.size();
    frame.stats.lastStorageSize = frame.storage.size();
    frame.stats.lastTextureUploadSize = frame.textureUpload.size();
@@ -59,7 +59,7 @@ index 039f846..6892cc0 100644
    report_packet_peak(frame);
  
    for (auto& array : gx::g_gxState.arrays) {
-@@ -1442,3 +1453,5 @@ void pop_debug_group() {
+@@ -1733,3 +1744,5 @@ void pop_debug_group() {
    aurora::gfx::g_recorder.debugGroupStack.pop_back();
  #endif
  }

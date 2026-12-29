@@ -1,5 +1,65 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index ac91e99..c51fb6a 100644
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -37,15 +37,6 @@ typedef enum {
+   LOG_FATAL,
+ } AuroraLogLevel;
+ 
+-typedef enum {
+-  /* Process GX commands asynchronously on a worker thread */
+-  GX_PROCESSING_THREAD,
+-  /* Process GX commands synchronously on the calling thread after each draw (useful for debugging) */
+-  GX_PROCESSING_INLINE,
+-  /* Process GX commands synchronously only when the FIFO is drained */
+-  GX_PROCESSING_DRAIN,
+-} AuroraGxProcessingMode;
+-
+ typedef struct {
+   int32_t x;
+   int32_t y;
+@@ -166,7 +157,6 @@ typedef struct {
+   AuroraLogCallback logCallback;
+   AuroraLogLevel logLevel;
+   AuroraImGuiInitCallback imGuiInitCallback;
+-  AuroraGxProcessingMode gxProcessingMode;
+ 
+   /*
+    * The size of the GameCube's main memory, or MEM1 on the Wii.
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index ce17eb2..eed5264 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -48,18 +48,6 @@ constexpr Module Log{"aurora"};
+ // GPU
+ using webgpu::g_device;
+ using webgpu::g_queue;
+-
+-gx::fifo::ProcessingMode to_fifo_processing_mode(AuroraGxProcessingMode mode) noexcept {
+-  switch (mode) {
+-  case GX_PROCESSING_INLINE:
+-    return gx::fifo::ProcessingMode::Inline;
+-  case GX_PROCESSING_DRAIN:
+-    return gx::fifo::ProcessingMode::Drain;
+-  case GX_PROCESSING_THREAD:
+-  default:
+-    return gx::fifo::ProcessingMode::Thread;
+-  }
+-}
+ #endif
+ 
+ #ifdef AURORA_ENABLE_GX
+@@ -211,7 +199,7 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+ 
+ #ifdef AURORA_ENABLE_GX
+   gfx::initialize();
+-  gx::fifo::init(to_fifo_processing_mode(g_config.gxProcessingMode));
++  gx::fifo::init();
+ #endif
+   const auto size = window::get_window_size();
+   Log.info("Using framebuffer size {}x{} scale {}", size.fb_width, size.fb_height, size.scale);
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 42e1078..ec31643 100644
+index 65338b7..69a0865 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
 @@ -220,11 +220,52 @@ u8 line_mode_for_prim(GXPrimitive prim) noexcept {
@@ -88,7 +148,7 @@ index fb9fe15..b042af7 100644
 +
  } // namespace aurora::gx::fifo
 diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
-index bcaba60..97669ea 100644
+index 3c62a6d..97669ea 100644
 --- a/lib/gx/fifo.cpp
 +++ b/lib/gx/fifo.cpp
 @@ -1,17 +1,20 @@
@@ -117,12 +177,12 @@ index bcaba60..97669ea 100644
  namespace detail {
  uint8_t* sBufferData = nullptr;
  uint32_t sBufferSize = 0;
-@@ -23,100 +26,104 @@ uint32_t sDlWritePos = 0;
+@@ -23,101 +26,104 @@ uint32_t sDlWritePos = 0;
  } // namespace detail
  
  namespace {
 -constexpr Module Log{"aurora::gx::fifo"};
--constexpr auto kProcessingMode = ProcessingMode::Thread;
+-ProcessingMode sProcessingMode = ProcessingMode::Thread;
 -constexpr uint32_t kDrawBatchSize = 1;
 +struct Chunk {
 +  uint8_t* data = nullptr;
@@ -263,7 +323,7 @@ index bcaba60..97669ea 100644
  }
  
 -void start_worker() {
--  if (kProcessingMode != ProcessingMode::Thread || sWorkerThread.joinable()) {
+-  if (sProcessingMode != ProcessingMode::Thread || sWorkerThread.joinable()) {
 -    return;
 -  }
 -  sWorkerThread = thread::Thread{{
@@ -275,22 +335,25 @@ index bcaba60..97669ea 100644
 +void wait_worker_idle() {
 +  std::unique_lock lock{sWorkerMutex};
 +  sWorkerIdle.wait(lock, [] { return sQueue.empty() && !sWorkerBusy; });
++}
  }
--
+ 
 -void stop_worker() {
 -  if (!sWorkerThread.joinable()) {
 -    return;
 -  }
 -  sWorkerThread.request_stop();
 -  sWorkerThread.join();
- }
+-}
 -} // namespace
 -
--ProcessingMode processing_mode() noexcept { return kProcessingMode; }
- 
- void init() {
--  stop_worker();
+-ProcessingMode processing_mode() noexcept { return sProcessingMode; }
 -
+-void init(ProcessingMode mode) {
+-  stop_worker();
+-  sProcessingMode = mode;
+-
++void init() {
    constexpr uint32_t initialCapacity = 64 * 1024;
 +  if (sWorkerRunning) {
 +    wait_worker_idle();
@@ -298,7 +361,7 @@ index bcaba60..97669ea 100644
    free(detail::sBufferData);
    detail::sBufferData = static_cast<uint8_t*>(malloc(initialCapacity));
    AURORA_ASSERT(detail::sBufferData != nullptr, "fifo::init: failed to allocate {} bytes", initialCapacity);
-@@ -126,85 +133,36 @@ void init() {
+@@ -127,85 +133,36 @@ void init(ProcessingMode mode) {
    detail::sDlBuffer = nullptr;
    detail::sDlSize = 0;
    detail::sDlWritePos = 0;
@@ -350,7 +413,7 @@ index bcaba60..97669ea 100644
 -}
 -
 -void publish() noexcept {
--  if (!sFrameActive || kProcessingMode == ProcessingMode::Drain || detail::sInDisplayList) {
+-  if (!sFrameActive || sProcessingMode == ProcessingMode::Drain || detail::sInDisplayList) {
 -    return;
 -  }
 -
@@ -358,7 +421,7 @@ index bcaba60..97669ea 100644
 -  if (target > sPublished.load(std::memory_order_relaxed)) {
 -    sPendingDraws = 0;
 -    sPublished.store(target, std::memory_order_release);
--    if (kProcessingMode == ProcessingMode::Thread) {
+-    if (sProcessingMode == ProcessingMode::Thread) {
 -      wake_worker();
 -    } else {
 -      process_to(target, std::memory_order_relaxed);
@@ -372,7 +435,7 @@ index bcaba60..97669ea 100644
  }
  
 -void finish_draw() noexcept {
--  if (!sFrameActive || kProcessingMode == ProcessingMode::Drain || detail::sInDisplayList) {
+-  if (!sFrameActive || sProcessingMode == ProcessingMode::Drain || detail::sInDisplayList) {
 -    return;
 -  }
 -  if (++sPendingDraws >= kDrawBatchSize) {
@@ -400,7 +463,7 @@ index bcaba60..97669ea 100644
    const auto out = bswap(val);
    std::memcpy(detail::sBufferData + offset, &out, sizeof(out));
  }
-@@ -218,8 +176,8 @@ void begin_display_list(uint8_t* buf, uint32_t size) {
+@@ -219,8 +176,8 @@ void begin_display_list(uint8_t* buf, uint32_t size) {
  
  uint32_t end_display_list() {
    detail::sInDisplayList = false;
@@ -411,7 +474,7 @@ index bcaba60..97669ea 100644
    while (detail::sDlWritePos < padded && detail::sDlWritePos < detail::sDlSize) {
      detail::sDlBuffer[detail::sDlWritePos++] = 0;
    }
-@@ -232,53 +190,96 @@ uint32_t end_display_list() {
+@@ -233,53 +190,96 @@ uint32_t end_display_list() {
  bool in_display_list() { return detail::sInDisplayList; }
  
  void drain() {
@@ -426,7 +489,7 @@ index bcaba60..97669ea 100644
 -  ZoneScoped;
 -  const uint64_t target = sStreamBase + detail::sBufferSize;
 -
--  switch (kProcessingMode) {
+-  switch (sProcessingMode) {
 -  case ProcessingMode::Drain:
 -  case ProcessingMode::Inline:
 -    sPublished.store(target, std::memory_order_relaxed);
@@ -547,10 +610,10 @@ index bcaba60..97669ea 100644
  
  } // namespace aurora::gx::fifo
 diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
-index 0d6a5d8..b2627f2 100644
+index c7a319a..b2627f2 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
-@@ -19,11 +19,10 @@ extern uint32_t sDlWritePos;
+@@ -19,14 +19,13 @@ extern uint32_t sDlWritePos;
  enum class ProcessingMode : uint8_t {
    // Process FIFO synchronously at drain()
    Drain,
@@ -563,7 +626,11 @@ index 0d6a5d8..b2627f2 100644
 +/** Thread between start_worker() and stop_worker(), Drain otherwise. */
  ProcessingMode processing_mode() noexcept;
  
- void init();
+-void init(ProcessingMode mode = ProcessingMode::Thread);
++void init();
+ void shutdown();
+ 
+ void begin_frame() noexcept;
 @@ -87,13 +86,13 @@ inline void write_f32(const float val) {
    write_data(&out, sizeof(out));
  }
@@ -624,7 +691,7 @@ index 0d6a5d8..b2627f2 100644
  
  } // namespace aurora::gx::fifo
 diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
-index b811c85..9266fa5 100644
+index 7fa0628..aad94df 100644
 --- a/lib/gx/regs.cpp
 +++ b/lib/gx/regs.cpp
 @@ -1,5 +1,6 @@
@@ -634,7 +701,7 @@ index b811c85..9266fa5 100644
  #include "gx_fmt.hpp"
  #include "recomp.hpp"
  #include "texture.hpp"
-@@ -1126,6 +1127,9 @@ void handle_bp(u32 value) noexcept {
+@@ -1144,6 +1145,9 @@ void handle_bp(u32 value) noexcept {
    const u32 ssMask = cache[0xFE];
    cache[0xFE] = 0x00FFFFFF;
    value = (regId << 24) | (((cache[regId] & ~ssMask) | (value & ssMask)) & 0x00FFFFFF);
@@ -645,10 +712,10 @@ index b811c85..9266fa5 100644
    const RegHandler& reg = kBpRegs[regId];
    if (g_gxState.bpRegValid.test(regId) && cache[regId] == value && !reg.alwaysHandle) {
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index 762b98a..d5909b2 100644
+index c77b8c5..26fd6e5 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -129,6 +129,7 @@ TEST_F(GXFifoTest, AutoSizedDrawPublishesAfterLengthPatch) {
+@@ -130,6 +130,7 @@ TEST_F(GXFifoTest, AutoSizedDrawPublishesAfterLengthPatch) {
  TEST_F(GXFifoTest, CommandsAfterFinalDrawRemainPendingUntilDrain) {
    aurora::gx::fifo::init();
    aurora::gx::fifo::begin_frame();
@@ -656,7 +723,7 @@ index 762b98a..d5909b2 100644
    GXClearVtxDesc();
    GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_U8, 0);
-@@ -140,6 +141,7 @@ TEST_F(GXFifoTest, CommandsAfterFinalDrawRemainPendingUntilDrain) {
+@@ -141,6 +142,7 @@ TEST_F(GXFifoTest, CommandsAfterFinalDrawRemainPendingUntilDrain) {
    GXPosition3u8(3, 4, 5);
    GXPosition3u8(6, 7, 8);
    GXEnd();
@@ -664,7 +731,7 @@ index 762b98a..d5909b2 100644
  
    const std::array<u8, 5> trailingBpWrite{GX_LOAD_BP_REG, 0x41, 0x12, 0x34, 0x56};
    aurora::gx::fifo::write_data(trailingBpWrite.data(), trailingBpWrite.size());
-@@ -159,15 +161,19 @@ TEST_F(GXFifoTest, FrameBufferCommandsPublishAfterTheirCompletePayload) {
+@@ -160,15 +162,19 @@ TEST_F(GXFifoTest, FrameBufferCommandsPublishAfterTheirCompletePayload) {
  
    aurora::gx::fifo::init();
    aurora::gx::fifo::begin_frame();
@@ -684,7 +751,7 @@ index 762b98a..d5909b2 100644
    ASSERT_TRUE(wait_for(endOffscreenCount, 1));
    aurora::gx::fifo::drain();
    aurora::gx::fifo::end_frame();
-@@ -202,6 +208,7 @@ TEST_F(GXFifoTest, SetDrawDonePublishesTailWithoutDraining) {
+@@ -203,6 +209,7 @@ TEST_F(GXFifoTest, SetDrawDonePublishesTailWithoutDraining) {
  
    aurora::gx::fifo::init();
    aurora::gx::fifo::begin_frame();
@@ -692,7 +759,7 @@ index 762b98a..d5909b2 100644
    GXSetNumTevStages(2);
    ASSERT_NE(__gx->dirtyState, 0u);
    const std::array<u8, 5> trailingBpWrite{GX_LOAD_BP_REG, 0x41, 0x01, 0x02, 0x03};
-@@ -212,6 +219,7 @@ TEST_F(GXFifoTest, SetDrawDonePublishesTailWithoutDraining) {
+@@ -213,6 +220,7 @@ TEST_F(GXFifoTest, SetDrawDonePublishesTailWithoutDraining) {
  
    EXPECT_EQ(__gx->dirtyState, 0u);
    EXPECT_GT(aurora::gx::fifo::get_buffer_size(), 0u);
@@ -700,7 +767,7 @@ index 762b98a..d5909b2 100644
    ASSERT_TRUE(wait_for(sDrawDoneCallbackCalled, true));
    EXPECT_EQ(g_gxState.bpRegCache[0x41], 0x41010203u);
    EXPECT_TRUE(sDrawDoneCallbackSawProcessedCommand.load(std::memory_order_relaxed));
-@@ -227,6 +235,7 @@ TEST_F(GXFifoTest, SetDrawDoneInDisplayListDispatchesWhenCalled) {
+@@ -228,6 +236,7 @@ TEST_F(GXFifoTest, SetDrawDoneInDisplayListDispatchesWhenCalled) {
  
    aurora::gx::fifo::init();
    aurora::gx::fifo::begin_frame();
@@ -708,7 +775,7 @@ index 762b98a..d5909b2 100644
    GXSetDrawDoneCallback(draw_done_callback);
  
    GXBeginDisplayList(displayList.data(), static_cast<u32>(displayList.size()));
-@@ -236,6 +245,7 @@ TEST_F(GXFifoTest, SetDrawDoneInDisplayListDispatchesWhenCalled) {
+@@ -237,6 +246,7 @@ TEST_F(GXFifoTest, SetDrawDoneInDisplayListDispatchesWhenCalled) {
  
    EXPECT_FALSE(sDrawDoneCallbackCalled.load(std::memory_order_acquire));
    GXCallDisplayList(displayList.data(), size);
@@ -716,7 +783,7 @@ index 762b98a..d5909b2 100644
    ASSERT_TRUE(wait_for(sDrawDoneCallbackCalled, true));
    EXPECT_TRUE(sDrawDoneCallbackSawProcessedCommand.load(std::memory_order_relaxed));
  
-@@ -253,8 +263,10 @@ TEST_F(GXFifoTest, DrainWaitsForDrawDoneCallbackToReturn) {
+@@ -254,8 +264,10 @@ TEST_F(GXFifoTest, DrainWaitsForDrawDoneCallbackToReturn) {
  
    aurora::gx::fifo::init();
    aurora::gx::fifo::begin_frame();

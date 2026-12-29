@@ -298,6 +298,21 @@ void test_aurora_sized() {
     s.push_back(0x3B);
     for (uint32_t value : {40u, 20u, 512u, 256u})
         put32(s, value);
+    const auto command = [&](uint16_t sub, size_t bytes) {
+        s.insert(s.end(), {0x50, static_cast<uint8_t>(sub >> 8), static_cast<uint8_t>(sub)});
+        s.insert(s.end(), bytes, 0xCC);
+    };
+    command(gx_shadow::kAuroraLoadCopyPart, 16);
+    command(gx_shadow::kAuroraSetTexImgPtr, 9);
+    command(gx_shadow::kAuroraSetDrawsBlocking, 1);
+    command(gx_shadow::kAuroraClear, 25);
+    command(gx_shadow::kAuroraLoadProjectionFull, 64);
+    command(gx_shadow::kAuroraReadbackCapturePeeks, 16);
+    put32(s, 2);
+    s.insert(s.end(), 1 + 2 * 13, 0xCC);
+    command(gx_shadow::kAuroraReadbackCaptureCopies, 16);
+    put32(s, 2);
+    s.insert(s.end(), 2 * 16, 0xCC);
     bp(s, 0x47000005u);
     gx_shadow::RegFile f;
     gx_shadow::ParseResult r;

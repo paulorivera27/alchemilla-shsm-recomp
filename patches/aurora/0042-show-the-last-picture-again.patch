@@ -1,8 +1,8 @@
 diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
-index 5bee9bc..4eca333 100644
+index db9038c..0943908 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
-@@ -135,6 +135,12 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
+@@ -191,6 +191,12 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
  void aurora_shutdown();
  const AuroraEvent* aurora_update();
  bool aurora_begin_frame();
@@ -16,28 +16,28 @@ index 5bee9bc..4eca333 100644
  
  void aurora_set_log_level(AuroraLogLevel level);
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 027ac21..b9d6402 100644
+index 85fb20a..98ac14d 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -235,7 +235,7 @@ const AuroraEvent* update() noexcept {
-   return window::poll_events();
+@@ -255,7 +255,7 @@ const AuroraEvent* update() noexcept {
+   return events;
  }
  
 -bool begin_frame() noexcept {
 +bool begin_frame(bool repeated) noexcept {
    ZoneScoped;
  #ifdef AURORA_ENABLE_GX
-   {
-@@ -255,7 +255,7 @@ bool begin_frame() noexcept {
-   }
+   if (!window::prepare_frame()) {
+@@ -264,7 +264,7 @@ bool begin_frame() noexcept {
  
-   imgui::new_frame(window::get_window_size());
+   // Apply pending viewport policy before beginning the frame
+   gx::update();
 -  if (!gfx::begin_frame()) {
 +  if (!gfx::begin_frame(repeated)) {
      return false;
    }
-   gx::fifo::begin_frame();
-@@ -458,7 +458,8 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
+ 
+@@ -353,7 +353,8 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
  }
  void aurora_shutdown() { aurora::shutdown(); }
  const AuroraEvent* aurora_update() { return aurora::update(); }
@@ -46,12 +46,12 @@ index 027ac21..b9d6402 100644
 +bool aurora_begin_repeated_frame() { return aurora::begin_frame(true); }
  void aurora_end_frame() { aurora::end_frame(); }
  SDL_Window* aurora_get_window() { return aurora::window::get_sdl_window(); }
- AuroraWindowSize aurora_get_window_size() {
+ AuroraWindowSize aurora_get_window_size() { return aurora::window::get_window_size(); }
 diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
-index bf3b217..99b1a48 100644
+index a7100b7..9318b19 100644
 --- a/lib/gfx/frame.cpp
 +++ b/lib/gfx/frame.cpp
-@@ -666,14 +666,14 @@ static std::optional<RecordedFrame> begin_packet() {
+@@ -669,7 +669,7 @@ static std::optional<RecordedFrame> begin_packet() {
    return RecordedFrame{.packet = &frame, .frameSlot = frameSlot};
  }
  
@@ -59,7 +59,8 @@ index bf3b217..99b1a48 100644
 +bool begin_frame(bool repeated) {
    ZoneScoped;
    // pace_frame_start();
-   const auto opened = begin_packet();
+   prepare_recording();
+@@ -678,7 +678,7 @@ bool begin_frame() {
    if (!opened) {
      return false;
    }
@@ -68,7 +69,7 @@ index bf3b217..99b1a48 100644
    begin_pipeline_frame();
    g_cpuFrameStart = PresentClock::now();
    return true;
-@@ -694,11 +694,14 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -699,11 +699,14 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
    const uint64_t frameId = frame.frameId;
    if (endOfFrame) {
      end_pipeline_frame();
@@ -85,17 +86,17 @@ index bf3b217..99b1a48 100644
                                               callback = std::move(callback)]() mutable {
      auto& packet = g_framePackets[frameSlot];
      g_stagingBuffers[stagingSlot].Unmap();
-@@ -707,7 +710,7 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -711,7 +714,7 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+     auto encoder = std::move(packet.encoder);
      const auto stats = packet.stats;
      auto afterSubmitCallbacks = std::move(packet.afterSubmitCallbacks);
-     packet = {};
 -    if (endOfFrame) {
 +    if (publishStats) {
        __atomic_store_n(&g_resources.stats.drawCallCount, stats.drawCallCount, __ATOMIC_RELAXED);
        __atomic_store_n(&g_resources.stats.mergedDrawCallCount, stats.mergedDrawCallCount, __ATOMIC_RELAXED);
        __atomic_store_n(&g_resources.stats.lastVertSize, stats.lastVertSize, __ATOMIC_RELAXED);
 diff --git a/lib/gfx/frame.hpp b/lib/gfx/frame.hpp
-index 8c7d587..74e746d 100644
+index c8a3698..916c04c 100644
 --- a/lib/gfx/frame.hpp
 +++ b/lib/gfx/frame.hpp
 @@ -33,7 +33,8 @@ std::optional<RegisteredEncoderTaskType> find_runtime_encoder_task_type(EncoderT
@@ -109,10 +110,10 @@ index 8c7d587..74e746d 100644
  /** Submits the frame recorded so far and continues it in a fresh staging buffer, in a pass that keeps the target's
   * contents. The submitted part is marked observable, so it is rendered even if the whole pass would have been
 diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
-index 6292c75..336b489 100644
+index d88cc97..ec53ebd 100644
 --- a/lib/gfx/recording.cpp
 +++ b/lib/gfx/recording.cpp
-@@ -62,6 +62,7 @@ struct FrameRecorder {
+@@ -63,6 +63,7 @@ struct FrameRecorder {
    uint64_t storageRegrowBytes = 0;
    uint32_t createdTextureCount = 0;
    bool inOffscreen = false;
@@ -120,21 +121,22 @@ index 6292c75..336b489 100644
    std::optional<RenderPass> suspendedEfbPass;
    /** The pass that continues a split frame. */
    std::optional<RenderPass> splitPass;
-@@ -647,11 +648,12 @@ uint32_t staging_split_draws() {
- 
- namespace detail {
+@@ -741,12 +742,13 @@ void prepare_recording() {
+   }
+ }
  
 -void begin_recording(FramePacket& packet, size_t frameSlot) {
 +void begin_recording(FramePacket& packet, size_t frameSlot, bool repeated) {
-   if (g_recorder.normalRequested && webgpu::enable_normal_buffer()) {
-     g_recorder.normalRequested = false;
+   if (!packet.efb.layout.colorAttachmentCount) {
+     prepare_recording();
+     packet.efb = efb::capture_state();
    }
    start_packet(packet, frameSlot);
 +  g_recorder.repeated = repeated;
    g_recorder.splitDrawCount = 0;
    g_recorder.splitMergedDrawCount = 0;
    g_recorder.packetTotals = {};
-@@ -661,7 +663,10 @@ void begin_recording(FramePacket& packet, size_t frameSlot) {
+@@ -756,7 +758,10 @@ void begin_recording(FramePacket& packet, size_t frameSlot) {
    auto& pass = current_render_passes()[0];
    pass.label = pass_label("EFB");
    set_efb_targets(pass);
@@ -146,7 +148,7 @@ index 6292c75..336b489 100644
    pass.clearDepthValue = gx::clear_depth_value();
    g_recorder.currentRenderPass = 0;
    g_recorder.cachedViewport = gx::map_logical_viewport(gx::g_gxState.logicalViewport);
-@@ -742,7 +747,9 @@ RecordedFrame end_recording(bool endOfFrame) {
+@@ -865,7 +870,9 @@ RecordedFrame end_recording(bool endOfFrame) {
    g_recorder.packetTotals.textureUploadBytes += frame.textureUpload.size();
    if (endOfFrame) {
      g_recorder.packetTotals.drawCallCount = frame.stats.drawCallCount;
@@ -157,7 +159,7 @@ index 6292c75..336b489 100644
      g_recorder.packetTotals = {};
    }
    report_packet_peak(frame);
-@@ -759,7 +766,8 @@ RecordedFrame end_recording(bool endOfFrame) {
+@@ -882,7 +889,8 @@ RecordedFrame end_recording(bool endOfFrame) {
      g_recorder.debugGroupStack.clear();
    }
  #endif
@@ -168,10 +170,10 @@ index 6292c75..336b489 100644
    g_recorder.frameSlot = 0;
    if (endOfFrame) {
 diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
-index c56dd18..bbc3de1 100644
+index 68ab716..ae884f2 100644
 --- a/lib/gfx/recording.hpp
 +++ b/lib/gfx/recording.hpp
-@@ -12,9 +12,11 @@ struct FramePacket;
+@@ -14,9 +14,11 @@ struct FramePacket;
  struct RecordedFrame {
    FramePacket* packet;
    size_t frameSlot;
@@ -181,15 +183,15 @@ index c56dd18..bbc3de1 100644
 -void begin_recording(FramePacket& packet, size_t frameSlot);
 +/** Starts recording a frame; a repeated one keeps the framebuffer and the totals of the frame before. */
 +void begin_recording(FramePacket& packet, size_t frameSlot, bool repeated);
- /** Closes the recorded packet; the last one of a frame also ends the frame's debug groups. */
- RecordedFrame end_recording(bool endOfFrame);
- /**
+ void prepare_recording();
+ webgpu::TextureWithSampler xfb_present_source();
+ /** Copies the shown rows out of a framebuffer that has more; the present and the readbacks read the copy. */
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 9d5dba6..776b3a6 100644
+index a1af12d..4c82c24 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -1129,17 +1129,45 @@ void release_surface() noexcept {
-   }
+@@ -1061,6 +1061,33 @@ void shutdown() {
+   cache_shutdown();
  }
  
 +/** Draws the picture of `source` over the whole framebuffer. Without multisampling only. */
@@ -209,7 +211,7 @@ index 9d5dba6..776b3a6 100644
 +      .colorAttachments = attachments.data(),
 +  };
 +  const auto pass = encoder.BeginRenderPass(&renderPassDescriptor);
-+  pass.SetPipeline(g_CopyPipeline);
++  pass.SetPipeline(copy_pipeline(g_efbFormat));
 +  pass.SetBindGroup(0, create_copy_bind_group(source), 0, nullptr);
 +  pass.Draw(3);
 +  pass.End();
@@ -217,48 +219,78 @@ index 9d5dba6..776b3a6 100644
 +  g_queue.Submit(1, &buffer);
 +}
 +
-+/** Fits the surface to the window. The framebuffer is made anew only when its own size or format changes; without
-+ * multisampling it then keeps the last picture, scaled. */
- static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight,
-                                       bool force) {
-   if (!g_surface || !g_device || width == 0 || height == 0 || nativeHeight == 0 || nativeWidth == 0) {
-     return;
-   }
++/** Makes the framebuffer anew only when its size changes; without multisampling it then keeps the last picture,
++ * scaled. */
+ void resize_efb(uint32_t width, uint32_t height) {
    const uint32_t targetHeight = vi::target_rows(height, vi::configured_fb_size().y);
--  const bool sizeChanged = g_graphicsConfig.surfaceConfiguration.width != nativeWidth ||
--                           g_graphicsConfig.surfaceConfiguration.height != nativeHeight ||
--                           g_frameBuffer.size.width != width || g_frameBuffer.size.height != targetHeight ||
--                           present_source().size.height != height;
--  if (!force && !sizeChanged) {
-+  const bool surfaceChanged = g_graphicsConfig.surfaceConfiguration.width != nativeWidth ||
-+                              g_graphicsConfig.surfaceConfiguration.height != nativeHeight;
-+  const bool frameBufferChanged = g_frameBuffer.size.width != width || g_frameBuffer.size.height != targetHeight ||
-+                                  present_source().size.height != height ||
-+                                  g_frameBuffer.format != g_graphicsConfig.surfaceConfiguration.format;
-+  if (!force && !surfaceChanged && !frameBufferChanged) {
+   const uint32_t shownHeight = g_displayedRows.texture ? g_displayedRows.size.height : g_frameBuffer.size.height;
+@@ -1069,6 +1096,13 @@ void resize_efb(uint32_t width, uint32_t height) {
+        g_frameBuffer.view)) {
      return;
    }
-   g_graphicsConfig.surfaceConfiguration.width = nativeWidth;
-@@ -1150,6 +1178,12 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
-     window::SurfaceLock surfaceLock;
-     g_surface.Configure(&surfaceConfiguration);
-   }
-+  if (!frameBufferChanged) {
-+    return;
++  TextureWithSampler previous;
++  if (g_frameBuffer.view) {
++    gfx::gpu_synchronize();
++    gx::clear_copy_texture_cache();
++    gfx::clear_caches();
++    previous = g_frameBuffer;
 +  }
-+  gx::clear_copy_texture_cache();
-+  gfx::clear_caches();
-+  const TextureWithSampler previous = single_sampled_frame_buffer();
    g_frameBuffer = create_render_texture(width, targetHeight, true);
    g_frameBufferResolved = create_render_texture(width, targetHeight, false);
    g_depthBuffer = create_depth_texture(width, targetHeight);
-@@ -1158,6 +1192,9 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1076,6 +1110,9 @@ void resize_efb(uint32_t width, uint32_t height) {
+     g_normalBuffer = create_normal_texture(width, targetHeight);
    }
    g_displayedRows = targetHeight > height ? create_render_texture(width, height, false) : TextureWithSampler{};
-   g_CopyBindGroup = create_copy_bind_group(present_source());
-+  if (g_graphicsConfig.msaaSamples == 1 && previous.texture && previous.format == g_frameBuffer.format) {
++  if (g_graphicsConfig.msaaSamples == 1 && previous.texture) {
 +    carry_picture_over(previous);
 +  }
  }
+ } // namespace aurora::webgpu
  
- bool refresh_surface(bool recreate) {
+diff --git a/tests/present_target_test.cpp b/tests/present_target_test.cpp
+index 285507b..992f39f 100644
+--- a/tests/present_target_test.cpp
++++ b/tests/present_target_test.cpp
+@@ -7,6 +7,7 @@
+ #include <dolphin/vi.h>
+ #include <SDL3/SDL_init.h>
+ 
++#include "dolphin/vi/vi_internal.hpp"
+ #include "gfx/efb.hpp"
+ #include "gfx/render_worker.hpp"
+ #include "imgui.hpp"
+@@ -156,6 +157,7 @@ TEST_F(HeadlessFrameTest, ViewportPolicySetAfterUpdateIsAppliedBeforeRecording)
+   aurora_end_frame();
+ }
+ 
++/** Only the resize itself may not wait: the next frame carries the last picture over, so the work ends before it. */
+ TEST_F(HeadlessFrameTest, ResizeDoesNotDrainBlockedSceneWork) {
+   struct Barrier {
+     std::binary_semaphore entered{0};
+@@ -184,17 +186,17 @@ TEST_F(HeadlessFrameTest, ResizeDoesNotDrainBlockedSceneWork) {
+   }
+   resize.get();
+   aurora_end_frame();
+-  ASSERT_TRUE(aurora_begin_frame());
+-  const auto next = gfx::efb::applied_state();
+-  EXPECT_EQ(next.color.size.width, 128u);
+-  EXPECT_EQ(next.color.size.height, 80u);
+-  EXPECT_EQ(old.color.texture.GetWidth(), 32u);
+-  EXPECT_EQ(old.color.texture.GetHeight(), 24u);
+-  EXPECT_NE(next.color.view.Get(), old.color.view.Get());
+-  aurora_end_frame();
+   if (deferred && entered) {
+     barrier.release.release();
+   }
++  ASSERT_TRUE(aurora_begin_frame());
++  const auto next = gfx::efb::applied_state();
++  EXPECT_EQ(next.color.size.width, 128u);
++  EXPECT_EQ(next.color.size.height, vi::target_rows(80, 24));
++  EXPECT_EQ(old.color.texture.GetWidth(), 32u);
++  EXPECT_EQ(old.color.texture.GetHeight(), vi::target_rows(24, 24));
++  EXPECT_NE(next.color.view.Get(), old.color.view.Get());
++  aurora_end_frame();
+   gfx::synchronize();
+   gfx::unregister_encoder_task_type(task);
+ }
