@@ -1,8 +1,8 @@
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index 536ebf1..475cd99 100644
+index 0ef4315..72e4235 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -59,6 +59,8 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
+@@ -60,6 +60,8 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
      it = g_gxState.copyTextureCache.emplace(key, GXState::CopyTextureRef{.handle = handle, .revision = 0}).first;
    }
    auto& handle = it->second;
@@ -12,36 +12,21 @@ index 536ebf1..475cd99 100644
    if (g_gxState.alphaUpdate && g_gxState.dstAlpha != UINT32_MAX) {
      if (!clear) {
 diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
-index 0b44097..9aeb9c8 100644
+index b54c352..fd395a2 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
-@@ -141,6 +141,9 @@ namespace aurora::gfx {
- struct TextureBind {
+@@ -142,6 +142,9 @@ struct TextureBind {
    TextureHandle ref;
    GXTexObj_ texObj;
+   uint64_t generation = 0;
 +  /** Size in texels of the bound data when it differs from the object's: an EFB copy smaller than its object. */
 +  u32 texelWidth = 0;
 +  u32 texelHeight = 0;
  
    TextureBind() noexcept = default;
-   TextureBind(const GXTexObj_& obj, TextureHandle handle) noexcept : ref(std::move(handle)), texObj(obj) {}
-diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index eb69fcd..0866cb8 100644
---- a/lib/gx/gx.cpp
-+++ b/lib/gx/gx.cpp
-@@ -647,6 +647,10 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
- 
-     obj.mFormat = resolved_format_for_handle(handle);
-     textureBind = gfx::TextureBind{obj, std::move(handle)};
-+    if (copyRef != nullptr) {
-+      textureBind.texelWidth = copyRef->width;
-+      textureBind.texelHeight = copyRef->height;
-+    }
-   }
- }
- 
+   TextureBind(const GXTexObj_& obj, TextureHandle handle, uint64_t bindGeneration = 0) noexcept
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index e83e978..9318bf2 100644
+index 5e5d458..6f43577 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
 @@ -287,6 +287,8 @@ struct GXState {
@@ -124,3 +109,18 @@ index 6602f92..5491b3f 100644
    float vpBias = 0.f;
    if (enableLodBias && tex.ref && tex.ref->hasArbitraryMips) {
      const float viewportScale =
+diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
+index a527cc2..bce104c 100644
+--- a/lib/gx/texture.cpp
++++ b/lib/gx/texture.cpp
+@@ -867,6 +867,10 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+ 
+     obj.mFormat = resolved_format_for_handle(handle);
+     textureBind = gfx::TextureBind{obj, std::move(handle), s_bindGeneration};
++    if (copyRef != nullptr) {
++      textureBind.texelWidth = copyRef->width;
++      textureBind.texelHeight = copyRef->height;
++    }
+   }
+ }
+ } // namespace aurora::gx

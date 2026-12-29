@@ -1,8 +1,8 @@
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index b251897..89618af 100644
+index fba5697..09afca8 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -861,7 +861,7 @@ void push_draw_command(clear::DrawData data) {
+@@ -851,7 +851,7 @@ void push_draw_command(clear::DrawData data) {
  
  template <>
  PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
@@ -11,7 +11,7 @@ index b251897..89618af 100644
  }
  
  void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
-@@ -1381,20 +1381,19 @@ void push_draw_command(gxcore::DrawData data) {
+@@ -1371,20 +1371,19 @@ void push_draw_command(gxcore::DrawData data) {
  
  template <>
  PipelineRef pipeline_ref(const gxcore::PipelineConfig& config) {
@@ -155,10 +155,10 @@ index 2e87f4c..6745554 100644
  bool get_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline);
  
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 25aefe7..d4b930d 100644
+index 92d6a4b..73ae9ec 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -2472,6 +2472,18 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
+@@ -2467,6 +2467,18 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
    push_gx_draw(prim, fmt, vtxCount, vertRange, idxRange, numIndices, arraySizes);
  }
  
@@ -177,7 +177,7 @@ index 25aefe7..d4b930d 100644
  static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange, gfx::Range idxRange,
                           u32 numIndices, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
    // Build pipeline, bind groups, and push draw command
-@@ -2503,12 +2515,22 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -2498,12 +2510,22 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
  
    PipelineConfig config{};
    populate_pipeline_config(config, prim, fmt);
@@ -202,7 +202,7 @@ index 25aefe7..d4b930d 100644
  
    s_lastDrawIsLineQuad = prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS;
    uint32_t instanceCount = 1;
-@@ -2520,7 +2542,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -2515,7 +2537,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
      instanceCount = vtxCount;
    }
    gfx::push_draw_command(DrawData{
@@ -224,16 +224,16 @@ index 559e190..b917e2c 100644
 +
  } // namespace aurora::gx::fifo
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index fd7f509..829d7d1 100644
+index f3b6efc..f344016 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
 @@ -1,4 +1,5 @@
  #include "gx.hpp"
 +#include "command_processor.hpp"
- #include "fifo.hpp"
  
  #include "pipeline.hpp"
-@@ -1009,24 +1010,21 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
+ #include "texture.hpp"
+@@ -428,24 +429,21 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
    }
    const auto cullMode = config.shaderConfig.lineMode == 0 ? g_gxState.cullMode : GX_CULL_NONE;
    const auto [polygonOffset, polygonOffsetScale] = polygon_offset_for_cull_mode(cullMode);
@@ -273,7 +273,7 @@ index fd7f509..829d7d1 100644
  }
  
  GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
-@@ -1141,6 +1139,7 @@ void initialize() noexcept {
+@@ -560,6 +558,7 @@ void initialize() noexcept {
  
  void shutdown() noexcept {
    // TODO we should probably store this all in g_state.gx instead
@@ -356,10 +356,10 @@ index cfa2703..80eb7a7 100644
  
  /**
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index bcfffb8..4dbc62c 100644
+index e89111a..576e4a2 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -110,11 +110,15 @@ void set_render_scissor(const gfx::ClipRect& scissor) noexcept { g_gxState.rende
+@@ -114,11 +114,15 @@ void set_render_scissor(const gfx::ClipRect& scissor) noexcept { g_gxState.rende
  // --- Shader/pipeline stubs ---
  namespace aurora::gx {
  void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept {
@@ -377,7 +377,7 @@ index bcfffb8..4dbc62c 100644
    return {};
  }
  void resolve_sampled_textures(const ShaderInfo& info) noexcept {}
-@@ -139,6 +143,9 @@ void set_scissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) noexcept {}
+@@ -143,6 +147,9 @@ void set_scissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) noexcept {}
  
  // --- Pipeline/draw command stubs ---
  namespace aurora::gfx {
@@ -387,7 +387,7 @@ index bcfffb8..4dbc62c 100644
  template <>
  PipelineRef pipeline_ref<clear::PipelineConfig>(const clear::PipelineConfig& config) {
    return 0;
-@@ -149,7 +156,8 @@ void push_draw_command<clear::DrawData>(clear::DrawData data) {
+@@ -153,7 +160,8 @@ void push_draw_command<clear::DrawData>(clear::DrawData data) {
  }
  template <>
  PipelineRef pipeline_ref<gx::PipelineConfig>(const gx::PipelineConfig& config) {

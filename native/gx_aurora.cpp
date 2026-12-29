@@ -266,7 +266,6 @@ void submit_buffer(u64& counter) {
     const u32 size = static_cast<u32>(aurora::gx::fifo::get_buffer_size());
     g_frame_submitted += size;
     counter++;
-    aurora::gx::fifo::set_retrace(timers_retraces());
     aurora::gx::fifo::submit();
 }
 
@@ -291,7 +290,6 @@ bool wait_for_decoder(WaitStat& stat) {
     write_held_token();
     gx_byname_buffer_consumed();
     g_frame_submitted += static_cast<u32>(aurora::gx::fifo::get_buffer_size());
-    aurora::gx::fifo::set_retrace(timers_retraces());
     aurora::gx::fifo::sync();
     stat.count++;
     stat.time += std::chrono::steady_clock::now() - start;
@@ -372,8 +370,8 @@ bool thread_decided(ThreadChoice choice) {
 }
 
 /** Counts Aurora's log lines by level and prints the first warnings and errors of each module; the packet peak,
- * staging, texel hash, hash check, array size check, draw merge check and skipped short draw lines are always printed
- * (the last matched by the wording of Aurora patch 0022's warning, which must stay in step). */
+ * staging, array size check, draw merge check and skipped short draw lines are always printed (the last matched by the
+ * wording of Aurora patch 0022's warning, which must stay in step). */
 void on_log(AuroraLogLevel level, const char* module, const char* message, unsigned int len) {
     if (level < LOG_DEBUG || level > LOG_FATAL)
         return;
@@ -383,8 +381,7 @@ void on_log(AuroraLogLevel level, const char* module, const char* message, unsig
         if (level >= LOG_WARNING) {
             const std::string_view line(message, len);
             const bool always = level == LOG_FATAL || line.starts_with("staging: ") ||
-                                line.starts_with("packet peak: ") || line.starts_with("texel hashes ") ||
-                                line.starts_with("texture hash check: ") || line.starts_with("array size check: ") ||
+                                line.starts_with("packet peak: ") || line.starts_with("array size check: ") ||
                                 line.starts_with("draw merge check: ") ||
                                 line.find(" draws nothing; skipped ") != std::string_view::npos;
             if (always || g_log_shown[module ? module : ""]++ < kLogShown)
@@ -587,9 +584,8 @@ void note_hitch(u64 retrace, bool skipped, std::chrono::steady_clock::time_point
         return;
     }
     const AuroraFrameTotals* totals = aurora_get_frame_totals();
-    std::fprintf(
-        stderr, "; draws %u, textures created %u, texture upload %" PRIu64 " bytes, texels hashed %" PRIu64 " bytes\n",
-        totals->drawCallCount, totals->createdTextureCount, totals->textureUploadBytes, totals->texelHashBytes);
+    std::fprintf(stderr, "; draws %u, textures created %u, texture upload %" PRIu64 " bytes\n", totals->drawCallCount,
+                 totals->createdTextureCount, totals->textureUploadBytes);
 }
 
 /** Waits for the framebuffer readback requested for this frame and writes it to the shot folder; suffix ends its name.
@@ -1083,10 +1079,9 @@ void hold_for_menu(u64 retrace, std::chrono::steady_clock::time_point& start) {
                 std::chrono::duration<double>(held).count(), retrace, pictures);
 }
 
-/** Decodes every queued command, stamped with the retrace, and adds the time it took to the drain totals. */
-std::chrono::steady_clock::duration timed_drain(u64 retrace) {
+/** Decodes every queued command and adds the time it took to the drain totals. */
+std::chrono::steady_clock::duration timed_drain() {
     const auto start = std::chrono::steady_clock::now();
-    aurora::gx::fifo::set_retrace(retrace);
     aurora::gx::fifo::drain();
     const auto time = std::chrono::steady_clock::now() - start;
     g_drain_time += time;
@@ -1136,7 +1131,7 @@ void present(u64 retrace) {
             }
             aurora::gx::fifo::set_draw_log(true, copy);
         }
-        drain_time = timed_drain(retrace);
+        drain_time = timed_drain();
         apply_copy_readbacks();
         if (drawlog)
             aurora::gx::fifo::set_draw_log(false);
@@ -1165,7 +1160,7 @@ void present(u64 retrace) {
         write_held_token();
         gx_byname_buffer_consumed();
         gx_hooks_frame_end(queued_bytes());
-        drain_time = timed_drain(retrace);
+        drain_time = timed_drain();
         apply_copy_readbacks();
         g_frame_submitted = 0;
         if (aurora::gx::fifo::reached_token() != gx_hooks_last_draw_sync())

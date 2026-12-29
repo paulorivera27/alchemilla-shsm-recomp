@@ -18,10 +18,10 @@ index 0611778..a61826c 100644
    SET_REG_FIELD(0, __gx->suScis0, 11, 0, tp);
    SET_REG_FIELD(0, __gx->suScis0, 11, 12, lf);
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index c42845b..f2779f4 100644
+index 02c905d..1188af2 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -318,7 +318,7 @@ void GXSetCopyClear(GXColor color, u32 depth) {
+@@ -321,7 +321,7 @@ void GXSetCopyClear(GXColor color, u32 depth) {
  
    // BP 0x51: clear Z (24-bit)
    u32 reg2 = 0;

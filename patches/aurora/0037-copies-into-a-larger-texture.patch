@@ -49,10 +49,10 @@ index a508d2a..a9a2849 100644
 +}
  }
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index f2779f4..3e6be37 100644
+index 1188af2..f73bd1d 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -139,7 +139,7 @@ static gfx::CopyWriteback copy_writeback_target(const void* dest, GXTexFmt fmt,
+@@ -140,7 +140,7 @@ static gfx::CopyWriteback copy_writeback_target(const void* dest, GXTexFmt fmt,
  }
  
  /**
@@ -61,8 +61,8 @@ index f2779f4..3e6be37 100644
   * force and in the copy cache.
   */
  static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const gfx::ClipRect& rect,
-@@ -158,11 +158,85 @@ static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const
-   }
+@@ -160,11 +160,85 @@ static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const
+   texture::invalidate_bindings();
  }
  
 +/**
@@ -147,7 +147,7 @@ index f2779f4..3e6be37 100644
    if (auto* outer = copy_to_compose_into(dest, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight, dstWidth,
                                           dstHeight, texCopyFmt)) {
      compose_copy(dest, *outer, rect,
-@@ -173,36 +247,12 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
+@@ -175,36 +249,12 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
      return;
    }
  
@@ -186,14 +186,14 @@ index f2779f4..3e6be37 100644
 -  g_gxState.copyTextures[dest] = handle;
 +  ++ref.revision;
 +  g_gxState.copyTextures[dest] = ref;
+   texture::invalidate_bindings();
  }
  } // namespace aurora::gx
- 
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 192cfb2..25aefe7 100644
+index f9fee9f..92d6a4b 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -452,6 +452,7 @@ static u32 stream_aurora_length(const u8* data, u32 pos, u32 size, bool bigEndia
+@@ -453,6 +453,7 @@ static u32 stream_aurora_length(const u8* data, u32 pos, u32 size, bool bigEndia
      return 3 + 64;
    case GX_AURORA_LOAD_SCISSOR_RENDER:
    case GX_AURORA_LOAD_COPY_SRC:
@@ -201,7 +201,7 @@ index 192cfb2..25aefe7 100644
      return 3 + 16;
    case GX_AURORA_LOAD_TEXOBJ:
      return 3 + 34;
-@@ -1134,6 +1135,7 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -1129,6 +1130,7 @@ static void handle_bp(u32 value, bool bigEndian) {
        resolve_tex_copy_destination_from_bp(value);
        if (s_stateOnly) {
          s_stateOnlyCopies.fetch_add(1, std::memory_order_relaxed);
@@ -209,7 +209,7 @@ index 192cfb2..25aefe7 100644
          break;
        }
        const u32 pass = gfx::current_render_pass_index();
-@@ -1142,6 +1144,7 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -1137,6 +1139,7 @@ static void handle_bp(u32 value, bool bigEndian) {
        } else {
          Log.warn("Skipping GXCopyTex with unresolved destination");
        }
@@ -232,7 +232,7 @@ index 192cfb2..25aefe7 100644
      if (s_stateOnly) {
        s_stateOnlyAurora.fetch_add(1, std::memory_order_relaxed);
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index 0c56a7c..7b80a17 100644
+index 7faac2c..bcc3b45 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
 @@ -359,6 +359,8 @@ struct GXState {
@@ -244,7 +244,7 @@ index 0c56a7c..7b80a17 100644
    const void* texCopyDest = nullptr;
    u32 texCopyDestPhysical = UINT32_MAX;
    struct CopyTextureKey {
-@@ -434,6 +436,12 @@ void set_render_viewport(const gfx::Viewport& viewport) noexcept;
+@@ -429,6 +431,12 @@ void set_render_viewport(const gfx::Viewport& viewport) noexcept;
  void set_logical_scissor(const gfx::ClipRect& scissor) noexcept;
  void set_render_scissor(const gfx::ClipRect& scissor) noexcept;
  void copy_tex(const void* dest, GXBool clear) noexcept;

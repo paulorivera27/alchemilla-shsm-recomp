@@ -1,5 +1,5 @@
 diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
-index 45a8ba8..0b44097 100644
+index 1e93645..b54c352 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
 @@ -1,4 +1,6 @@
@@ -25,164 +25,47 @@ index 45a8ba8..0b44097 100644
    GXBool do_edge_lod() const noexcept { return get_bits(mode0, 1, 8) == 0 ? GX_TRUE : GX_FALSE; }
    float lod_bias() const noexcept { return static_cast<float>(static_cast<int8_t>(get_bits(mode0, 8, 9))) / 32.0f; }
    GXAnisotropy max_aniso() const noexcept { return static_cast<GXAnisotropy>(get_bits(mode0, 2, 19)); }
-diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index 5915c5b..2506ad5 100644
---- a/lib/gx/gx.cpp
-+++ b/lib/gx/gx.cpp
-@@ -85,7 +85,79 @@ absl::flat_hash_map<u32, CachedTextureEntry> s_textureObjectCaches;
- absl::flat_hash_map<u32, TlutObjectCache> s_tlutObjectCaches;
- std::atomic_bool s_staticTextureCacheClearPending = false;
+diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
+index c619609..a527cc2 100644
+--- a/lib/gx/texture.cpp
++++ b/lib/gx/texture.cpp
+@@ -332,6 +332,25 @@ TextureKeys hash_texture_source(const GXTexObj_& obj, const GXTlutObj_* tlut, bo
+   return keys;
+ }
  
-+/** Identity of a texture read from guest memory: hashes of its bytes, and the layout they are read with. */
-+struct GuestTextureKey {
-+  u64 texels = 0;
-+  u64 palette = 0;
-+  u32 width = 0;
-+  u32 height = 0;
-+  u32 mips = 0;
-+  u32 format = 0;
-+  bool lookupTable = false;
-+
-+  bool operator==(const GuestTextureKey&) const = default;
-+  template <typename H>
-+  friend H AbslHashValue(H h, const GuestTextureKey& key) {
-+    return H::combine(std::move(h), key.texels, key.palette, key.width, key.height, key.mips, key.format,
-+                      key.lookupTable);
-+  }
-+};
-+
-+struct GuestTextureEntry {
-+  gfx::TextureHandle handle;
-+  u32 lastUsedFrame = 0;
-+};
-+
-+constexpr u32 GuestTextureRetainFrames = 32;
-+constexpr u32 GuestTextureSweepPeriod = 16;
-+
-+absl::flat_hash_map<GuestTextureKey, GuestTextureEntry> s_guestTextures;
-+u32 s_guestTextureSweepFrame = UINT32_MAX;
-+
-+/** True for a texture object resolved from guest memory, which has no identity of its own to cache by. */
-+bool is_guest_texture(const GXTexObj_& obj) noexcept { return obj.texObjId == 0 && obj.no_cache(); }
-+
-+/** Key of a guest texture: its texels, and its palette when `tlut` is given. */
-+GuestTextureKey guest_texture_key(const GXTexObj_& obj, const GXTlutObj_* tlut) noexcept {
-+  GuestTextureKey key{
-+      .texels = xxh3_hash_s(obj.data, recomp::texture_byte_size(obj)),
-+      .width = obj.width(),
-+      .height = obj.height(),
-+      .mips = obj.mip_count(),
-+      .format = static_cast<u32>(obj.format()),
-+  };
-+  if (tlut != nullptr) {
-+    key.palette = xxh3_hash_s(tlut->data, static_cast<size_t>(tlut->numEntries) * sizeof(u16),
-+                              static_cast<u32>(tlut->format));
-+  }
-+  return key;
-+}
-+
-+/** The cached texture for `key`, or a new one from `create`. Entries unused for GuestTextureRetainFrames frames are
-+ * dropped. */
++/** The texture of a palette without an identity, cached by content, or a new one from `create`. Its key has no mip
++ * levels, which sets it apart from every texture. */
 +template <typename Create>
-+gfx::TextureHandle guest_texture(const GuestTextureKey& key, Create&& create) {
-+  const u32 frame = gfx::current_frame();
-+  if (frame != s_guestTextureSweepFrame && frame % GuestTextureSweepPeriod == 0) {
-+    s_guestTextureSweepFrame = frame;
-+    for (auto it = s_guestTextures.begin(); it != s_guestTextures.end();) {
-+      if (frame - it->second.lastUsedFrame > GuestTextureRetainFrames) {
-+        s_guestTextures.erase(it++);
-+      } else {
-+        ++it;
-+      }
-+    }
++gfx::TextureHandle palette_by_content(const GXTlutObj_& tlut, size_t sourceBytes, Create&& create) {
++  TextureContentKey key{
++      .textureHash = XXH3_128bits(tlut.data, sourceBytes),
++      .width = tlut.numEntries,
++      .height = 1,
++      .format = static_cast<u32>(tlut.format),
++  };
++  s_stats.hashedBytes += sourceBytes;
++  auto handle = find_content_texture(key);
++  if (!handle) {
++    handle = create();
++    cache_content_texture(std::move(key), handle);
 +  }
-+  auto& entry = s_guestTextures[key];
-+  if (!entry.handle) {
-+    entry.handle = create();
-+  }
-+  entry.lastUsedFrame = frame;
-+  return entry.handle;
++  return handle;
 +}
 +
- void do_clear_static_texture_cache() noexcept {
-+  s_guestTextures.clear();
-   s_textureObjectCaches.clear();
-   for (auto& [_, cache] : s_tlutObjectCaches) {
-     cache.staticTextureUsers.clear();
-@@ -147,9 +219,20 @@ gfx::TextureHandle get_tlut_texture(const GXTlutObj_& tlut) {
-     cache.staticTextureUsers.clear();
+ gfx::TextureHandle get_tlut_texture(const GXTlutObj_& tlut) {
+   if (tlut.tlutObjId != 0) {
+     auto& cache = s_tlutObjectCaches[tlut.tlutObjId];
+@@ -351,8 +370,11 @@ gfx::TextureHandle get_tlut_texture(const GXTlutObj_& tlut) {
    }
  
--  const auto handle = gfx::new_static_texture_2d(
--      tlut.numEntries, 1, 1, gfx::tlut_texture_format(tlut.format),
--      {static_cast<const u8*>(tlut.data), static_cast<size_t>(tlut.numEntries) * sizeof(u16)}, true, "Loaded TLUT");
-+  const size_t byteSize = static_cast<size_t>(tlut.numEntries) * sizeof(u16);
+   const size_t sourceBytes = texture::tlut_source_size(tlut.numEntries);
+-  const auto handle = gfx::new_static_texture_2d(tlut.numEntries, 1, 1, gfx::tlut_texture_format(tlut.format),
+-                                                 {static_cast<const u8*>(tlut.data), sourceBytes}, true, "Loaded TLUT");
 +  const auto create = [&] {
 +    return gfx::new_static_texture_2d(tlut.numEntries, 1, 1, gfx::tlut_texture_format(tlut.format),
-+                                      {static_cast<const u8*>(tlut.data), byteSize}, true, "Loaded TLUT");
++                                      {static_cast<const u8*>(tlut.data), sourceBytes}, true, "Loaded TLUT");
 +  };
-+  const auto handle = tlut.tlutObjId != 0
-+                          ? create()
-+                          : guest_texture({.texels = xxh3_hash_s(tlut.data, byteSize),
-+                                           .width = tlut.numEntries,
-+                                           .height = 1,
-+                                           .mips = 1,
-+                                           .format = static_cast<u32>(tlut.format),
-+                                           .lookupTable = true},
-+                                          create);
++  const auto handle = tlut.tlutObjId != 0 ? create() : palette_by_content(tlut, sourceBytes, create);
    if (tlut.tlutObjId != 0) {
      auto& cache = s_tlutObjectCaches[tlut.tlutObjId];
      cache.tlutTexture.handle = handle;
-@@ -183,8 +266,11 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
- #else
-     const auto nameStr = "GX Static Texture";
- #endif
--    handle = gfx::new_static_texture_2d(obj.width(), obj.height(), obj.mip_count(), obj.format(),
-+    const auto create = [&] {
-+      return gfx::new_static_texture_2d(obj.width(), obj.height(), obj.mip_count(), obj.format(),
-                                         {static_cast<const uint8_t*>(obj.data), UINT32_MAX}, false, nameStr);
-+    };
-+    handle = is_guest_texture(obj) ? guest_texture(guest_texture_key(obj, nullptr), create) : create();
-   }
-   if (!obj.no_cache()) {
-     store_cached_texture(obj, handle);
-@@ -212,16 +298,23 @@ gfx::TextureHandle resolve_static_palette_texture(const GXTexObj_& obj, const GX
-   if (const auto replacement = gfx::texture_replacement::find_replacement(obj, tlut); replacement.has_value()) {
-     handle = *replacement;
-   } else {
--    auto converted = gfx::convert_texture_palette(
--        obj.format(), obj.width(), obj.height(), obj.mip_count(), {static_cast<const u8*>(obj.data), UINT32_MAX},
--        tlut.format, tlut.numEntries, {static_cast<const u8*>(tlut.data), static_cast<size_t>(tlut.numEntries) * 2});
--    if (converted.data.empty()) {
-+    const auto create = [&]() -> gfx::TextureHandle {
-+      auto converted = gfx::convert_texture_palette(
-+          obj.format(), obj.width(), obj.height(), obj.mip_count(), {static_cast<const u8*>(obj.data), UINT32_MAX},
-+          tlut.format, tlut.numEntries, {static_cast<const u8*>(tlut.data), static_cast<size_t>(tlut.numEntries) * 2});
-+      if (converted.data.empty()) {
-+        return {};
-+      }
-+      auto created = gfx::new_static_texture_2d(obj.width(), obj.height(), obj.mip_count(), GX_TF_RGBA8_PC,
-+                                                {converted.data.data(), converted.data.size()}, false,
-+                                                "GX Static Palette Texture");
-+      created->hasArbitraryMips = converted.hasArbitraryMips;
-+      return created;
-+    };
-+    handle = is_guest_texture(obj) ? guest_texture(guest_texture_key(obj, &tlut), create) : create();
-+    if (!handle) {
-       return {};
-     }
--    handle =
--        gfx::new_static_texture_2d(obj.width(), obj.height(), obj.mip_count(), GX_TF_RGBA8_PC,
--                                   {converted.data.data(), converted.data.size()}, false, "GX Static Palette Texture");
--    handle->hasArbitraryMips = converted.hasArbitraryMips;
-   }
-   if (!obj.no_cache() && !tlut.no_cache()) {
-     store_cached_texture(obj, handle, tlut.tlutObjId, tlut.tlutDataVersion);
-@@ -926,6 +1019,7 @@ void shutdown() noexcept {
-   for (auto& item : g_gxState.textures) {
-     item.ref.reset();
-   }
-+  s_guestTextures.clear();
-   s_textureObjectCaches.clear();
-   s_tlutObjectCaches.clear();
-   g_gxState.loadedTextures.fill({});

@@ -1,16 +1,18 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 173498b..2d7ba5f 100644
+index 845aa17..709687e 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -823,6 +823,7 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -823,6 +823,9 @@ static void handle_bp(u32 value, bool bigEndian) {
+     if (regId == 0x47 || regId == 0x48) {
        fifo::set_reached_token(value & 0xFFFF);
      }
-     if (regId == 0x66) {
++    if (regId == 0x66) {
 +      g_gxState.stateDirty = true;
-       fifo::note_texture_invalidation();
-       if (fifo::worker_running()) {
-         clear_texel_hashes_at_invalidation();
-@@ -1167,6 +1168,7 @@ static void handle_bp(u32 value, bool bigEndian) {
++    }
+     if (g_gxState.bpRegCache[regId] == value && regId != 0x52 && regId != 0x65)
+       return;
+     g_gxState.bpRegCache[regId] = value;
+@@ -1162,6 +1165,7 @@ static void handle_bp(u32 value, bool bigEndian) {
        slot.loadTlut0 = g_gxState.bpRegCache[0x64];
        slot.numEntries = static_cast<u16>(bp_get(value, 10, 10) + 1);
      }
@@ -18,7 +20,7 @@ index 173498b..2d7ba5f 100644
      break;
    }
  
-@@ -2080,6 +2082,16 @@ static bool array_cache_hit(int attr, const std::array<u32, GX_VA_MAX_ATTR>& arr
+@@ -2075,6 +2079,16 @@ static bool array_cache_hit(int attr, const std::array<u32, GX_VA_MAX_ATTR>& arr
    return array.cachedRange.size >= requiredSize && array.cachedRange.size > 0;
  }
  
@@ -35,7 +37,7 @@ index 173498b..2d7ba5f 100644
  /** Bytes of vertex array `attr` to upload on a cache miss: what the draw reads, and at least twice the cached upload
   * when one exists, capped at the array's size. */
  static u32 array_upload_size(int attr, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
-@@ -2281,7 +2293,10 @@ static std::atomic<u64> s_leftoverDraws{0};
+@@ -2276,7 +2290,10 @@ static std::atomic<u64> s_leftoverDraws{0};
  static std::atomic<u64> s_leftoverVertices{0};
  static std::atomic<u64> s_mergesRefused{0};
  static std::atomic<u64> s_mergesRefusedAfterLines{0};
@@ -46,7 +48,7 @@ index 173498b..2d7ba5f 100644
  
  /** Name of a primitive for log lines. */
  static const char* primitive_name(GXPrimitive prim) {
-@@ -2330,9 +2345,18 @@ DrawGuardCounts draw_guard_counts() noexcept {
+@@ -2325,9 +2342,18 @@ DrawGuardCounts draw_guard_counts() noexcept {
    counts.leftoverVertices = s_leftoverVertices.load(std::memory_order_relaxed);
    counts.mergesRefused = s_mergesRefused.load(std::memory_order_relaxed);
    counts.mergesRefusedAfterLines = s_mergesRefusedAfterLines.load(std::memory_order_relaxed);
@@ -65,7 +67,7 @@ index 173498b..2d7ba5f 100644
  static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* data, u32& pos, u32 size, bool bigEndian) {
    ZoneScoped;
    if (s_drawLog)
-@@ -2376,15 +2400,15 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -2371,15 +2397,15 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
        ++gfx::g_cleanIndexedDrawCount;
      }
    }
@@ -86,7 +88,7 @@ index 173498b..2d7ba5f 100644
    bool canMerge = lastDraw != nullptr && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS &&
                    lastDraw->instanceCount == 1;
    if (canMerge && s_lastDrawIsLineQuad)
-@@ -2392,12 +2416,25 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -2387,12 +2413,25 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
        s_mergesRefusedAfterLines.fetch_add(1, std::memory_order_relaxed);
        canMerge = false;
      }
@@ -112,7 +114,7 @@ index 173498b..2d7ba5f 100644
    // Push raw vertex data to buffer. Merged draws must remain byte-contiguous with the previous range.
    gfx::Range vertRange = gfx::push_verts(data + pos, totalVtxBytes, canMerge ? 0 : 4);
    pos += totalVtxBytes;
-@@ -2489,6 +2526,34 @@ static LastPipeline s_lastPipeline;
+@@ -2484,6 +2523,34 @@ static LastPipeline s_lastPipeline;
  
  void forget_last_pipeline() noexcept { s_lastPipeline = {}; }
  
@@ -147,7 +149,7 @@ index 173498b..2d7ba5f 100644
  static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange, gfx::Range idxRange,
                           u32 numIndices, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) {
    // Build pipeline, bind groups, and push draw command
-@@ -2537,6 +2602,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -2532,6 +2599,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
      UNLIKELY { draw_log_draw(prim, fmt, vtxCount, info); }
    const auto bindGroups = build_bind_groups(info);
  
@@ -155,7 +157,7 @@ index 173498b..2d7ba5f 100644
    s_lastDrawIsLineQuad = prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS;
    uint32_t instanceCount = 1;
    if (prim == GX_LINES) {
-@@ -2779,6 +2845,7 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -2779,6 +2847,7 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
    } else if (subCmd == GX_AURORA_DESTROY_COPY_TEX) {
      CHECK(pos + 8 <= size, "GX_AURORA_DESTROY_COPY_TEX read overrun");
      evict_copy_texture(reinterpret_cast<const void*>(read_u64(data + pos, bigEndian)));
@@ -164,7 +166,7 @@ index 173498b..2d7ba5f 100644
    } else if (subCmd == GX_AURORA_DRAW_SIZED) {
      CHECK(pos + 5 <= size, "GX_AURORA_DRAW_SIZED read overrun");
 diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
-index f86ddda..51b6abd 100644
+index 0e2c4a2..6f523c8 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
 @@ -112,6 +112,8 @@ struct DrawGuardCounts {
@@ -177,10 +179,10 @@ index f86ddda..51b6abd 100644
  
  /** Returns the counts of draws the command processor left out or kept apart. */
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index 829d7d1..3d3bf20 100644
+index f344016..4e0148b 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
-@@ -555,11 +555,17 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
+@@ -119,11 +119,17 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
  }
  
  void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
@@ -342,10 +344,10 @@ index 80eb7a7..a49ac38 100644
  
  /**
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index ed62a19..9af6242 100644
+index e0b0b03..531080a 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -119,16 +119,31 @@ uint32_t g_testUniformSize = 0;
+@@ -123,16 +123,31 @@ uint32_t g_testUniformSize = 0;
  ShaderInfo build_shader_info(const ShaderConfig& config) noexcept { return {.uniformSize = ++g_testShaderInfoBuilds}; }
  gfx::Range build_uniform(const ShaderInfo& info, uint32_t vtxStart, const BindGroupRanges& ranges) noexcept {
    g_testUniformSize = info.uniformSize;
@@ -379,7 +381,7 @@ index ed62a19..9af6242 100644
  Range push_uniform(const uint8_t* data, size_t length) { return {}; }
  size_t g_testLastStoragePushSize = 0;
  Range push_storage(const uint8_t* data, size_t length) {
-@@ -161,6 +176,7 @@ PipelineRef pipeline_ref<gx::PipelineConfig>(const gx::PipelineConfig& config) {
+@@ -165,6 +180,7 @@ PipelineRef pipeline_ref<gx::PipelineConfig>(const gx::PipelineConfig& config) {
  }
  gx::DrawData g_testLastDraw{};
  uint32_t g_testDrawCount = 0;
@@ -387,7 +389,7 @@ index ed62a19..9af6242 100644
  
  template <>
  void push_draw_command<gx::DrawData>(gx::DrawData data) {
-@@ -169,7 +185,7 @@ void push_draw_command<gx::DrawData>(gx::DrawData data) {
+@@ -173,7 +189,7 @@ void push_draw_command<gx::DrawData>(gx::DrawData data) {
  }
  template <>
  gx::DrawData* get_last_draw_command() {

@@ -1,8 +1,8 @@
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 87591d5..2c5aaa8 100644
+index 733a7c9..b18d0fe 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -927,6 +927,8 @@ void queue_palette_conv(tex_palette_conv::ConvRequest req) {
+@@ -919,6 +919,8 @@ void queue_palette_conv(tex_palette_conv::ConvRequest req) {
  
  bool is_offscreen() noexcept { return g_inOffscreen; }
  
@@ -12,10 +12,10 @@ index 87591d5..2c5aaa8 100644
    CHECK(g_currentRenderPass != UINT32_MAX, "get_sample_count called outside of a frame");
    return current_render_passes()[g_currentRenderPass].msaaSamples;
 diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
-index e37efa7..6418bfd 100644
+index c47ca8b..bcbc988 100644
 --- a/lib/gfx/common.hpp
 +++ b/lib/gfx/common.hpp
-@@ -272,6 +272,8 @@ bool begin_frame();
+@@ -256,6 +256,8 @@ bool begin_frame();
  void finish();
  void end_frame(EndFrameCallback callback);
  uint32_t current_frame() noexcept;
@@ -109,7 +109,7 @@ index 42a89b0..b118937 100644
  // Render worker only, after the frame's queue submit.
  void after_submit() noexcept;
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 9789ad3..62531d5 100644
+index e264d78..315cae3 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
 @@ -2,6 +2,8 @@
@@ -121,7 +121,7 @@ index 9789ad3..62531d5 100644
  #include "dolphin/gx/GXAurora.h"
  #include "gx.hpp"
  #include "gx_fmt.hpp"
-@@ -382,6 +384,55 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
+@@ -383,6 +385,55 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
  static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
  static void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
  
@@ -177,7 +177,7 @@ index 9789ad3..62531d5 100644
  static u32 calculate_last_vtx_size(GXVtxFmt fmt);
  
  /** Bytes of the command at data[pos], or 0 while the bytes that give its length have not arrived. */
-@@ -1015,11 +1066,14 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -1016,11 +1067,14 @@ static void handle_bp(u32 value, bool bigEndian) {
        Log.warn("STUB: display copy is not implemented");
      } else {
        resolve_tex_copy_destination_from_bp(value);
@@ -192,7 +192,7 @@ index 9789ad3..62531d5 100644
      }
      break;
    }
-@@ -1854,53 +1908,45 @@ static VertexReadPlan build_vertex_read_plan(GXVtxFmt fmt) {
+@@ -1855,53 +1909,45 @@ static VertexReadPlan build_vertex_read_plan(GXVtxFmt fmt) {
    return plan;
  }
  
@@ -277,7 +277,7 @@ index 9789ad3..62531d5 100644
    }
  }
  
-@@ -2005,8 +2051,156 @@ static bool reserve_draw(u32 vtxBytes, u32 maxIndices, const std::array<u32, GX_
+@@ -2006,8 +2052,156 @@ static bool reserve_draw(u32 vtxBytes, u32 maxIndices, const std::array<u32, GX_
  // Draw command handler - parses vertices inline and caches results
  static ByteBuffer handle_draw_idx_buf;
  
@@ -434,7 +434,7 @@ index 9789ad3..62531d5 100644
    u32 vtxSize;
    if (g_gxState.lastVtxFmt == fmt)
      LIKELY { vtxSize = g_gxState.lastVtxSize; }
-@@ -2073,6 +2267,11 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -2074,6 +2268,11 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
      lastDraw->vtxCount += vtxCount;
      lastDraw->indexCount += numIndices;
      ++gfx::g_mergedDrawCallCount;
@@ -446,7 +446,7 @@ index 9789ad3..62531d5 100644
      return;
    }
  
-@@ -2142,6 +2341,8 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -2143,6 +2342,8 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
    populate_pipeline_config(config, prim, fmt);
    const auto info = build_shader_info(config.shaderConfig);
    resolve_sampled_textures(info);
@@ -456,7 +456,7 @@ index 9789ad3..62531d5 100644
    const auto pipeline = gfx::pipeline_ref(config);
  
 diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
-index 35703d3..a6bd653 100644
+index 7722f80..58d4282 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
 @@ -85,6 +85,14 @@ bool in_display_list();

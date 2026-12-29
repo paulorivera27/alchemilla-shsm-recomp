@@ -39,7 +39,7 @@ index 0000000..8a78e96
 +  `GXRuntime/graphics/gxcore/` (Dolphin-ported, GPLv2+ — see `docs/abi-scope-license.md`),
 +  then deleted at program 63 Mfin.
 diff --git a/cmake/aurora_gx.cmake b/cmake/aurora_gx.cmake
-index a473bd0..59f6a44 100644
+index c49d181..43ad44b 100644
 --- a/cmake/aurora_gx.cmake
 +++ b/cmake/aurora_gx.cmake
 @@ -2,6 +2,7 @@ add_library(aurora_gx STATIC
@@ -50,15 +50,15 @@ index a473bd0..59f6a44 100644
          lib/gfx/pipeline_cache.cpp
          lib/gfx/render_worker.cpp
          lib/gfx/dds_io.cpp
-@@ -17,6 +18,7 @@ add_library(aurora_gx STATIC
-         lib/gx/fifo.cpp
+@@ -18,6 +19,7 @@ add_library(aurora_gx STATIC
          lib/gx/gx.cpp
+         lib/gx/texture.cpp
          lib/gx/pipeline.cpp
 +        lib/gx/recomp.cpp
          lib/gx/shader.cpp
          lib/gx/shader_info.cpp
          lib/dolphin/gx/GXBump.cpp
-@@ -54,3 +56,14 @@ if (AURORA_ENABLE_RMLUI)
+@@ -55,3 +57,14 @@ if (AURORA_ENABLE_RMLUI)
          lib/rmlui/pipeline.hpp
      )
  endif ()
@@ -133,7 +133,7 @@ index be7cc55..4a88255 100644
  
    // XF channel control registers: 0x100E-0x1011
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 22a3684..12bdb49 100644
+index c94267a..5569c5f 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
 @@ -2,10 +2,14 @@
@@ -182,7 +182,7 @@ index 22a3684..12bdb49 100644
  template <>
  PipelineRef pipeline_ref(const gx::PipelineConfig& config) {
    return find_pipeline(ShaderType::GX, config, [=] { return create_pipeline(config); });
-@@ -1969,7 +1990,10 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
+@@ -1968,7 +1989,10 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
    }
  }
  
@@ -194,7 +194,7 @@ index 22a3684..12bdb49 100644
  
  void gpu_synchronize() { render_worker::synchronize(); }
  
-@@ -2147,6 +2171,11 @@ static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame,
+@@ -2146,6 +2170,11 @@ static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame,
        case ShaderType::Rml:
          rmlui::render(draw.rml, pass);
          break;
@@ -206,7 +206,7 @@ index 22a3684..12bdb49 100644
  #endif
        }
      } break;
-@@ -2347,4 +2376,12 @@ void pop_debug_group() {
+@@ -2346,4 +2375,12 @@ void pop_debug_group() {
  }
  
  const AuroraStats* aurora_get_stats() { return &aurora::gfx::g_stats; }
@@ -1405,7 +1405,7 @@ index 824907d..f766ef0 100644
  
  static wgpu::BindGroupLayout g_bindGroupLayout;
 diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
-index 18c2813..45a8ba8 100644
+index 7d01264..1e93645 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
 @@ -81,8 +81,8 @@ struct GXTexObj_ {
@@ -1420,17 +1420,18 @@ index 18c2813..45a8ba8 100644
    u32 format() const noexcept { return mFormat != aurora::gfx::InvalidTextureFormat ? mFormat : raw_format(); }
    GXTexWrapMode wrap_s() const noexcept { return static_cast<GXTexWrapMode>(get_bits(mode0, 2, 0)); }
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 30bc462..859a100 100644
+index 12baa34..fa3a287 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -6,12 +6,14 @@
+@@ -6,6 +6,7 @@
  #include "gx.hpp"
  #include "gx_fmt.hpp"
  #include "pipeline.hpp"
 +#include "recomp.hpp"
  #include "shader_info.hpp"
+ #include "texture.hpp"
  #include "../internal.hpp"
- 
+@@ -13,6 +14,7 @@
  #include <absl/container/flat_hash_map.h>
  #include <tracy/Tracy.hpp>
  
@@ -1438,7 +1439,7 @@ index 30bc462..859a100 100644
  #include <cmath>
  #include <cstdint>
  #include <cstring>
-@@ -19,6 +21,8 @@
+@@ -20,6 +22,8 @@
  
  namespace aurora::gx::fifo {
  static Module Log("aurora::gx::fifo");
@@ -1447,7 +1448,7 @@ index 30bc462..859a100 100644
  
  static u16 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u16 vtxStart, u16 vtxCount) {
    u16 numIndices = 0;
-@@ -425,13 +429,14 @@ void process(const u8* data, u32 size, bool bigEndian) {
+@@ -426,13 +430,14 @@ void process(const u8* data, u32 size, bool bigEndian) {
        const u16 len = (addrLen >> 12) + 1;
        const u16 dstAddr = addrLen & 0x0FFF;
        auto const& array = g_gxState.arrays[arrayType];
@@ -1469,7 +1470,7 @@ index 30bc462..859a100 100644
        if (!copy_xf_data(dstAddr, srcData, len, !array.le)) {
  #ifndef NDEBUG
          Log.debug("Unimplemented indexed XF load (opcode 0x{:02X}, dstAddr=%04x)", opcode, dstAddr);
-@@ -443,8 +448,27 @@ void process(const u8* data, u32 size, bool bigEndian) {
+@@ -444,8 +449,27 @@ void process(const u8* data, u32 size, bool bigEndian) {
      case CP_CMD_CALL_DL: {
        // Call display list: 8 bytes (address + size)
        CHECK(pos + 8 <= size, "call DL read overrun");
@@ -1498,7 +1499,7 @@ index 30bc462..859a100 100644
        break;
      }
  
-@@ -498,6 +522,122 @@ void process(const u8* data, u32 size, bool bigEndian) {
+@@ -499,6 +523,122 @@ void process(const u8* data, u32 size, bool bigEndian) {
  // Helper to extract bit fields from a 32-bit register
  inline static u32 bp_get(u32 reg, u32 size, u32 shift) { return reg >> shift & (1u << size) - 1; }
  
@@ -1621,7 +1622,7 @@ index 30bc462..859a100 100644
  // BP register handler - decodes BP (RAS/pixel engine) register writes and updates g_gxState
  static void handle_bp(u32 value, bool bigEndian) {
    u32 regId = (value >> 24) & 0xFF;
-@@ -795,13 +935,38 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -796,13 +936,38 @@ static void handle_bp(u32 value, bool bigEndian) {
      break;
    }
  
@@ -1661,7 +1662,7 @@ index 30bc462..859a100 100644
      }
      break;
    }
-@@ -810,6 +975,7 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -811,6 +976,7 @@ static void handle_bp(u32 value, bool bigEndian) {
    case 0x64:
      break;
    case 0x65: {
@@ -1669,7 +1670,7 @@ index 30bc462..859a100 100644
      const auto idx = bp_get(value, 10, 0);
      if (idx < MaxTluts) {
        auto& slot = g_gxState.loadedTluts[idx];
-@@ -1119,12 +1285,16 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -1120,12 +1286,16 @@ static void handle_bp(u32 value, bool bigEndian) {
          slot.mWidth = 0;
          slot.mHeight = 0;
          slot.mFormat = gfx::InvalidTextureFormat;
@@ -1687,7 +1688,7 @@ index 30bc462..859a100 100644
          break;
        case TexBpRegMapping::Kind::Image1:
        case TexBpRegMapping::Kind::Image2:
-@@ -1262,7 +1432,24 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
+@@ -1263,7 +1433,24 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
      }
      // Array base addresses (0xA0-0xAF)
      else if (addr >= 0xA0 && addr <= 0xAF) {
@@ -1713,7 +1714,7 @@ index 30bc462..859a100 100644
      }
      // Array strides (0xB0-0xBF)
      else if (addr >= 0xB0 && addr <= 0xBF) {
-@@ -1355,13 +1542,16 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1356,13 +1543,16 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
            u32 lightsLo = bp_get(val, 4, 2);
            chan.ambSrc = static_cast<GXColorSrc>(bp_get(val, 1, 6));
            chan.diffFn = static_cast<GXDiffuseFn>(bp_get(val, 2, 7));
@@ -1733,7 +1734,7 @@ index 30bc462..859a100 100644
              chan.attnFn = GX_AF_SPEC;
            } else {
              chan.attnFn = GX_AF_SPOT;
-@@ -1558,14 +1748,73 @@ static u32 calculate_last_vtx_size(GXVtxFmt fmt) {
+@@ -1559,14 +1749,73 @@ static u32 calculate_last_vtx_size(GXVtxFmt fmt) {
    return vtxSize;
  }
  
@@ -1810,7 +1811,7 @@ index 30bc462..859a100 100644
    ZoneScoped;
    u32 vtxSize;
    if (g_gxState.lastVtxFmt == fmt)
-@@ -1577,7 +1826,10 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -1578,7 +1827,10 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
    if (pos + totalVtxBytes > size)
      UNLIKELY { handle_draw_overrun(totalVtxBytes, data, pos, size); }
  
@@ -1822,7 +1823,7 @@ index 30bc462..859a100 100644
    const bool canMerge = lastDraw != nullptr && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS &&
                          lastDraw->instanceCount == 1;
  
-@@ -1620,7 +1872,7 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -1621,7 +1873,7 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
      return;
    }
  
@@ -1831,7 +1832,7 @@ index 30bc462..859a100 100644
  }
  
  static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian) {
-@@ -1631,12 +1883,13 @@ static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
+@@ -1632,12 +1884,13 @@ static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
    u16 vtxCount = read_u16(data + pos, bigEndian);
    pos += 2;
  
@@ -1847,7 +1848,7 @@ index 30bc462..859a100 100644
    ZoneScoped;
    u32 numIndices = 0;
    gfx::Range idxRange;
-@@ -1649,11 +1902,11 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
+@@ -1650,11 +1903,11 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
      realBuf.clear();
    }
  
@@ -1861,7 +1862,7 @@ index 30bc462..859a100 100644
    // Build pipeline, bind groups, and push draw command
    BindGroupRanges ranges{};
    for (int i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
-@@ -1661,10 +1914,11 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -1662,10 +1915,11 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
        continue;
      }
      auto& array = g_gxState.arrays[i];
@@ -1875,7 +1876,7 @@ index 30bc462..859a100 100644
        ranges.vaRanges[i - GX_VA_POS] = range;
        array.cachedRange = range;
      }
-@@ -1695,6 +1949,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -1696,6 +1950,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
        .instanceCount = instanceCount,
        .bindGroups = bindGroups,
        .dstAlpha = g_gxState.dstAlpha,
@@ -1883,7 +1884,7 @@ index 30bc462..859a100 100644
    });
  }
  
-@@ -1858,6 +2113,9 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1864,6 +2119,9 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
      pos += 4;
      g_gxState.texCopyFmt = static_cast<GXTexFmt>(read_u32(data + pos, bigEndian));
      pos += 4;
@@ -1893,7 +1894,7 @@ index 30bc462..859a100 100644
      g_gxState.texCopyDstWide = true;
    } else if (subCmd == GX_AURORA_LOAD_COPY_DEST) {
      CHECK(pos + 8 <= size, "GX_AURORA_LOAD_COPY_DEST read overrun");
-@@ -1905,7 +2163,7 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1911,7 +2169,7 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
               "GX_AURORA_DRAW_SIZED: {} bytes is not a whole number of size-{} vertices", byteLen, vtxSize);
        u32 vtxCount = byteLen / vtxSize;
        AURORA_ASSERT(vtxCount <= 0xFFFF, "GX_AURORA_DRAW_SIZED: too many vertices ({})", vtxCount);
@@ -1902,7 +1903,7 @@ index 30bc462..859a100 100644
      }
    } else if (subCmd == GX_AURORA_DRAW_INDEXED) {
      ZoneScopedN("DRAW_INDEXED");
-@@ -1933,10 +2191,12 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1939,10 +2197,12 @@ void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
      }
      const u32 totalVtxBytes = vtxCount * vtxSize;
      CHECK(pos + totalVtxBytes <= size, "GX_AURORA_DRAW_INDEXED vertex data overrun");
@@ -1917,65 +1918,18 @@ index 30bc462..859a100 100644
    } else if (subCmd == GX_AURORA_DEBUG_GROUP_PUSH) {
      auto label = read_string(data, pos, size, bigEndian);
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index 1cf3ecf..5915c5b 100644
+index 4d855f0..f8d394c 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
-@@ -10,6 +10,7 @@
- #include "../gfx/texture_convert.hpp"
- #include "../gfx/texture_replacement.hpp"
+@@ -8,6 +8,7 @@
+ #include "../gfx/common.hpp"
+ #include "../gfx/texture.hpp"
  #include "gx_fmt.hpp"
 +#include "recomp.hpp"
  
  #include <absl/container/flat_hash_map.h>
- #include <absl/container/flat_hash_set.h>
-@@ -444,6 +445,7 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
-     }
- 
-     GXTexObj_ obj = g_gxState.loadedTextures[i];
-+    recomp::resolve_texture_data(obj);
-     auto& textureBind = g_gxState.textures[i];
-     if (obj.texObjId != 0 && obj.texObjId == textureBind.texObj.texObjId &&
-         obj.texDataVersion == textureBind.texObj.texDataVersion) {
-@@ -455,15 +457,29 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
-     const auto copyIt = g_gxState.copyTextures.find(obj.data);
-     const GXState::CopyTextureRef* copyRef = copyIt != g_gxState.copyTextures.end() ? &copyIt->second : nullptr;
-     if (is_palette_format(obj.format())) {
--      const auto tlutIdx = static_cast<size_t>(obj.tlut);
--      if (tlutIdx < g_gxState.loadedTluts.size()) {
--        const auto& tlut = g_gxState.loadedTluts[tlutIdx];
--        if (tlut.data != nullptr) {
--          if (copyRef != nullptr) {
--            handle = resolve_dynamic_palette_texture(obj, *copyRef, tlut);
--          } else if (obj.has_data()) {
--            handle = resolve_static_palette_texture(obj, tlut);
--          }
-+      GXTlutObj_ recompTlut{};
-+      const GXTlutObj_* tlut = nullptr;
-+      if (obj.texObjId == 0) {
-+        if (recomp::resolve_texture_tlut(i, &recompTlut)) {
-+          tlut = &recompTlut;
-+        }
-+      }
-+      if (tlut == nullptr) {
-+        const auto tlutIdx = static_cast<size_t>(obj.tlut);
-+        if (tlutIdx < g_gxState.loadedTluts.size() && g_gxState.loadedTluts[tlutIdx].data != nullptr) {
-+          tlut = &g_gxState.loadedTluts[tlutIdx];
-+        }
-+      }
-+      if (tlut == nullptr) {
-+        if (recomp::resolve_texture_tlut(i, &recompTlut)) {
-+          tlut = &recompTlut;
-+        }
-+      }
-+      if (tlut != nullptr) {
-+        if (copyRef != nullptr) {
-+          handle = resolve_dynamic_palette_texture(obj, *copyRef, *tlut);
-+        } else if (obj.has_data()) {
-+          handle = resolve_static_palette_texture(obj, *tlut);
-         }
-       }
-     } else if (copyRef != nullptr) {
-@@ -619,6 +635,10 @@ static inline wgpu::PrimitiveState to_primitive_state(GXCullMode gx_cullMode) {
+ #include <tracy/Tracy.hpp>
+@@ -276,6 +277,10 @@ static inline wgpu::PrimitiveState to_primitive_state(GXCullMode gx_cullMode) {
    case GX_CULL_BACK:
      cullMode = wgpu::CullMode::Back;
      break;
@@ -1986,8 +1940,8 @@ index 1cf3ecf..5915c5b 100644
    case GX_CULL_NONE:
      break;
    }
-@@ -910,6 +930,10 @@ void shutdown() noexcept {
-   s_tlutObjectCaches.clear();
+@@ -563,6 +568,10 @@ void shutdown() noexcept {
+   }
    g_gxState.loadedTextures.fill({});
    g_gxState.loadedTluts.fill({});
 +  g_gxState.loadedTmemTluts.fill({});
@@ -1995,8 +1949,8 @@ index 1cf3ecf..5915c5b 100644
 +  g_gxState.loadedTextureTlutTmemOffsets.fill(0);
 +  g_gxState.loadedTextureTlutFormats.fill(GX_TL_IA8);
    clear_copy_texture_cache();
+   texture::shutdown();
  }
- } // namespace aurora::gx
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
 index e73841a..5e5d458 100644
 --- a/lib/gx/gx.hpp
@@ -2247,6 +2201,64 @@ index 0883bf6..17ea9e5 100644
      if (lastStage.colorOp.outReg != 0) {
        fragmentFn += fmt::format("\n    prev = vec4f({0}.rgb, prev.a);", regName[lastStage.colorOp.outReg]);
      }
+diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
+index b0982f2..c619609 100644
+--- a/lib/gx/texture.cpp
++++ b/lib/gx/texture.cpp
+@@ -1,5 +1,6 @@
+ #include "texture.hpp"
+ 
++#include "recomp.hpp"
+ #include "shader_info.hpp"
+ #include "../gfx/tex_palette_conv.hpp"
+ #include "../gfx/texture_convert.hpp"
+@@ -799,6 +800,7 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+     }
+ 
+     GXTexObj_ obj = g_gxState.loadedTextures[i];
++    recomp::resolve_texture_data(obj);
+     auto& textureBind = g_gxState.textures[i];
+     if (textureBind.generation == s_bindGeneration && obj.texObjId != 0 &&
+         obj.texObjId == textureBind.texObj.texObjId && obj.texDataVersion == textureBind.texObj.texDataVersion) {
+@@ -810,15 +812,29 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+     const auto copyIt = g_gxState.copyTextures.find(obj.data);
+     const GXState::CopyTextureRef* copyRef = copyIt != g_gxState.copyTextures.end() ? &copyIt->second : nullptr;
+     if (is_palette_format(obj.format())) {
+-      const auto tlutIdx = static_cast<size_t>(obj.tlut);
+-      if (tlutIdx < g_gxState.loadedTluts.size()) {
+-        const auto& tlut = g_gxState.loadedTluts[tlutIdx];
+-        if (tlut.data != nullptr) {
+-          if (copyRef != nullptr) {
+-            handle = resolve_dynamic_palette_texture(obj, *copyRef, tlut);
+-          } else if (obj.has_data()) {
+-            handle = texture::resolve_static_palette_texture(obj, tlut);
+-          }
++      GXTlutObj_ recompTlut{};
++      const GXTlutObj_* tlut = nullptr;
++      if (obj.texObjId == 0) {
++        if (recomp::resolve_texture_tlut(i, &recompTlut)) {
++          tlut = &recompTlut;
++        }
++      }
++      if (tlut == nullptr) {
++        const auto tlutIdx = static_cast<size_t>(obj.tlut);
++        if (tlutIdx < g_gxState.loadedTluts.size() && g_gxState.loadedTluts[tlutIdx].data != nullptr) {
++          tlut = &g_gxState.loadedTluts[tlutIdx];
++        }
++      }
++      if (tlut == nullptr) {
++        if (recomp::resolve_texture_tlut(i, &recompTlut)) {
++          tlut = &recompTlut;
++        }
++      }
++      if (tlut != nullptr) {
++        if (copyRef != nullptr) {
++          handle = resolve_dynamic_palette_texture(obj, *copyRef, *tlut);
++        } else if (obj.has_data()) {
++          handle = texture::resolve_static_palette_texture(obj, *tlut);
+         }
+       }
+     } else if (copyRef != nullptr) {
 diff --git a/lib/system_info.cpp b/lib/system_info.cpp
 index d977a27..2c96d86 100644
 --- a/lib/system_info.cpp
@@ -2269,10 +2281,10 @@ index d977a27..2c96d86 100644
  #endif
  
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index a7945dc..dee3f0f 100644
+index 8307c06..cbe0d1b 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -40,13 +40,19 @@ if (AURORA_ENABLE_GX)
+@@ -43,13 +43,19 @@ if (AURORA_ENABLE_GX)
      # FIFO/command processor (encoder + decoder)
      ../lib/gx/fifo.cpp
      ../lib/gx/command_processor.cpp
@@ -2293,10 +2305,10 @@ index a7945dc..dee3f0f 100644
      ../lib
      ../lib/dolphin/gx
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 66b537b..f17a83b 100644
+index 31512ea..1f3e56c 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -122,7 +122,11 @@ namespace aurora::gfx {
+@@ -126,7 +126,11 @@ namespace aurora::gfx {
  Range push_verts(const uint8_t* data, size_t length, size_t alignment) { return {}; }
  Range push_indices(const uint8_t* data, size_t length, size_t alignment) { return {}; }
  Range push_uniform(const uint8_t* data, size_t length) { return {}; }
@@ -2309,3 +2321,24 @@ index 66b537b..f17a83b 100644
  
  Vec2<uint32_t> get_render_target_size() noexcept { return {640, 480}; }
  void set_viewport(const Viewport& viewport) noexcept {}
+diff --git a/tests/gx_texture_cache_test_stubs.cpp b/tests/gx_texture_cache_test_stubs.cpp
+index 16223b3..a4d249b 100644
+--- a/tests/gx_texture_cache_test_stubs.cpp
++++ b/tests/gx_texture_cache_test_stubs.cpp
+@@ -1,3 +1,4 @@
++#include "gx/recomp.hpp"
+ #include "gx/texture.hpp"
+ 
+ #include "gfx/tex_palette_conv.hpp"
+@@ -66,6 +67,11 @@ void set_source_replacement(aurora::texture::TextureSourceKey key, gfx::TextureH
+   s_sourceReplacementId = 2;
+ }
+ } // namespace testing
++
++namespace recomp {
++bool resolve_texture_data(GXTexObj_& obj) noexcept { return obj.has_data(); }
++bool resolve_texture_tlut(std::uint32_t textureSlot, GXTlutObj_* out) noexcept { return false; }
++} // namespace recomp
+ } // namespace aurora::gx
+ 
+ namespace aurora::gfx {

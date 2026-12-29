@@ -1,8 +1,8 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 12def4d..0665181 100644
+index 8125264..abd6471 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -652,7 +652,7 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -653,7 +653,7 @@ static void handle_bp(u32 value, bool bigEndian) {
      g_gxState.bpRegCache[0xFE] = 0x00FFFFFF;
      const u32 merged = (g_gxState.bpRegCache[regId] & ~ssMask) | (value & ssMask);
      value = (regId << 24) | (merged & 0x00FFFFFF);

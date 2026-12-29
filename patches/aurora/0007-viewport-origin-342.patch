@@ -29,10 +29,10 @@ index 8558883..851eefd 100644
          .height = height,
          .znear = (oz - sz) / 1.6777215e7f,
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 0665181..5881198 100644
+index abd6471..c786e4b 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -1599,8 +1599,8 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1600,8 +1600,8 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
            f32 width = sx * 2.0f;
            f32 height = -sy * 2.0f;
            set_logical_viewport({

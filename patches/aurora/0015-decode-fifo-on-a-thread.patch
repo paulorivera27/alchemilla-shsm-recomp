@@ -1,16 +1,30 @@
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 8ef5093..72d3cfd 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -249,8 +249,8 @@ bool begin_frame() noexcept {
+ void end_frame() noexcept {
+   ZoneScoped;
+ #ifdef AURORA_ENABLE_GX
+-  gx::texture::end_frame();
+   gx::fifo::drain();
++  gx::texture::end_frame();
+   gfx::finish();
+   auto imguiDrawData = imgui::freeze();
+ 
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 631d66d..9789ad3 100644
+index 037a59a..e264d78 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -9,6 +9,7 @@
- #include "recomp.hpp"
+@@ -10,6 +10,7 @@
  #include "shader_info.hpp"
+ #include "texture.hpp"
  #include "../internal.hpp"
 +#include "fifo.hpp"
  
  #include <absl/container/flat_hash_map.h>
  #include <tracy/Tracy.hpp>
-@@ -381,11 +382,53 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
+@@ -382,11 +383,53 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
  static void handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
  static void handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
  
@@ -65,7 +79,7 @@ index 631d66d..9789ad3 100644
      u8 cmd = data[pos++];
      u8 opcode = cmd & CP_OPCODE_MASK;
      // Log.warn("Processing opcode {:02x} at pos {} (size {})", opcode, pos - 1, size);
-@@ -519,8 +562,13 @@ void process(const u8* data, u32 size, bool bigEndian) {
+@@ -520,8 +563,13 @@ void process(const u8* data, u32 size, bool bigEndian) {
        break;
      }
    }
@@ -79,7 +93,7 @@ index 631d66d..9789ad3 100644
  // Helper to extract bit fields from a 32-bit register
  inline static u32 bp_get(u32 reg, u32 size, u32 shift) { return reg >> shift & (1u << size) - 1; }
  
-@@ -654,6 +702,9 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -655,6 +703,9 @@ static void handle_bp(u32 value, bool bigEndian) {
      g_gxState.bpRegCache[0xFE] = 0x00FFFFFF;
      const u32 merged = (g_gxState.bpRegCache[regId] & ~ssMask) | (value & ssMask);
      value = (regId << 24) | (merged & 0x00FFFFFF);
@@ -106,11 +120,11 @@ index 93feba1..c7a8e2a 100644
 +
  } // namespace aurora::gx::fifo
 diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
-index 0e50452..b0ba16d 100644
+index 810d6bb..e9de0dd 100644
 --- a/lib/gx/fifo.cpp
 +++ b/lib/gx/fifo.cpp
-@@ -3,8 +3,14 @@
- #include "gx.hpp"
+@@ -2,8 +2,14 @@
+ #include "command_processor.hpp"
  #include "../internal.hpp"
  
 +#include <atomic>
@@ -124,7 +138,7 @@ index 0e50452..b0ba16d 100644
  
  namespace aurora::gx::fifo {
  static Module Log("aurora::gx::fifo");
-@@ -19,8 +25,92 @@ uint32_t sDlSize = 0;
+@@ -18,8 +24,85 @@ uint32_t sDlSize = 0;
  uint32_t sDlWritePos = 0;
  } // namespace detail
  
@@ -133,7 +147,6 @@ index 0e50452..b0ba16d 100644
 +  uint8_t* data = nullptr;
 +  uint32_t size = 0;
 +  uint32_t capacity = 0;
-+  uint32_t epoch = 0;
 +};
 +
 +constexpr uint32_t ChunkCapacity = 64 * 1024;
@@ -149,8 +162,6 @@ index 0e50452..b0ba16d 100644
 +bool sWorkerBusy = false;
 +bool sWorkerStop = false;
 +std::atomic<bool> sWorkerRunning = false;
-+uint32_t sEpoch = 0;
-+uint32_t sDecodedEpoch = UINT32_MAX;
 +std::vector<uint8_t> sTail;
 +std::atomic<uint32_t> sReachedToken = 0;
 +constexpr size_t MaxTailBytes = 16 * 1024 * 1024;
@@ -174,7 +185,7 @@ index 0e50452..b0ba16d 100644
 +  }
 +}
 +
-+/** Decodes queued chunks in order, starting the texel hash memo afresh whenever the epoch changes. */
++/** Decodes queued chunks in order. */
 +void worker_main() {
 +  std::unique_lock lock{sWorkerMutex};
 +  for (;;) {
@@ -187,10 +198,6 @@ index 0e50452..b0ba16d 100644
 +    sWorkerBusy = true;
 +    lock.unlock();
 +    sQueueSpace.notify_one();
-+    if (chunk.epoch != sDecodedEpoch) {
-+      clear_texel_hashes();
-+      sDecodedEpoch = chunk.epoch;
-+    }
 +    decode_chunk(chunk);
 +    lock.lock();
 +    sWorkerBusy = false;
@@ -217,7 +224,7 @@ index 0e50452..b0ba16d 100644
    free(detail::sBufferData);
    detail::sBufferData = static_cast<uint8_t*>(malloc(initialCapacity));
    detail::sBufferSize = 0;
-@@ -70,6 +160,10 @@ uint32_t end_display_list() {
+@@ -69,6 +152,10 @@ uint32_t end_display_list() {
  bool in_display_list() { return detail::sInDisplayList; }
  
  void drain() {
@@ -228,7 +235,7 @@ index 0e50452..b0ba16d 100644
    if (detail::sBufferSize == 0) {
      return;
    }
-@@ -78,8 +172,86 @@ void drain() {
+@@ -76,8 +163,85 @@ void drain() {
    detail::sBufferSize = 0;
  }
  
@@ -272,7 +279,7 @@ index 0e50452..b0ba16d 100644
 +  {
 +    std::unique_lock lock{sWorkerMutex};
 +    sQueueSpace.wait(lock, [] { return sQueue.size() < MaxQueuedChunks; });
-+    sQueue.push_back({detail::sBufferData, detail::sBufferSize, detail::sBufferCapacity, sEpoch});
++    sQueue.push_back({detail::sBufferData, detail::sBufferSize, detail::sBufferCapacity});
 +    if (!sFreeChunks.empty()) {
 +      next = sFreeChunks.back();
 +      sFreeChunks.pop_back();
@@ -280,7 +287,7 @@ index 0e50452..b0ba16d 100644
 +  }
 +  sWorkReady.notify_one();
 +  if (next.data == nullptr) {
-+    next = {static_cast<uint8_t*>(malloc(ChunkCapacity)), 0, ChunkCapacity, 0};
++    next = {static_cast<uint8_t*>(malloc(ChunkCapacity)), 0, ChunkCapacity};
 +    if (next.data == nullptr) {
 +      FATAL("fifo: out of memory for a command chunk");
 +    }
@@ -297,7 +304,6 @@ index 0e50452..b0ba16d 100644
 +  }
 +  submit();
 +  wait_worker_idle();
-+  ++sEpoch;
 +}
 +
 +uint32_t reached_token() { return sReachedToken.load(std::memory_order_acquire); }
@@ -317,7 +323,7 @@ index 0e50452..b0ba16d 100644
  
  } // namespace aurora::gx::fifo
 diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
-index 01a63e5..35703d3 100644
+index 01a63e5..7722f80 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
 @@ -85,9 +85,41 @@ bool in_display_list();
@@ -339,7 +345,7 @@ index 01a63e5..35703d3 100644
 +
 +/**
 + * Decodes every complete command written so far and returns when done, on the decode thread or inline. Call it where
-+ * the game may change guest memory the commands read: texel hashes taken before it are not reused after it.
++ * the game may change guest memory the commands read.
 + */
 +void sync();
 +
@@ -362,23 +368,3 @@ index 01a63e5..35703d3 100644
  void clear_buffer();
  
  } // namespace aurora::gx::fifo
-diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index eaf4774..eb69fcd 100644
---- a/lib/gx/gx.cpp
-+++ b/lib/gx/gx.cpp
-@@ -152,10 +152,11 @@ void record_texel_hash_stats(const void* data, size_t size, u64 hash) {
- }
- 
- /**
-- * Hash of the `size` bytes of guest texels at `data`, computed once per command drain: the game does not run while
-- * queued commands are decoded, so the bytes cannot change during one drain, and clear_texel_hashes() starts the next
-- * one afresh. With AURORA_TEXTURE_HASH_CHECK set every lookup hashes again, and a reused hash that no longer matches
-- * is replaced and reported.
-+ * Hash of the `size` bytes of guest texels at `data`, computed once per epoch: the stretch of commands between two
-+ * synchronisation points (clear_texel_hashes() starts the next one afresh). Inline, the game does not run while the
-+ * commands of an epoch are decoded. On the decode thread it does, so a texture the game rewrites between two
-+ * synchronisation points, with no sync of its own, can be hashed from before the rewrite. With AURORA_TEXTURE_HASH_CHECK
-+ * set every lookup hashes again, and a reused hash that no longer matches is replaced and reported.
-  */
- u64 guest_texel_hash(const void* data, size_t size) {
-   static const bool check = std::getenv("AURORA_TEXTURE_HASH_CHECK") != nullptr;

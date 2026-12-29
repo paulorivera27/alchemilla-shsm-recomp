@@ -1,8 +1,8 @@
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index ebe1598..2fa2a99 100644
+index f0d1efb..7fe4e82 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -287,6 +287,7 @@ void end_frame() noexcept {
+@@ -289,6 +289,7 @@ void end_frame() noexcept {
        }
      }
  
@@ -11,10 +11,10 @@ index ebe1598..2fa2a99 100644
      if (canPresent) {
        wgpu::BindGroup presentBindGroup;
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index 4bbea5b..c42845b 100644
+index ba518f5..02c905d 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -18,16 +18,14 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
+@@ -19,16 +19,14 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
      return {logicalWidth, logicalHeight};
    }
  
@@ -83,7 +83,7 @@ index a711c3f..36320d3 100644
 +Vec2<uint32_t> efb_size() noexcept;
  } // namespace aurora::vi
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index e9eb132..b251897 100644
+index 03d3263..fba5697 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
 @@ -4,6 +4,7 @@
@@ -94,7 +94,7 @@ index e9eb132..b251897 100644
  #include "../internal.hpp"
  #include "../webgpu/gpu.hpp"
  #include "../webgpu/gpu_prof.hpp"
-@@ -836,7 +837,7 @@ Vec2<uint32_t> get_render_target_size() noexcept {
+@@ -826,7 +827,7 @@ Vec2<uint32_t> get_render_target_size() noexcept {
      return {size.width, size.height};
    }
    const auto windowSize = window::get_window_size();
@@ -137,10 +137,10 @@ index 08f7743..d50c636 100644
      return;
    }
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index 7857d6a..fd7f509 100644
+index f8d394c..f3b6efc 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
-@@ -489,7 +489,20 @@ std::pair<f32, f32> polygon_offset_for_cull_mode(GXCullMode cullMode) noexcept {
+@@ -53,7 +53,20 @@ std::pair<f32, f32> polygon_offset_for_cull_mode(GXCullMode cullMode) noexcept {
  } // namespace
  
  Vec2<uint32_t> logical_fb_size() noexcept {
@@ -162,7 +162,7 @@ index 7857d6a..fd7f509 100644
  }
  
  gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept {
-@@ -497,14 +510,10 @@ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcep
+@@ -61,14 +74,10 @@ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcep
      return logicalViewport;
    }
  
@@ -179,7 +179,7 @@ index 7857d6a..fd7f509 100644
    return {
        .left = logicalViewport.left * scaleX,
        .top = logicalViewport.top * scaleY,
-@@ -520,26 +529,21 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
+@@ -84,26 +93,21 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
      return logicalScissor;
    }
  
@@ -214,7 +214,7 @@ index 7857d6a..fd7f509 100644
    return {
        .x = mappedLeft,
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index 4f95250..0c56a7c 100644
+index 400e99b..7faac2c 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
 @@ -7,6 +7,7 @@
@@ -225,7 +225,7 @@ index 4f95250..0c56a7c 100644
  #include <type_traits>
  #include <cstring>
  #include <bitset>
-@@ -418,6 +419,14 @@ void evict_copy_texture(const void* dest) noexcept;
+@@ -413,6 +414,14 @@ void evict_copy_texture(const void* dest) noexcept;
  void evict_texture_object(u32 texObjId) noexcept;
  void evict_tlut_object(u32 tlutObjId) noexcept;
  Vec2<uint32_t> logical_fb_size() noexcept;
@@ -384,10 +384,10 @@ index edf0ca5..7b61250 100644
 +  }
 +}
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 462d0e9..bcfffb8 100644
+index 3b61b1c..e89111a 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -59,6 +59,7 @@ GXState g_gxState{};
+@@ -60,6 +60,7 @@ GXState g_gxState{};
  
  namespace aurora::vi {
  Vec2<uint32_t> configured_fb_size() noexcept { return {640, 480}; }
@@ -395,7 +395,7 @@ index 462d0e9..bcfffb8 100644
  void configure(const GXRenderModeObj*) noexcept {}
  } // namespace aurora::vi
  
-@@ -91,6 +92,7 @@ void evict_copy_texture(const void* dest) noexcept {
+@@ -95,6 +96,7 @@ void evict_copy_texture(const void* dest) noexcept {
  }
  void shutdown() noexcept {}
  Vec2<uint32_t> logical_fb_size() noexcept { return {640, 480}; }

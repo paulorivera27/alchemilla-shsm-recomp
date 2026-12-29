@@ -21,7 +21,7 @@ index 1f942fd..e6aa216 100644
  
  TEST_F(GXFifoTest, TexObjExplicitDimensions_DoNotWrapAtTenBitBoundary) {
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index f17a83b..854efc1 100644
+index 1f3e56c..0a8e42a 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
 @@ -6,6 +6,7 @@
@@ -32,7 +32,7 @@ index f17a83b..854efc1 100644
  #include "gfx/tex_copy_conv.hpp"
  #include "gfx/tex_palette_conv.hpp"
  #include "gfx/texture.hpp"
-@@ -284,3 +285,26 @@ void aurora::gfx::push_debug_group(std::string) {}
+@@ -287,3 +288,21 @@ void aurora::gfx::push_debug_group(std::string) {}
  void push_debug_group(const char*) {}
  void pop_debug_group() {}
  void aurora::gfx::insert_debug_marker(std::string) {}
@@ -54,8 +54,3 @@ index f17a83b..854efc1 100644
 +bool can_read(wgpu::TextureFormat format) noexcept { return false; }
 +void read_texture_once(wgpu::Texture texture, wgpu::TextureFormat format, uint32_t width, uint32_t height) noexcept {}
 +} // namespace aurora::gfx::efb_readback
-+
-+namespace aurora::gx {
-+void clear_texel_hashes() noexcept {}
-+void clear_texel_hashes_at_invalidation() noexcept {}
-+} // namespace aurora::gx

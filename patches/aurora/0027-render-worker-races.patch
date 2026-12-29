@@ -1,5 +1,5 @@
 diff --git a/include/aurora/gfx.h b/include/aurora/gfx.h
-index c5aaec5..4e9039b 100644
+index 5998e2e..c51e8d3 100644
 --- a/include/aurora/gfx.h
 +++ b/include/aurora/gfx.h
 @@ -28,6 +28,11 @@ typedef struct {
@@ -15,10 +15,10 @@ index c5aaec5..4e9039b 100644
  
  /*
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 180d72d..ebe1598 100644
+index 72d3cfd..f0d1efb 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -411,15 +411,18 @@ void end_frame() noexcept {
+@@ -413,15 +413,18 @@ void end_frame() noexcept {
      TracyPlotConfig("aurora: lastStorageSize", tracy::PlotFormatType::Memory, false, true, 0);
      TracyPlotConfig("aurora: lastTextureUploadSize", tracy::PlotFormatType::Memory, false, true, 0);
  
@@ -47,10 +47,10 @@ index 180d72d..ebe1598 100644
  
  #endif
 diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index bf69f42..71e4b26 100644
+index a8d04cb..fa6e967 100644
 --- a/lib/gfx/common.cpp
 +++ b/lib/gfx/common.cpp
-@@ -214,7 +214,7 @@ enum class BufferMapState {
+@@ -213,7 +213,7 @@ enum class BufferMapState {
  static std::array<wgpu::Buffer, StagingBufferCount> g_stagingBuffers;
  static std::array<std::atomic<BufferMapState>, StagingBufferCount> s_mappingStates;
  static wgpu::Limits g_cachedLimits;
@@ -59,7 +59,7 @@ index bf69f42..71e4b26 100644
  static PipelineRef g_currentPipeline;
  wgpu::BindGroupLayout g_staticBindGroupLayout;
  wgpu::BindGroup g_staticBindGroup;
-@@ -1831,13 +1831,13 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -1800,13 +1800,13 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
      auto afterSubmitCallbacks = std::move(packet.afterSubmitCallbacks);
      packet = {};
      if (endOfFrame) {
@@ -80,7 +80,7 @@ index bf69f42..71e4b26 100644
      }
      if (callback) {
        callback(encoder, std::move(afterSubmitCallbacks));
-@@ -1964,13 +1964,14 @@ uint32_t current_frame() noexcept { return g_frameIndex; }
+@@ -1933,13 +1933,14 @@ uint32_t current_frame() noexcept { return g_frameIndex; }
  
  static void expire_cached_bind_groups() {
    std::lock_guard lock{g_bindGroupCacheMutex};

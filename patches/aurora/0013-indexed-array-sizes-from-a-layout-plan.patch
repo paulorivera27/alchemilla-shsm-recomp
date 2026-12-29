@@ -1,8 +1,8 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 7c0ed5d..631d66d 100644
+index 8de1d3f..037a59a 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -14,8 +14,10 @@
+@@ -15,8 +15,10 @@
  #include <tracy/Tracy.hpp>
  
  #include <algorithm>
@@ -13,7 +13,7 @@ index 7c0ed5d..631d66d 100644
  #include <cstring>
  #include <optional>
  
-@@ -1757,8 +1759,53 @@ static bool has_indexed_arrays() {
+@@ -1758,8 +1760,53 @@ static bool has_indexed_arrays() {
    return false;
  }
  
@@ -69,7 +69,7 @@ index 7c0ed5d..631d66d 100644
    arraySizes.fill(0);
    const auto& vtxFmt = g_gxState.vtxFmts[fmt];
    const u8* cursor = vertices;
-@@ -1806,6 +1853,46 @@ static void calculate_indexed_array_sizes(GXVtxFmt fmt, u16 vtxCount, const u8*
+@@ -1807,6 +1854,46 @@ static void calculate_indexed_array_sizes(GXVtxFmt fmt, u16 vtxCount, const u8*
    }
  }
  
