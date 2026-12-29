@@ -1,8 +1,8 @@
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index 7f89465..8e24ed7 100644
+index 542c6fe..b1fb52f 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -34,10 +34,86 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
+@@ -32,10 +32,64 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
  } // namespace
  
  namespace aurora::gx {
@@ -10,19 +10,21 @@ index 7f89465..8e24ed7 100644
 + * Returns the copy in force at dest when a new copy of logical size width x height, scaled size scaledWidth x
 + * scaledHeight and format fmt fits inside it, so the new copy is written into its top-left corner and the rest is
 + * kept, as a copy with the same row stride into the same guest memory does on hardware; returns nullptr when the new
-+ * copy replaces it. The row stride is compared as decoded from the copy registers; copies sent by name carry none, and
-+ * their caller drops a copy in force whose rows lie another stride apart before copying.
++ * copy replaces it or when the copy in force was made at another render size. The row stride is compared as decoded
++ * from the copy registers; copies sent by name carry none, and their caller drops a copy in force whose rows lie
++ * another stride apart before copying.
 + */
-+static GXState::CopyTextureRef* copy_to_compose_into(const void* dest, u32 width, u32 height, u32 scaledWidth,
-+                                                     u32 scaledHeight, GXTexFmt fmt) noexcept {
++static const GXState::CopyTextureRef* copy_to_compose_into(const void* dest, u32 width, u32 height, u32 scaledWidth,
++                                                           u32 scaledHeight, GXTexFmt fmt) noexcept {
 +  const auto it = g_gxState.copyTextures.find(dest);
 +  if (it == g_gxState.copyTextures.end() || !it->second.handle) {
 +    return nullptr;
 +  }
-+  auto& ref = it->second;
-+  if (ref.format != fmt || ref.stride != g_gxState.texCopyStride || width > ref.width || height > ref.height ||
-+      (width == ref.width && height == ref.height) || scaledWidth > ref.handle->size.width ||
-+      scaledHeight > ref.handle->size.height) {
++  const auto& ref = it->second;
++  const auto [refWidth, refHeight] = scale_copy_dst(ref.width, ref.height);
++  if (ref.key.format != fmt || ref.key.width != refWidth || ref.key.height != refHeight ||
++      ref.stride != g_gxState.texCopyStride || width > ref.width || height > ref.height ||
++      (width == ref.width && height == ref.height) || scaledWidth > ref.key.width || scaledHeight > ref.key.height) {
 +    return nullptr;
 +  }
 +  return &ref;
@@ -30,101 +32,61 @@ index 7f89465..8e24ed7 100644
 +
 +/**
 + * Resolves the current render pass into texture: the source rect of the EFB, written into dstRect of the texture (the
-+ * whole texture when dstRect has no width), after the destination alpha overwrite and with the copy's clears.
++ * whole texture when dstRect has no width), with the copy's clears.
 + */
 +static void resolve_copy(const gfx::TextureHandle& texture, const gfx::ClipRect& rect, GXBool clear, GXTexFmt fmt,
 +                         gfx::ClipRect dstRect) noexcept {
-+  if (g_gxState.alphaUpdate && g_gxState.dstAlpha != UINT32_MAX) {
-+    if (!clear) {
-+      // TODO: figure out the right behavior here.
-+      // should the copy have a specific alpha value but the EFB remains untouched?
-+    }
-+    // Overwrite alpha before resolving
-+    gfx::push_draw_command(gfx::clear::DrawData{
-+        .pipeline = gfx::pipeline_ref(gfx::clear::PipelineConfig{
-+            .clearColor = false,
-+            .clearAlpha = true,
-+            .clearDepth = false,
-+        }),
-+        .color = wgpu::Color{0.f, 0.f, 0.f, g_gxState.dstAlpha / 255.f},
-+    });
-+  }
 +  const auto clearColor = clear && g_gxState.colorUpdate;
-+  const auto clearAlpha = clear && g_gxState.alphaUpdate;
++  const auto clearAlpha = clear && g_gxState.alphaUpdate && efb_has_alpha(g_gxState.pixelFmt);
 +  const auto clearDepth = clear && g_gxState.depthUpdate;
-+  gfx::resolve_pass_into(texture, rect, clearColor, clearAlpha, clearDepth, g_gxState.clearColor, clear_depth_value(), fmt,
-+                    dstRect);
++  gfx::resolve_pass_into(texture, rect, clearColor, clearAlpha, clearDepth, g_gxState.clearColor, clear_depth_value(),
++                         fmt, g_gxState.pixelFmt, dstRect);
 +}
 +
 +/**
 + * Writes a copy of scaled size dstWidth x dstHeight into the top-left corner of the copy in force at dest and counts a
-+ * new revision of it, both in force and in the copy cache.
++ * new revision of it.
 + */
-+static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const gfx::ClipRect& rect, u32 dstWidth,
++static void compose_copy(const void* dest, const GXState::CopyTextureRef& outer, const gfx::ClipRect& rect, u32 dstWidth,
 +                         u32 dstHeight, GXBool clear) noexcept {
-+  resolve_copy(outer.handle, rect, clear, outer.format,
++  resolve_copy(outer.handle, rect, clear, outer.key.format,
 +               gfx::ClipRect{0, 0, static_cast<int32_t>(dstWidth), static_cast<int32_t>(dstHeight)});
-+  ++outer.revision;
-+  const GXState::CopyTextureKey key{
-+      .dest = dest,
-+      .width = outer.handle->size.width,
-+      .height = outer.handle->size.height,
-+      .format = outer.format,
-+  };
-+  if (const auto it = g_gxState.copyTextureCache.find(key); it != g_gxState.copyTextureCache.end()) {
-+    it->second.revision = outer.revision;
-+  }
-+  texture::invalidate_bindings();
++  texture::revise_copy_texture(dest);
 +}
 +
  void copy_tex(const void* dest, GXBool clear) noexcept {
    const auto rect = map_logical_scissor(g_gxState.texCopySrc);
    const auto [dstWidth, dstHeight] = scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
    const auto texCopyFmt = g_gxState.texCopyFmt;
-+  if (auto* outer = copy_to_compose_into(dest, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight, dstWidth,
-+                                         dstHeight, texCopyFmt)) {
++  if (const auto* outer = copy_to_compose_into(dest, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight, dstWidth,
++                                               dstHeight, texCopyFmt)) {
 +    compose_copy(dest, *outer, rect, dstWidth, dstHeight, clear);
 +    return;
 +  }
- 
-   const GXState::CopyTextureKey key{
++
+   auto& copy = texture::resolve_copy_texture({
        .dest = dest,
-@@ -63,27 +139,9 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
-   auto& handle = it->second;
-   handle.width = g_gxState.texCopyDstWidth;
-   handle.height = g_gxState.texCopyDstHeight;
+       .width = dstWidth,
+@@ -44,12 +98,8 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
+   });
+   copy.width = g_gxState.texCopyDstWidth;
+   copy.height = g_gxState.texCopyDstHeight;
 -
--  if (g_gxState.alphaUpdate && g_gxState.dstAlpha != UINT32_MAX) {
--    if (!clear) {
--      // TODO: figure out the right behavior here.
--      // should the copy have a specific alpha value but the EFB remains untouched?
--    }
--    // Overwrite alpha before resolving
--    gfx::push_draw_command(gfx::clear::DrawData{
--        .pipeline = gfx::pipeline_ref(gfx::clear::PipelineConfig{
--            .clearColor = false,
--            .clearAlpha = true,
--            .clearDepth = false,
--        }),
--        .color = wgpu::Color{0.f, 0.f, 0.f, g_gxState.dstAlpha / 255.f},
--    });
--  }
 -  const auto clearColor = clear && g_gxState.colorUpdate;
--  const auto clearAlpha = clear && g_gxState.alphaUpdate;
+-  const auto clearAlpha = clear && g_gxState.alphaUpdate && efb_has_alpha(g_gxState.pixelFmt);
 -  const auto clearDepth = clear && g_gxState.depthUpdate;
--  gfx::resolve_pass_into(handle.handle, rect, clearColor, clearAlpha, clearDepth, g_gxState.clearColor,
--                         clear_depth_value(), texCopyFmt);
-+  handle.format = texCopyFmt;
-+  handle.stride = g_gxState.texCopyStride;
-+  resolve_copy(handle.handle, rect, clear, texCopyFmt, {});
-   ++handle.revision;
-   g_gxState.copyTextures[dest] = handle;
-   texture::invalidate_bindings();
+-  gfx::resolve_pass_into(copy.handle, rect, clearColor, clearAlpha, clearDepth, g_gxState.clearColor,
+-                         clear_depth_value(), texCopyFmt, g_gxState.pixelFmt);
++  copy.stride = g_gxState.texCopyStride;
++  resolve_copy(copy.handle, rect, clear, texCopyFmt, {});
+ }
+ } // namespace aurora::gx
+ 
 diff --git a/lib/gfx/encoding.cpp b/lib/gfx/encoding.cpp
-index 7321bee..47fbcd7 100644
+index 2337784..4fd7187 100644
 --- a/lib/gfx/encoding.cpp
 +++ b/lib/gfx/encoding.cpp
-@@ -257,10 +257,13 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
+@@ -255,10 +255,13 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
    }
  
    if (passInfo.resolveTarget) {
@@ -141,15 +103,15 @@ index 7321bee..47fbcd7 100644
      const bool isDepth = gx::is_depth_format(passInfo.resolveFormat);
      if (isDepth && passInfo.msaaSamples > 1) {
        Log.fatal("Depth tex copies from multisampled EFB targets are not supported");
-@@ -271,6 +274,7 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
+@@ -270,6 +273,7 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
          .uniformRange = passInfo.resolveUniformRange,
          .dst = passInfo.resolveTarget,
          .sampleFilter = needsScaling ? tex_copy_conv::SampleFilter::Linear : tex_copy_conv::SampleFilter::Nearest,
 +        .dstRect = dstRect,
      };
-     if (needsConversion) {
-       tex_copy_conv::run(cmd, convReq);
-@@ -288,6 +292,11 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
+     const bool needsOpaqueAlpha = !isDepth && !gx::efb_has_alpha(convReq.srcFmt);
+     const bool sameFormat =
+@@ -290,6 +294,11 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
        };
        const wgpu::TexelCopyTextureInfo dst{
            .texture = passInfo.resolveTarget->texture,
@@ -162,19 +124,19 @@ index 7321bee..47fbcd7 100644
        const wgpu::Extent3D size{
            .width = static_cast<uint32_t>(passInfo.resolveRect.width),
 diff --git a/lib/gfx/frame_packet.hpp b/lib/gfx/frame_packet.hpp
-index f4e87a7..c53ba20 100644
+index 564e2f0..ca03769 100644
 --- a/lib/gfx/frame_packet.hpp
 +++ b/lib/gfx/frame_packet.hpp
-@@ -75,6 +75,7 @@ struct RenderPass {
-   TextureHandle resolveTarget;
+@@ -89,6 +89,7 @@ struct RenderPass {
    GXTexFmt resolveFormat = GX_TF_RGBA8;
+   GXPixelFmt resolveSourceFormat = GX_PF_RGBA6_Z24;
    ClipRect resolveRect;
 +  ClipRect resolveDstRect{};
    Range resolveUniformRange;
    wgpu::Texture snapshotColorDst;
    wgpu::TextureView snapshotDepthDst;
 diff --git a/lib/gfx/gxcore_draw.cpp b/lib/gfx/gxcore_draw.cpp
-index 58cac01..fb77563 100644
+index 27b9906..13775f1 100644
 --- a/lib/gfx/gxcore_draw.cpp
 +++ b/lib/gfx/gxcore_draw.cpp
 @@ -180,8 +180,9 @@ TextureCacheStats g_textureCacheStats;
@@ -190,42 +152,41 @@ index 58cac01..fb77563 100644
  
  } // namespace
 diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
-index 5832320..cb7396e 100644
+index 6892cc0..f1bb2c3 100644
 --- a/lib/gfx/recording.cpp
 +++ b/lib/gfx/recording.cpp
-@@ -804,11 +804,12 @@ PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
- }
+@@ -998,11 +998,12 @@ PipelineRef pipeline_ref(const clear::PipelineConfig& config) {
  
  void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
--                       Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat) {
-+                       Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat, ClipRect dstRect) {
+                        Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat,
+-                       GXPixelFmt sourceFormat) {
++                       GXPixelFmt sourceFormat, ClipRect dstRect) {
    // Resolve current render pass
    auto& prevPass = current_render_passes()[g_recorder.currentRenderPass];
    prevPass.resolveTarget = std::move(texture);
    prevPass.resolveRect = rect;
 +  prevPass.resolveDstRect = dstRect;
    prevPass.resolveFormat = resolveFormat;
-   // Push UV transform uniform for tex_copy_conv (crop region in UV space)
-   const auto srcW = static_cast<float>(prevPass.targetSize.width);
+   prevPass.resolveSourceFormat = sourceFormat;
+   const auto srcW = static_cast<float>(prevPass.colorAttachments[SceneColorAttachmentIndex].size.width);
 diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
-index d048e53..2929b04 100644
+index 3809286..4491b7f 100644
 --- a/lib/gfx/recording.hpp
 +++ b/lib/gfx/recording.hpp
-@@ -123,7 +123,8 @@ template <typename PipelineConfig>
- PipelineRef pipeline_ref(const PipelineConfig& config);
+@@ -139,7 +139,7 @@ PipelineRef pipeline_ref(const PipelineConfig& config);
  
  void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
--                       Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat = GX_TF_RGBA8);
-+                       Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat = GX_TF_RGBA8,
-+                       ClipRect dstRect = {});
+                        Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat,
+-                       GXPixelFmt sourceFormat);
++                       GXPixelFmt sourceFormat, ClipRect dstRect = {});
  uint32_t align_uniform(uint32_t value);
  Vec2<uint32_t> get_render_target_size() noexcept;
  void set_viewport(const Viewport& viewport) noexcept;
 diff --git a/lib/gfx/tex_copy_conv.cpp b/lib/gfx/tex_copy_conv.cpp
-index 1b1a7a0..57bcfec 100644
+index e9518a4..2567545 100644
 --- a/lib/gfx/tex_copy_conv.cpp
 +++ b/lib/gfx/tex_copy_conv.cpp
-@@ -674,7 +674,7 @@ static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, con
+@@ -680,7 +680,7 @@ static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, con
    const std::array colorAttachments{
        wgpu::RenderPassColorAttachment{
            .view = req.dst->attachmentTextureView,
@@ -234,7 +195,7 @@ index 1b1a7a0..57bcfec 100644
            .storeOp = wgpu::StoreOp::Store,
            .clearValue = {0.0, 0.0, 0.0, 0.0},
        },
-@@ -686,6 +686,12 @@ static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, con
+@@ -692,6 +692,12 @@ static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, con
        .timestampWrites = webgpu::gpu_prof::pass_writes("EFB copy convert"),
    };
    const auto pass = cmd.BeginRenderPass(&renderPassDescriptor);
@@ -248,11 +209,11 @@ index 1b1a7a0..57bcfec 100644
    pass.SetBindGroup(0, bindGroup);
    pass.Draw(3);
 diff --git a/lib/gfx/tex_copy_conv.hpp b/lib/gfx/tex_copy_conv.hpp
-index 34fc5f4..736d576 100644
+index 9e6c9d2..ba7de36 100644
 --- a/lib/gfx/tex_copy_conv.hpp
 +++ b/lib/gfx/tex_copy_conv.hpp
-@@ -17,6 +17,7 @@ struct ConvRequest {
-   Range uniformRange;        // UV transform uniform (offset + scale)
+@@ -28,6 +28,7 @@ struct ConvRequest {
+   Range uniformRange;        // Uniforms
    TextureHandle dst;         // Destination texture
    SampleFilter sampleFilter = SampleFilter::Nearest;
 +  ClipRect dstRect{};
@@ -260,10 +221,10 @@ index 34fc5f4..736d576 100644
  
  bool needs_conversion(GXTexFmt fmt);
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index d632473..a401cfe 100644
+index e543dad..a7f2eb7 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -1291,6 +1291,7 @@ void handle_aurora(Reader& reader) noexcept {
+@@ -1359,6 +1359,7 @@ void handle_aurora(ByteReader& reader) noexcept {
      g_gxState.texCopyFmt = static_cast<GXTexFmt>(reader.read<u32>());
      reader.skip(1); // mipmap is not implemented, but remains part of the command payload
      g_gxState.texCopyDstWide = true;
@@ -272,19 +233,18 @@ index d632473..a401cfe 100644
      g_gxState.texCopyDest = reinterpret_cast<const void*>(reader.read<u64>());
    } else if (subCmd == GX_AURORA_REQUEST_DEPTH_SNAPSHOT) {
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index f4f7dea..54dda28 100644
+index c509d24..152c97b 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
-@@ -312,6 +312,8 @@ struct GXState {
-     u32 revision = 0;
+@@ -330,6 +330,7 @@ struct GXState {
+     CopyTextureKey key;
      u32 width = 0;
      u32 height = 0;
-+    GXTexFmt format = GX_TF_I4;
 +    u32 stride = 0;
  
      operator bool() const noexcept { return handle.operator bool(); }
    };
-@@ -410,6 +412,7 @@ struct GXState {
+@@ -413,6 +414,7 @@ struct GXState {
    GXTexFmt texCopyFmt;
    u32 texCopyDstWidth = 0;
    u32 texCopyDstHeight = 0;
@@ -293,7 +253,7 @@ index f4f7dea..54dda28 100644
    const void* texCopyDest = nullptr;
    u32 texCopyDestPhysical = UINT32_MAX;
 diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
-index d7d1492..dbedd05 100644
+index 6b2d80a..d6ea5be 100644
 --- a/lib/gx/regs.cpp
 +++ b/lib/gx/regs.cpp
 @@ -135,6 +135,7 @@ void update_tex_copy_state_from_trigger(u32 value) noexcept {
@@ -313,16 +273,68 @@ index d7d1492..dbedd05 100644
    regs[0x4F] = {bp_clear_ra};
    regs[0x50] = {bp_clear_bg};
    regs[0x51] = {bp_clear_depth};
+diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
+index cc70e2d..226492d 100644
+--- a/lib/gx/texture.cpp
++++ b/lib/gx/texture.cpp
+@@ -551,6 +551,19 @@ GXState::CopyTextureRef& resolve_copy_texture(const GXState::CopyTextureKey& key
+   return current;
+ }
+ 
++void revise_copy_texture(const void* dest) noexcept {
++  const auto it = g_gxState.copyTextures.find(dest);
++  if (it == g_gxState.copyTextures.end()) {
++    return;
++  }
++  auto& current = it->second;
++  ++current.revision;
++  if (auto* copy = s_copyCache.find(current.key)) {
++    copy->revision = current.revision;
++  }
++  invalidate_bindings();
++}
++
+ size_t texture_source_size(u32 format, u32 width, u32 height, u32 mipCount) noexcept {
+   if (width == 0 || height == 0 || mipCount == 0) {
+     return 0;
+diff --git a/lib/gx/texture.hpp b/lib/gx/texture.hpp
+index 0af4f8f..50a80c5 100644
+--- a/lib/gx/texture.hpp
++++ b/lib/gx/texture.hpp
+@@ -47,6 +47,8 @@ void shutdown() noexcept;
+ 
+ /** Puts the copy texture of key in force at its destination, from the cache or new, and counts a new revision of it. */
+ GXState::CopyTextureRef& resolve_copy_texture(const GXState::CopyTextureKey& key) noexcept;
++/** Counts a new revision of the copy texture in force at dest, there and in the cache, after a part of it changed. */
++void revise_copy_texture(const void* dest) noexcept;
+ 
+ // Internal resolvers exposed for cache tests.
+ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj);
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 12ec05a..e268fb5 100644
+index c19d4d1..615a8ec 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -191,7 +191,7 @@ void queue_texture_upload(TextureUpload upload) {}
- void queue_texture_upload_data(const uint8_t* data, size_t length, uint32_t bytesPerRow, uint32_t rowsPerImage,
-                                wgpu::TexelCopyTextureInfo tex, wgpu::Extent3D size) {}
+@@ -73,11 +73,13 @@ const gfx::TextureBind& get_texture(GXTexMapID id) noexcept { return g_gxState.t
+ namespace texture {
+ void invalidate_bindings() noexcept {}
+ uint64_t current_bind_generation() noexcept { return 1; }
+-GXState::CopyTextureRef resolve_copy_texture(const GXState::CopyTextureKey& key) noexcept {
++GXState::CopyTextureRef& resolve_copy_texture(const GXState::CopyTextureKey& key) noexcept {
+   auto& ref = g_gxState.copyTextures[key.dest];
++  ref.key = key;
+   ++ref.revision;
+   return ref;
+ }
++void revise_copy_texture(const void* dest) noexcept { ++g_gxState.copyTextures[dest].revision; }
+ } // namespace texture
+ void evict_texture_object(u32 texObjId) noexcept {
+   for (auto& obj : g_gxState.loadedTextures) {
+@@ -220,7 +222,7 @@ std::atomic<uint32_t> offscreenHeight{0};
+ 
  void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
--                       Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat) {}
-+                  Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat, ClipRect dstRect) {}
- void queue_palette_conv(tex_palette_conv::ConvRequest req) {}
- void begin_offscreen(uint32_t width, uint32_t height) {}
- void end_offscreen() {}
+                        Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat,
+-                       GXPixelFmt sourceFormat) {
++                       GXPixelFmt sourceFormat, ClipRect dstRect) {
+   testing::resolvePassCount.fetch_add(1, std::memory_order_release);
+ }
+ void begin_offscreen(uint32_t width, uint32_t height) {

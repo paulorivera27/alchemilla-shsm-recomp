@@ -1,8 +1,8 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 449fef4..bef0d8c 100644
+index a6ab8c5..f8e74bd 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -418,6 +418,24 @@ static void calculate_indexed_array_sizes(GXVtxFmt fmt, u16 vtxCount, const u8*
+@@ -469,6 +469,24 @@ static void calculate_indexed_array_sizes(GXVtxFmt fmt, u16 vtxCount, const u8*
    }
  }
  
@@ -27,7 +27,7 @@ index 449fef4..bef0d8c 100644
  static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange, gfx::Range idxRange,
                           u32 numIndices, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) noexcept {
    auto& state = g_gxState;
-@@ -429,9 +447,9 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -480,9 +498,9 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
        continue;
      }
      auto& array = state.arrays[i];

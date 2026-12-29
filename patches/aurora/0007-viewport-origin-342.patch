@@ -14,7 +14,7 @@ index f443204..d882fc0 100644
    zmax = 1.6777215e7f * farZ;
    sz = zmax - zmin;
 diff --git a/lib/gfx/gxcore_draw.cpp b/lib/gfx/gxcore_draw.cpp
-index b853280..58cac01 100644
+index 4456cfc..27b9906 100644
 --- a/lib/gfx/gxcore_draw.cpp
 +++ b/lib/gfx/gxcore_draw.cpp
 @@ -518,8 +518,8 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
@@ -29,7 +29,7 @@ index b853280..58cac01 100644
          .height = height,
          .znear = (oz - sz) / 1.6777215e7f,
 diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
-index 38a10f6..f1cf193 100644
+index a010a46..b811c85 100644
 --- a/lib/gx/regs.cpp
 +++ b/lib/gx/regs.cpp
 @@ -1064,8 +1064,8 @@ void xf_load_viewport(const u8* data) noexcept {

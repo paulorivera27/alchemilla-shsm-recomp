@@ -1,8 +1,8 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index ffc4dec..fc4a383 100644
+index 9fbbac1..4276b0b 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -913,6 +913,14 @@ void set_draw_log(bool on, u32 readCopy) noexcept {
+@@ -981,6 +981,14 @@ void set_draw_log(bool on, u32 readCopy) noexcept {
    s_drawLogCopies = 0;
  }
  
@@ -14,10 +14,10 @@ index ffc4dec..fc4a383 100644
 +             prim == GX_TRIANGLESTRIP ? "triangle strip" : "triangle fan", vtxCount, skipped);
 +}
 +
- static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& reader) noexcept {
+ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader& reader) noexcept {
    ZoneScoped;
    if (s_drawLog)
-@@ -927,6 +935,13 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
+@@ -995,6 +1003,13 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
    if (totalVtxBytes > reader.remaining())
      UNLIKELY { handle_draw_overrun(totalVtxBytes, reader); }
  

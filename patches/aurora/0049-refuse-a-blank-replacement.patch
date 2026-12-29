@@ -46,7 +46,7 @@ index 0000000..c0eb1c5
 +}
 +} // namespace aurora::gfx
 diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
-index 1f3e2dd..61b2420 100644
+index 47d1d40..e8ebc79 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
 @@ -45,6 +45,8 @@ struct TextureRef {
@@ -58,7 +58,7 @@ index 1f3e2dd..61b2420 100644
  
    TextureRef(wgpu::Texture texture, wgpu::TextureView sampleTextureView, wgpu::TextureView attachmentTextureView,
               wgpu::Extent3D size, wgpu::TextureFormat format, uint32_t mipCount, u32 gxFormat)
-@@ -119,6 +121,9 @@ struct GXTexObj_ {
+@@ -117,6 +119,9 @@ struct GXTexObj_ {
    // Custom flag for texture caching
    bool no_cache() const noexcept { return (flags & 0x80) != 0; }
    void set_no_cache(bool value) noexcept { flags = value ? flags | 0x80 : flags & ~0x80; }
@@ -69,7 +69,7 @@ index 1f3e2dd..61b2420 100644
    // Hacky workaround for an instances where incremental IDs are used for GXCopyTex, but the copy tex was invalidated
    // and the texture reference is still present.
 diff --git a/lib/gfx/texture_replacement.cpp b/lib/gfx/texture_replacement.cpp
-index d893308..907b642 100644
+index da731a7..19302a7 100644
 --- a/lib/gfx/texture_replacement.cpp
 +++ b/lib/gfx/texture_replacement.cpp
 @@ -1,4 +1,5 @@
@@ -94,7 +94,7 @@ index d893308..907b642 100644
  
  const ReplacementEntry* find_selected_entry_locked(const ReplacementKey& key) noexcept;
  ReplacementEntry* find_entry_locked(const ReplacementKey& key, uint64_t id) noexcept;
-@@ -918,6 +921,10 @@ gfx::TextureHandle create_converted_texture_handle(const EntryLoadSnapshot& entr
+@@ -922,6 +925,10 @@ gfx::TextureHandle create_converted_texture_handle(const EntryLoadSnapshot& entr
    auto handle = std::make_shared<gfx::TextureRef>(std::move(texture), std::move(textureView), wgpu::TextureView{}, size,
                                                    replacement.format, replacement.mips, gfx::InvalidTextureFormat);
    handle->isReplacement = true;
@@ -105,7 +105,7 @@ index d893308..907b642 100644
    aurora::gfx::write_texture(*handle, replacement.data);
    return handle;
  }
-@@ -1096,7 +1103,8 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
+@@ -1100,7 +1107,8 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
      if (cache->second.tier == Tier::Thumbnail) {
        queue_full_load(snapshot_entry(key, *entry));
      }
@@ -115,7 +115,7 @@ index d893308..907b642 100644
    }
  
    erase_cache_locked(key);
-@@ -1115,7 +1123,8 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
+@@ -1119,7 +1127,8 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
      if (tier != Tier::Full) {
        queue_full_load(snapshot_entry(key, *entry));
      }
@@ -125,7 +125,7 @@ index d893308..907b642 100644
    }
  
    auto handle = load_entry_handle(key, *entry);
-@@ -1417,6 +1426,8 @@ void unregister_replacements(const ReplacementKey& key) {
+@@ -1421,6 +1430,8 @@ void unregister_replacements(const ReplacementKey& key) {
    }
  }
  
@@ -134,7 +134,7 @@ index d893308..907b642 100644
  void clear_replacements() {
    std::vector<std::shared_ptr<VirtualReadState>> waitStates;
    {
-@@ -1467,6 +1478,7 @@ ReplacementRegistration register_virtual_replacement(std::string_view path, Virt
+@@ -1471,6 +1482,7 @@ ReplacementRegistration register_virtual_replacement(std::string_view path, Virt
  }
  
  ReplacementGroup load_replacement_directory(const std::filesystem::path& root, ReplacementOptions options) {
@@ -142,7 +142,7 @@ index d893308..907b642 100644
    ReplacementGroup group;
    if (root.empty() || !io::create_directories(root)) {
      return group;
-@@ -1674,6 +1686,19 @@ std::optional<ReplacementResult> find_source_replacement_locked(const TextureSou
+@@ -1678,6 +1690,19 @@ std::optional<ReplacementResult> find_source_replacement_locked(const TextureSou
    return find_replacement_for_key_locked(*replacementKey);
  }
  
@@ -162,7 +162,7 @@ index d893308..907b642 100644
  std::optional<ReplacementResult> find_pointer_replacement(const GXTexObj_& obj) noexcept {
    ZoneScoped;
    if (obj.data == nullptr) {
-@@ -1685,7 +1710,7 @@ std::optional<ReplacementResult> find_pointer_replacement(const GXTexObj_& obj)
+@@ -1689,7 +1714,7 @@ std::optional<ReplacementResult> find_pointer_replacement(const GXTexObj_& obj)
    if (!s_entriesByKey.contains(pointerKey)) {
      return std::nullopt;
    }
@@ -171,7 +171,7 @@ index d893308..907b642 100644
  }
  
  std::optional<ReplacementResult> find_source_replacement(const GXTexObj_& obj,
-@@ -1695,7 +1720,7 @@ std::optional<ReplacementResult> find_source_replacement(const GXTexObj_& obj,
+@@ -1699,7 +1724,7 @@ std::optional<ReplacementResult> find_source_replacement(const GXTexObj_& obj,
    if (s_sourceEntryCount == 0) {
      return std::nullopt;
    }
@@ -194,10 +194,10 @@ index 3429477..8d44c1a 100644
  
  struct StreamingStats {
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 9d73f50..f0ac6a5 100644
+index 2d92279..716aa07 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -1313,11 +1313,17 @@ void handle_aurora(Reader& reader) noexcept {
+@@ -1392,11 +1392,17 @@ void handle_aurora(ByteReader& reader) noexcept {
      const auto newFormat = static_cast<GXTexFmt>(reader.read<u32>());
      const auto newTlut = static_cast<GXTlut>(reader.read<u32>());
      u8 newFlags = slot.flags & ~0x80u; // Reset no-cache flag
@@ -217,10 +217,10 @@ index 9d73f50..f0ac6a5 100644
      const u32 newTexDataVersion = reader.read<u32>();
      if (slot.data != newData || slot.mWidth != newWidth || slot.mHeight != newHeight ||
 diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
-index ed26ce9..0d3f443 100644
+index 9e9f30f..f8fdae5 100644
 --- a/tests/gx_fifo_test.cpp
 +++ b/tests/gx_fifo_test.cpp
-@@ -1386,6 +1386,26 @@ TEST_F(GXFifoTest, LoadTexObj_EncodesSdkBpBurstAndAuroraMetadata) {
+@@ -1626,6 +1626,26 @@ TEST_F(GXFifoTest, LoadTexObj_EncodesSdkBpBurstAndAuroraMetadata) {
    EXPECT_EQ(slot.texDataVersion, 1u);
  }
  

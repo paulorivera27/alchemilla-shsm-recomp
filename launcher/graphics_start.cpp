@@ -4,6 +4,8 @@
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_video.h>
+#include <aurora/input.hpp>
+#include <aurora/rmlui.hpp>
 #include <webgpu/egl_procs.hpp>
 #include <webgpu/webgpu_cpp.h>
 
@@ -137,6 +139,19 @@ bool shows_pictures(AuroraBackend backend) {
     return backend != BACKEND_NULL;
 }
 
+/** Hands the keyboard, mouse and touch input that Aurora's own windows leave to the pages. */
+void send_input_to_pages() {
+    [[maybe_unused]] const aurora::input::LayerId layer = aurora::input::register_layer({
+        .label = "pages",
+        .priority = aurora::input::kRmlUiLayerPriority,
+        .onEvent =
+            [](const aurora::input::InputEvent& event, void*) {
+                aurora::rmlui::process_input(event);
+                return aurora::input::EventResult::Pass;
+            },
+    });
+}
+
 } // namespace
 
 AuroraBackend graphics_choice(const char* name) {
@@ -183,8 +198,12 @@ std::optional<AuroraInfo> start_graphics(AuroraConfig& config, AuroraBackend wan
     char name[] = "thawmere";
     char* arguments[] = {name, nullptr};
     const AuroraInfo info = aurora_initialize(1, arguments, &config);
-    if (info.window && (wanted == BACKEND_NULL || shows_pictures(info.backend)))
+    if (info.window && (wanted == BACKEND_NULL || shows_pictures(info.backend))) {
+        SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+        if (config.enableRmlUi)
+            send_input_to_pages();
         return info;
+    }
     if (info.window)
         aurora_shutdown();
     return std::nullopt;

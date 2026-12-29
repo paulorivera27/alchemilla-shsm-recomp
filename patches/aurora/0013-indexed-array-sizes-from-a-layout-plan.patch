@@ -1,18 +1,19 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 2cb6498..b2a1786 100644
+index 67112bc..42e1078 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -16,7 +16,9 @@
+@@ -17,8 +17,10 @@
  
  #include <algorithm>
  #include <array>
 +#include <bit>
+ #include <cmath>
  #include <cstdint>
 +#include <cstdlib>
  #include <span>
+ #include <vector>
  
- namespace aurora::gx::fifo {
-@@ -370,8 +372,53 @@ static bool has_indexed_arrays() noexcept {
+@@ -421,8 +423,53 @@ static bool has_indexed_arrays() noexcept {
    return false;
  }
  
@@ -68,7 +69,7 @@ index 2cb6498..b2a1786 100644
    arraySizes.fill(0);
    const auto& vtxFmt = g_gxState.vtxFmts[fmt];
    const u8* cursor = vertices;
-@@ -419,6 +466,46 @@ static void calculate_indexed_array_sizes(GXVtxFmt fmt, u16 vtxCount, const u8*
+@@ -470,6 +517,46 @@ static void calculate_indexed_array_sizes(GXVtxFmt fmt, u16 vtxCount, const u8*
    }
  }
  

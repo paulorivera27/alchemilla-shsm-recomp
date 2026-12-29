@@ -1,8 +1,8 @@
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 6e50e3b..25b355a 100644
+index 776b3a6..5299285 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -235,6 +235,8 @@ uint32_t viewport_extent(float value) noexcept {
+@@ -230,6 +230,8 @@ uint32_t viewport_extent(float value) noexcept {
  
  bool vsync_enabled() noexcept { return g_vsyncEnabled.load(std::memory_order_acquire); }
  
@@ -11,7 +11,7 @@ index 6e50e3b..25b355a 100644
  wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilities) noexcept {
    const auto supports = [&capabilities](const wgpu::PresentMode candidate) {
      for (size_t i = 0; i < capabilities.presentModeCount; ++i) {
-@@ -244,20 +246,12 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
+@@ -239,20 +241,12 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
      }
      return false;
    };
@@ -37,3 +37,12 @@ index 6e50e3b..25b355a 100644
  }
  
  TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool multisampled) {
+@@ -1181,8 +1175,6 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+   if (!frameBufferChanged) {
+     return;
+   }
+-  gx::clear_copy_texture_cache();
+-  gfx::clear_caches();
+   const TextureWithSampler previous = single_sampled_frame_buffer();
+   g_frameBuffer = create_render_texture(width, targetHeight, true);
+   g_frameBufferResolved = create_render_texture(width, targetHeight, false);

@@ -19,6 +19,8 @@
 
 namespace launcher {
 
+RMLUI_RTTI_Define(Frost)
+
 namespace {
 
 /** The times of the show in seconds: the frost grows, stays while the last texts change, and melts. */

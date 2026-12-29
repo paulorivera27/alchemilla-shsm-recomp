@@ -1,8 +1,8 @@
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index 8e24ed7..1d25b9d 100644
+index b1fb52f..e1af11d 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -31,6 +31,41 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
+@@ -29,6 +29,41 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
    const auto scaledHeight = std::max<u32>(static_cast<u32>(std::lround(static_cast<float>(logicalHeight) * scaleY)), 1);
    return {scaledWidth, scaledHeight};
  }
@@ -44,32 +44,31 @@ index 8e24ed7..1d25b9d 100644
  } // namespace
  
  namespace aurora::gx {
-@@ -85,13 +120,12 @@ static void resolve_copy(const gfx::TextureHandle& texture, const gfx::ClipRect&
+@@ -70,13 +105,11 @@ static void resolve_copy(const gfx::TextureHandle& texture, const gfx::ClipRect&
  }
  
  /**
 - * Writes a copy of scaled size dstWidth x dstHeight into the top-left corner of the copy in force at dest and counts a
-- * new revision of it, both in force and in the copy cache.
-+ * Writes a copy into dstRect, the top-left part of the copy in force at dest, and counts a new revision of it, both in
-+ * force and in the copy cache.
+- * new revision of it.
++ * Writes a copy into dstRect, the top-left part of the copy in force at dest, and counts a new revision of it.
   */
--static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const gfx::ClipRect& rect, u32 dstWidth,
+-static void compose_copy(const void* dest, const GXState::CopyTextureRef& outer, const gfx::ClipRect& rect, u32 dstWidth,
 -                         u32 dstHeight, GXBool clear) noexcept {
--  resolve_copy(outer.handle, rect, clear, outer.format,
+-  resolve_copy(outer.handle, rect, clear, outer.key.format,
 -               gfx::ClipRect{0, 0, static_cast<int32_t>(dstWidth), static_cast<int32_t>(dstHeight)});
-+static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const gfx::ClipRect& rect,
++static void compose_copy(const void* dest, const GXState::CopyTextureRef& outer, const gfx::ClipRect& rect,
 +                         const gfx::ClipRect& dstRect, GXBool clear) noexcept {
-+  resolve_copy(outer.handle, rect, clear, outer.format, dstRect);
-   ++outer.revision;
-   const GXState::CopyTextureKey key{
-       .dest = dest,
-@@ -109,9 +143,14 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
++  resolve_copy(outer.handle, rect, clear, outer.key.format, dstRect);
+   texture::revise_copy_texture(dest);
+ }
+ 
+@@ -84,9 +117,14 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
    const auto rect = map_logical_scissor(g_gxState.texCopySrc);
    const auto [dstWidth, dstHeight] = scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
    const auto texCopyFmt = g_gxState.texCopyFmt;
 +  const auto filled = filled_copy_dst(rect, dstWidth, dstHeight);
-   if (auto* outer = copy_to_compose_into(dest, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight, dstWidth,
-                                          dstHeight, texCopyFmt)) {
+   if (const auto* outer = copy_to_compose_into(dest, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight, dstWidth,
+                                                dstHeight, texCopyFmt)) {
 -    compose_copy(dest, *outer, rect, dstWidth, dstHeight, clear);
 +    compose_copy(dest, *outer, rect,
 +                 filled.width > 0
@@ -79,12 +78,12 @@ index 8e24ed7..1d25b9d 100644
      return;
    }
  
-@@ -141,7 +180,7 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
-   handle.height = g_gxState.texCopyDstHeight;
-   handle.format = texCopyFmt;
-   handle.stride = g_gxState.texCopyStride;
--  resolve_copy(handle.handle, rect, clear, texCopyFmt, {});
-+  resolve_copy(handle.handle, rect, clear, texCopyFmt, filled);
-   ++handle.revision;
-   g_gxState.copyTextures[dest] = handle;
-   texture::invalidate_bindings();
+@@ -99,7 +137,7 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
+   copy.width = g_gxState.texCopyDstWidth;
+   copy.height = g_gxState.texCopyDstHeight;
+   copy.stride = g_gxState.texCopyStride;
+-  resolve_copy(copy.handle, rect, clear, texCopyFmt, {});
++  resolve_copy(copy.handle, rect, clear, texCopyFmt, filled);
+ }
+ } // namespace aurora::gx
+ 

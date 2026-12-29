@@ -1,5 +1,5 @@
 diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
-index 5cb0341..b29af5e 100644
+index 5bee9bc..4eca333 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
 @@ -135,6 +135,12 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
@@ -16,10 +16,10 @@ index 5cb0341..b29af5e 100644
  
  void aurora_set_log_level(AuroraLogLevel level);
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 2af5f35..503f2bc 100644
+index 027ac21..b9d6402 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -234,7 +234,7 @@ const AuroraEvent* update() noexcept {
+@@ -235,7 +235,7 @@ const AuroraEvent* update() noexcept {
    return window::poll_events();
  }
  
@@ -28,7 +28,7 @@ index 2af5f35..503f2bc 100644
    ZoneScoped;
  #ifdef AURORA_ENABLE_GX
    {
-@@ -254,7 +254,7 @@ bool begin_frame() noexcept {
+@@ -255,7 +255,7 @@ bool begin_frame() noexcept {
    }
  
    imgui::new_frame(window::get_window_size());
@@ -37,7 +37,7 @@ index 2af5f35..503f2bc 100644
      return false;
    }
    gx::fifo::begin_frame();
-@@ -457,7 +457,8 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
+@@ -458,7 +458,8 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
  }
  void aurora_shutdown() { aurora::shutdown(); }
  const AuroraEvent* aurora_update() { return aurora::update(); }
@@ -45,13 +45,13 @@ index 2af5f35..503f2bc 100644
 +bool aurora_begin_frame() { return aurora::begin_frame(false); }
 +bool aurora_begin_repeated_frame() { return aurora::begin_frame(true); }
  void aurora_end_frame() { aurora::end_frame(); }
- AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
- const AuroraBackend* aurora_get_available_backends(size_t* count) {
+ SDL_Window* aurora_get_window() { return aurora::window::get_sdl_window(); }
+ AuroraWindowSize aurora_get_window_size() {
 diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
-index b5a76a0..269f7fd 100644
+index bf3b217..99b1a48 100644
 --- a/lib/gfx/frame.cpp
 +++ b/lib/gfx/frame.cpp
-@@ -642,14 +642,14 @@ static std::optional<RecordedFrame> begin_packet() {
+@@ -666,14 +666,14 @@ static std::optional<RecordedFrame> begin_packet() {
    return RecordedFrame{.packet = &frame, .frameSlot = frameSlot};
  }
  
@@ -68,7 +68,7 @@ index b5a76a0..269f7fd 100644
    begin_pipeline_frame();
    g_cpuFrameStart = PresentClock::now();
    return true;
-@@ -670,11 +670,14 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -694,11 +694,14 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
    const uint64_t frameId = frame.frameId;
    if (endOfFrame) {
      end_pipeline_frame();
@@ -85,7 +85,7 @@ index b5a76a0..269f7fd 100644
                                               callback = std::move(callback)]() mutable {
      auto& packet = g_framePackets[frameSlot];
      g_stagingBuffers[stagingSlot].Unmap();
-@@ -683,7 +686,7 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -707,7 +710,7 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
      const auto stats = packet.stats;
      auto afterSubmitCallbacks = std::move(packet.afterSubmitCallbacks);
      packet = {};
@@ -109,7 +109,7 @@ index 8c7d587..74e746d 100644
  /** Submits the frame recorded so far and continues it in a fresh staging buffer, in a pass that keeps the target's
   * contents. The submitted part is marked observable, so it is rendered even if the whole pass would have been
 diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
-index e3fbf5d..5280f3f 100644
+index 6292c75..336b489 100644
 --- a/lib/gfx/recording.cpp
 +++ b/lib/gfx/recording.cpp
 @@ -62,6 +62,7 @@ struct FrameRecorder {
@@ -120,27 +120,33 @@ index e3fbf5d..5280f3f 100644
    std::optional<RenderPass> suspendedEfbPass;
    /** The pass that continues a split frame. */
    std::optional<RenderPass> splitPass;
-@@ -491,8 +492,9 @@ uint32_t staging_split_draws() {
+@@ -647,11 +648,12 @@ uint32_t staging_split_draws() {
  
  namespace detail {
  
 -void begin_recording(FramePacket& packet, size_t frameSlot) {
 +void begin_recording(FramePacket& packet, size_t frameSlot, bool repeated) {
+   if (g_recorder.normalRequested && webgpu::enable_normal_buffer()) {
+     g_recorder.normalRequested = false;
+   }
    start_packet(packet, frameSlot);
 +  g_recorder.repeated = repeated;
    g_recorder.splitDrawCount = 0;
    g_recorder.splitMergedDrawCount = 0;
    g_recorder.packetTotals = {};
-@@ -502,6 +504,8 @@ void begin_recording(FramePacket& packet, size_t frameSlot) {
+@@ -661,7 +663,10 @@ void begin_recording(FramePacket& packet, size_t frameSlot) {
    auto& pass = current_render_passes()[0];
    pass.label = pass_label("EFB");
    set_efb_targets(pass);
-+  pass.clearColor = !repeated;
+-  pass.colorAttachments[SceneColorAttachmentIndex].clearValue = gx::g_gxState.clearColor;
++  auto& color = pass.colorAttachments[SceneColorAttachmentIndex];
++  color.clear = !repeated;
++  color.clearValue = gx::g_gxState.clearColor;
 +  pass.clearDepth = !repeated;
-   pass.clearColorValue = gx::g_gxState.clearColor;
    pass.clearDepthValue = gx::clear_depth_value();
    g_recorder.currentRenderPass = 0;
-@@ -581,7 +585,9 @@ RecordedFrame end_recording(bool endOfFrame) {
+   g_recorder.cachedViewport = gx::map_logical_viewport(gx::g_gxState.logicalViewport);
+@@ -742,7 +747,9 @@ RecordedFrame end_recording(bool endOfFrame) {
    g_recorder.packetTotals.textureUploadBytes += frame.textureUpload.size();
    if (endOfFrame) {
      g_recorder.packetTotals.drawCallCount = frame.stats.drawCallCount;
@@ -151,7 +157,7 @@ index e3fbf5d..5280f3f 100644
      g_recorder.packetTotals = {};
    }
    report_packet_peak(frame);
-@@ -598,7 +604,8 @@ RecordedFrame end_recording(bool endOfFrame) {
+@@ -759,7 +766,8 @@ RecordedFrame end_recording(bool endOfFrame) {
      g_recorder.debugGroupStack.clear();
    }
  #endif
@@ -160,9 +166,9 @@ index e3fbf5d..5280f3f 100644
 +      .packet = g_recorder.packet, .frameSlot = g_recorder.frameSlot, .repeated = g_recorder.repeated};
    g_recorder.packet = nullptr;
    g_recorder.frameSlot = 0;
-   return recorded;
+   if (endOfFrame) {
 diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
-index 454d347..ca21e6e 100644
+index c56dd18..bbc3de1 100644
 --- a/lib/gfx/recording.hpp
 +++ b/lib/gfx/recording.hpp
 @@ -12,9 +12,11 @@ struct FramePacket;
@@ -179,10 +185,10 @@ index 454d347..ca21e6e 100644
  RecordedFrame end_recording(bool endOfFrame);
  /**
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index d57bd0f..6e50e3b 100644
+index 9d5dba6..776b3a6 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -1098,23 +1098,47 @@ void release_surface() noexcept {
+@@ -1129,17 +1129,45 @@ void release_surface() noexcept {
    }
  }
  
@@ -232,14 +238,8 @@ index d57bd0f..6e50e3b 100644
 +  if (!force && !surfaceChanged && !frameBufferChanged) {
      return;
    }
--  if (sizeChanged) {
--    gx::clear_copy_texture_cache();
--    gfx::clear_caches();
--  }
    g_graphicsConfig.surfaceConfiguration.width = nativeWidth;
-   g_graphicsConfig.surfaceConfiguration.height = nativeHeight;
-   auto surfaceConfiguration = g_graphicsConfig.surfaceConfiguration;
-@@ -1123,11 +1147,20 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1150,6 +1178,12 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
      window::SurfaceLock surfaceLock;
      g_surface.Configure(&surfaceConfiguration);
    }
@@ -252,6 +252,8 @@ index d57bd0f..6e50e3b 100644
    g_frameBuffer = create_render_texture(width, targetHeight, true);
    g_frameBufferResolved = create_render_texture(width, targetHeight, false);
    g_depthBuffer = create_depth_texture(width, targetHeight);
+@@ -1158,6 +1192,9 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+   }
    g_displayedRows = targetHeight > height ? create_render_texture(width, height, false) : TextureWithSampler{};
    g_CopyBindGroup = create_copy_bind_group(present_source());
 +  if (g_graphicsConfig.msaaSamples == 1 && previous.texture && previous.format == g_frameBuffer.format) {

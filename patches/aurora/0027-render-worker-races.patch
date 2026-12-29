@@ -15,10 +15,10 @@ index 5998e2e..c51e8d3 100644
  
  /*
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index cf4924b..e9c054d 100644
+index 122262c..bbc137f 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -429,15 +429,18 @@ void end_frame() noexcept {
+@@ -430,15 +430,18 @@ void end_frame() noexcept {
      TracyPlotConfig("aurora: lastTextureUploadSize", tracy::PlotFormatType::Memory, false, true, 0);
  
      const auto& stats = gfx::detail::resources().stats;
@@ -47,7 +47,7 @@ index cf4924b..e9c054d 100644
  
  #endif
 diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
-index b8aaaa6..cd11cb3 100644
+index 86064be..efe1562 100644
 --- a/lib/gfx/frame.cpp
 +++ b/lib/gfx/frame.cpp
 @@ -50,7 +50,7 @@ enum class BufferMapState {
@@ -59,7 +59,7 @@ index b8aaaa6..cd11cb3 100644
  uint64_t g_stagingSplits = 0;
  uint64_t g_droppedDraws = 0;
  uint64_t g_reportedSplits = 0;
-@@ -683,13 +683,13 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -707,13 +707,13 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
      auto afterSubmitCallbacks = std::move(packet.afterSubmitCallbacks);
      packet = {};
      if (endOfFrame) {

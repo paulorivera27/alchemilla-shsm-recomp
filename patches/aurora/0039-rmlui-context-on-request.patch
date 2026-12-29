@@ -1,5 +1,5 @@
 diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
-index 50caa5a..5cb0341 100644
+index 92b734f..5bee9bc 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
 @@ -93,6 +93,11 @@ typedef struct {
@@ -15,10 +15,10 @@ index 50caa5a..5cb0341 100644
    int32_t windowPosY;
    uint32_t windowWidth;
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 46ed2c4..2af5f35 100644
+index 46f5229..027ac21 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -191,7 +191,9 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+@@ -192,7 +192,9 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
  #endif
  
  #ifdef AURORA_ENABLE_RMLUI

@@ -1,8 +1,8 @@
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index b74ea75..aeedde8 100644
+index 7775b50..8ae92f7 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
-@@ -289,8 +289,8 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
+@@ -302,8 +302,8 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
  }
  
  void set_logical_viewport(const gfx::Viewport& viewport) noexcept {
@@ -14,7 +14,7 @@ index b74ea75..aeedde8 100644
    }
    g_gxState.logicalViewport = viewport;
 diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
-index 78f85db..2939853 100644
+index bbf37bd..8dba30f 100644
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
 @@ -90,6 +90,24 @@ static std::string texel_scaled_uv(u32 coord, u32 map) {
@@ -42,7 +42,7 @@ index 78f85db..2939853 100644
  bool uses_texture_sample(const TevStage& stage) noexcept {
    if (stage.texMapId == GX_TEXMAP_NULL) {
      return false;
-@@ -1033,6 +1051,9 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1067,6 +1085,9 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
          "\n    let clip_base = select(clip_a, clip_b, use_b);"
          "\n    out.pos = vec4f(clip_base.xy + offset_ndc * clip_base.w, clip_base.zw);";
    }
@@ -52,7 +52,7 @@ index 78f85db..2939853 100644
    vtxXfrAttrsPre += fmt::format(
        "\n    let nrm_tmp = vec4f({}, 0.0) * ubuf.nrm_mtx[in_pnmtxidx];"
        "\n    let mv_nrm = select(nrm_tmp, normalize(nrm_tmp), dot(nrm_tmp, nrm_tmp) > 1e-10);",
-@@ -1945,7 +1966,10 @@ var<immediate> imm: Immediate;
+@@ -2038,7 +2059,10 @@ var<immediate> imm: Immediate;
  
  struct Uniform {{
      render_viewport_size: vec2f,

@@ -1,8 +1,8 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index fc4a383..4e83f76 100644
+index 4276b0b..ae761d0 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -10,6 +10,7 @@
+@@ -11,6 +11,7 @@
  #include "fifo.hpp"
  #include "gx.hpp"
  #include "pipeline.hpp"
@@ -10,7 +10,7 @@ index fc4a383..4e83f76 100644
  #include "recomp.hpp"
  #include "regs.hpp"
  #include "shader_info.hpp"
-@@ -19,6 +20,7 @@
+@@ -20,6 +21,7 @@
  
  #include <algorithm>
  #include <array>
@@ -18,9 +18,9 @@ index fc4a383..4e83f76 100644
  #include <bit>
  #include <cmath>
  #include <cstdint>
-@@ -74,74 +76,19 @@ private:
-   size_t mPos = 0;
- };
+@@ -34,74 +36,19 @@ constexpr Module Log{"aurora::gx::fifo"};
+ u32 s_display_list_depth = 0;
+ constexpr u32 MaxDisplayListDepth = 16;
  
 -u16 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u16 vtxStart, u16 vtxCount) noexcept {
 -  u16 numIndices = 0;
@@ -105,7 +105,7 @@ index fc4a383..4e83f76 100644
  }
  
  // GX FIFO opcodes - use CP_ prefix to avoid clashing with GXCommandList.h macros
-@@ -913,12 +860,61 @@ void set_draw_log(bool on, u32 readCopy) noexcept {
+@@ -981,12 +928,61 @@ void set_draw_log(bool on, u32 readCopy) noexcept {
    s_drawLogCopies = 0;
  }
  
@@ -171,8 +171,8 @@ index fc4a383..4e83f76 100644
 +  return counts;
  }
  
- static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& reader) noexcept {
-@@ -935,12 +931,17 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
+ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader& reader) noexcept {
+@@ -1003,12 +999,17 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
    if (totalVtxBytes > reader.remaining())
      UNLIKELY { handle_draw_overrun(totalVtxBytes, reader); }
  
@@ -191,7 +191,7 @@ index fc4a383..4e83f76 100644
  
    std::array<u32, GX_VA_MAX_ATTR> arraySizes;
    calculate_indexed_array_sizes(fmt, vtxCount, reader.data() + reader.offset(), arraySizes);
-@@ -949,16 +950,28 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
+@@ -1017,16 +1018,28 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
    if (indexed) {
      gfx::detail::count_indexed_draw(g_gxState.dirty == 0);
    }
@@ -224,7 +224,7 @@ index fc4a383..4e83f76 100644
  
    // Push raw vertex data to buffer. Merged draws must remain contiguous with the previous range.
    const auto vertexData = reader.take(totalVtxBytes);
-@@ -970,7 +983,9 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
+@@ -1038,7 +1051,9 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
      gfx::Range idxRange;
      static ByteBuffer idxBuf;
      const bool hadIndexRange = lastDraw->idxRange.size != 0;
@@ -236,10 +236,10 @@ index fc4a383..4e83f76 100644
        lastDraw->indexCount = prepare_idx_buffer(idxBuf, GX_TRIANGLES, 0, lastDraw->vtxCount);
      }
 diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
-index 218c83e..c00e9ba 100644
+index 2fdfafa..9429751 100644
 --- a/lib/gx/fifo.hpp
 +++ b/lib/gx/fifo.hpp
-@@ -111,6 +111,30 @@ void drain();
+@@ -114,6 +114,30 @@ void drain();
   */
  void set_draw_log(bool on, uint32_t readCopy = UINT32_MAX) noexcept;
  

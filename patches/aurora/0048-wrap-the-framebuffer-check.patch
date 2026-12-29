@@ -1,8 +1,8 @@
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index a7ffe91..4aeba08 100644
+index fee178b..c9e845c 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -1138,7 +1138,8 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1169,7 +1169,8 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
                                g_graphicsConfig.surfaceConfiguration.height != nativeHeight;
    const bool samplesChanged =
        g_requestedMsaaSamples != 0 && g_requestedMsaaSamples != g_graphicsConfig.msaaSamples;

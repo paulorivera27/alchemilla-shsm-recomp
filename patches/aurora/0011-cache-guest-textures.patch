@@ -1,5 +1,5 @@
 diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
-index fdc9813..1d6b6e9 100644
+index 600a430..dfdeb8c 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
 @@ -1,4 +1,6 @@
@@ -9,7 +9,7 @@ index fdc9813..1d6b6e9 100644
  #include <dolphin/gx.h>
  
  #include <utility>
-@@ -95,7 +97,14 @@ struct GXTexObj_ {
+@@ -97,7 +99,14 @@ struct GXTexObj_ {
    }
    GXTexFilter mag_filter() const noexcept { return get_bits(mode0, 1, 4) != 0 ? GX_LINEAR : GX_NEAR; }
    GXBool has_mips() const noexcept { return (flags & 1u) != 0 ? GX_TRUE : GX_FALSE; }
@@ -26,10 +26,10 @@ index fdc9813..1d6b6e9 100644
    float lod_bias() const noexcept { return static_cast<float>(static_cast<int8_t>(get_bits(mode0, 8, 9))) / 32.0f; }
    GXAnisotropy max_aniso() const noexcept { return static_cast<GXAnisotropy>(get_bits(mode0, 2, 19)); }
 diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
-index 6ee1bef..d639d82 100644
+index 3da0eff..3d34079 100644
 --- a/lib/gx/texture.cpp
 +++ b/lib/gx/texture.cpp
-@@ -371,6 +371,25 @@ TextureKeys hash_texture_source(const GXTexObj_& obj, const GXTlutObj_* tlut, bo
+@@ -360,6 +360,25 @@ TextureKeys hash_texture_source(const GXTexObj_& obj, const GXTlutObj_* tlut, bo
    return keys;
  }
  
@@ -55,7 +55,7 @@ index 6ee1bef..d639d82 100644
  gfx::TextureHandle get_tlut_texture(const GXTlutObj_& tlut) {
    if (tlut.tlutObjId != 0) {
      auto& cache = s_tlutObjectCaches[tlut.tlutObjId];
-@@ -390,8 +409,11 @@ gfx::TextureHandle get_tlut_texture(const GXTlutObj_& tlut) {
+@@ -379,8 +398,11 @@ gfx::TextureHandle get_tlut_texture(const GXTlutObj_& tlut) {
    }
  
    const size_t sourceBytes = texture::tlut_source_size(tlut.numEntries);

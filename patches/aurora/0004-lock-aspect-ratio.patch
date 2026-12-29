@@ -10,18 +10,18 @@ index 4c8dddc..73139fb 100644
 +void VIUnlockAspectRatio() { aurora::window::set_frame_buffer_aspect_lock(0, 0); }
  }
 diff --git a/lib/window.cpp b/lib/window.cpp
-index c33c600..4516498 100644
+index cf84de3..7d0aa3e 100644
 --- a/lib/window.cpp
 +++ b/lib/window.cpp
-@@ -42,6 +42,7 @@ SDL_Window* g_window;
+@@ -47,6 +47,7 @@ SDL_Window* g_window;
  SDL_Renderer* g_renderer;
  float g_frameBufferScale = 0.f;
  bool g_frameBufferAspectFit = false;
 +float g_frameBufferAspectLock = 0.f;
  AuroraWindowSize g_windowSize;
  std::vector<AuroraEvent> g_events;
- std::atomic_bool g_backgrounded = false;
-@@ -430,15 +431,18 @@ AuroraWindowSize get_window_size() {
+ std::deque<std::string> g_eventStrings;
+@@ -487,15 +488,18 @@ AuroraWindowSize get_window_size() {
      fb_w = scaledW;
      fb_h = scaledH;
    }
@@ -45,7 +45,7 @@ index c33c600..4516498 100644
  
    const float scale = SDL_GetWindowDisplayScale(g_window);
    return {
-@@ -552,6 +556,16 @@ void set_frame_buffer_aspect_fit(bool fit) {
+@@ -612,6 +616,16 @@ void set_frame_buffer_aspect_fit(bool fit) {
    request_frame_buffer_resize();
  }
  

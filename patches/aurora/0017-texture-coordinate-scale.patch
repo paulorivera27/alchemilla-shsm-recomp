@@ -1,21 +1,28 @@
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index ba28ab4..7f89465 100644
+index 24f0895..542c6fe 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -61,6 +61,8 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
-     it = g_gxState.copyTextureCache.emplace(key, GXState::CopyTextureRef{.handle = handle, .revision = 0}).first;
-   }
-   auto& handle = it->second;
-+  handle.width = g_gxState.texCopyDstWidth;
-+  handle.height = g_gxState.texCopyDstHeight;
+@@ -36,12 +36,14 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
+   const auto rect = map_logical_scissor(g_gxState.texCopySrc);
+   const auto [dstWidth, dstHeight] = scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
+   const auto texCopyFmt = g_gxState.texCopyFmt;
+-  const auto copy = texture::resolve_copy_texture({
++  auto& copy = texture::resolve_copy_texture({
+       .dest = dest,
+       .width = dstWidth,
+       .height = dstHeight,
+       .format = texCopyFmt,
+   });
++  copy.width = g_gxState.texCopyDstWidth;
++  copy.height = g_gxState.texCopyDstHeight;
  
-   if (g_gxState.alphaUpdate && g_gxState.dstAlpha != UINT32_MAX) {
-     if (!clear) {
+   const auto clearColor = clear && g_gxState.colorUpdate;
+   const auto clearAlpha = clear && g_gxState.alphaUpdate && efb_has_alpha(g_gxState.pixelFmt);
 diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
-index 1d6b6e9..e8c332a 100644
+index dfdeb8c..47d1d40 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
-@@ -142,6 +142,9 @@ struct TextureBind {
+@@ -144,6 +144,9 @@ struct TextureBind {
    TextureHandle ref;
    GXTexObj_ texObj;
    uint64_t generation = 0;
@@ -26,20 +33,20 @@ index 1d6b6e9..e8c332a 100644
    TextureBind() noexcept = default;
    TextureBind(const GXTexObj_& obj, TextureHandle handle, uint64_t bindGeneration = 0) noexcept
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index c412abd..f4f7dea 100644
+index b82268d..c509d24 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
-@@ -310,6 +310,8 @@ struct GXState {
-   struct CopyTextureRef {
+@@ -328,6 +328,8 @@ struct GXState {
      gfx::TextureHandle handle;
      u32 revision = 0;
+     CopyTextureKey key;
 +    u32 width = 0;
 +    u32 height = 0;
  
      operator bool() const noexcept { return handle.operator bool(); }
    };
 diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
-index d25c69b..78f85db 100644
+index bd59e92..bbf37bd 100644
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
 @@ -80,6 +80,16 @@ std::string alpha_bump_sel(size_t stageIdx, const ShaderConfig& config, const Te
@@ -59,7 +66,7 @@ index d25c69b..78f85db 100644
  bool uses_texture_sample(const TevStage& stage) noexcept {
    if (stage.texMapId == GX_TEXMAP_NULL) {
      return false;
-@@ -1400,7 +1410,8 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1455,7 +1465,8 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
        }
  
        // Don't convert to/from texel space if we can avoid it
@@ -69,7 +76,7 @@ index d25c69b..78f85db 100644
  
        // Wrap base coord and combine with the indirect translation.
        auto wrap_comp = [](GXIndTexWrap wrap, std::string&& coord) -> std::string {
-@@ -1427,7 +1438,7 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1482,7 +1493,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
        if (hasBaseCoord) {
          u32 texCoordId = underlying(stage.texCoordId);
          if (useSimpleCoords) {
@@ -78,7 +85,7 @@ index d25c69b..78f85db 100644
          } else {
            fragmentFnPre +=
                fmt::format("\n    var ind{0}_texel = tex{1}_uv * ubuf.texcoord_scale[{1}].xy;", i, texCoordId);
-@@ -1475,7 +1486,7 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1530,7 +1541,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
      CHECK(stage.texCoordId != GX_TEXCOORD_NULL, "unmapped texcoord for stage {}", i);
      if (uvIn.empty()) {
        // No indirect texturing
@@ -111,10 +118,19 @@ index c74bd6d..3d2d24f 100644
    if (tex.ref && tex.ref->hasArbitraryMips) {
      const float viewportScale =
 diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
-index d639d82..2957dcf 100644
+index 3d34079..cc70e2d 100644
 --- a/lib/gx/texture.cpp
 +++ b/lib/gx/texture.cpp
-@@ -912,6 +912,10 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+@@ -527,7 +527,7 @@ bool use_replacement(std::optional<gfx::texture_replacement::ReplacementResult>
+ const TextureStats& texture_stats() noexcept { return s_stats; }
+ 
+ namespace texture {
+-GXState::CopyTextureRef resolve_copy_texture(const GXState::CopyTextureKey& key) noexcept {
++GXState::CopyTextureRef& resolve_copy_texture(const GXState::CopyTextureKey& key) noexcept {
+   ZoneScoped;
+   auto* copy = s_copyCache.pin(key);
+   auto& current = g_gxState.copyTextures[key.dest];
+@@ -899,6 +899,10 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
  
      obj.mFormat = resolved_format_for_handle(handle);
      textureBind = gfx::TextureBind{obj, std::move(handle), s_bindGeneration};
@@ -125,3 +141,17 @@ index d639d82..2957dcf 100644
    }
  }
  } // namespace aurora::gx
+diff --git a/lib/gx/texture.hpp b/lib/gx/texture.hpp
+index 4e06da3..0af4f8f 100644
+--- a/lib/gx/texture.hpp
++++ b/lib/gx/texture.hpp
+@@ -45,7 +45,8 @@ void invalidate_replacement(uint64_t replacementId) noexcept;
+ void end_frame() noexcept;
+ void shutdown() noexcept;
+ 
+-GXState::CopyTextureRef resolve_copy_texture(const GXState::CopyTextureKey& key) noexcept;
++/** Puts the copy texture of key in force at its destination, from the cache or new, and counts a new revision of it. */
++GXState::CopyTextureRef& resolve_copy_texture(const GXState::CopyTextureKey& key) noexcept;
+ 
+ // Internal resolvers exposed for cache tests.
+ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj);

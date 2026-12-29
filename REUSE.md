@@ -28,7 +28,7 @@ project licence or that of the code they patch. This file records only licence a
 |---|---|---|
 | RecompCore, with GXRuntime | [`cf8ceb8`](https://github.com/ExpansionPak/RecompCore/commit/cf8ceb81b47d6172164cd0572f57aa7624719f33) | Submodule `extern/RecompCore` |
 | DolRecomp | [`02e27ac`](https://github.com/ExpansionPak/DolRecomp/commit/02e27aca1c408cfcb2a4079a3a5b5ab3ae39d340) | Submodule `extern/DolRecomp`, with tomlc17 [`8d3766d`](https://github.com/cktan/tomlc17/commit/8d3766ddafa6515417f4885ae6878ef69fac401e) |
-| Aurora | [`59c2b97`](https://github.com/encounter/aurora/commit/59c2b97ef86b6982e3d8ab9b70f4384f363b4606) | Submodule `extern/aurora`; `patches/aurora/` changes it |
+| Aurora | [`e0df896`](https://github.com/encounter/aurora/commit/e0df8962d6f6091afcf26dd8aacbee13a24a55e2) | Submodule `extern/aurora`; `patches/aurora/` changes it |
 
 ## Code from the author's earlier project
 
@@ -82,10 +82,10 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
   (`LICENSE` there, Luke Street). Its configure step downloads four pinned packages to
   `build/`, not tracked and not redistributed: the prebuilt Dawn package at tag v20260807.225922 (BSD-3-Clause
   upstream; the package ships no licence file; Aurora pins no hash, so `patches/aurora/` pins the x86-64 Linux one),
-  imgui v1.91.9b-docking (MIT, hash pinned), RmlUi at commit f9b8c9e (MIT, as are the container headers it bundles; hash
-  pinned; Aurora changes one of its files while configuring; its debugger library, built with it but linked into no
-  program here, embeds the font Courier Prime Code, OFL-1.1) and Tracy at commit 6789e7d (BSD-3-Clause). It links installed system
-  libraries: SDL3 (Zlib), libxxhash
+  imgui v1.91.9b-docking (MIT, hash pinned), RmlUi from the fork of Aurora's author at commit f00a0fe (MIT, as are the
+  container headers it bundles; hash pinned; its debugger library, built with it but linked into no program here, embeds
+  the font Courier Prime Code, OFL-1.1) and Tracy 0.14.1 (BSD-3-Clause, hash pinned; not downloaded where the system has
+  a Tracy package for CMake). It links installed system libraries: SDL3 (Zlib), libxxhash
   (BSD-2-Clause), GoogleTest (BSD-3-Clause), abseil (Apache-2.0), zlib (Zlib), libpng (libpng-2.0), FreeType (used
   under the FTL), SQLite (public domain) and zstd (used under BSD-3-Clause). Aurora's graphics API layer mirrors the
   console library's private state and initialisation order; how it was written is not documented there and has not

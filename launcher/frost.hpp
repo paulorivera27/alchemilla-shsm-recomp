@@ -15,6 +15,8 @@ namespace launcher {
 /** The element <frost>: nothing until start(). It covers its whole box and takes no part in the input. */
 class Frost : public Rml::Element {
   public:
+    RMLUI_RTTI_DeclareWithParent(Frost, Rml::Element)
+
     explicit Frost(const Rml::String& tag) : Rml::Element(tag) {}
 
     /** Makes the tag known; once, before a document with it is loaded. */

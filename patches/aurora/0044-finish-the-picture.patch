@@ -1,8 +1,8 @@
 diff --git a/cmake/aurora_core.cmake b/cmake/aurora_core.cmake
-index 9d85e5c..e7d927b 100644
+index a4e9720..d41cf96 100644
 --- a/cmake/aurora_core.cmake
 +++ b/cmake/aurora_core.cmake
-@@ -63,6 +63,7 @@ endif ()
+@@ -81,6 +81,7 @@ endif ()
  if (AURORA_ENABLE_GX)
      target_compile_definitions(aurora_core PUBLIC AURORA_ENABLE_GX WEBGPU_DAWN)
      target_sources(aurora_core PRIVATE
@@ -11,13 +11,13 @@ index 9d85e5c..e7d927b 100644
              lib/webgpu/gpu_cache.cpp
              lib/webgpu/gpu_prof.cpp
 diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
-index b29af5e..1bbca03 100644
+index 4eca333..6922de9 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
-@@ -148,6 +148,16 @@ void aurora_set_pause_on_focus_lost(bool value);
- void aurora_set_background_input(bool value);
- void aurora_set_resampler(AuroraSampler sampler);
+@@ -152,6 +152,15 @@ void aurora_set_timescale(float scale);
  
+ SDL_Window* aurora_get_window();
+ AuroraWindowSize aurora_get_window_size();
 +/** How the picture is finished on its way to the window. All zero but a gamma of 1 leaves it as it is. */
 +typedef struct {
 +  bool smoothEdges; /**< Smooths the edges of the finished picture (FXAA). */
@@ -27,15 +27,14 @@ index b29af5e..1bbca03 100644
 +
 +/** Sets the finish from the next picture on. Pictures read back from the framebuffer do not have it. */
 +void aurora_set_picture_finish(const AuroraPictureFinish* finish);
-+
+ 
  AuroraBackend aurora_get_backend();
  const AuroraBackend* aurora_get_available_backends(size_t* count);
- 
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 503f2bc..b788499 100644
+index b9d6402..cfa1f47 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -10,6 +10,7 @@
+@@ -11,6 +11,7 @@
  #include "gx/gx.hpp"
  #include "gx/texture.hpp"
  #include "imgui.hpp"
@@ -43,7 +42,7 @@ index 503f2bc..b788499 100644
  #include "webgpu/gpu.hpp"
  #include "webgpu/gpu_prof.hpp"
  #include <webgpu/webgpu_cpp.h>
-@@ -314,7 +315,7 @@ void end_frame() noexcept {
+@@ -315,7 +316,7 @@ void end_frame() noexcept {
          presentBindGroup = rmlBindGroup;
        } else {
          const auto& resampledSource = webgpu::resample_present_source(encoder, viewport);
@@ -52,7 +51,7 @@ index 503f2bc..b788499 100644
        }
        {
          const std::array attachments{
-@@ -473,6 +474,13 @@ void aurora_set_background_input(bool value) {
+@@ -478,6 +479,13 @@ void aurora_set_background_input(bool value) {
    aurora::g_config.allowJoystickBackgroundEvents = value;
    aurora::window::set_background_input(value);
  }
@@ -441,7 +440,7 @@ index 0000000..55a73c9
 +
 +} // namespace aurora::webgpu
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 25b355a..c8fc54f 100644
+index 5299285..d061730 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
 @@ -1,5 +1,7 @@
@@ -452,7 +451,7 @@ index 25b355a..c8fc54f 100644
  #include <algorithm>
  #include <atomic>
  #include <array>
-@@ -653,7 +655,7 @@ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source) {
+@@ -674,7 +676,7 @@ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source) {
  }
  
  const TextureWithSampler& resample_present_source(const wgpu::CommandEncoder& encoder, const Viewport& viewport) {
@@ -461,7 +460,7 @@ index 25b355a..c8fc54f 100644
    const uint32_t width = viewport_extent(viewport.width);
    const uint32_t height = viewport_extent(viewport.height);
    if (!g_resampledFrameBuffer.view || g_resampledFrameBuffer.size.width != width ||
-@@ -1071,6 +1073,7 @@ void shutdown() {
+@@ -1100,6 +1102,7 @@ void shutdown() {
    g_ResampleBindGroupLayout = {};
    g_ResamplePipeline = {};
    g_ResampleUniformBuffer = {};

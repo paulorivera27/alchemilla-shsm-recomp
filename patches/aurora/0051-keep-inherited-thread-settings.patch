@@ -1,16 +1,16 @@
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index b788499..c6ce7d5 100644
+index cfa1f47..ced4e3a 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -22,7 +22,6 @@
+@@ -23,7 +23,6 @@
  
- #include "input.hpp"
+ #include "gamepad.hpp"
  #include "internal.hpp"
 -#include "thread.hpp"
  #include "window.hpp"
  
  #include <SDL3/SDL_filesystem.h>
-@@ -172,10 +171,6 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+@@ -173,10 +172,6 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
  #endif
  
    window::show_window();
@@ -39,10 +39,10 @@ index 3594976..d2c166f 100644
  
  void shutdown() {
 diff --git a/lib/thread.cpp b/lib/thread.cpp
-index 6ab0702..74e355d 100644
+index 348b0ec..395ec28 100644
 --- a/lib/thread.cpp
 +++ b/lib/thread.cpp
-@@ -273,7 +273,9 @@ void set_current(const Options& options) noexcept {
+@@ -289,7 +289,9 @@ void set_current(const Options& options) noexcept {
  #endif
    }
  
