@@ -39,18 +39,18 @@ index 0000000..8a78e96
 +  `GXRuntime/graphics/gxcore/` (Dolphin-ported, GPLv2+ — see `docs/abi-scope-license.md`),
 +  then deleted at program 63 Mfin.
 diff --git a/cmake/aurora_gx.cmake b/cmake/aurora_gx.cmake
-index 027ac53..c0bb95d 100644
+index f8f9461..b57f11d 100644
 --- a/cmake/aurora_gx.cmake
 +++ b/cmake/aurora_gx.cmake
-@@ -2,6 +2,7 @@ add_library(aurora_gx STATIC
+@@ -1,6 +1,7 @@
+ add_library(aurora_gx STATIC
          lib/gfx/clear.cpp
-         lib/gfx/common.cpp
          lib/gfx/depth_peek.cpp
 +        lib/gfx/efb_readback.cpp
+         lib/gfx/encoding.cpp
+         lib/gfx/frame.cpp
          lib/gfx/pipeline_cache.cpp
-         lib/gfx/render_worker.cpp
-         lib/gfx/dds_io.cpp
-@@ -19,6 +20,7 @@ add_library(aurora_gx STATIC
+@@ -22,6 +23,7 @@ add_library(aurora_gx STATIC
          lib/gx/gx.cpp
          lib/gx/texture.cpp
          lib/gx/pipeline.cpp
@@ -58,7 +58,7 @@ index 027ac53..c0bb95d 100644
          lib/gx/shader.cpp
          lib/gx/shader_info.cpp
          lib/dolphin/gx/GXBump.cpp
-@@ -56,3 +58,14 @@ if (AURORA_ENABLE_RMLUI)
+@@ -59,3 +61,14 @@ if (AURORA_ENABLE_RMLUI)
          lib/rmlui/pipeline.hpp
      )
  endif ()
@@ -117,119 +117,6 @@ index 94504b1..70fa2c1 100644
  #ifdef __cplusplus
  }
  #endif
-diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 83cb421..f6bdd02 100644
---- a/lib/gfx/common.cpp
-+++ b/lib/gfx/common.cpp
-@@ -2,10 +2,14 @@
- 
- #include "clear.hpp"
- #include "depth_peek.hpp"
-+#include "efb_readback.hpp"
- #include "../internal.hpp"
- #include "../webgpu/gpu.hpp"
- #include "../webgpu/gpu_prof.hpp"
- #include "../gx/pipeline.hpp"
-+#ifdef AURORA_ENABLE_GXCORE
-+#include "gxcore_draw.hpp"
-+#endif
- #ifdef AURORA_ENABLE_RMLUI
- #include "../rmlui/pipeline.hpp"
- #endif
-@@ -101,6 +105,9 @@ struct ShaderDrawCommand {
-     gx::DrawData gx;
- #ifdef AURORA_ENABLE_RMLUI
-     rmlui::DrawData rml;
-+#endif
-+#ifdef AURORA_ENABLE_GXCORE
-+    gxcore::DrawData gxcore;
- #endif
-   };
- };
-@@ -1326,6 +1333,20 @@ void push_draw_command(rmlui::DrawData data) {
- }
- #endif
- 
-+#ifdef AURORA_ENABLE_GXCORE
-+template <>
-+void push_draw_command(gxcore::DrawData data) {
-+  push_draw_command(
-+      ShaderDrawCommand{.type = ShaderType::GXCore, .gxcore = data});
-+}
-+
-+template <>
-+PipelineRef pipeline_ref(const gxcore::PipelineConfig& config) {
-+  return find_pipeline(ShaderType::GXCore, config,
-+                       [=] { return gxcore::create_pipeline(config); });
-+}
-+#endif
-+
- template <>
- PipelineRef pipeline_ref(const gx::PipelineConfig& config) {
-   return find_pipeline(ShaderType::GX, config, [=] { return create_pipeline(config); });
-@@ -1967,7 +1988,10 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
-   }
- }
- 
--void after_submit() noexcept { depth_peek::after_submit(); }
-+void after_submit() noexcept {
-+  depth_peek::after_submit();
-+  efb_readback::after_submit();
-+}
- 
- void gpu_synchronize() { render_worker::synchronize(); }
- 
-@@ -2145,6 +2169,11 @@ static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame,
-       case ShaderType::Rml:
-         rmlui::render(draw.rml, pass);
-         break;
-+#endif
-+#ifdef AURORA_ENABLE_GXCORE
-+      case ShaderType::GXCore:
-+        gxcore::render(draw.gxcore, pass);
-+        break;
- #endif
-       }
-     } break;
-@@ -2345,4 +2374,12 @@ void pop_debug_group() {
- }
- 
- const AuroraStats* aurora_get_stats() { return &aurora::gfx::g_stats; }
-+
-+void aurora_request_framebuffer_readback() { aurora::gfx::efb_readback::request(); }
-+
-+bool aurora_take_framebuffer_readback(const uint8_t** rgba, uint32_t* width, uint32_t* height) {
-+  return aurora::gfx::efb_readback::take(rgba, width, height);
-+}
-+
-+void aurora_pump_framebuffer_readback() { aurora::gfx::enqueue_process_events(); }
- float aurora_get_fps() { return aurora::gfx::calculate_fps(); }
-diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
-index 3822ce2..462abec 100644
---- a/lib/gfx/common.hpp
-+++ b/lib/gfx/common.hpp
-@@ -174,8 +174,11 @@ private:
- namespace aurora::gfx {
- inline constexpr bool UseTextureBuffer = true;
- inline constexpr uint64_t UniformBufferSize = 25165824;  // 24mb
--inline constexpr uint64_t VertexBufferSize = 5242880;    // 5mb
--inline constexpr uint64_t IndexBufferSize = 2097152;     // 2mb
-+// Vertex/index raised from 3mb/1mb: a full gameplay scene through gxcore --core
-+// (Dolphin-ported core, triangle-list expansion) exceeds the menu-scale sizes
-+// the live SDK path used. Per-frame staging; costs ~staging_count * delta RAM.
-+inline constexpr uint64_t VertexBufferSize = 12582912;   // 12mb
-+inline constexpr uint64_t IndexBufferSize = 8388608;     // 8mb
- inline constexpr uint64_t StorageBufferSize = 8388608;   // 8mb
- inline constexpr uint64_t TextureUploadSize = 25165824;  // 24mb
- 
-@@ -217,6 +220,7 @@ enum class ShaderType : uint8_t {
-   Clear = 0,
-   GX = 1,
-   Rml = 2,
-+  GXCore = 3,
- };
- 
- void initialize();
 diff --git a/lib/gfx/efb_readback.cpp b/lib/gfx/efb_readback.cpp
 new file mode 100644
 index 0000000..5d13a0d
@@ -438,16 +325,57 @@ index 0000000..42a89b0
 +          std::uint32_t* height) noexcept;
 +
 +} // namespace aurora::gfx::efb_readback
+diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
+index e47b223..07de45b 100644
+--- a/lib/gfx/frame.cpp
++++ b/lib/gfx/frame.cpp
+@@ -1,6 +1,7 @@
+ #include "frame.hpp"
+ 
+ #include "depth_peek.hpp"
++#include "efb_readback.hpp"
+ #include "pipeline_cache.hpp"
+ #include "recording.hpp"
+ #include "render_worker.hpp"
+@@ -682,7 +683,10 @@ void end_frame(EndFrameCallback callback) {
+ 
+ uint32_t current_frame() noexcept { return g_frameIndex; }
+ 
+-void after_submit() noexcept { depth_peek::after_submit(); }
++void after_submit() noexcept {
++  depth_peek::after_submit();
++  efb_readback::after_submit();
++}
+ 
+ void gpu_synchronize() { render_worker::synchronize(); }
+ 
+@@ -719,4 +723,12 @@ float calculate_fps() noexcept {
+ } // namespace aurora::gfx
+ 
+ const AuroraStats* aurora_get_stats() { return &aurora::gfx::detail::resources().stats; }
++
++void aurora_request_framebuffer_readback() { aurora::gfx::efb_readback::request(); }
++
++bool aurora_take_framebuffer_readback(const uint8_t** rgba, uint32_t* width, uint32_t* height) {
++  return aurora::gfx::efb_readback::take(rgba, width, height);
++}
++
++void aurora_pump_framebuffer_readback() { aurora::gfx::enqueue_process_events(); }
+ float aurora_get_fps() { return aurora::gfx::calculate_fps(); }
 diff --git a/lib/gfx/gxcore_draw.cpp b/lib/gfx/gxcore_draw.cpp
 new file mode 100644
-index 0000000..8558883
+index 0000000..b853280
 --- /dev/null
 +++ b/lib/gfx/gxcore_draw.cpp
-@@ -0,0 +1,705 @@
+@@ -0,0 +1,709 @@
 +#include "gxcore_draw.hpp"
 +
 +#include "../webgpu/gpu.hpp"
 +#include "../gx/gx.hpp" // UseReversedZ + set_logical_viewport (substrate glue)
++#include "encoding.hpp"
++#include "recording.hpp"
++#include "resource_cache.hpp"
++#include "resources.hpp"
 +#include "texture.hpp"
 +#include "tex_copy_conv.hpp" // EFB-copy format conversion (63/S16)
 +
@@ -650,9 +578,9 @@ index 0000000..8558883
 +  // group agree. Untextured draws never use the texture group (layoutCount below).
 +  const uint32_t tex_mask = textured ? gxc::used_texmap_mask(key.shader) : 1u;
 +  std::array<wgpu::BindGroupLayout, 4> bindGroupLayouts{
-+      g_staticBindGroupLayout,
-+      g_uniformBindGroupLayout,
-+      tev ? g_uniformBindGroupLayout : texture_bind_group_layout(tex_mask),
++      detail::resources().staticBindGroupLayout,
++      detail::resources().uniformBindGroupLayout,
++      tev ? detail::resources().uniformBindGroupLayout : texture_bind_group_layout(tex_mask),
 +      texture_bind_group_layout(tex_mask),
 +  };
 +  const size_t layoutCount = tev ? (textured ? 4 : 3) : (textured ? 3 : 2);
@@ -852,12 +780,12 @@ index 0000000..8558883
 +    return;
 +  }
 +  const std::array vsOffsets{data.uniformRange.offset};
-+  pass.SetBindGroup(1, g_uniformBindGroup, vsOffsets.size(), vsOffsets.data());
++  pass.SetBindGroup(1, detail::resources().uniformBindGroup, vsOffsets.size(), vsOffsets.data());
 +  if (data.tev) {
 +    // group 2 = PS uniform (same dynamic-uniform bind group, its own offset);
 +    // group 3 = texture.
 +    const std::array psOffsets{data.pixelUniformRange.offset};
-+    pass.SetBindGroup(2, g_uniformBindGroup, psOffsets.size(),
++    pass.SetBindGroup(2, detail::resources().uniformBindGroup, psOffsets.size(),
 +                      psOffsets.data());
 +    if (data.textureBindGroup != 0) {
 +      pass.SetBindGroup(3, find_bind_group(data.textureBindGroup));
@@ -865,9 +793,9 @@ index 0000000..8558883
 +  } else if (data.textureBindGroup != 0) {
 +    pass.SetBindGroup(2, find_bind_group(data.textureBindGroup));
 +  }
-+  pass.SetVertexBuffer(0, g_vertexBuffer, data.vertRange.offset,
++  pass.SetVertexBuffer(0, detail::resources().vertexBuffer, data.vertRange.offset,
 +                       data.vertRange.size);
-+  pass.SetIndexBuffer(g_indexBuffer, wgpu::IndexFormat::Uint16,
++  pass.SetIndexBuffer(detail::resources().indexBuffer, wgpu::IndexFormat::Uint16,
 +                      data.idxRange.offset, data.idxRange.size);
 +  pass.DrawIndexed(data.indexCount);
 +}
@@ -1151,7 +1079,7 @@ index 0000000..8558883
 +} // namespace aurora::gfx::gxcore
 diff --git a/lib/gfx/gxcore_draw.hpp b/lib/gfx/gxcore_draw.hpp
 new file mode 100644
-index 0000000..f5bb4ee
+index 0000000..46328ac
 --- /dev/null
 +++ b/lib/gfx/gxcore_draw.hpp
 @@ -0,0 +1,75 @@
@@ -1162,7 +1090,7 @@ index 0000000..f5bb4ee
 +// gxruntime::gxcore lib; this file owns only the wgpu plumbing (pipeline
 +// descriptor, bind groups, buffer pushes, draw submission).
 +
-+#include "common.hpp"
++#include "types.hpp"
 +
 +#include <gxruntime/gxcore/shader.hpp>
 +
@@ -1231,20 +1159,20 @@ index 0000000..f5bb4ee
 +
 +} // namespace aurora::gfx::gxcore
 diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
-index 50a8ea6..822a560 100644
+index bff9b47..74fcb6d 100644
 --- a/lib/gfx/pipeline_cache.cpp
 +++ b/lib/gfx/pipeline_cache.cpp
-@@ -3,6 +3,9 @@
- #include "clear.hpp"
- #include "../fs_helper.hpp"
+@@ -5,6 +5,9 @@
+ #include "hash.hpp"
  #include "../gx/pipeline.hpp"
+ #include "../io.hpp"
 +#ifdef AURORA_ENABLE_GXCORE
 +#include "gxcore_draw.hpp"
 +#endif
  #ifdef AURORA_ENABLE_RMLUI
  #include "../rmlui/pipeline.hpp"
  #endif
-@@ -12,6 +15,7 @@
+@@ -14,6 +17,7 @@
  #include <algorithm>
  #include <atomic>
  #include <condition_variable>
@@ -1252,7 +1180,7 @@ index 50a8ea6..822a560 100644
  #include <deque>
  #include <filesystem>
  #include <limits>
-@@ -433,6 +437,19 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
+@@ -435,6 +439,19 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
                                        std::optional<uint32_t> firstFrameUsedOverride = std::nullopt) {
    ZoneScoped;
  
@@ -1272,7 +1200,7 @@ index 50a8ea6..822a560 100644
    const PipelineRef hash = xxh3_hash(config, static_cast<HashType>(type));
    const bool blocking = priority == PipelinePriority::Blocking;
    if (!blocking && hash == g_lastPipelineRef) {
-@@ -866,6 +883,16 @@ static void prune_old_pipeline_cache_versions() {
+@@ -868,6 +885,16 @@ static void prune_old_pipeline_cache_versions() {
      pipeline_cache_abort();
    }
  #endif
@@ -1289,7 +1217,7 @@ index 50a8ea6..822a560 100644
  }
  
  static bool write_pipeline_cache_record(const PipelineCacheWrite& write) {
-@@ -1070,6 +1097,10 @@ static size_t load_pipeline_cache() {
+@@ -1072,6 +1099,10 @@ static size_t load_pipeline_cache() {
        ShaderType::Clear, clear::ClearPipelineConfigVersion, clear::create_pipeline);
    acceptedRows +=
        load_pipeline_cache_entries<gx::PipelineConfig>(ShaderType::GX, gx::GXPipelineConfigVersion, gx::create_pipeline);
@@ -1300,7 +1228,7 @@ index 50a8ea6..822a560 100644
    return acceptedRows;
  }
  
-@@ -1114,6 +1145,13 @@ PipelineRef find_pipeline(ShaderType type, const rmlui::PipelineConfig& config,
+@@ -1116,6 +1147,13 @@ PipelineRef find_pipeline(ShaderType type, const rmlui::PipelineConfig& config,
  }
  #endif
  
@@ -1314,11 +1242,73 @@ index 50a8ea6..822a560 100644
  void initialize_pipeline_cache() {
    g_pipelineCacheBroken = false;
    g_pipelineCacheWriterStop = false;
+diff --git a/lib/gfx/pipeline_cache.hpp b/lib/gfx/pipeline_cache.hpp
+index 7eb4723..6da5c97 100644
+--- a/lib/gfx/pipeline_cache.hpp
++++ b/lib/gfx/pipeline_cache.hpp
+@@ -22,6 +22,7 @@ enum class ShaderType : uint8_t {
+   Clear = 0,
+   GX = 1,
+   Rml = 2,
++  GXCore = 3,
+ };
+ 
+ using NewPipelineCallback = std::function<wgpu::RenderPipeline()>;
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 57972ed..65e4b97 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -13,6 +13,9 @@
+ #include "../gx/fifo.hpp"
+ #include "../gx/gx.hpp"
+ #include "../gx/pipeline.hpp"
++#ifdef AURORA_ENABLE_GXCORE
++#include "gxcore_draw.hpp"
++#endif
+ #ifdef AURORA_ENABLE_RMLUI
+ #include "../rmlui/pipeline.hpp"
+ #endif
+@@ -990,6 +993,19 @@ void push_draw_command(rmlui::DrawData data) {
+ }
+ #endif
+ 
++#ifdef AURORA_ENABLE_GXCORE
++template <>
++void push_draw_command(gxcore::DrawData data) {
++  push_draw_command(make_draw_command<gxcore::render>(data));
++}
++
++template <>
++PipelineRef pipeline_ref(const gxcore::PipelineConfig& config) {
++  return find_pipeline(ShaderType::GXCore, config,
++                       [=] { return gxcore::create_pipeline(config); });
++}
++#endif
++
+ template <>
+ PipelineRef pipeline_ref(const gx::PipelineConfig& config) {
+   return find_pipeline(ShaderType::GX, config, [=] { return create_pipeline(config); });
+diff --git a/lib/gfx/resources.hpp b/lib/gfx/resources.hpp
+index 3fdc0ee..5803ee0 100644
+--- a/lib/gfx/resources.hpp
++++ b/lib/gfx/resources.hpp
+@@ -5,8 +5,9 @@
+ namespace aurora::gfx {
+ inline constexpr bool UseTextureBuffer = true;
+ inline constexpr uint64_t UniformBufferSize = 25165824; // 24 MiB
+-inline constexpr uint64_t VertexBufferSize = 5242880;   // 5 MiB
+-inline constexpr uint64_t IndexBufferSize = 2097152;    // 2 MiB
++// Larger than upstream's 5 MiB and 2 MiB, for scenes whose draws are expanded to triangle lists.
++inline constexpr uint64_t VertexBufferSize = 12582912;  // 12 MiB
++inline constexpr uint64_t IndexBufferSize = 8388608;    // 8 MiB
+ inline constexpr uint64_t StorageBufferSize = 8388608;  // 8 MiB
+ inline constexpr uint64_t TextureUploadSize = 25165824; // 24 MiB
+ 
 diff --git a/lib/gfx/tex_copy_conv.cpp b/lib/gfx/tex_copy_conv.cpp
-index 824907d..f766ef0 100644
+index 83c3786..1b1a7a0 100644
 --- a/lib/gfx/tex_copy_conv.cpp
 +++ b/lib/gfx/tex_copy_conv.cpp
-@@ -291,6 +291,55 @@ var<private> positions: array<vec2f, 3> = array(
+@@ -293,6 +293,55 @@ var<private> positions: array<vec2f, 3> = array(
  }
  )"sv;
  
@@ -1374,7 +1364,7 @@ index 824907d..f766ef0 100644
  struct ConvPipeline {
    GXTexFmt fmt;
    std::string_view fragShader;
-@@ -316,8 +365,13 @@ static constexpr std::array ConvPipelines{
+@@ -318,8 +367,13 @@ static constexpr std::array ConvPipelines{
  };
  
  static constexpr std::array DepthConvPipelines{
@@ -1390,7 +1380,7 @@ index 824907d..f766ef0 100644
  
  static wgpu::BindGroupLayout g_bindGroupLayout;
 diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
-index 7d01264..1e93645 100644
+index 0a5ca83..fdc9813 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
 @@ -81,8 +81,8 @@ struct GXTexObj_ {
@@ -1405,7 +1395,7 @@ index 7d01264..1e93645 100644
    u32 format() const noexcept { return mFormat != aurora::gfx::InvalidTextureFormat ? mFormat : raw_format(); }
    GXTexWrapMode wrap_s() const noexcept { return static_cast<GXTexWrapMode>(get_bits(mode0, 2, 0)); }
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 16d3fd7..f5b4497 100644
+index 615c64d..449fef4 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
 @@ -6,18 +6,23 @@
@@ -1621,18 +1611,18 @@ index 16d3fd7..f5b4497 100644
    } else if (subCmd == GX_AURORA_DEBUG_GROUP_PUSH) {
      auto label = reader.read_string();
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index 677e2d0..125a5a3 100644
+index b12b327..b74ea75 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
-@@ -9,6 +9,7 @@
- #include "../gfx/common.hpp"
+@@ -11,6 +11,7 @@
+ #include "../gfx/resource_cache.hpp"
  #include "../gfx/texture.hpp"
  #include "gx_fmt.hpp"
 +#include "recomp.hpp"
  
  #include <absl/container/flat_hash_map.h>
  #include <tracy/Tracy.hpp>
-@@ -196,6 +197,10 @@ wgpu::PrimitiveState to_primitive_state(GXCullMode gx_cullMode) {
+@@ -198,6 +199,10 @@ wgpu::PrimitiveState to_primitive_state(GXCullMode gx_cullMode) {
    case GX_CULL_BACK:
      cullMode = wgpu::CullMode::Back;
      break;
@@ -1643,7 +1633,7 @@ index 677e2d0..125a5a3 100644
    case GX_CULL_NONE:
      break;
    }
-@@ -590,6 +595,10 @@ void shutdown() noexcept {
+@@ -592,6 +597,10 @@ void shutdown() noexcept {
    }
    g_gxState.loadedTextures.fill({});
    g_gxState.loadedTluts.fill({});
@@ -1655,7 +1645,7 @@ index 677e2d0..125a5a3 100644
    texture::shutdown();
  }
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index 13472a6..bc5c01c 100644
+index 1e26a6a..c412abd 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
 @@ -52,6 +52,7 @@ constexpr bool UseReversedZ = true;
@@ -1686,10 +1676,10 @@ index 13472a6..bc5c01c 100644
    absl::flat_hash_map<CopyTextureKey, CopyTextureRef> copyTextureCache;
  
 diff --git a/lib/gx/pipeline.cpp b/lib/gx/pipeline.cpp
-index 2dc2e3e..4c94233 100644
+index 0c3631c..33eea66 100644
 --- a/lib/gx/pipeline.cpp
 +++ b/lib/gx/pipeline.cpp
-@@ -17,6 +17,9 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
+@@ -22,6 +22,9 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
  }
  
  void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
@@ -1700,7 +1690,7 @@ index 2dc2e3e..4c94233 100644
      return;
    }
 diff --git a/lib/gx/pipeline.hpp b/lib/gx/pipeline.hpp
-index 1ef9149..125b6c4 100644
+index 1abcbd5..5fa9dd5 100644
 --- a/lib/gx/pipeline.hpp
 +++ b/lib/gx/pipeline.hpp
 @@ -15,6 +15,7 @@ struct DrawData {
@@ -2162,10 +2152,10 @@ index 0c3925b..1fc404b 100644
      chan.attnFn = GX_AF_SPOT;
    }
 diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
-index 8efcf3b..a675f96 100644
+index 31f5901..d25c69b 100644
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
-@@ -1059,7 +1059,19 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1060,7 +1060,19 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
    }
  
    {
@@ -2187,17 +2177,17 @@ index 8efcf3b..a675f96 100644
        fragmentFn += fmt::format("\n    prev = vec4f({0}.rgb, prev.a);", regName[lastStage.colorOp.outReg]);
      }
 diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
-index 3dc45e7..23f9b07 100644
+index a56709a..6ee1bef 100644
 --- a/lib/gx/texture.cpp
 +++ b/lib/gx/texture.cpp
 @@ -1,5 +1,6 @@
  #include "texture.hpp"
  
 +#include "recomp.hpp"
- #include "shader_info.hpp"
+ #include "../gfx/recording.hpp"
  #include "../gfx/tex_palette_conv.hpp"
  #include "../gfx/texture_convert.hpp"
-@@ -843,6 +844,7 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+@@ -844,6 +845,7 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
      }
  
      GXTexObj_ obj = g_gxState.loadedTextures[i];
@@ -2205,7 +2195,7 @@ index 3dc45e7..23f9b07 100644
      auto& textureBind = g_gxState.textures[i];
      if (textureBind.generation == s_bindGeneration && obj.texObjId != 0 &&
          obj.texObjId == textureBind.texObj.texObjId && obj.texDataVersion == textureBind.texObj.texDataVersion) {
-@@ -854,15 +856,29 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+@@ -855,15 +857,29 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
      const auto copyIt = g_gxState.copyTextures.find(obj.data);
      const GXState::CopyTextureRef* copyRef = copyIt != g_gxState.copyTextures.end() ? &copyIt->second : nullptr;
      if (is_palette_format(obj.format())) {
@@ -2245,7 +2235,7 @@ index 3dc45e7..23f9b07 100644
        }
      } else if (copyRef != nullptr) {
 diff --git a/lib/internal.hpp b/lib/internal.hpp
-index 9fd5ca8..ecb8480 100644
+index 4c233b2..ad66318 100644
 --- a/lib/internal.hpp
 +++ b/lib/internal.hpp
 @@ -6,6 +6,7 @@
@@ -2278,10 +2268,10 @@ index d004fbf..2be029f 100644
  #endif
  
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index 9f1e535..19063b2 100644
+index bc5b18d..cb3f29f 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -45,13 +45,19 @@ if (AURORA_ENABLE_GX)
+@@ -55,13 +55,19 @@ if (AURORA_ENABLE_GX)
      ../lib/gx/command_processor.cpp
      ../lib/gx/regs.cpp
      ../lib/thread.cpp
@@ -2331,10 +2321,10 @@ index 148ca25..a6d7fad 100644
    alignas(32) u8 image[64]{};
    GXTexObj obj{};
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 9fe8d97..99c2b35 100644
+index aad2c79..59b2382 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -126,7 +126,11 @@ namespace aurora::gfx {
+@@ -125,7 +125,11 @@ namespace aurora::gfx {
  Range push_verts(const uint8_t* data, size_t length, size_t alignment) { return {}; }
  Range push_indices(const uint8_t* data, size_t length, size_t alignment) { return {}; }
  Range push_uniform(const uint8_t* data, size_t length) { return {}; }

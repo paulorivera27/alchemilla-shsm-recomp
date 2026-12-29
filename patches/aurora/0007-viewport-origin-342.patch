@@ -14,10 +14,10 @@ index f443204..d882fc0 100644
    zmax = 1.6777215e7f * farZ;
    sz = zmax - zmin;
 diff --git a/lib/gfx/gxcore_draw.cpp b/lib/gfx/gxcore_draw.cpp
-index 8558883..851eefd 100644
+index b853280..58cac01 100644
 --- a/lib/gfx/gxcore_draw.cpp
 +++ b/lib/gfx/gxcore_draw.cpp
-@@ -514,8 +514,8 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
+@@ -518,8 +518,8 @@ bool submit_draw_plan(const gxc::DrawPlan& plan) {
      const float width = sx * 2.0f;
      const float height = -sy * 2.0f;
      gx::set_logical_viewport({

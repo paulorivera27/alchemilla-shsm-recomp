@@ -15,10 +15,10 @@ index 50caa5a..5cb0341 100644
    int32_t windowPosY;
    uint32_t windowWidth;
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 2eda8d9..b3fc9c0 100644
+index 46ed2c4..2af5f35 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -189,7 +189,9 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+@@ -191,7 +191,9 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
  #endif
  
  #ifdef AURORA_ENABLE_RMLUI

@@ -15,88 +15,71 @@ index 5998e2e..c51e8d3 100644
  
  /*
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 318d6f9..e315fc4 100644
+index cf4924b..e9c054d 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -426,15 +426,18 @@ void end_frame() noexcept {
-     TracyPlotConfig("aurora: lastStorageSize", tracy::PlotFormatType::Memory, false, true, 0);
+@@ -429,15 +429,18 @@ void end_frame() noexcept {
      TracyPlotConfig("aurora: lastTextureUploadSize", tracy::PlotFormatType::Memory, false, true, 0);
  
--    TracyPlot("aurora: queuedPipelines", static_cast<int64_t>(gfx::g_stats.queuedPipelines));
--    TracyPlot("aurora: createdPipelines", static_cast<int64_t>(gfx::g_stats.createdPipelines));
--    TracyPlot("aurora: drawCallCount", static_cast<int64_t>(gfx::g_stats.drawCallCount));
--    TracyPlot("aurora: mergedDrawCallCount", static_cast<int64_t>(gfx::g_stats.mergedDrawCallCount));
--    TracyPlot("aurora: lastVertSize", static_cast<int64_t>(gfx::g_stats.lastVertSize));
--    TracyPlot("aurora: lastUniformSize", static_cast<int64_t>(gfx::g_stats.lastUniformSize));
--    TracyPlot("aurora: lastIndexSize", static_cast<int64_t>(gfx::g_stats.lastIndexSize));
--    TracyPlot("aurora: lastStorageSize", static_cast<int64_t>(gfx::g_stats.lastStorageSize));
--    TracyPlot("aurora: lastTextureUploadSize", static_cast<int64_t>(gfx::g_stats.lastTextureUploadSize));
+     const auto& stats = gfx::detail::resources().stats;
+-    TracyPlot("aurora: queuedPipelines", static_cast<int64_t>(stats.queuedPipelines));
+-    TracyPlot("aurora: createdPipelines", static_cast<int64_t>(stats.createdPipelines));
+-    TracyPlot("aurora: drawCallCount", static_cast<int64_t>(stats.drawCallCount));
+-    TracyPlot("aurora: mergedDrawCallCount", static_cast<int64_t>(stats.mergedDrawCallCount));
+-    TracyPlot("aurora: lastVertSize", static_cast<int64_t>(stats.lastVertSize));
+-    TracyPlot("aurora: lastUniformSize", static_cast<int64_t>(stats.lastUniformSize));
+-    TracyPlot("aurora: lastIndexSize", static_cast<int64_t>(stats.lastIndexSize));
+-    TracyPlot("aurora: lastStorageSize", static_cast<int64_t>(stats.lastStorageSize));
+-    TracyPlot("aurora: lastTextureUploadSize", static_cast<int64_t>(stats.lastTextureUploadSize));
 +    const auto load = [](const uint32_t& value) {
 +      return static_cast<int64_t>(__atomic_load_n(&value, __ATOMIC_RELAXED));
 +    };
-+    TracyPlot("aurora: queuedPipelines", load(gfx::g_stats.queuedPipelines));
-+    TracyPlot("aurora: createdPipelines", load(gfx::g_stats.createdPipelines));
-+    TracyPlot("aurora: drawCallCount", load(gfx::g_stats.drawCallCount));
-+    TracyPlot("aurora: mergedDrawCallCount", load(gfx::g_stats.mergedDrawCallCount));
-+    TracyPlot("aurora: lastVertSize", load(gfx::g_stats.lastVertSize));
-+    TracyPlot("aurora: lastUniformSize", load(gfx::g_stats.lastUniformSize));
-+    TracyPlot("aurora: lastIndexSize", load(gfx::g_stats.lastIndexSize));
-+    TracyPlot("aurora: lastStorageSize", load(gfx::g_stats.lastStorageSize));
-+    TracyPlot("aurora: lastTextureUploadSize", load(gfx::g_stats.lastTextureUploadSize));
++    TracyPlot("aurora: queuedPipelines", load(stats.queuedPipelines));
++    TracyPlot("aurora: createdPipelines", load(stats.createdPipelines));
++    TracyPlot("aurora: drawCallCount", load(stats.drawCallCount));
++    TracyPlot("aurora: mergedDrawCallCount", load(stats.mergedDrawCallCount));
++    TracyPlot("aurora: lastVertSize", load(stats.lastVertSize));
++    TracyPlot("aurora: lastUniformSize", load(stats.lastUniformSize));
++    TracyPlot("aurora: lastIndexSize", load(stats.lastIndexSize));
++    TracyPlot("aurora: lastStorageSize", load(stats.lastStorageSize));
++    TracyPlot("aurora: lastTextureUploadSize", load(stats.lastTextureUploadSize));
    });
  
  #endif
-diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index f1d108a..0bd588f 100644
---- a/lib/gfx/common.cpp
-+++ b/lib/gfx/common.cpp
-@@ -212,7 +212,7 @@ enum class BufferMapState {
- static std::array<wgpu::Buffer, StagingBufferCount> g_stagingBuffers;
- static std::array<std::atomic<BufferMapState>, StagingBufferCount> s_mappingStates;
- static wgpu::Limits g_cachedLimits;
--static uint32_t g_frameIndex = UINT32_MAX;
-+static std::atomic<uint32_t> g_frameIndex = UINT32_MAX;
- static PipelineRef g_currentPipeline;
- wgpu::BindGroupLayout g_staticBindGroupLayout;
- wgpu::BindGroup g_staticBindGroup;
-@@ -1801,13 +1801,13 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
+index b8aaaa6..cd11cb3 100644
+--- a/lib/gfx/frame.cpp
++++ b/lib/gfx/frame.cpp
+@@ -50,7 +50,7 @@ enum class BufferMapState {
+ 
+ std::array<wgpu::Buffer, StagingBufferCount> g_stagingBuffers;
+ std::array<std::atomic<BufferMapState>, StagingBufferCount> g_mappingStates;
+-uint32_t g_frameIndex = UINT32_MAX;
++std::atomic<uint32_t> g_frameIndex = UINT32_MAX;
+ uint64_t g_stagingSplits = 0;
+ uint64_t g_droppedDraws = 0;
+ uint64_t g_reportedSplits = 0;
+@@ -683,13 +683,13 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
      auto afterSubmitCallbacks = std::move(packet.afterSubmitCallbacks);
      packet = {};
      if (endOfFrame) {
--      g_stats.drawCallCount = stats.drawCallCount;
--      g_stats.mergedDrawCallCount = stats.mergedDrawCallCount;
--      g_stats.lastVertSize = stats.lastVertSize;
--      g_stats.lastUniformSize = stats.lastUniformSize;
--      g_stats.lastIndexSize = stats.lastIndexSize;
--      g_stats.lastStorageSize = stats.lastStorageSize;
--      g_stats.lastTextureUploadSize = stats.lastTextureUploadSize;
-+      __atomic_store_n(&g_stats.drawCallCount, stats.drawCallCount, __ATOMIC_RELAXED);
-+      __atomic_store_n(&g_stats.mergedDrawCallCount, stats.mergedDrawCallCount, __ATOMIC_RELAXED);
-+      __atomic_store_n(&g_stats.lastVertSize, stats.lastVertSize, __ATOMIC_RELAXED);
-+      __atomic_store_n(&g_stats.lastUniformSize, stats.lastUniformSize, __ATOMIC_RELAXED);
-+      __atomic_store_n(&g_stats.lastIndexSize, stats.lastIndexSize, __ATOMIC_RELAXED);
-+      __atomic_store_n(&g_stats.lastStorageSize, stats.lastStorageSize, __ATOMIC_RELAXED);
-+      __atomic_store_n(&g_stats.lastTextureUploadSize, stats.lastTextureUploadSize, __ATOMIC_RELAXED);
+-      g_resources.stats.drawCallCount = stats.drawCallCount;
+-      g_resources.stats.mergedDrawCallCount = stats.mergedDrawCallCount;
+-      g_resources.stats.lastVertSize = stats.lastVertSize;
+-      g_resources.stats.lastUniformSize = stats.lastUniformSize;
+-      g_resources.stats.lastIndexSize = stats.lastIndexSize;
+-      g_resources.stats.lastStorageSize = stats.lastStorageSize;
+-      g_resources.stats.lastTextureUploadSize = stats.lastTextureUploadSize;
++      __atomic_store_n(&g_resources.stats.drawCallCount, stats.drawCallCount, __ATOMIC_RELAXED);
++      __atomic_store_n(&g_resources.stats.mergedDrawCallCount, stats.mergedDrawCallCount, __ATOMIC_RELAXED);
++      __atomic_store_n(&g_resources.stats.lastVertSize, stats.lastVertSize, __ATOMIC_RELAXED);
++      __atomic_store_n(&g_resources.stats.lastUniformSize, stats.lastUniformSize, __ATOMIC_RELAXED);
++      __atomic_store_n(&g_resources.stats.lastIndexSize, stats.lastIndexSize, __ATOMIC_RELAXED);
++      __atomic_store_n(&g_resources.stats.lastStorageSize, stats.lastStorageSize, __ATOMIC_RELAXED);
++      __atomic_store_n(&g_resources.stats.lastTextureUploadSize, stats.lastTextureUploadSize, __ATOMIC_RELAXED);
      }
      if (callback) {
        callback(encoder, std::move(afterSubmitCallbacks));
-@@ -1934,13 +1934,14 @@ uint32_t current_frame() noexcept { return g_frameIndex; }
- 
- static void expire_cached_bind_groups() {
-   std::lock_guard lock{g_bindGroupCacheMutex};
--  if (g_cachedBindGroups.empty() || g_frameIndex == UINT32_MAX || g_frameIndex % BindGroupCacheSweepPeriod != 0) {
-+  const uint32_t frameIndex = g_frameIndex;
-+  if (g_cachedBindGroups.empty() || frameIndex == UINT32_MAX || frameIndex % BindGroupCacheSweepPeriod != 0) {
-     return;
-   }
- 
-   ZoneScoped;
-   for (auto it = g_cachedBindGroups.begin(); it != g_cachedBindGroups.end();) {
--    if (g_frameIndex - it->second.lastUsedFrame > BindGroupCacheRetainFrames) {
-+    if (frameIndex - it->second.lastUsedFrame > BindGroupCacheRetainFrames) {
-       g_cachedBindGroups.erase(it++);
-     } else {
-       ++it;
 diff --git a/lib/gfx/render_worker.cpp b/lib/gfx/render_worker.cpp
 index 85783b6..3594976 100644
 --- a/lib/gfx/render_worker.cpp

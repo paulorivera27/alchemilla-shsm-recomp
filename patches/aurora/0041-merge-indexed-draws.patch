@@ -1,8 +1,8 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 3911e7f..3ea6153 100644
+index 5a80af6..9d73f50 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -118,6 +118,7 @@ struct DrawCache {
+@@ -119,6 +119,7 @@ struct DrawCache {
    bool hasPipeline = false;
    gfx::Range uniformRange{};
    GXVtxFmt lastDrawFmt = GX_MAX_VTXFMT;
@@ -10,7 +10,7 @@ index 3911e7f..3ea6153 100644
  };
  DrawCache sDrawCache;
  
-@@ -671,6 +672,16 @@ static bool array_cache_hit(int attr, const std::array<u32, GX_VA_MAX_ATTR>& arr
+@@ -672,6 +673,16 @@ static bool array_cache_hit(int attr, const std::array<u32, GX_VA_MAX_ATTR>& arr
    return array.cachedRange.size >= requiredSize && array.cachedRange.size > 0;
  }
  
@@ -27,7 +27,7 @@ index 3911e7f..3ea6153 100644
  /** Bytes of vertex array `attr` to upload on a cache miss: what the draw reads, and at least twice the cached upload
   * when one exists, capped at the array's size. */
  static u32 array_upload_size(int attr, const std::array<u32, GX_VA_MAX_ATTR>& arraySizes) noexcept {
-@@ -720,10 +731,35 @@ static bool reserve_draw(u32 vtxBytes, u32 maxIndices, const std::array<u32, GX_
+@@ -721,10 +732,35 @@ static bool reserve_draw(u32 vtxBytes, u32 maxIndices, const std::array<u32, GX_
  
  static void draw_log_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const ShaderInfo& info);
  
@@ -63,7 +63,7 @@ index 3911e7f..3ea6153 100644
  
    DrawImmediateData immediates{.vtxStart = vertRange.offset, .currentPnMtx = state.currentPnMtx};
    uint64_t pendingArrayBytes = required_array_bytes(arraySizes);
-@@ -780,8 +816,9 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -781,8 +817,9 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
      cache.bindGroups = build_bind_groups(cache.shaderInfo);
      cache.bindGeneration = texture::current_bind_generation();
      state.dirty &= ~DirtyTextures;
@@ -75,7 +75,7 @@ index 3911e7f..3ea6153 100644
        state.dirty |= DirtyUniform;
      }
    }
-@@ -796,6 +833,8 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -797,6 +834,8 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
    }
  
    state.dirty &= ~DirtyImmediates;
@@ -84,7 +84,7 @@ index 3911e7f..3ea6153 100644
  
    uint32_t instanceCount = 1;
    if (prim == GX_LINES) {
-@@ -992,6 +1031,8 @@ static std::atomic<u64> s_leftoverDraws{0};
+@@ -993,6 +1032,8 @@ static std::atomic<u64> s_leftoverDraws{0};
  static std::atomic<u64> s_leftoverVertices{0};
  static std::atomic<u64> s_mergesRefused{0};
  static std::atomic<u64> s_mergesRefusedAfterLines{0};
@@ -93,7 +93,7 @@ index 3911e7f..3ea6153 100644
  
  /** Name of a primitive for log lines. */
  static const char* primitive_name(GXPrimitive prim) {
-@@ -1040,9 +1081,37 @@ DrawGuardCounts draw_guard_counts() noexcept {
+@@ -1041,9 +1082,37 @@ DrawGuardCounts draw_guard_counts() noexcept {
    counts.leftoverVertices = s_leftoverVertices.load(std::memory_order_relaxed);
    counts.mergesRefused = s_mergesRefused.load(std::memory_order_relaxed);
    counts.mergesRefusedAfterLines = s_mergesRefusedAfterLines.load(std::memory_order_relaxed);
@@ -131,9 +131,9 @@ index 3911e7f..3ea6153 100644
  static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& reader) noexcept {
    ZoneScoped;
    if (s_drawLog)
-@@ -1086,29 +1155,41 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
-       ++gfx::g_cleanIndexedDrawCount;
-     }
+@@ -1084,29 +1153,41 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
+   if (indexed) {
+     gfx::detail::count_indexed_draw(g_gxState.dirty == 0);
    }
 -  const bool cleanState = g_gxState.dirty == 0 && !indexed && fmt == sDrawCache.lastDrawFmt && prim != GX_LINES &&
 -                          prim != GX_LINESTRIP && prim != GX_POINTS;
@@ -181,7 +181,7 @@ index 3911e7f..3ea6153 100644
    // Push raw vertex data to buffer. Merged draws must remain contiguous with the previous range.
    const auto vertexData = reader.take(totalVtxBytes);
    gfx::Range vertRange = gfx::push_verts(vertexData.data(), vertexData.size(), canMerge ? 0 : 4);
-@@ -1334,6 +1415,7 @@ void handle_aurora(Reader& reader) noexcept {
+@@ -1332,6 +1413,7 @@ void handle_aurora(Reader& reader) noexcept {
      evict_tlut_object(reader.read<u32>());
    } else if (subCmd == GX_AURORA_DESTROY_COPY_TEX) {
      evict_copy_texture(reinterpret_cast<const void*>(reader.read<u64>()));
@@ -203,10 +203,10 @@ index d3a0153..43ae581 100644
  
  /** Returns the counts of draws the command processor left out or kept apart. */
 diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
-index 633a628..b92c6a0 100644
+index 479ed0b..36c3d1c 100644
 --- a/lib/gx/regs.cpp
 +++ b/lib/gx/regs.cpp
-@@ -704,6 +704,7 @@ constexpr auto kBpRegs = [] {
+@@ -705,6 +705,7 @@ constexpr auto kBpRegs = [] {
    regs[0x52] = {bp_efb_copy, 0, /* alwaysHandle */ true};
    regs[0x64] = {}; // TLUT load address; bp_tlut_load reads from shadow
    regs[0x65] = {bp_tlut_load, DirtyTextures, /* alwaysHandle */ true};
@@ -215,10 +215,10 @@ index 633a628..b92c6a0 100644
      for (u32 i = 0; i < 4; ++i) {
        regs[base + 0x00 + i] = {bp_tex, DirtyTextures}; // Mode0
 diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
-index 6e5f8c6..c41b9c8 100644
+index 4e89653..40f2ebc 100644
 --- a/lib/gx/shader_info.cpp
 +++ b/lib/gx/shader_info.cpp
-@@ -2,6 +2,7 @@
+@@ -4,6 +4,7 @@
  
  #include <algorithm>
  #include <cmath>
@@ -226,7 +226,7 @@ index 6e5f8c6..c41b9c8 100644
  
  #include <tracy/Tracy.hpp>
  
-@@ -368,7 +369,12 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
+@@ -370,7 +371,12 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
    return info;
  }
  
@@ -239,7 +239,7 @@ index 6e5f8c6..c41b9c8 100644
    buf.reserve_extra(info.uniformSize);
  
    buf.append<f32>(g_gxState.renderViewport.width);
-@@ -499,9 +505,23 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
+@@ -501,9 +507,23 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
  
  gfx::Range build_uniform(const ShaderInfo& info) noexcept {
    ZoneScoped;
@@ -403,10 +403,10 @@ index a4c516c..80e0656 100644
  
  /**
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 5def777..1a03a1c 100644
+index 725a2e2..1dc9136 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -121,19 +121,37 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
+@@ -122,19 +122,37 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
  GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept { return {}; }
  uint32_t g_testShaderInfoBuilds = 0;
  uint32_t g_testUniformSize = 0;
@@ -446,7 +446,7 @@ index 5def777..1a03a1c 100644
  Range push_uniform(const uint8_t* data, size_t length) { return {}; }
  size_t g_testLastStoragePushSize = 0;
  Range push_storage(const uint8_t* data, size_t length) {
-@@ -165,6 +183,7 @@ PipelineRef pipeline_ref<gx::PipelineConfig>(const gx::PipelineConfig& config) {
+@@ -166,6 +184,7 @@ PipelineRef pipeline_ref<gx::PipelineConfig>(const gx::PipelineConfig& config) {
  }
  gx::DrawData g_testLastDraw{};
  uint32_t g_testDrawCount = 0;
@@ -454,7 +454,7 @@ index 5def777..1a03a1c 100644
  
  template <>
  void push_draw_command<gx::DrawData>(gx::DrawData data) {
-@@ -173,7 +192,7 @@ void push_draw_command<gx::DrawData>(gx::DrawData data) {
+@@ -174,7 +193,7 @@ void push_draw_command<gx::DrawData>(gx::DrawData data) {
  }
  template <>
  gx::DrawData* get_last_draw_command() {

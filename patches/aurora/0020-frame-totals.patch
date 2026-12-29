@@ -23,47 +23,45 @@ index 70fa2c1..5998e2e 100644
  float aurora_get_fps();
  
  void aurora_enable_vsync(bool enabled);
-diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index e95ca6b..f1d108a 100644
---- a/lib/gfx/common.cpp
-+++ b/lib/gfx/common.cpp
-@@ -237,6 +237,9 @@ static uint32_t g_stagingReportFrame = 0;
- /** Draws of the current frame's packets already submitted by a split. */
- static uint32_t g_splitDrawCount = 0;
- static uint32_t g_splitMergedDrawCount = 0;
-+/** Totals of the current frame's packets closed so far, and of the last ended frame. */
-+static AuroraFrameTotals g_packetTotals{};
-+static AuroraFrameTotals g_frameTotals{};
- static uint32_t g_peakTextureCount = 0;
- 
- using CommandList = std::vector<Command>;
-@@ -1686,6 +1689,7 @@ bool begin_frame() {
-   }
-   g_splitDrawCount = 0;
-   g_splitMergedDrawCount = 0;
-+  g_packetTotals = {};
-   g_suspendedEfbPass.reset();
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index b85a940..5832320 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -53,6 +53,9 @@ struct FrameRecorder {
+   /** Draws of the current frame's packets already submitted by a split. */
+   uint32_t splitDrawCount = 0;
+   uint32_t splitMergedDrawCount = 0;
++  /** Totals of the current frame's packets closed so far, and of the last ended frame. */
++  AuroraFrameTotals packetTotals{};
++  AuroraFrameTotals frameTotals{};
+   uint32_t indexedDrawCount = 0;
+   uint32_t cleanIndexedDrawCount = 0;
+   uint64_t storageRegrowBytes = 0;
+@@ -491,6 +494,7 @@ void begin_recording(FramePacket& packet, size_t frameSlot) {
+   start_packet(packet, frameSlot);
+   g_recorder.splitDrawCount = 0;
+   g_recorder.splitMergedDrawCount = 0;
++  g_recorder.packetTotals = {};
+   g_recorder.suspendedEfbPass.reset();
  
    current_render_passes().emplace_back();
-@@ -1739,6 +1743,13 @@ static void end_packet(EndFrameCallback callback, bool endOfFrame) {
+@@ -572,6 +576,13 @@ RecordedFrame end_recording(bool endOfFrame) {
    frame.stats.lastIndexSize = frame.indices.size();
    frame.stats.lastStorageSize = frame.storage.size();
    frame.stats.lastTextureUploadSize = frame.textureUpload.size();
-+  g_packetTotals.createdTextureCount += g_createdTextureCount;
-+  g_packetTotals.textureUploadBytes += frame.textureUpload.size();
++  g_recorder.packetTotals.createdTextureCount += g_recorder.createdTextureCount;
++  g_recorder.packetTotals.textureUploadBytes += frame.textureUpload.size();
 +  if (endOfFrame) {
-+    g_packetTotals.drawCallCount = frame.stats.drawCallCount;
-+    g_frameTotals = g_packetTotals;
-+    g_packetTotals = {};
++    g_recorder.packetTotals.drawCallCount = frame.stats.drawCallCount;
++    g_recorder.frameTotals = g_recorder.packetTotals;
++    g_recorder.packetTotals = {};
 +  }
-   if (frame.storage.size() > g_peakStorageSize + g_peakStorageSize / 20 ||
-       frame.uniforms.size() > g_peakUniformSize + g_peakUniformSize / 20 ||
-       g_createdTextureCount > g_peakTextureCount + g_peakTextureCount / 20) {
-@@ -2539,6 +2550,7 @@ void pop_debug_group() {
+   report_packet_peak(frame);
+ 
+   for (auto& array : gx::g_gxState.arrays) {
+@@ -1272,3 +1283,5 @@ void pop_debug_group() {
+   aurora::gfx::g_recorder.debugGroupStack.pop_back();
+ #endif
  }
- 
- const AuroraStats* aurora_get_stats() { return &aurora::gfx::g_stats; }
-+const AuroraFrameTotals* aurora_get_frame_totals() { return &aurora::gfx::g_frameTotals; }
- 
- void aurora_request_framebuffer_readback() { aurora::gfx::efb_readback::request(); }
- 
++
++const AuroraFrameTotals* aurora_get_frame_totals() { return &aurora::gfx::g_recorder.frameTotals; }

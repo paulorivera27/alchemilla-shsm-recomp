@@ -1,8 +1,8 @@
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index e315fc4..2eda8d9 100644
+index e9c054d..46ed2c4 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -302,6 +302,7 @@ void end_frame() noexcept {
+@@ -304,6 +304,7 @@ void end_frame() noexcept {
        }
      }
  
@@ -11,10 +11,10 @@ index e315fc4..2eda8d9 100644
      if (canPresent) {
        wgpu::BindGroup presentBindGroup;
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index ba518f5..02c905d 100644
+index 9c26a86..bf78f6f 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -19,16 +19,14 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
+@@ -20,16 +20,14 @@ aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
      return {logicalWidth, logicalHeight};
    }
  
@@ -82,27 +82,6 @@ index a711c3f..36320d3 100644
 +/** Returns the size of the embedded framebuffer: the configured width and at least EfbRows rows. */
 +Vec2<uint32_t> efb_size() noexcept;
  } // namespace aurora::vi
-diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index 03d582a..82415a2 100644
---- a/lib/gfx/common.cpp
-+++ b/lib/gfx/common.cpp
-@@ -4,6 +4,7 @@
- #include "copy_writeback.hpp"
- #include "depth_peek.hpp"
- #include "efb_readback.hpp"
-+#include "../dolphin/vi/vi_internal.hpp"
- #include "../internal.hpp"
- #include "../webgpu/gpu.hpp"
- #include "../webgpu/gpu_prof.hpp"
-@@ -825,7 +826,7 @@ Vec2<uint32_t> get_render_target_size() noexcept {
-     return {size.width, size.height};
-   }
-   const auto windowSize = window::get_window_size();
--  return {windowSize.fb_width, windowSize.fb_height};
-+  return {windowSize.fb_width, vi::target_rows(windowSize.fb_height, vi::configured_fb_size().y)};
- }
- 
- void set_viewport(const Viewport& cmd) noexcept {
 diff --git a/lib/gfx/depth_peek.cpp b/lib/gfx/depth_peek.cpp
 index 08f7743..d50c636 100644
 --- a/lib/gfx/depth_peek.cpp
@@ -136,11 +115,32 @@ index 08f7743..d50c636 100644
    if (!depthView || dstSize.x == 0 || dstSize.y == 0 || sourceSize.width == 0 || sourceSize.height == 0) {
      return;
    }
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 5138e26..7e3e634 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -10,6 +10,7 @@
+ #include "tex_copy_conv.hpp"
+ #include "tex_palette_conv.hpp"
+ #include "texture.hpp"
++#include "../dolphin/vi/vi_internal.hpp"
+ #include "../gx/command_processor.hpp"
+ #include "../gx/fifo.hpp"
+ #include "../gx/gx.hpp"
+@@ -776,7 +777,7 @@ Vec2<uint32_t> get_render_target_size() noexcept {
+     return {size.width, size.height};
+   }
+   const auto windowSize = window::get_window_size();
+-  return {windowSize.fb_width, windowSize.fb_height};
++  return {windowSize.fb_width, vi::target_rows(windowSize.fb_height, vi::configured_fb_size().y)};
+ }
+ 
+ void set_viewport(const Viewport& cmd) noexcept {
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index faa798d..54860cc 100644
+index aeedde8..f885781 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
-@@ -226,7 +226,20 @@ void update() noexcept {
+@@ -228,7 +228,20 @@ void update() noexcept {
  }
  
  Vec2<uint32_t> logical_fb_size() noexcept {
@@ -162,7 +162,7 @@ index faa798d..54860cc 100644
  }
  
  gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept {
-@@ -234,14 +247,10 @@ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcep
+@@ -236,14 +249,10 @@ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcep
      return logicalViewport;
    }
  
@@ -179,7 +179,7 @@ index faa798d..54860cc 100644
    return {
        .left = logicalViewport.left * scaleX,
        .top = logicalViewport.top * scaleY,
-@@ -257,26 +266,21 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
+@@ -259,26 +268,21 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
      return logicalScissor;
    }
  
@@ -214,7 +214,7 @@ index faa798d..54860cc 100644
    return {
        .x = mappedLeft,
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index 36380b1..d7e3b8d 100644
+index 54dda28..a5e11ef 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
 @@ -7,6 +7,7 @@
@@ -241,7 +241,7 @@ index 36380b1..d7e3b8d 100644
  gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept;
  void set_logical_viewport(const gfx::Viewport& viewport) noexcept;
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 06fc317..5fdb6a2 100644
+index e1b2c8e..d57bd0f 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
 @@ -17,6 +17,7 @@
@@ -250,9 +250,9 @@ index 06fc317..5fdb6a2 100644
  
 +#include "../dolphin/vi/vi_internal.hpp"
  #include "../gx/gx.hpp"
- #include "../gfx/common.hpp"
- #include "../gfx/render_worker.hpp"
-@@ -46,6 +47,7 @@ wgpu::BackendType g_backendType;
+ #include "../gfx/frame.hpp"
+ #include "../gfx/recording.hpp"
+@@ -47,6 +48,7 @@ wgpu::BackendType g_backendType;
  GraphicsConfig g_graphicsConfig;
  TextureWithSampler g_frameBuffer;
  TextureWithSampler g_frameBufferResolved;
@@ -260,7 +260,7 @@ index 06fc317..5fdb6a2 100644
  TextureWithSampler g_depthBuffer;
  
  // EFB -> XFB copy pipeline
-@@ -313,10 +315,23 @@ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool m
+@@ -314,10 +316,23 @@ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool m
    };
  }
  
@@ -285,7 +285,7 @@ index 06fc317..5fdb6a2 100644
  void set_resampler(AuroraSampler sampler) noexcept {
    switch (sampler) {
    case SAMPLER_AREA:
-@@ -1064,6 +1079,7 @@ void shutdown() {
+@@ -1065,6 +1080,7 @@ void shutdown() {
    g_resampledFrameBuffer = {};
    g_frameBuffer = {};
    g_frameBufferResolved = {};
@@ -293,7 +293,7 @@ index 06fc317..5fdb6a2 100644
    g_depthBuffer = {};
    g_queue = {};
    g_surface = {};
-@@ -1086,9 +1102,11 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1087,9 +1103,11 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
    if (!g_surface || !g_device || width == 0 || height == 0 || nativeHeight == 0 || nativeWidth == 0) {
      return;
    }
@@ -306,7 +306,7 @@ index 06fc317..5fdb6a2 100644
    if (!force && !sizeChanged) {
      return;
    }
-@@ -1104,9 +1122,10 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1105,9 +1123,10 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
      window::SurfaceLock surfaceLock;
      g_surface.Configure(&surfaceConfiguration);
    }
@@ -384,10 +384,10 @@ index a4828bf..df74949 100644
 +  }
 +}
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 34ddcd8..faf5fa7 100644
+index 3b9b6a0..1732a26 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -61,6 +61,7 @@ void set_viewport_policy(AuroraViewportPolicy policy) noexcept {}
+@@ -62,6 +62,7 @@ void set_viewport_policy(AuroraViewportPolicy policy) noexcept {}
  
  namespace aurora::vi {
  Vec2<uint32_t> configured_fb_size() noexcept { return {640, 480}; }
@@ -395,7 +395,7 @@ index 34ddcd8..faf5fa7 100644
  void configure(const GXRenderModeObj*) noexcept {}
  } // namespace aurora::vi
  
-@@ -97,6 +98,7 @@ void evict_copy_texture(const void* dest) noexcept {
+@@ -98,6 +99,7 @@ void evict_copy_texture(const void* dest) noexcept {
  }
  void shutdown() noexcept {}
  Vec2<uint32_t> logical_fb_size() noexcept { return {640, 480}; }

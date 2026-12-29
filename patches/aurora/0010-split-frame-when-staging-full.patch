@@ -22,42 +22,23 @@ index ac5e499..5b00a82 100644
  /// (GXCopyTex semantics); in an offscreen pass created by create_pass, ends it
  /// and restores the suspended EFB pass (GXRestoreFrameBuffer semantics).
  /// Requesting neither color nor depth is a plain pass break (or offscreen
-diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
-index c3e88c4..0e73c0f 100644
---- a/lib/gfx/common.cpp
-+++ b/lib/gfx/common.cpp
-@@ -6,6 +6,7 @@
- #include "../internal.hpp"
- #include "../webgpu/gpu.hpp"
- #include "../webgpu/gpu_prof.hpp"
-+#include "../gx/command_processor.hpp"
- #include "../gx/pipeline.hpp"
- #ifdef AURORA_ENABLE_GXCORE
- #include "gxcore_draw.hpp"
-@@ -25,6 +26,7 @@
- #include <array>
- #include <atomic>
- #include <chrono>
-+#include <cstdlib>
- #include <deque>
- #include <mutex>
- #include <optional>
-@@ -227,6 +229,14 @@ uint64_t g_storageRegrowBytes = 0;
- uint32_t g_createdTextureCount = 0;
- static size_t g_peakStorageSize = 0;
- static size_t g_peakUniformSize = 0;
-+static uint64_t g_stagingSplits = 0;
-+static uint64_t g_droppedDraws = 0;
-+static uint64_t g_reportedSplits = 0;
-+static uint64_t g_reportedDrops = 0;
-+static uint32_t g_stagingReportFrame = 0;
-+/** Draws of the current frame's packets already submitted by a split. */
-+static uint32_t g_splitDrawCount = 0;
-+static uint32_t g_splitMergedDrawCount = 0;
- static uint32_t g_peakTextureCount = 0;
+diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
+index 07de45b..b8aaaa6 100644
+--- a/lib/gfx/frame.cpp
++++ b/lib/gfx/frame.cpp
+@@ -51,6 +51,11 @@ enum class BufferMapState {
+ std::array<wgpu::Buffer, StagingBufferCount> g_stagingBuffers;
+ std::array<std::atomic<BufferMapState>, StagingBufferCount> g_mappingStates;
+ uint32_t g_frameIndex = UINT32_MAX;
++uint64_t g_stagingSplits = 0;
++uint64_t g_droppedDraws = 0;
++uint64_t g_reportedSplits = 0;
++uint64_t g_reportedDrops = 0;
++uint32_t g_stagingReportFrame = 0;
  
- using CommandList = std::vector<Command>;
-@@ -1617,9 +1627,8 @@ static std::optional<size_t> acquire_mapped_staging_buffer() {
+ std::array<FramePacket, FrameSlotCount> g_framePackets;
+ uint64_t g_nextFrameId = 1;
+@@ -597,14 +602,13 @@ std::optional<size_t> acquire_mapped_staging_buffer() {
    }
  }
  
@@ -65,55 +46,47 @@ index c3e88c4..0e73c0f 100644
 -  ZoneScoped;
 -  // pace_frame_start();
 +/** Opens a frame packet on a free frame slot and a mapped staging buffer, and queues its command encoder. */
-+static bool begin_packet() {
++static std::optional<RecordedFrame> begin_packet() {
    const size_t frameSlot = acquire_frame_slot();
    const auto stagingSlot = acquire_mapped_staging_buffer();
    if (!stagingSlot) {
-@@ -1659,6 +1668,22 @@ bool begin_frame() {
-   g_cleanIndexedDrawCount = 0;
-   g_storageRegrowBytes = 0;
-   g_createdTextureCount = 0;
-+  render_worker::enqueue_begin_frame(frame.frameId, [frameSlot] {
-+    static constexpr wgpu::CommandEncoderDescriptor EncoderDescriptor{.label = "Redraw encoder"};
-+    g_framePackets[frameSlot].encoder = g_device.CreateCommandEncoder(&EncoderDescriptor);
-+    webgpu::gpu_prof::frame_begin(g_framePackets[frameSlot].encoder);
-+  });
-+  return true;
+     g_frameSlots.release(frameSlot);
+-    return false;
++    return std::nullopt;
+   }
+ 
+   auto& frame = g_framePackets[frameSlot];
+@@ -629,34 +633,48 @@ bool begin_frame() {
+     mapBuffer(frame.textureUpload, TextureUploadSize);
+   }
+ 
+-  begin_recording(frame, frameSlot);
+-  begin_pipeline_frame();
+   render_worker::enqueue_begin_frame(frame.frameId, [frameSlot] {
+     constexpr wgpu::CommandEncoderDescriptor EncoderDescriptor{.label = "Redraw encoder"};
+     g_framePackets[frameSlot].encoder = g_device.CreateCommandEncoder(&EncoderDescriptor);
+     webgpu::gpu_prof::frame_begin(g_framePackets[frameSlot].encoder);
+   });
++  return RecordedFrame{.packet = &frame, .frameSlot = frameSlot};
 +}
 +
 +bool begin_frame() {
 +  ZoneScoped;
 +  // pace_frame_start();
-+  if (!begin_packet()) {
++  const auto opened = begin_packet();
++  if (!opened) {
 +    return false;
 +  }
-+  g_splitDrawCount = 0;
-+  g_splitMergedDrawCount = 0;
-   g_suspendedEfbPass.reset();
- 
-   current_render_passes().emplace_back();
-@@ -1674,11 +1699,6 @@ bool begin_frame() {
-   push_command(CommandType::SetViewport, Command::Data{.setViewport = g_cachedViewport});
-   push_command(CommandType::SetScissor, Command::Data{.setScissor = g_cachedScissor});
-   begin_pipeline_frame();
--  render_worker::enqueue_begin_frame(frame.frameId, [frameSlot] {
--    static constexpr wgpu::CommandEncoderDescriptor EncoderDescriptor{.label = "Redraw encoder"};
--    g_framePackets[frameSlot].encoder = g_device.CreateCommandEncoder(&EncoderDescriptor);
--    webgpu::gpu_prof::frame_begin(g_framePackets[frameSlot].encoder);
--  });
++  begin_recording(*opened->packet, opened->frameSlot);
++  begin_pipeline_frame();
    g_cpuFrameStart = PresentClock::now();
    return true;
- }
-@@ -1699,19 +1719,19 @@ void finish() {
-   }
  }
  
 -void end_frame(EndFrameCallback callback) {
 +/** Closes the recording packet and queues its submission; `endOfFrame` also ends the frame. */
 +static void end_packet(EndFrameCallback callback, bool endOfFrame) {
    ZoneScoped;
--  AURORA_ASSERT(!g_inOffscreen, "end_frame called while offscreen rendering is active");
-   AURORA_ASSERT(g_currentRenderPass == UINT32_MAX, "end_frame called before finish finalized the current render pass");
 -  if (g_cpuFrameStart.time_since_epoch().count() != 0) {
 +  if (endOfFrame && g_cpuFrameStart.time_since_epoch().count() != 0) {
      const auto cpuFrameTime = PresentClock::now() - g_cpuFrameStart;
@@ -121,41 +94,17 @@ index c3e88c4..0e73c0f 100644
      const double cpuFrameTimeMs = std::chrono::duration<double, std::milli>{cpuFrameTime}.count();
      TracyPlot("aurora: cpuFrameTimeMs", cpuFrameTimeMs);
    }
-   auto& frame = current_frame_packet();
--  frame.stats.drawCallCount = g_drawCallCount;
--  frame.stats.mergedDrawCallCount = g_mergedDrawCallCount;
-+  frame.stats.drawCallCount = g_drawCallCount + g_splitDrawCount;
-+  frame.stats.mergedDrawCallCount = g_mergedDrawCallCount + g_splitMergedDrawCount;
-   frame.stats.lastVertSize = frame.verts.size();
-   frame.stats.lastUniformSize = frame.uniforms.size();
-   frame.stats.lastIndexSize = frame.indices.size();
-@@ -1737,25 +1757,29 @@ void end_frame(EndFrameCallback callback) {
-   for (auto& array : gx::g_gxState.arrays) {
-     array.cachedRange = {};
-   }
+-  const auto recorded = end_recording();
++  const auto recorded = end_recording(endOfFrame);
+   auto& frame = *recorded.packet;
+   const size_t frameSlot = recorded.frameSlot;
+   const uint64_t frameId = frame.frameId;
 -  end_pipeline_frame();
 -  ++g_frameIndex;
-+  gx::fifo::clear_draw_cache();
 +  if (endOfFrame) {
 +    end_pipeline_frame();
 +    ++g_frameIndex;
 +  }
-   g_recordingFrame = nullptr;
- 
- #if defined(AURORA_GFX_DEBUG_GROUPS)
--  if (!g_debugGroupStack.empty()) {
-+  if (endOfFrame && !g_debugGroupStack.empty()) {
-     for (auto& it : std::ranges::reverse_view(g_debugGroupStack)) {
-       Log.warn("Debug group was not popped at end of frame: {}", it);
-     }
-     g_debugGroupStack.clear();
-   }
- 
--  if (g_debugMarkers.size() > 0) {
-+  if (endOfFrame && g_debugMarkers.size() > 0) {
-     g_debugMarkers.clear();
-   }
- #endif
  
    const size_t stagingSlot = frame.stagingBuffer;
 -  render_worker::enqueue_end_frame(frameId, [frameSlot, stagingSlot, callback = std::move(callback)]() mutable {
@@ -163,36 +112,35 @@ index c3e88c4..0e73c0f 100644
 +                                             callback = std::move(callback)]() mutable {
      auto& packet = g_framePackets[frameSlot];
      g_stagingBuffers[stagingSlot].Unmap();
-     s_mappingStates[stagingSlot].store(BufferMapState::Unmapped, std::memory_order_release);
-@@ -1763,13 +1787,15 @@ void end_frame(EndFrameCallback callback) {
+     g_mappingStates[stagingSlot].store(BufferMapState::Unmapped, std::memory_order_release);
+@@ -664,13 +682,15 @@ void end_frame(EndFrameCallback callback) {
      const auto stats = packet.stats;
      auto afterSubmitCallbacks = std::move(packet.afterSubmitCallbacks);
      packet = {};
--    g_stats.drawCallCount = stats.drawCallCount;
--    g_stats.mergedDrawCallCount = stats.mergedDrawCallCount;
--    g_stats.lastVertSize = stats.lastVertSize;
--    g_stats.lastUniformSize = stats.lastUniformSize;
--    g_stats.lastIndexSize = stats.lastIndexSize;
--    g_stats.lastStorageSize = stats.lastStorageSize;
--    g_stats.lastTextureUploadSize = stats.lastTextureUploadSize;
+-    g_resources.stats.drawCallCount = stats.drawCallCount;
+-    g_resources.stats.mergedDrawCallCount = stats.mergedDrawCallCount;
+-    g_resources.stats.lastVertSize = stats.lastVertSize;
+-    g_resources.stats.lastUniformSize = stats.lastUniformSize;
+-    g_resources.stats.lastIndexSize = stats.lastIndexSize;
+-    g_resources.stats.lastStorageSize = stats.lastStorageSize;
+-    g_resources.stats.lastTextureUploadSize = stats.lastTextureUploadSize;
 +    if (endOfFrame) {
-+      g_stats.drawCallCount = stats.drawCallCount;
-+      g_stats.mergedDrawCallCount = stats.mergedDrawCallCount;
-+      g_stats.lastVertSize = stats.lastVertSize;
-+      g_stats.lastUniformSize = stats.lastUniformSize;
-+      g_stats.lastIndexSize = stats.lastIndexSize;
-+      g_stats.lastStorageSize = stats.lastStorageSize;
-+      g_stats.lastTextureUploadSize = stats.lastTextureUploadSize;
++      g_resources.stats.drawCallCount = stats.drawCallCount;
++      g_resources.stats.mergedDrawCallCount = stats.mergedDrawCallCount;
++      g_resources.stats.lastVertSize = stats.lastVertSize;
++      g_resources.stats.lastUniformSize = stats.lastUniformSize;
++      g_resources.stats.lastIndexSize = stats.lastIndexSize;
++      g_resources.stats.lastStorageSize = stats.lastStorageSize;
++      g_resources.stats.lastTextureUploadSize = stats.lastTextureUploadSize;
 +    }
      if (callback) {
        callback(encoder, std::move(afterSubmitCallbacks));
      }
-@@ -1780,6 +1806,117 @@ void end_frame(EndFrameCallback callback) {
+@@ -681,6 +701,43 @@ void end_frame(EndFrameCallback callback) {
    });
  }
  
 +void end_frame(EndFrameCallback callback) {
-+  ASSERT(!g_inOffscreen, "end_frame called while offscreen rendering is active");
 +  if ((g_stagingSplits != g_reportedSplits || g_droppedDraws != g_reportedDrops) &&
 +      ((g_reportedSplits == 0 && g_reportedDrops == 0) || g_frameIndex - g_stagingReportFrame >= 300)) {
 +    Log.warn("staging: {} frame splits, {} draws dropped in all", g_stagingSplits, g_droppedDraws);
@@ -203,9 +151,113 @@ index c3e88c4..0e73c0f 100644
 +  end_packet(std::move(callback), true);
 +}
 +
++bool split_staging_frame() {
++  ZoneScoped;
++  if (!close_pass_for_split()) {
++    return false;
++  }
++  end_packet(
++      [](wgpu::CommandEncoder& encoder, std::vector<AfterSubmitCallback> afterSubmitCallbacks) {
++        webgpu::gpu_prof::frame_end(encoder);
++        const wgpu::CommandBufferDescriptor descriptor{.label = "Split frame command buffer"};
++        const auto buffer = encoder.Finish(&descriptor);
++        webgpu::g_queue.Submit(1, &buffer);
++        for (auto& afterSubmit : afterSubmitCallbacks) {
++          afterSubmit();
++        }
++        webgpu::gpu_prof::after_submit();
++      },
++      false);
++  ++g_stagingSplits;
++  const auto opened = begin_packet();
++  AURORA_ASSERT(opened, "No staging buffer could be mapped to continue a split frame");
++  continue_recording(*opened->packet, opened->frameSlot);
++  return true;
++}
++
++void note_dropped_draw() { ++g_droppedDraws; }
++
+ uint32_t current_frame() noexcept { return g_frameIndex; }
+ 
+ void after_submit() noexcept {
+diff --git a/lib/gfx/frame.hpp b/lib/gfx/frame.hpp
+index 0b86ffe..8c7d587 100644
+--- a/lib/gfx/frame.hpp
++++ b/lib/gfx/frame.hpp
+@@ -35,6 +35,12 @@ void initialize();
+ void shutdown();
+ bool begin_frame();
+ void end_frame(EndFrameCallback callback);
++/** Submits the frame recorded so far and continues it in a fresh staging buffer, in a pass that keeps the target's
++ * contents. The submitted part is marked observable, so it is rendered even if the whole pass would have been
++ * dropped. False when the frame cannot be split here: no open pass, or an offscreen or suspended pass. */
++bool split_staging_frame();
++/** Counts a draw dropped because no staging buffer had room for it. */
++void note_dropped_draw();
+ uint32_t current_frame() noexcept;
+ void after_submit() noexcept;
+ void gpu_synchronize();
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 863886d..ec826a1 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -10,6 +10,7 @@
+ #include "tex_copy_conv.hpp"
+ #include "tex_palette_conv.hpp"
+ #include "texture.hpp"
++#include "../gx/command_processor.hpp"
+ #include "../gx/fifo.hpp"
+ #include "../gx/gx.hpp"
+ #include "../gx/pipeline.hpp"
+@@ -23,6 +24,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <cstdlib>
+ #include <cstring>
+ #include <new>
+ #include <optional>
+@@ -48,12 +50,17 @@ struct FrameRecorder {
+   uint32_t currentRenderPass = UINT32_MAX;
+   uint32_t drawCallCount = 0;
+   uint32_t mergedDrawCallCount = 0;
++  /** Draws of the current frame's packets already submitted by a split. */
++  uint32_t splitDrawCount = 0;
++  uint32_t splitMergedDrawCount = 0;
+   uint32_t indexedDrawCount = 0;
+   uint32_t cleanIndexedDrawCount = 0;
+   uint64_t storageRegrowBytes = 0;
+   uint32_t createdTextureCount = 0;
+   bool inOffscreen = false;
+   std::optional<RenderPass> suspendedEfbPass;
++  /** The pass that continues a split frame. */
++  std::optional<RenderPass> splitPass;
+   Viewport suspendedEfbViewport;
+   ClipRect suspendedEfbScissor;
+   webgpu::TextureWithSampler offscreenColor;
+@@ -442,11 +449,9 @@ void enqueue_pass(FramePacket& frame, uint32_t passIndex) {
+   frame.ops.emplace_back(capture_frame_op(frame, FrameOpType::RenderPass, passIndex));
+   enqueue_op(frame, opIndex);
+ }
+-} // namespace
+ 
+-namespace detail {
+-
+-void begin_recording(FramePacket& packet, size_t frameSlot) {
++/** Points the recorder at an empty packet. */
++void start_packet(FramePacket& packet, size_t frameSlot) {
+   CHECK(!g_recorder.active(), "A recording session is already active");
+   g_recorder.packet = &packet;
+   g_recorder.frameSlot = frameSlot;
+@@ -457,6 +462,35 @@ void begin_recording(FramePacket& packet, size_t frameSlot) {
+   g_recorder.cleanIndexedDrawCount = 0;
+   g_recorder.storageRegrowBytes = 0;
+   g_recorder.createdTextureCount = 0;
++}
++
 +/** Draws a packet may hold before it is split: 0 (no limit), or 1-1000000 from AURORA_STAGING_SPLIT_DRAWS to force
 + * frame splits in tests. An invalid value is reported and ignored. */
-+static uint32_t staging_split_draws() {
++uint32_t staging_split_draws() {
 +  static const uint32_t draws = [] {
 +    const char* value = std::getenv("AURORA_STAGING_SPLIT_DRAWS");
 +    if (value == nullptr) {
@@ -222,30 +274,29 @@ index c3e88c4..0e73c0f 100644
 +  }();
 +  return draws;
 +}
++} // namespace
 +
-+bool storage_has_room(uint64_t bytes) { return current_frame_packet().storage.size() + bytes <= StorageBufferSize; }
++namespace detail {
 +
-+bool staging_has_room(const StagingDemand& demand) {
-+  const auto& frame = current_frame_packet();
-+  const uint32_t splitDraws = staging_split_draws();
-+  if (splitDraws != 0 && g_drawCallCount >= splitDraws) {
-+    return false;
-+  }
-+  const uint64_t uniformReserve =
-+      2 * static_cast<uint64_t>(gx::MaxUniformSize) + 4 * static_cast<uint64_t>(uniform_alignment());
-+  return frame.verts.size() + demand.verts <= VertexBufferSize &&
-+         frame.uniforms.size() + demand.uniforms + uniformReserve <= UniformBufferSize &&
-+         frame.indices.size() + demand.indices <= IndexBufferSize &&
-+         frame.storage.size() + demand.storage <= StorageBufferSize;
-+}
-+
-+bool split_staging_frame() {
-+  ZoneScoped;
-+  if (g_recordingFrame == nullptr || g_currentRenderPass == UINT32_MAX || g_inOffscreen || g_suspendedEfbPass) {
++void begin_recording(FramePacket& packet, size_t frameSlot) {
++  start_packet(packet, frameSlot);
++  g_recorder.splitDrawCount = 0;
++  g_recorder.splitMergedDrawCount = 0;
+   g_recorder.suspendedEfbPass.reset();
+ 
+   current_render_passes().emplace_back();
+@@ -472,14 +506,67 @@ void begin_recording(FramePacket& packet, size_t frameSlot) {
+   push_command(CommandType::SetScissor, Command::Data{.setScissor = g_recorder.cachedScissor});
+ }
+ 
+-RecordedFrame end_recording() {
++bool close_pass_for_split() {
++  if (!g_recorder.active() || g_recorder.currentRenderPass == UINT32_MAX || g_recorder.inOffscreen ||
++      g_recorder.suspendedEfbPass) {
 +    return false;
 +  }
 +  auto& frame = current_frame_packet();
-+  auto& active = frame.renderPasses[g_currentRenderPass];
++  auto& active = frame.renderPasses[g_recorder.currentRenderPass];
 +  RenderPass next{
 +      .label = active.label,
 +      .colorView = active.colorView,
@@ -274,54 +325,116 @@ index c3e88c4..0e73c0f 100644
 +    active.stencilStoreOp = wgpu::StoreOp::Store;
 +  }
 +  frame.uniforms.append_zeroes(gx::MaxUniformSize);
-+  enqueue_pass(frame, g_recordingFrameSlot, g_currentRenderPass);
-+  g_currentRenderPass = UINT32_MAX;
-+  end_packet(
-+      [](wgpu::CommandEncoder& encoder, std::vector<AfterSubmitCallback> afterSubmitCallbacks) {
-+        webgpu::gpu_prof::frame_end(encoder);
-+        const wgpu::CommandBufferDescriptor descriptor{.label = "Split frame command buffer"};
-+        const auto buffer = encoder.Finish(&descriptor);
-+        webgpu::g_queue.Submit(1, &buffer);
-+        for (auto& afterSubmit : afterSubmitCallbacks) {
-+          afterSubmit();
-+        }
-+        webgpu::gpu_prof::after_submit();
-+      },
-+      false);
-+  ++g_stagingSplits;
-+  g_splitDrawCount += g_drawCallCount;
-+  g_splitMergedDrawCount += g_mergedDrawCallCount;
-+  const bool mapped = begin_packet();
-+  ASSERT(mapped, "No staging buffer could be mapped to continue a split frame");
-+  current_render_passes().emplace_back(std::move(next));
-+  g_currentRenderPass = 0;
-+  push_command(CommandType::SetViewport, Command::Data{.setViewport = g_cachedViewport});
-+  push_command(CommandType::SetScissor, Command::Data{.setScissor = g_cachedScissor});
++  enqueue_pass(frame, g_recorder.currentRenderPass);
++  g_recorder.currentRenderPass = UINT32_MAX;
++  g_recorder.splitPass = std::move(next);
 +  return true;
 +}
 +
-+void note_dropped_draw() { ++g_droppedDraws; }
++void continue_recording(FramePacket& packet, size_t frameSlot) {
++  CHECK(g_recorder.splitPass.has_value(), "No split frame to continue");
++  start_packet(packet, frameSlot);
++  current_render_passes().emplace_back(std::move(*g_recorder.splitPass));
++  g_recorder.splitPass.reset();
++  g_recorder.currentRenderPass = 0;
++  push_command(CommandType::SetViewport, Command::Data{.setViewport = g_recorder.cachedViewport});
++  push_command(CommandType::SetScissor, Command::Data{.setScissor = g_recorder.cachedScissor});
++}
 +
- uint32_t current_frame() noexcept { return g_frameIndex; }
- 
- static void expire_cached_bind_groups() {
-@@ -2365,6 +2502,8 @@ wgpu::Sampler sampler_ref(const wgpu::SamplerDescriptor& descriptor) {
++RecordedFrame end_recording(bool endOfFrame) {
+   CHECK(g_recorder.active(), "No active recording session");
+   AURORA_ASSERT(!g_recorder.inOffscreen, "end_frame called while offscreen rendering is active");
+   AURORA_ASSERT(g_recorder.currentRenderPass == UINT32_MAX,
+                 "end_frame called before finish finalized the current render pass");
+   auto& frame = g_recorder.frame();
+-  frame.stats.drawCallCount = g_recorder.drawCallCount;
+-  frame.stats.mergedDrawCallCount = g_recorder.mergedDrawCallCount;
++  g_recorder.splitDrawCount += g_recorder.drawCallCount;
++  g_recorder.splitMergedDrawCount += g_recorder.mergedDrawCallCount;
++  frame.stats.drawCallCount = g_recorder.splitDrawCount;
++  frame.stats.mergedDrawCallCount = g_recorder.splitMergedDrawCount;
+   frame.stats.lastVertSize = frame.verts.size();
+   frame.stats.lastUniformSize = frame.uniforms.size();
+   frame.stats.lastIndexSize = frame.indices.size();
+@@ -490,8 +577,9 @@ RecordedFrame end_recording() {
+   for (auto& array : gx::g_gxState.arrays) {
+     array.cachedRange = {};
+   }
++  gx::fifo::clear_draw_cache();
+ #if defined(AURORA_GFX_DEBUG_GROUPS)
+-  if (!g_recorder.debugGroupStack.empty()) {
++  if (endOfFrame && !g_recorder.debugGroupStack.empty()) {
+     for (auto& item : std::ranges::reverse_view(g_recorder.debugGroupStack)) {
+       Log.warn("Debug group was not popped at end of frame: {}", item);
+     }
+@@ -513,6 +601,7 @@ void shutdown_recording() {
+   g_recorder.offscreenColor = {};
+   g_recorder.offscreenDepth = {};
+   g_recorder.suspendedEfbPass.reset();
++  g_recorder.splitPass.reset();
+   g_recorder.inOffscreen = false;
+   g_recorder.packet = nullptr;
+   g_recorder.frameSlot = 0;
+@@ -1081,6 +1170,22 @@ void finish() {
+   }
  }
  
- uint32_t align_uniform(uint32_t value) { return AURORA_ALIGN(value, g_cachedLimits.minUniformBufferOffsetAlignment); }
-+uint32_t storage_alignment() { return g_cachedLimits.minStorageBufferOffsetAlignment; }
-+uint32_t uniform_alignment() { return g_cachedLimits.minUniformBufferOffsetAlignment; }
++bool storage_has_room(uint64_t bytes) { return current_frame_packet().storage.size() + bytes <= StorageBufferSize; }
++
++bool staging_has_room(const StagingDemand& demand) {
++  const auto& frame = current_frame_packet();
++  const uint32_t splitDraws = staging_split_draws();
++  if (splitDraws != 0 && g_recorder.drawCallCount >= splitDraws) {
++    return false;
++  }
++  const uint64_t uniformReserve =
++      2 * static_cast<uint64_t>(gx::MaxUniformSize) + 4 * static_cast<uint64_t>(uniform_alignment());
++  return frame.verts.size() + demand.verts <= VertexBufferSize &&
++         frame.uniforms.size() + demand.uniforms + uniformReserve <= UniformBufferSize &&
++         frame.indices.size() + demand.indices <= IndexBufferSize &&
++         frame.storage.size() + demand.storage <= StorageBufferSize;
++}
++
+ Range push_verts(const uint8_t* data, size_t length, size_t alignment) {
+   ZoneScoped;
+   if (!check_recording("push_verts")) {
+@@ -1130,6 +1235,10 @@ uint32_t align_uniform(uint32_t value) {
+   return AURORA_ALIGN(value, detail::resources().limits.minUniformBufferOffsetAlignment);
+ }
  
++uint32_t storage_alignment() { return detail::resources().limits.minStorageBufferOffsetAlignment; }
++
++uint32_t uniform_alignment() { return detail::resources().limits.minUniformBufferOffsetAlignment; }
++
  void insert_debug_marker(std::string label) {
  #if defined(AURORA_GFX_DEBUG_GROUPS)
-diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
-index 45b2d1d..20a0629 100644
---- a/lib/gfx/common.hpp
-+++ b/lib/gfx/common.hpp
-@@ -198,6 +198,28 @@ extern wgpu::BindGroup g_staticBindGroup;
- extern wgpu::BindGroupLayout g_uniformBindGroupLayout;
- extern wgpu::BindGroup g_uniformBindGroup;
+   auto& markers = current_frame_packet().debugMarkers;
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index 6a3f6de..eac6eff 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -15,7 +15,15 @@ struct RecordedFrame {
+ };
  
+ void begin_recording(FramePacket& packet, size_t frameSlot);
+-RecordedFrame end_recording();
++/** Closes the recorded packet; the last one of a frame also ends the frame's debug groups. */
++RecordedFrame end_recording(bool endOfFrame);
++/**
++ * Closes the open pass so that the frame can go on in another packet, and keeps the pass that continues it. False when
++ * the frame cannot be split here: no open pass, or an offscreen or suspended pass.
++ */
++bool close_pass_for_split();
++/** Continues a split frame in a new packet, in the pass kept by close_pass_for_split. */
++void continue_recording(FramePacket& packet, size_t frameSlot);
+ void shutdown_recording();
+ void increment_merged_draw_count() noexcept;
+ /** Counts a draw that reads indexed arrays; clean when no register changed since the last draw. */
+@@ -49,6 +57,23 @@ struct ColorPassDescriptor {
+ };
+ 
+ void finish();
++
 +/** Bytes one draw adds to each per-frame staging buffer, alignment included. */
 +struct StagingDemand {
 +  uint64_t verts = 0;
@@ -331,27 +444,29 @@ index 45b2d1d..20a0629 100644
 +};
 +/** True when the demand fits the current frame's staging buffers, keeping the frame's closing reserve. */
 +bool staging_has_room(const StagingDemand& demand);
-+/** Submits the frame recorded so far and continues it in a fresh staging buffer, in a pass that keeps the target's
-+ * contents. The submitted part is marked observable, so it is rendered even if the whole pass would have been
-+ * dropped. False when the frame cannot be split here: no open pass, or an offscreen or suspended pass. */
-+bool split_staging_frame();
 +/** True when the current frame's storage buffer has room for `bytes`. */
 +bool storage_has_room(uint64_t bytes);
-+/** Counts a draw dropped because no staging buffer had room for it. */
-+void note_dropped_draw();
 +/** Minimum offset alignment of a storage range. */
 +uint32_t storage_alignment();
 +/** Minimum offset alignment of a uniform range. */
 +uint32_t uniform_alignment();
 +
- using BindGroupRef = HashType;
- using PipelineRef = HashType;
- using SamplerRef = HashType;
+ void begin_color_pass(const ColorPassDescriptor& desc);
+ void end_color_pass();
+ void queue_texture_copy(wgpu::TexelCopyTextureInfo src, wgpu::TexelCopyTextureInfo dst, wgpu::Extent3D size);
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 066e0ec..b4ffafa 100644
+index 2a31a80..2cb6498 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -436,19 +436,62 @@ static u32 array_upload_size(int attr, const std::array<u32, GX_VA_MAX_ATTR>& ar
+@@ -1,6 +1,7 @@
+ #include "command_processor.hpp"
+ 
+ #include "../gfx/depth_peek.hpp"
++#include "../gfx/frame.hpp"
+ #include "../gfx/recording.hpp"
+ #include "../internal.hpp"
+ #include "dolphin/gx/GXAurora.h"
+@@ -436,19 +437,62 @@ static u32 array_upload_size(int attr, const std::array<u32, GX_VA_MAX_ATTR>& ar
    return std::min(array.size, std::max(requiredSize, array.cachedRange.size * 2));
  }
  
@@ -413,9 +528,9 @@ index 066e0ec..b4ffafa 100644
 +        uploadSize = requiredSize;
 +      }
        if (array.cachedRange.size > 0) {
-         gfx::g_storageRegrowBytes += uploadSize;
+         gfx::detail::count_storage_regrow(uploadSize);
        }
-@@ -564,6 +607,12 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
+@@ -561,6 +605,12 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, Reader& read
    }
    const bool cleanState = g_gxState.dirty == 0 && !indexed && fmt == sDrawCache.lastDrawFmt && sDrawCache.lineMode == 0 &&
                            prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS;
@@ -428,7 +543,7 @@ index 066e0ec..b4ffafa 100644
    auto* lastDraw = cleanState ? gfx::get_last_draw_command<DrawData>() : nullptr;
    const bool canMerge = lastDraw != nullptr && lastDraw->instanceCount == 1;
  
-@@ -797,7 +846,6 @@ void handle_aurora(Reader& reader) noexcept {
+@@ -794,7 +844,6 @@ void handle_aurora(Reader& reader) noexcept {
      const size_t idxBytes = static_cast<size_t>(indexCount) * sizeof(u16);
      // Index data is always host-endian; push it to the GPU buffer as-is
      const auto indexData = reader.take(idxBytes);
@@ -436,7 +551,7 @@ index 066e0ec..b4ffafa 100644
      u32 vtxSize;
      if (g_gxState.lastVtxFmt == fmt) {
        vtxSize = g_gxState.lastVtxSize;
-@@ -808,8 +856,9 @@ void handle_aurora(Reader& reader) noexcept {
+@@ -805,8 +854,9 @@ void handle_aurora(Reader& reader) noexcept {
      const auto vertexData = reader.take(totalVtxBytes);
      std::array<u32, GX_VA_MAX_ATTR> arraySizes;
      calculate_indexed_array_sizes(fmt, vtxCount, vertexData.data(), arraySizes);

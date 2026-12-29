@@ -1,8 +1,8 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 99df7fc..c2b7539 100644
+index c6dc183..d632473 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -242,6 +242,65 @@ void draw_log_copy(u32 trigger, bool clear, u32 pass) noexcept {
+@@ -243,6 +243,65 @@ void draw_log_copy(u32 trigger, bool clear, u32 pass) noexcept {
  
  static u32 calc_vtx_size(GXVtxFmt fmt) noexcept;
  
@@ -68,7 +68,7 @@ index 99df7fc..c2b7539 100644
  /** Bytes of the command at `data`, or 0 while the bytes that give its length have not arrived. */
  static size_t stream_command_length(const u8* data, size_t available) noexcept {
    const u8 cmd = data[0];
-@@ -268,7 +327,7 @@ static size_t stream_command_length(const u8* data, size_t available) noexcept {
+@@ -269,7 +328,7 @@ static size_t stream_command_length(const u8* data, size_t available) noexcept {
    case CP_CMD_CALL_DL:
      return 9;
    case GX_AURORA:

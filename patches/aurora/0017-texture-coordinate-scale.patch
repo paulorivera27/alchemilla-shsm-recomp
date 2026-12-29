@@ -1,8 +1,8 @@
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index 0ef4315..72e4235 100644
+index ba28ab4..7f89465 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -60,6 +60,8 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
+@@ -61,6 +61,8 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
      it = g_gxState.copyTextureCache.emplace(key, GXState::CopyTextureRef{.handle = handle, .revision = 0}).first;
    }
    auto& handle = it->second;
@@ -12,7 +12,7 @@ index 0ef4315..72e4235 100644
    if (g_gxState.alphaUpdate && g_gxState.dstAlpha != UINT32_MAX) {
      if (!clear) {
 diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
-index b54c352..fd395a2 100644
+index 1d6b6e9..e8c332a 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
 @@ -142,6 +142,9 @@ struct TextureBind {
@@ -26,7 +26,7 @@ index b54c352..fd395a2 100644
    TextureBind() noexcept = default;
    TextureBind(const GXTexObj_& obj, TextureHandle handle, uint64_t bindGeneration = 0) noexcept
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index bc5c01c..7ca8a34 100644
+index c412abd..f4f7dea 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
 @@ -310,6 +310,8 @@ struct GXState {
@@ -39,10 +39,10 @@ index bc5c01c..7ca8a34 100644
      operator bool() const noexcept { return handle.operator bool(); }
    };
 diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
-index a675f96..ca2d669 100644
+index d25c69b..78f85db 100644
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
-@@ -79,6 +79,16 @@ std::string alpha_bump_sel(size_t stageIdx, const ShaderConfig& config, const Te
+@@ -80,6 +80,16 @@ std::string alpha_bump_sel(size_t stageIdx, const ShaderConfig& config, const Te
    }
  }
  
@@ -59,7 +59,7 @@ index a675f96..ca2d669 100644
  bool uses_texture_sample(const TevStage& stage) noexcept {
    if (stage.texMapId == GX_TEXMAP_NULL) {
      return false;
-@@ -1399,7 +1409,8 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1400,7 +1410,8 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
        }
  
        // Don't convert to/from texel space if we can avoid it
@@ -69,7 +69,7 @@ index a675f96..ca2d669 100644
  
        // Wrap base coord and combine with the indirect translation.
        auto wrap_comp = [](GXIndTexWrap wrap, std::string&& coord) -> std::string {
-@@ -1426,7 +1437,7 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1427,7 +1438,7 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
        if (hasBaseCoord) {
          u32 texCoordId = underlying(stage.texCoordId);
          if (useSimpleCoords) {
@@ -78,7 +78,7 @@ index a675f96..ca2d669 100644
          } else {
            fragmentFnPre +=
                fmt::format("\n    var ind{0}_texel = tex{1}_uv * ubuf.texcoord_scale[{1}].xy;", i, texCoordId);
-@@ -1474,7 +1485,7 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+@@ -1475,7 +1486,7 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
      CHECK(stage.texCoordId != GX_TEXCOORD_NULL, "unmapped texcoord for stage {}", i);
      if (uvIn.empty()) {
        // No indirect texturing
@@ -88,17 +88,18 @@ index a675f96..ca2d669 100644
      fragmentFnPre +=
          fmt::format("\n    var sampled{0} = textureSampleBias(tex{1}, tex{1}_samp, {2}, ubuf.tex{1}_size_bias.z);", i,
 diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
-index 3c6f3df..eb5cd28 100644
+index c74bd6d..3d2d24f 100644
 --- a/lib/gx/shader_info.cpp
 +++ b/lib/gx/shader_info.cpp
-@@ -1,5 +1,6 @@
- #include "shader_info.hpp"
+@@ -2,6 +2,7 @@
+ 
+ #include "../gfx/recording.hpp"
  
 +#include <algorithm>
  #include <cmath>
  
  #include <tracy/Tracy.hpp>
-@@ -11,8 +12,8 @@ constexpr Module Log{"aurora::gx"};
+@@ -13,8 +14,8 @@ constexpr Module Log{"aurora::gx"};
  bool is_alpha_bump_channel(GXChannelID id) { return id == GX_ALPHA_BUMP || id == GX_ALPHA_BUMPN; }
  
  Vec4<float> texture_size_bias(const gfx::TextureBind& tex) {
@@ -110,10 +111,10 @@ index 3c6f3df..eb5cd28 100644
    if (tex.ref && tex.ref->hasArbitraryMips) {
      const float viewportScale =
 diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
-index ee004ac..c8bd059 100644
+index d639d82..2957dcf 100644
 --- a/lib/gx/texture.cpp
 +++ b/lib/gx/texture.cpp
-@@ -911,6 +911,10 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+@@ -912,6 +912,10 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
  
      obj.mFormat = resolved_format_for_handle(handle);
      textureBind = gfx::TextureBind{obj, std::move(handle), s_bindGeneration};

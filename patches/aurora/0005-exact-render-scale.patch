@@ -1,8 +1,8 @@
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 2dd026d..06fc317 100644
+index 592b8ab..e1b2c8e 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -337,16 +337,17 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
+@@ -338,16 +338,17 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
      return {};
    }
  

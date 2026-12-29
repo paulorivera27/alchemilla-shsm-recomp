@@ -21,34 +21,29 @@ index a6d7fad..1e36e12 100644
  
  TEST_F(GXFifoTest, TexObjExplicitDimensions_DoNotWrapAtTenBitBoundary) {
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
-index 99c2b35..95b67b3 100644
+index 59b2382..12ec05a 100644
 --- a/tests/gx_test_stubs.cpp
 +++ b/tests/gx_test_stubs.cpp
-@@ -6,6 +6,7 @@
+@@ -6,6 +6,8 @@
  #include "gfx/clear.hpp"
- #include "gfx/common.hpp"
+ #include "gfx/resources.hpp"
  #include "gfx/depth_peek.hpp"
 +#include "gfx/efb_readback.hpp"
++#include "gfx/frame.hpp"
+ #include "gfx/recording.hpp"
  #include "gfx/tex_copy_conv.hpp"
  #include "gfx/tex_palette_conv.hpp"
- #include "gfx/texture.hpp"
-@@ -118,7 +119,6 @@ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept { return {}; }
- ShaderInfo build_shader_info(const ShaderConfig& config) noexcept { return {}; }
- gfx::Range build_uniform(const ShaderInfo& info) noexcept { return {.size = 1}; }
- void resolve_sampled_textures(const ShaderInfo& info) noexcept {}
--u8 color_channel(GXChannelID id) noexcept { return 0; }
- } // namespace aurora::gx
- 
- // --- Buffer push stubs ---
-@@ -288,3 +288,21 @@ void aurora::gfx::push_debug_group(std::string) {}
+@@ -287,3 +289,23 @@ void aurora::gfx::push_debug_group(std::string) {}
  void push_debug_group(const char*) {}
  void pop_debug_group() {}
  void aurora::gfx::insert_debug_marker(std::string) {}
 +
++namespace aurora::gfx::detail {
++void count_indexed_draw(bool clean) noexcept {}
++void count_storage_regrow(uint64_t bytes) noexcept {}
++} // namespace aurora::gfx::detail
++
 +namespace aurora::gfx {
-+uint32_t g_indexedDrawCount = 0;
-+uint32_t g_cleanIndexedDrawCount = 0;
-+uint64_t g_storageRegrowBytes = 0;
 +bool staging_has_room(const StagingDemand& demand) { return true; }
 +bool split_staging_frame() { return false; }
 +bool storage_has_room(uint64_t bytes) { return true; }

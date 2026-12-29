@@ -1,5 +1,5 @@
 diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
-index 1e93645..b54c352 100644
+index fdc9813..1d6b6e9 100644
 --- a/lib/gfx/texture.hpp
 +++ b/lib/gfx/texture.hpp
 @@ -1,4 +1,6 @@
@@ -26,10 +26,10 @@ index 1e93645..b54c352 100644
    float lod_bias() const noexcept { return static_cast<float>(static_cast<int8_t>(get_bits(mode0, 8, 9))) / 32.0f; }
    GXAnisotropy max_aniso() const noexcept { return static_cast<GXAnisotropy>(get_bits(mode0, 2, 19)); }
 diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
-index 23f9b07..ee004ac 100644
+index 6ee1bef..d639d82 100644
 --- a/lib/gx/texture.cpp
 +++ b/lib/gx/texture.cpp
-@@ -370,6 +370,25 @@ TextureKeys hash_texture_source(const GXTexObj_& obj, const GXTlutObj_* tlut, bo
+@@ -371,6 +371,25 @@ TextureKeys hash_texture_source(const GXTexObj_& obj, const GXTlutObj_* tlut, bo
    return keys;
  }
  
@@ -55,7 +55,7 @@ index 23f9b07..ee004ac 100644
  gfx::TextureHandle get_tlut_texture(const GXTlutObj_& tlut) {
    if (tlut.tlutObjId != 0) {
      auto& cache = s_tlutObjectCaches[tlut.tlutObjId];
-@@ -389,8 +408,11 @@ gfx::TextureHandle get_tlut_texture(const GXTlutObj_& tlut) {
+@@ -390,8 +409,11 @@ gfx::TextureHandle get_tlut_texture(const GXTlutObj_& tlut) {
    }
  
    const size_t sourceBytes = texture::tlut_source_size(tlut.numEntries);

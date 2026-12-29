@@ -49,10 +49,10 @@ index a508d2a..a9a2849 100644
 +}
  }
 diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
-index 1188af2..f73bd1d 100644
+index 979d8be..18f34c4 100644
 --- a/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -140,7 +140,7 @@ static gfx::CopyWriteback copy_writeback_target(const void* dest, GXTexFmt fmt,
+@@ -141,7 +141,7 @@ static gfx::CopyWriteback copy_writeback_target(const void* dest, GXTexFmt fmt,
  }
  
  /**
@@ -61,7 +61,7 @@ index 1188af2..f73bd1d 100644
   * force and in the copy cache.
   */
  static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const gfx::ClipRect& rect,
-@@ -160,11 +160,85 @@ static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const
+@@ -161,11 +161,85 @@ static void compose_copy(const void* dest, GXState::CopyTextureRef& outer, const
    texture::invalidate_bindings();
  }
  
@@ -147,7 +147,7 @@ index 1188af2..f73bd1d 100644
    if (auto* outer = copy_to_compose_into(dest, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight, dstWidth,
                                           dstHeight, texCopyFmt)) {
      compose_copy(dest, *outer, rect,
-@@ -175,36 +249,12 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
+@@ -176,36 +250,12 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
      return;
    }
  
@@ -190,10 +190,10 @@ index 1188af2..f73bd1d 100644
  }
  } // namespace aurora::gx
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 9d5b734..1954123 100644
+index e12c68d..e2dceb1 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -262,6 +262,7 @@ static size_t stream_aurora_length(const u8* data, size_t available) noexcept {
+@@ -263,6 +263,7 @@ static size_t stream_aurora_length(const u8* data, size_t available) noexcept {
      return 3 + 64;
    case GX_AURORA_LOAD_SCISSOR_RENDER:
    case GX_AURORA_LOAD_COPY_SRC:
@@ -201,7 +201,7 @@ index 9d5b734..1954123 100644
      return 3 + 16;
    case GX_AURORA_LOAD_TEXOBJ:
      return 3 + 34;
-@@ -1297,6 +1298,12 @@ void handle_aurora(Reader& reader) noexcept {
+@@ -1295,6 +1296,12 @@ void handle_aurora(Reader& reader) noexcept {
    } else if (subCmd == GX_AURORA_LOAD_COPY_DEST) {
      g_gxState.texCopyDest = reinterpret_cast<const void*>(reader.read<u64>());
      g_gxState.texCopyDestPhysical = UINT32_MAX;
@@ -215,7 +215,7 @@ index 9d5b734..1954123 100644
      if (!skip_aurora_in_state_only()) {
        gfx::depth_peek::request_snapshot();
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index d7e3b8d..77ea184 100644
+index a5e11ef..09cebae 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
 @@ -415,6 +415,8 @@ struct GXState {
@@ -241,10 +241,10 @@ index d7e3b8d..77ea184 100644
  void resolve_sampled_textures(const ShaderInfo& info) noexcept;
  
 diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
-index 45dd9c8..633a628 100644
+index 38d47ba..479ed0b 100644
 --- a/lib/gx/regs.cpp
 +++ b/lib/gx/regs.cpp
-@@ -409,6 +409,7 @@ void bp_efb_copy(u8, u32 value) noexcept {
+@@ -410,6 +410,7 @@ void bp_efb_copy(u8, u32 value) noexcept {
    } else {
      resolve_tex_copy_destination_from_bp(value);
      if (skip_copy_in_state_only()) {
@@ -252,7 +252,7 @@ index 45dd9c8..633a628 100644
        return;
      }
      const u32 pass = gfx::current_render_pass_index();
-@@ -417,6 +418,7 @@ void bp_efb_copy(u8, u32 value) noexcept {
+@@ -418,6 +419,7 @@ void bp_efb_copy(u8, u32 value) noexcept {
      } else {
        Log.warn("Skipping GXCopyTex with unresolved destination");
      }
