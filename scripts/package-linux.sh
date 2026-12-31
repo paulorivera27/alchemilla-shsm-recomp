@@ -61,7 +61,15 @@ add_system_licence() {
   dpkg-query -W -f '${source:Package} ${source:Version}\n' "$package" | head -n 1 >>"$SHARE/ubuntu-sources.new"
 }
 
+# add_notice NAME FILE FIRST: puts the notice in the opening comment of FILE, from the line with FIRST on, there.
+add_notice() {
+  sed -n "\|$3|,\|^#| { /^#/d; s|^ *[/*]*/* \{0,1\}||; p; }" "$2" >"$LICENCES/$1.txt"
+  grep -q 'Permission is' "$LICENCES/$1.txt" || { echo "error: no notice for $1 in $2" >&2; exit 1; }
+}
+
 add_licence aurora extern/aurora/LICENSE
+add_notice magic-enum extern/aurora/include/magic_enum.hpp 'Licensed under the MIT'
+add_notice amd-cas extern/aurora/lib/webgpu/finish.cpp 'Advanced Micro Devices'
 add_licence dolrecomp extern/DolRecomp/LICENSE
 add_licence tomlc17 extern/DolRecomp/extern/tomlc17/LICENSE
 add_licence gxruntime extern/RecompCore/GXRuntime/LICENSE

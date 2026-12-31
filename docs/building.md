@@ -124,7 +124,10 @@ size of a function: the largest compiler process in a sample took 775 MB before 
 
 Measured on one computer without a window. With 1024 the game's clock differed by less than 5 microseconds after 25000
 screen refreshes, and no compared graphics register differed; in the compared sound one track began one step of the game
-(15 ms) later. `-O2` and `-mllvm -disable-licm-promotion` saved no compiling time.
+(15 ms) later. In a recorded play none of the 21 compared pictures was identical to that of a normal build: in one scene
+they were one picture late and otherwise practically the same, in later scenes the film grain, which is random, and the
+position of a moving camera differed slightly. No drawing fault was seen. `-O2` and `-mllvm -disable-licm-promotion`
+saved no compiling time.
 
 ### Symbol map builder
 
