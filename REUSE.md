@@ -13,12 +13,13 @@ project licence or that of the code they patch. This file records only licence a
 | `extern/DolRecomp/extern/tomlc17` (submodule of DolRecomp, pinned by its commit) | tomlc17, a TOML reader, Copyright CK Tan; linked into the recompiler only | MIT |
 | `scripts/module-build.sh` | Its steps, compiler flags and output layout follow the port tool of ModernGekko (`tools/moderngekko_port.cpp` at [`edd460a`](https://github.com/ExpansionPak/ModernGekko/commit/edd460adad0e82b56909af1d793642c83b6d31c8)), which it replaces; written anew as a shell script, as the file header states | GPL-3.0-or-later |
 | `extern/aurora` (submodule, pinned by the superproject commit) | Aurora, Copyright Luke Street | MIT |
-| `patches/aurora/0000-recompcore-fork.patch` | The changes RecompCore made to its copy of Aurora (`GXRuntime/graphics/aurora` at `10f7ac4`), taken as they were and since adapted to newer versions of Aurora; its `UPSTREAM.md` describes most of them. RecompCore states the MIT licence for the directory; some comments name Dolphin (GPL-2.0-or-later) as the model, which was not checked further | MIT as RecompCore states it (`patches/aurora/LICENSE`); parts modelled on Dolphin may be GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
+| `patches/aurora/0000-recompcore-fork.patch` | The changes RecompCore made to its copy of Aurora (`GXRuntime/graphics/aurora` at `10f7ac4`), since adapted to newer versions of Aurora, with two comments that named another game reworded; its `UPSTREAM.md` describes most of them. RecompCore states the MIT licence for the directory; some comments name Dolphin (GPL-2.0-or-later) as the model, which was not checked further | MIT as RecompCore states it (`patches/aurora/LICENSE`); parts modelled on Dolphin may be GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
 | `native/ios_info.[ch]` | Table of IOS versions derived from Dolphin's IOS version-info source; the file header keeps the Dolphin copyright and states the derivation | GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
 | `native/dvd.c` (the three `DRIVE_*` values) | Follows the drive information answer in Dolphin's `Source/Core/Core/HW/DVD/DVDInterface.cpp`, as the file header states | GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
 | `native/boot.c` (low-memory fields) | Follows `src/boot.c` of GXRuntime in `extern/RecompCore` in names and order, as the file header states | GPL-3.0-or-later |
 | `patches/` | Changes against RecompCore, DolRecomp and Aurora, applied to the local checkout by `scripts/apply-patches.sh` | Same licence as the code they patch |
 | `patches/aurora/0044-finish-the-picture.patch` (the shader in `finish.cpp`) | Written for this project after two published methods: edge smoothing after NVIDIA's FXAA by Timothy Lottes (thresholds and search as its 3.11 quality variant is known for; the licence of NVIDIA's own source was not checked), and contrast adaptive sharpening after AMD's FidelityFX CAS (square-root weight and its limit). Written without either vendor's code at hand; to the author's knowledge no line is copied. AMD's MIT notice is kept in the file all the same | Same licence as Aurora, with AMD's MIT notice |
+| `docs/images/logo.svg`, `docs/images/banner.svg`, `launcher/ui/logo.png` | Drawn for this project. The letters of the banner are outlines of Liberation Serif Regular (Liberation Fonts, OFL-1.1) | GPL-3.0-or-later |
 | `launcher/ui/fonts/NotoSans-Regular.ttf`, `NotoSans-Bold.ttf` | Noto Sans 2.015, Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic), unchanged from the Arch Linux package noto-fonts 1:2026.12.01-1. The licence is the one named in the fonts' own name table; the package's licence file names Apache-2.0 instead | OFL-1.1 (`launcher/ui/fonts/OFL.txt`); bundled with, not part of, the GPL code |
 | `tests/fpu/madd_test.c` (the `ref_*` functions) | Copies, changed only by formatting, of `ni_madd_msub`, `ppc_fmadd_op`, `ppc_ps_madd_op`, `ppc_ps_madds0` and `ppc_ps_madds1` from `GXRuntime/src/core/cpu_interpreter_float.c` in `extern/RecompCore` (GXRuntime's `THIRD_PARTY.md` says its PPC core follows Dolphin's interpreter, GPL-2.0-or-later), kept as the reference the live code is compared with; the file header states the derivation | GPL-3.0-or-later |
 
@@ -38,6 +39,7 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
   `native/timers.c` (retrace part), `native/locked_cache.[ch]`, `native/gxfifo.[ch]`, `native/interp.[ch]`,
   `native/gx_shadow.[ch]pp`, `native/gx_hooks.{cpp,h}` (the call handlers of the shadow mode and the texture content
   hashing), and parts of `native/runner.c` and `native/system.c`.
+- `patches/aurora/0015-decode-fifo-on-a-thread.patch`: the design of the decode thread.
 - `patches/aurora/0046-texture-packs.patch`: the value of a missing texture coordinate in `shader.cpp`.
 - `scripts/extract-disc.sh`, `scripts/build-linux.sh`, `scripts/module-build.sh`, `scripts/apply-patches.sh`,
   `.clang-format`, `LICENSE`.
@@ -56,16 +58,19 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
   wrote the code from that description, public documentation, this repository's code, the sources of Aurora and
   GXRuntime and run-time measurements, without disassembly or decompiled code. Both roles were carried out by separate
   AI sessions directed by the author. The later diagnostics and the change
-  map of the audio library came from the specification side. The sources of each part are recorded in the author's
-  private notes.
+  map of the audio library came from the specification side.
 - New code written to the behaviour of the functions it replaces: `native/gx.c`, `native/gx_sync.[ch]`,
   `native/ai.[ch]`, `native/os.[ch]`, the report formatter of `native/system.c`, `native/inflate_hooks.[ch]` (an
   adapter to zlib-ng), and the timer part of `native/timers.[ch]`. The functions, and those replaced in
   `native/dvd.c`, were identified by reading their disassembly; no code was transcribed from it, but this was not a
   clean-room process.
-- The launcher (`launcher/`) is original code. An existing launcher inspired its appearance; no code, art, logo or font
-  was taken from it. The readers of the disc's letters and sound (`launcher/disc_*.[ch]pp`) were written from the look
-  of the data and the public description of the console's ADPCM format.
+- The launcher (`launcher/`) is original code. The readers of the disc's letters and sound (`launcher/disc_*.[ch]pp`)
+  were written from the look of the data and the public description of the console's ADPCM format.
+- The files in `maps/`: names, addresses, sizes and offsets, a few flag, count and format values measured in the game,
+  one checksum and some settings of our own; none of the game's code, text, pictures or sound. The symbol map was made
+  with `tools/sdk_symbols`, which takes the names from public decompilation projects under CC0-1.0. The other files were
+  made by examining the game, its disassembly included; most of their names are the ones such projects use, and the rest
+  are our own or follow the pattern of their neighbours.
 - New host-side code that replaces no library function: `native/gx_aurora.{cpp,h}`, `native/gx_layout.[ch]pp`,
   `native/gx_copies.[ch]pp`, `native/audio.[ch]`, `native/audio_sink.[ch]`, `native/host_file.[ch]`,
   `native/host_sdl.[ch]`, `native/pace.[ch]`, `native/realtime.[ch]`, `native/picture.[ch]`,
@@ -77,15 +82,14 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
 ## External tools and references
 
 - `scripts/extract-disc.sh` downloads a pinned release of the third-party tool nodtool to `build/`; it is not part
-  of the tree and not redistributed. Its licence is MIT OR Apache-2.0 (`license` field of its `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release; the licence files themselves were not read).
+  of the tree and not redistributed. Its licence is MIT OR Apache-2.0 (`license` field of its `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release).
 - The runner links Aurora, the submodule `extern/aurora`, under its own MIT licence
   (`LICENSE` there, Luke Street). Its configure step downloads four pinned packages to
   `build/`, not tracked and not redistributed: the prebuilt Dawn package at tag v20260807.225922 (BSD-3-Clause
   upstream; the package ships no licence file; Aurora pins no hash, so `patches/aurora/` pins the x86-64 Linux one),
   imgui v1.91.9b-docking (MIT, hash pinned), RmlUi from the fork of Aurora's author at commit f00a0fe (MIT, as are the
-  container headers it bundles; hash pinned; its debugger library, built with it but linked into no program here, embeds
-  the font Courier Prime Code, OFL-1.1) and Tracy 0.14.1 (BSD-3-Clause, hash pinned; not downloaded where the system has
-  a Tracy package for CMake). It links installed system libraries: SDL3 (Zlib), libxxhash
+  container headers it bundles; hash pinned) and Tracy 0.14.1 (BSD-3-Clause, hash pinned; not downloaded where the
+  system has a Tracy package for CMake). It links installed system libraries: SDL3 (Zlib), libxxhash
   (BSD-2-Clause), GoogleTest (BSD-3-Clause), abseil (Apache-2.0), zlib (Zlib), libpng (libpng-2.0), FreeType (used
   under the FTL), SQLite (public domain), zstd (used under BSD-3-Clause) and fmt (MIT; where the system has no fmt 11
   or newer, the configure step downloads fmt 12.1.0, hash pinned, to `build/`, not tracked and not redistributed).

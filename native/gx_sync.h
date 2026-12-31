@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-/** Byte offsets of the words of the game's FIFO object, and its size; every value comes from the private layout. */
+/** Byte offsets of the words of the game's FIFO object, and its size; every value comes from the graphics layout. */
 typedef struct {
     u32 object_size;
     u32 base;

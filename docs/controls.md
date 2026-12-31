@@ -56,7 +56,7 @@ The bindings file decides what each key, mouse button and gamepad input does. Th
   the others do not move up, so `gamepad = 2` means slot 2, not the second gamepad still connected. stderr says which
   slot each gamepad got.
 - Bindings: `<target> = <input>, <input>, ...` (up to 8) or `none`; a line replaces the target's bindings.
-  Inputs: `key:<SDL scancode name>` (such as `key:Space`, `key:Left Shift`; `key:F5`, `key:F6`, `key:F8`, `key:F9`, `key:F11` and, with `ALCHEMILLA_MENU=1`, `key:Escape` and `pad:guide` have no effect),
+  Inputs: `key:<SDL scancode name>` (such as `key:Space`, `key:Left Shift`; `key:F5`, `key:F6`, `key:F8`, `key:F9`, `key:F11` and, with the menu switched on (`ALCHEMILLA_MENU`), `key:Escape` and `pad:guide` have no effect),
   `mouse:left|right|middle|x1|x2`,
   `pad:<button>` (`south`, `east`, `west`, `north`, `back`, `guide`, `start`, `lstick`, `rstick`, `lshoulder`,
   `rshoulder`, `dpup`, `dpdown`, `dpleft`, `dpright`), `pad:left|right` (sticks) and
@@ -101,7 +101,7 @@ The bindings file decides what each key, mouse button and gamepad input does. Th
   | east | shove | right |
   | west | 1 | left |
   | north | 2 | push |
-  | start, back, guide | +, -, HOME | the same |
+  | start, back, guide | +, -, HOME (guide opens the menu when it is switched on) | the same |
   | D-pad up | D-pad up | grab |
   | D-pad down | D-pad down | pull-down |
   | D-pad left | D-pad left | level roll and pitch (`roll.center`) |
@@ -124,8 +124,8 @@ The bindings file decides what each key, mouse button and gamepad input does. Th
   last counts, gestures add. A stick takes the pointer whenever it moves it and with recenter; the mouse takes it from a
   stick only by a net movement of 0.05 picture heights within 0.25 s (none counts while a flick or `tilt`
   is held), so a touch of the mouse, or the mouse leaving the window and coming back, changes nothing.
-- Pointer: the game picture's rectangle maps to -1..1 on both axes (x to the right, y downwards; the screen edges the
-  game uses are not measured yet); outside it the pointer is off. A stick pointer is off until its stick is first pushed
+- Pointer: the game picture's rectangle maps to -1..1 on both axes (x to the right, y downwards; the game's own
+  screen edges can differ); outside it the pointer is off. A stick pointer is off until its stick is first pushed
   past the dead zone or recenter is pressed; it then stays on at its last position until another pointer source takes the
   pointer. It moves at `pointer_speed` and stays inside -1..1.
 - The system cursor is hidden while it is over the picture, the mouse is the pointer of a profile whose device is there,
@@ -136,9 +136,8 @@ The bindings file decides what each key, mouse button and gamepad input does. Th
   the roll. Settings in `[gestures]`: `<gesture>.peak` (g, radians for twist), `.samples` (1-400) and `.hz` (0.5-30);
   `shove` and `flick` have none. The defaults of `shake.peak` and `shake.hz` suit the game:
   lower values are a weaker shake, and a higher peak can pass for a push.
-- `push`, `pull`, `left` and `right` move the Wii Remote and the Nunchuk together, because in the place tested the game
-  answered only when both made the motion (without a Nunchuk the Wii Remote alone moves). `pull` and `left` were
-  confirmed there; the other gestures are not all confirmed.
+- `push`, `pull`, `left` and `right` move the Wii Remote and the Nunchuk together, as the game answers only when both
+  make the motion (without a Nunchuk the Wii Remote alone moves). Not every gesture has been checked in the game.
 - `shove` is the push control: it makes one of these four by the Nunchuk stick when it is pressed. Stick up or near the
   centre (deflection under 0.3) = push, down = pull, left = left, right = right; the larger axis decides. The stick keeps
   working as a stick. The motion has the settings of the gesture it became.

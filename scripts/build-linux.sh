@@ -27,7 +27,7 @@ MARCH=${MARCH:-native}
 TOOLCHAIN=${TOOLCHAIN:-clang}
 export CC=${CC:-clang} CXX=${CXX:-clang++}
 if [ -n "$OPT_LEVEL" ]; then
-  echo "error: OPT_LEVEL is no longer a setting; use MODULES (MODULES=0 for a faster first build)" >&2
+  echo "error: OPT_LEVEL is not a setting; use MODULES (MODULES=0 for a faster first build)" >&2
   exit 1
 fi
 KEEP_MODULES=${KEEP_MODULES:-2}

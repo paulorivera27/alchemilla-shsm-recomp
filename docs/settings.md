@@ -96,13 +96,22 @@ picture width.
 
 | Variable | Values | Effect |
 |---|---|---|
-| `ALCHEMILLA_MENU` | `0\|1\|start` | With `ALCHEMILLA_GX=aurora`: `1` lets Escape and a gamepad's Guide button pause the game: the last picture stays with the launcher's pages over it, and no game time passes until they are closed. A key, button or stick held at that moment reaches the game after it was let go once. F5 and F8 do nothing while the menu is open. The Guide button is no longer HOME then; bind HOME to another input if you need it on a gamepad. The pages show and change the launcher's settings file; a run started without the launcher does not take its options from that file, so the pages can then show values that are not in force. `start` does the same and also opens the pages at the start: the game boots and runs behind them with picture and sound but without input, until Play closes them; Escape and Guide do not. When only the game's extracted files are missing and `--game` is not given, `start` first shows the pages alone, to import them, and the game that then starts does take its options from the settings file (default `0`; the launcher sets `start`, or `1` from its own window) |
-| `ALCHEMILLA_MENU_OPTIONS` | `<name>,...` | Set by the launcher: the variables that come from its settings, which the menu may therefore change |
-| `ALCHEMILLA_MENU_REQUEST` | `<file>` | Set by the launcher: where the menu writes that the game is to start again, or a copy of the save to be restored, before it ends the game; without it the menu offers neither |
 | `ALCHEMILLA_VOLUME` | `0` to `100` | With `ALCHEMILLA_GX=aurora`: the volume of everything played, the Remote speaker included, in percent of the full level (default `100`). The file of `ALCHEMILLA_AUDIO_SINK_FILE` keeps the full level |
 | `ALCHEMILLA_RVLAX_POISON` | `links\|internal\|all` | Fills the library's private words with a marker, to find reads of state it should not need |
 | `ALCHEMILLA_RVLAX_DUMP` | `1` | After the native audio library's report, prints the state it keeps on the host side (depop values and each owned voice's processing record), to compare two runs where guest memory cannot show a difference |
 | `ALCHEMILLA_AUDIO_SINK_FILE` | `<file>` | Writes the library's output as a 32 kHz 16-bit stereo WAV |
+
+## Menu and console settings
+
+| Variable | Values | Effect |
+|---|---|---|
+| `ALCHEMILLA_MENU` | `0\|1\|start` | With `ALCHEMILLA_GX=aurora`: `1` lets Escape and a gamepad's Guide button pause the game: the last picture stays with the launcher's pages over it, and no game time passes until they are closed. A key, button or stick held at that moment reaches the game after it was let go once. F5 and F8 do nothing while the menu is open. The Guide button is no longer HOME then; bind HOME to another input if you need it on a gamepad. The pages show and change the launcher's settings file; a run started without the launcher does not take its options from that file, so the pages can then show values that are not in force. `start` does the same and also opens the pages at the start: the game boots and runs behind them with picture and sound but without input, until Play closes them; Escape and Guide do not. When only the game's extracted files are missing and `--game` is not given, `start` first shows the pages alone, to import them, and the game that then starts does take its options from the settings file (default `0`; the launcher sets `start`, or `1` from its own window) |
+| `ALCHEMILLA_MENU_OPTIONS` | `<name>,...` | Set by the launcher: the variables that come from its settings, which the menu may therefore change |
+| `ALCHEMILLA_MENU_REQUEST` | `<file>` | Set by the launcher: where the menu writes that the game is to start again, or a copy of the save to be restored, before it ends the game; without it the menu offers neither |
+| `ALCHEMILLA_LANGUAGE` | `japanese\|english\|german\|french\|spanish\|italian\|dutch\|simplified-chinese\|traditional-chinese\|korean` | The console's language setting reported to the game; when it is unset or empty the stored setting (see Details, `SYSCONF`) is used if it holds a valid one, else `english`. A game follows it only as far as it has texts for that language; the launcher offers `english`, `french` and `spanish` |
+| `ALCHEMILLA_SOUND` | `mono\|stereo\|surround` | The console's sound mode setting reported to the game; when it is unset or empty the stored setting is used if it holds a valid one, else `stereo` |
+| `ALCHEMILLA_SCREENSAVER` | `on\|off` | The console's screen saver setting reported to the game; when it is unset or empty the stored setting is used if it holds a valid one, else `off`. It is reported at the end of a run and does not change the picture in the window |
+| `ALCHEMILLA_SKIP_INTRO` | `0\|1` | `1` leaves out the warnings, the legal notice and the publisher's film at the start, so the title comes after about 11 seconds instead of 52; the film into the title stays. Reads the skip intro list in `maps/` (see [Files the runner reads](running.md#files-the-runner-reads)); default `0` |
 
 ## Controller
 
@@ -130,7 +139,7 @@ picture width.
 | `ALCHEMILLA_GX_BYNAME` | `0\|1` | Replaces the game's graphics functions named in the layout by Aurora's graphics API (`aurora`, on by default; `0` runs the game's own graphics code), or checks that against the game (`shadow`, off by default); see Details |
 | `ALCHEMILLA_GX_STORE_ORIGIN` | `1` | In the by-name mode of `ALCHEMILLA_GX=aurora`: counts the graphics pipe stores made from inside a replaced function (a missed replacement); off by default because it costs time on the game's thread. The check mode always counts them |
 | `ALCHEMILLA_GX_THREAD` | `on\|off` | With `ALCHEMILLA_GX=aurora`: `on` (the default) decodes the graphics commands on their own thread, `off` decodes them at each present on the game's thread. Thread on takes the decoding off the game's thread but is not repeatable to the pixel, because the game reacts to how far the decoder has got; compare pictures between `off` runs, or between runs with `ALCHEMILLA_GX_TOKEN_WAIT=1`. Without the setting, `ALCHEMILLA_GX_DUMP` and `ALCHEMILLA_GX_DRAWLOG` turn the thread off; with `on`, the dump is dropped and the draw log captures the frame after its retrace. `ALCHEMILLA_GX_BYNAME` works with either. Any other value is reported and the default used |
-| `ALCHEMILLA_GX_TOKEN_WAIT` | `0\|1` | Test mode with `ALCHEMILLA_GX=aurora` and the decode thread: `1` makes the game's draw sync token reads wait until the decoder reaches the token, so the game sees the same token as with `ALCHEMILLA_GX_THREAD=off` (in the runs measured, the pictures then matched `off` and each other to the pixel), at the cost of the waits; reads still short of the token after the wait are counted in the report; any other value is reported and ignored |
+| `ALCHEMILLA_GX_TOKEN_WAIT` | `0\|1` | Test mode with `ALCHEMILLA_GX=aurora` and the decode thread: `1` makes the game's draw sync token reads wait until the decoder reaches the token, so the game sees the same token as with `ALCHEMILLA_GX_THREAD=off`, at the cost of the waits; reads still short of the token after the wait are counted in the report; any other value is reported and ignored |
 | `ALCHEMILLA_GX_THREAD_STRESS` | `<n>`, 1 to 4096 | Test mode with `ALCHEMILLA_GX=aurora` and the decode thread, with `ALCHEMILLA_GX_BYNAME=0` (in the by-name mode the setting is reported and ignored): the command bytes go to the decoder in pieces of 1 to `n` bytes; an invalid value is reported and ignored |
 | `ALCHEMILLA_MENU_TEST` | `<retrace>:<pictures>` | Test mode with `ALCHEMILLA_MENU=1`: the menu opens at the first present from this retrace on and closes after that many pictures; each is saved like a screenshot, without the menu, as `retrace-<n>-menu-<k>.png`. A malformed value is reported and ignored |
 | `ALCHEMILLA_GX_SKIP` | `<first>[-<last>]` | Test mode with `ALCHEMILLA_GX=aurora`: no frame is begun after the presents at these retraces, as when the window cannot be drawn to; the commands of those frames are decoded for their state only. A malformed value is reported and ignored |
@@ -146,10 +155,6 @@ picture width.
 | `ALCHEMILLA_GX_CAPTURE_STRIDE` | `1` to `240` | With `ALCHEMILLA_GX_CAPTURE_BURST`: a frame is captured every so many presents (default `1`, each one); a number out of range is reported and `1` is used |
 | `ALCHEMILLA_HITCH` | `<ms>` | Writes one `[hitch]` line to stderr for every frame that takes longer than `ms` milliseconds, measured from the end of one present to the end of the next, with the game's retraces signalled since the previous present (a count, not wall time) and the end time in seconds of the monotonic clock (the clock of `perf record -k CLOCK_MONOTONIC`). The frame time is split into the time between presents (the game, less the sleeps and waits that follow), the pacing and audio-queue sleeps, (with the decode thread) its waits at syncs, locked-cache DMA and window events, the decode (with the decode thread: the wait for it at the present) and the rest of the present. Then come the interval's disc reads and bytes, the pipelines Aurora finished building in it and those still queued, and the frame's draws, textures created and texture upload bytes (left out, with the frame marked skipped, when no frame could be opened). The run report adds the count and the longest frame. 0 or unset is off; a value that is not a number, or over 60000, is reported and ignored |
 | `ALCHEMILLA_ASPECT` | `16:9\|4:3` | The console's aspect setting reported to the game; when it is unset or empty the stored setting (see Details, `SYSCONF`) is used if it holds a valid one, else `16:9`; with `ALCHEMILLA_GX=aurora` the picture keeps this aspect ratio, centred in the window, unless `ALCHEMILLA_PICTURE_WIDTH` narrows it |
-| `ALCHEMILLA_SKIP_INTRO` | `0\|1` | `1` leaves out the warnings, the legal notice and the publisher's film at the start, so the title comes after about 11 seconds instead of 52; the film into the title stays. Needs the skip intro list (see [Files the runner reads](running.md#files-the-runner-reads)); default `0` |
-| `ALCHEMILLA_LANGUAGE` | `japanese\|english\|german\|french\|spanish\|italian\|dutch\|simplified-chinese\|traditional-chinese\|korean` | The console's language setting reported to the game; when it is unset or empty the stored setting (see Details, `SYSCONF`) is used if it holds a valid one, else `english`. A game follows it only as far as it has texts for that language; the launcher offers `english`, `french` and `spanish` |
-| `ALCHEMILLA_SOUND` | `mono\|stereo\|surround` | The console's sound mode setting reported to the game; when it is unset or empty the stored setting is used if it holds a valid one, else `stereo` |
-| `ALCHEMILLA_SCREENSAVER` | `on\|off` | The console's screen saver setting reported to the game; when it is unset or empty the stored setting is used if it holds a valid one, else `off`. It is reported at the end of a run and does not change the picture in the window |
 | `ALCHEMILLA_PICTURE_WIDTH` | `640` to `720` | With `ALCHEMILLA_GX=aurora`: how much of the console's 720-sample line the picture fills (default `720`, the whole width of the aspect ratio). A smaller number makes the picture narrower in proportion to its height, in a 16:9 window with bars at the sides; the mouse pointer follows it. A game can draw its 3D scene for a line that is not filled; with that number its shapes have their right proportions |
 | `ALCHEMILLA_RES` | `auto`, `native`, `2x` to `8x`, `480p` to `3840p` | Render size with `ALCHEMILLA_GX=aurora` (default `1080p`, whatever the window's size; a larger size such as `1440p` or `2160p` (4K) needs a faster graphics card, and also gives the game's shadows more detail while `ALCHEMILLA_SHADOWS` is `auto`; `auto` renders at the window's size): `native` is the game's own 640x480, `2x` to `8x` are multiples of native (`1x` is native), `480p` to `3840p` are a line count, such as `1080p`; the picture is then scaled to the window |
 | `ALCHEMILLA_ANISOTROPY` | `16`, `8` or `4` | With `ALCHEMILLA_GX=aurora`: how sharp slanted surfaces stay where the game asks for its highest texture filtering, in samples (default `16`), and half as many where it asks for the middle level; `4` is what the game asks for |
@@ -231,7 +236,7 @@ For tests of the graphics code; a normal run needs none of them.
   | `ext` | `none`, `nunchuk` or `classic` | Extension from then on (an attach or detach); before the first, `ALCHEMILLA_WPAD_DEVICE` |
   | `gesture`, `release` | a gesture name (see [Controls](controls.md)), not `flick` | Presses or releases the gesture's binding; `shove` takes its direction from the script's `stick` |
 
-  For example `4500:c00,4510:0,4600:ptr=0/0,10000:800,10010:0`. A script without items behaves exactly as before.
+  For example `4500:c00,4510:0,4600:ptr=0/0,10000:800,10010:0`. A script needs no items.
 - With a valid script no live device drives controller 1, and that controller's motor does not reach a gamepad. The end
   report counts the script's samples and those with the pointer on.
 - The controller library is native by default: the KPAD entry points the game calls (init, read, connect callback,
@@ -241,7 +246,7 @@ For tests of the graphics code; a normal run needs none of them.
   data format of the device is set then. Around a change of the device type the records report an error, up to one
   record after the first read that returns the new type.
 - The tuning numbers come from the controller tuning layout at the first init (a fallback is reported, never a value).
-- The KPAD, WPAD and Balance Board names must be rows of the private map and the KPAD names rows of the verified map,
+- The KPAD, WPAD and Balance Board names must be rows of the symbol map and the KPAD names rows of the verified map,
   else the run stops with exit 2.
 - The report adds per-channel lines (samples queued, reads, records, format records, discarded samples, reads with a
   press, pointer-valid records), the tuning count and any number changed since the init, revise mode values other than
@@ -275,7 +280,7 @@ See [Controls](controls.md).
   which of the two a controller problem lies.
 - The `ALCHEMILLA_PAD` controller connects when the game's KPAD registration of its connect callback returns and is
   sampled 100 times a second of emulated time.
-- Needs every name in the private map, else the run stops with exit 2.
+- Needs every name in the symbol map, else the run stops with exit 2.
 
 ### `ALCHEMILLA_GX`
 
@@ -359,8 +364,8 @@ See [Controls](controls.md).
 - The game keeps its own time (see `ALCHEMILLA_PACE`), so `1` does not make it smoother or faster; it only prevents torn
   pictures where the display system would show them.
 - Where the display system can replace a waiting frame by a newer one (mailbox), `1` and `0` both do that: no torn
-  pictures, no waiting for the refresh, and the game goes on while its window is hidden (measured on a wlroots
-  desktop). The start line `gx: window` names the way in use.
+  pictures, no waiting for the refresh, and the game goes on while its window is hidden. The start line `gx: window`
+  names the way in use.
 - Elsewhere `1` waits for the refresh of the display, and a frame that comes too late may be shown at once and tear;
   `0` shows frames at once (they may tear) where that is possible, else waits for the refresh too.
 - While it waits for the refresh, the display must refresh at least 59.94 times a second (a normal 60 Hz display is

@@ -10,54 +10,83 @@
 
 typedef struct Word {
     u32 address;
-    u32 expected;
     u32 value;
 } Word;
+
+typedef enum { LINE_BAD, LINE_BLANK, LINE_CHECK, LINE_WORD } LineKind;
 
 /** Returns where the word at address is in main memory. */
 static u8* memory_at(CPUState* cpu, u32 address) {
     return cpu->ram + (address - MEM1_BASE);
 }
 
-/** Reads one line without its comment; returns 1 for a word, 0 for a blank line and -1 for anything else. */
-static int parse_line(const char* line, Word* word) {
+/** Reads one line without its comment to word or, for the checksum line, to checksum. */
+static LineKind parse_line(const char* line, Word* word, u64* checksum) {
     char rest[2];
+    unsigned long long digits;
     if (line[strspn(line, " \t\r\n")] == '\0')
-        return 0;
-    return sscanf(line, "%8x %8x %8x %1s", &word->address, &word->expected, &word->value, rest) == 3 ? 1 : -1;
+        return LINE_BLANK;
+    if (sscanf(line, " check %16llx %1s", &digits, rest) == 1) {
+        *checksum = digits;
+        return LINE_CHECK;
+    }
+    return sscanf(line, "%8x%*[ \t]%8x %1s", &word->address, &word->value, rest) == 2 ? LINE_WORD : LINE_BAD;
 }
 
-/** Returns why the word cannot be changed, or NULL. */
-static const char* word_problem(CPUState* cpu, const Word* word) {
-    if (word->address % 4u || word->address < MEM1_BASE || word->address >= MEM1_BASE + MEM1_SIZE)
-        return "gives no valid address";
-    return read_be32(memory_at(cpu, word->address)) == word->expected ? NULL : "does not fit this game";
+/** Returns true for the address of a word in main memory. */
+static bool is_word_address(u32 address) {
+    return address % 4u == 0 && address >= MEM1_BASE && address < MEM1_BASE + MEM1_SIZE;
+}
+
+/** Returns the 64-bit FNV-1a checksum of the bytes that the words hold in memory. */
+static u64 checksum_of(CPUState* cpu, const Word* words, u32 count) {
+    u64 sum = 0xcbf29ce484222325u;
+    for (u32 i = 0; i < count; i++) {
+        const u8* bytes = memory_at(cpu, words[i].address);
+        for (u32 b = 0; b < 4u; b++)
+            sum = (sum ^ bytes[b]) * 0x100000001b3u;
+    }
+    return sum;
 }
 
 /** Reads and checks all lines of file. Returns the number of words, or 0 with the reason in error. */
 static u32 read_words(CPUState* cpu, FILE* file, Word* words, char* error, size_t error_size) {
     char line[256];
     u32 count = 0;
+    u32 checks = 0;
+    u64 checksum = 0;
     for (u32 number = 1; fgets(line, sizeof(line), file); number++) {
         const bool whole = strchr(line, '\n') || feof(file);
         line[strcspn(line, "#")] = '\0';
         Word word;
-        const int found = whole ? parse_line(line, &word) : -1;
-        if (found == 0)
+        const LineKind kind = whole ? parse_line(line, &word, &checksum) : LINE_BAD;
+        if (kind == LINE_BLANK)
             continue;
-        const char* problem = !whole               ? "is too long"
-                              : found < 0          ? "does not parse"
-                              : count == WORDS_MAX ? "is one too many"
-                                                   : word_problem(cpu, &word);
+        const char* problem = NULL;
+        if (!whole)
+            problem = "is too long";
+        else if (kind == LINE_BAD)
+            problem = "does not parse";
+        else if (kind == LINE_CHECK)
+            problem = checks++ ? "is a second checksum" : NULL;
+        else if (count == WORDS_MAX)
+            problem = "is one too many";
+        else if (!is_word_address(word.address))
+            problem = "gives no valid address";
         if (problem) {
             snprintf(error, error_size, "line %u %s", number, problem);
             return 0;
         }
-        words[count++] = word;
+        if (kind == LINE_WORD)
+            words[count++] = word;
     }
-    if (count == 0)
-        snprintf(error, error_size, "it lists nothing");
-    return count;
+    const char* problem = count == 0                                   ? "it lists nothing"
+                          : checks == 0                                ? "it has no checksum"
+                          : checksum_of(cpu, words, count) != checksum ? "it does not fit this game"
+                                                                       : NULL;
+    if (problem)
+        snprintf(error, error_size, "%s", problem);
+    return problem ? 0 : count;
 }
 
 bool skip_intro_apply(CPUState* cpu, const char* path, char* error, size_t error_size) {

@@ -25,7 +25,7 @@ namespace launcher {
  */
 std::vector<std::byte> read_disc_font(const std::filesystem::path& game, const std::filesystem::path& layout);
 
-/** read_disc_font() for the game that was found, with the layout from the folder of the private maps. */
+/** read_disc_font() for the game that was found, with the layout from the folder of the maps. */
 std::vector<std::byte> read_disc_font(const GamePaths& paths, const GameFiles& game);
 
 } // namespace launcher

@@ -65,7 +65,7 @@ DiscSound read_disc_sound(const std::filesystem::path& game, const std::filesyst
 DiscSound read_disc_sound(const GamePaths& paths, const GameFiles& game) {
     if (!is_disc_id(game.disc_id))
         return {};
-    return read_disc_sound(game.folder, paths.source / "private/maps" / (game.disc_id + ".sound-layout"));
+    return read_disc_sound(game.folder, paths.source / "maps" / (game.disc_id + ".sound-layout"));
 }
 
 } // namespace launcher

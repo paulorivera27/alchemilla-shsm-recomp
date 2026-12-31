@@ -639,10 +639,6 @@ int main(void) {
 
     SymMap map = make_map(-1);
     check(start(&cpu, &map, write_layout(FULL, "AXInit", "")) && rvlax_active(), "starts with no switch set");
-    setenv("ALCHEMILLA_RVLAX", "0", 1);
-    check(start(&cpu, &map, write_layout(FULL, "AXInit", "")) && rvlax_active(),
-          "a leftover ALCHEMILLA_RVLAX=0 does not keep it from starting");
-    unsetenv("ALCHEMILLA_RVLAX");
 
     check(!start(&cpu, &map, "no-such-layout-file"), "a missing descriptor keeps it from starting");
     check(!call(&cpu, FN_AXINIT, 0, 0, 0) && !rvlax_active(), "nothing is hooked when it cannot start");

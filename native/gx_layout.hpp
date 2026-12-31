@@ -8,7 +8,7 @@
 
 namespace gx_layout {
 
-/** The game-specific words the shadow hook handlers read; every value comes from a private layout file. */
+/** The game-specific words the shadow hook handlers read; every value comes from the graphics layout file. */
 struct Layout {
     uint32_t lib_lo = 0;
     uint32_t lib_hi = 0;

@@ -18,7 +18,7 @@ Everything runs from the repository's folder. `<disc ID>` is the ID the game's d
 1. Get the source with its submodules:
 
    ```sh
-   git clone <repository> alchemilla
+   git clone https://github.com/paulorivera27/alchemilla-shsm-recomp.git alchemilla
    cd alchemilla
    scripts/get-submodules.sh
    ```
@@ -26,7 +26,7 @@ Everything runs from the repository's folder. `<disc ID>` is the ID the game's d
 2. Put your disc image in `private/` and extract it:
 
    ```sh
-   mkdir -p private/maps
+   mkdir -p private
    cp /path/to/your/image.rvz private/
    scripts/extract-disc.sh --id      # prints the disc ID
    scripts/extract-disc.sh           # writes private/extracted/<disc ID>
@@ -45,11 +45,7 @@ Everything runs from the repository's folder. `<disc ID>` is the ID the game's d
    runner and the launcher, and then translates the game and compiles it into the game module. It can be run again at
    any time; only what changed is built.
 
-4. Put the map files of your copy of the game in `private/maps/`. The runner does not start without the required ones;
-   [Running the game directly](running.md#files-the-runner-reads) lists them all. A first symbol map can be made from
-   the extracted game (see [Symbol map builder](#symbol-map-builder)).
-
-5. Start the launcher, or the runner without it:
+4. Start the launcher, or the runner without it:
 
    ```sh
    build/linux-x86_64/launcher/alchemilla-launcher
@@ -102,6 +98,8 @@ Everything the build makes is in `build/`; without that folder the next build st
 
 ### Symbol map builder
 
+A normal build does not need it: the symbol map of the USA release is in `maps/`.
+
 ```sh
 python3 tools/sdk_symbols/build_map.py --id <disc ID> --dol private/extracted/<disc ID>/sys/main.dol \
   --decomps /path/to/decompilations
@@ -114,7 +112,8 @@ python3 tools/sdk_symbols/build_map.py --id <disc ID> --dol private/extracted/<d
 | `--decomps DIR` | Folder with the reference projects (required, here or in `SDK_DECOMPS`) |
 | `--out DIR` | Output folder instead of `private/maps` |
 
-It writes `<disc ID>.map` and a coverage report, and replaces a map with that name.
+It writes `<disc ID>.map` and a coverage report, and replaces a map with that name. The runner reads `maps/`; give it
+another map with `--map`.
 [Its own page](../tools/sdk_symbols/README.md) describes the method and the reference projects it reads.
 
 ### The programs
@@ -132,9 +131,8 @@ included. The runner takes level 3, or level 0 with a note when no level 3 modul
 module's build manifest records. A level 3 module recorded by an earlier build is still taken after a later `MODULES=0`
 build. `--module` overrides the choice.
 
-The level 3 module can be optimised with a profile of the game running (about 8.5% less main-thread CPU time in the
-scenes measured; the time per frame without pacing changed by 2% or less). The profile comes from your copy of the
-game, so it is made on your machine and stays in `private/pgo/`:
+The level 3 module can be optimised with a profile of the game running, which can lower the CPU time a little. The
+profile comes from your copy of the game, so it is made on your machine and stays in `private/pgo/`:
 
 ```sh
 scripts/build-linux.sh             # builds the tools the next step needs

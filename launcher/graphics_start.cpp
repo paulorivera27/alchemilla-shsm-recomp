@@ -3,6 +3,7 @@
 
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_video.h>
 #include <aurora/input.hpp>
 #include <aurora/rmlui.hpp>
@@ -152,6 +153,16 @@ void send_input_to_pages() {
     });
 }
 
+/** Gives the window its title and the logo. Without the file or the system's support it keeps the default icon. */
+void set_title_and_icon(SDL_Window* window) {
+    SDL_SetWindowTitle(window, "Alchemilla: an SHSM recompilation");
+    SDL_Surface* icon = SDL_LoadPNG(ALCHEMILLA_SOURCE_DIR "/launcher/ui/logo.png");
+    if (!icon)
+        return;
+    SDL_SetWindowIcon(window, icon);
+    SDL_DestroySurface(icon);
+}
+
 } // namespace
 
 AuroraBackend graphics_choice(const char* name) {
@@ -200,6 +211,7 @@ std::optional<AuroraInfo> start_graphics(AuroraConfig& config, AuroraBackend wan
     const AuroraInfo info = aurora_initialize(1, arguments, &config);
     if (info.window && (wanted == BACKEND_NULL || shows_pictures(info.backend))) {
         SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+        set_title_and_icon(info.window);
         if (config.enableRmlUi)
             send_input_to_pages();
         return info;

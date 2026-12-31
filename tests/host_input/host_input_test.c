@@ -43,6 +43,13 @@ static bool near_tight(float a, float b) {
     return fabsf(a - b) <= TIGHT;
 }
 
+/** Returns the push waveform for sample i of n at peak 1. */
+static double wave(uint32_t i, uint32_t n) {
+    const double pi = 3.14159265358979323846;
+    const uint32_t h = n / 2u;
+    return n == 1u ? 1.0 : i < h ? sin(pi * (i + 0.5) / h) : -0.5 * sin(pi * (i - h + 0.5) / (n - h));
+}
+
 /** Returns true when s is the controller at rest with buttons held: pointer off, acc (0, -1, 0), distance 1. */
 static bool is_rest(const KpadHostSample* s, uint16_t buttons) {
     KpadHostSample r;
@@ -180,7 +187,9 @@ static void test_script_items(void) {
         host_input_script_sample(&in, r, 0, &s);
         peak = fmaxf(peak, s.acc[2]);
     }
-    check(peak > 1.5f && near(s.acc[2], 0), "gesture=push fires the push waveform once and returns to rest");
+    const double crest = in.config.gestures[HOST_GESTURE_PUSH].peak * wave(4, 20);
+    check(near(peak, (float)crest) && near(s.acc[2], 0),
+          "gesture=push fires the push waveform once and returns to rest");
     check(in.ch[0].gestures_fired == 1, "one gesture fired");
     const char* bad[] = {"10:ptr=3/0",
                          "10:roll=4",
@@ -1153,8 +1162,9 @@ static void test_gestures(void) {
         peak = fmaxf(peak, s.acc[2]);
         low = fminf(low, s.acc[2]);
     }
-    check(near(peak, 2.0f) || (peak > 1.9f && peak <= 2.0f), "push: an impulse along the pointing axis at the peak");
-    check(low < -0.9f && low >= -1.0f, "then a smaller opposite one");
+    const double push_peak = in.config.gestures[HOST_GESTURE_PUSH].peak;
+    check(near(peak, (float)(push_peak * wave(4, 20))), "push: an impulse along the pointing axis at the peak");
+    check(near(low, (float)(push_peak * wave(14, 20))), "then one of half that size the other way");
     check(near(s.acc[2], 0) && in.ch[0].gestures_fired == 1, "held past its duration it fires once");
     host_input_key(&in, "F", false);
     host_input_sample(&in, 0, &s);
@@ -1712,13 +1722,6 @@ static void start_keyboard(HostInput* in, const char* text) {
     host_input_init(in, &c);
     host_input_set_live(in, true);
     period(in);
-}
-
-/** Returns the push waveform for sample i of n at peak 1. */
-static double wave(uint32_t i, uint32_t n) {
-    const double pi = 3.14159265358979323846;
-    const uint32_t h = n / 2u;
-    return n == 1u ? 1.0 : i < h ? sin(pi * (i + 0.5) / h) : -0.5 * sin(pi * (i - h + 0.5) / (n - h));
 }
 
 /** Returns whether s is at rest except for sample i of n of gesture at peak, on the Nunchuk too when hands is 2. */

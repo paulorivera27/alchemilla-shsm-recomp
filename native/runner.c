@@ -119,7 +119,7 @@ typedef struct Options {
 /** The graphics mode ALCHEMILLA_GX asks for. */
 typedef enum GraphicsMode { GRAPHICS_NONE, GRAPHICS_AURORA, GRAPHICS_SHADOW } GraphicsMode;
 
-/** The private files a run reads, from the command line or at their default places. */
+/** The map files a run reads, from the command line or at their default places. */
 typedef struct RunFiles {
     char map[PATH_SIZE];
     char verified_map[PATH_SIZE];
@@ -588,22 +588,22 @@ static bool start_native_vi(CPUState* cpu, const char* layout_path, const char* 
     return started;
 }
 
-/** Writes given, or when it is NULL the default path of the disc's private file with the extension kind, to out. */
-static void private_file(char out[PATH_SIZE], const char* given, const char* disc_id, const char* kind) {
+/** Writes given, or when it is NULL the default path of the disc's map file with the extension kind, to out. */
+static void map_file(char out[PATH_SIZE], const char* given, const char* disc_id, const char* kind) {
     if (given)
         snprintf(out, PATH_SIZE, "%s", given);
     else
-        snprintf(out, PATH_SIZE, ALCHEMILLA_SOURCE_DIR "/private/maps/%s.%s", disc_id, kind);
+        snprintf(out, PATH_SIZE, ALCHEMILLA_SOURCE_DIR "/maps/%s.%s", disc_id, kind);
 }
 
 /** Fills files for the game disc_id. */
 static void find_files(RunFiles* files, const Options* options, const char* disc_id) {
-    private_file(files->map, options->map, disc_id, "map");
-    private_file(files->verified_map, options->verified_map, disc_id, "verified.map");
-    private_file(files->ax_layout, options->ax_layout, disc_id, "ax-layout");
-    private_file(files->gx_layout, NULL, disc_id, "gx-layout");
-    private_file(files->kpad_layout, options->kpad_layout, disc_id, "kpad-layout");
-    private_file(files->mesh_layout, options->mesh_layout, disc_id, "mesh-layout");
+    map_file(files->map, options->map, disc_id, "map");
+    map_file(files->verified_map, options->verified_map, disc_id, "verified.map");
+    map_file(files->ax_layout, options->ax_layout, disc_id, "ax-layout");
+    map_file(files->gx_layout, NULL, disc_id, "gx-layout");
+    map_file(files->kpad_layout, options->kpad_layout, disc_id, "kpad-layout");
+    map_file(files->mesh_layout, options->mesh_layout, disc_id, "mesh-layout");
 }
 
 /** Leaves out the screens before the title when ALCHEMILLA_SKIP_INTRO asks for it. */
@@ -612,7 +612,7 @@ static void skip_intro(CPUState* cpu, const char* disc_id) {
         return;
     char list[PATH_SIZE];
     char error[128];
-    private_file(list, NULL, disc_id, "skip-intro");
+    map_file(list, NULL, disc_id, "skip-intro");
     if (skip_intro_apply(cpu, list, error, sizeof(error)))
         printf("skip intro    : on\n");
     else
@@ -780,8 +780,6 @@ static bool start_libraries(CPUState* cpu, const RunFiles* files, const char* di
                             bool gx_stand_ins, bool play_session) {
     hooks_init(&g_rt.map);
     os_hooks_init(&g_rt.map);
-    if (getenv("ALCHEMILLA_RVLAX"))
-        fprintf(stderr, "ALCHEMILLA_RVLAX is no longer a setting (the native audio library is always on); ignored\n");
     if (!rvlax_hooks_init(cpu, &g_rt.map, files->ax_layout)) {
         fprintf(stderr, "error: the native audio library cannot start (reason above); stopping\n");
         return false;

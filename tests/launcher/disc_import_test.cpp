@@ -57,7 +57,7 @@ GamePaths tree(const Scratch& scratch) {
     const GamePaths paths{scratch / "tree", scratch / "tree/build", {}};
     fs::create_directories(paths.source / "scripts");
     fs::copy_file(ALCHEMILLA_SOURCE_DIR "/scripts/extract-disc.sh", paths.source / "scripts/extract-disc.sh");
-    put(paths.source / "private/maps/AB1E23.map", "x");
+    put(paths.source / "maps/AB1E23.map", "x");
     for (const char* name : {"good.iso", "bad.iso", "slow.iso", "far.iso", "text.iso"})
         put(scratch / "in put" / name, "x");
     put(scratch / "nodtool", "#!/bin/sh\n"

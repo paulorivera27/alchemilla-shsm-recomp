@@ -25,6 +25,7 @@ target_link_libraries(alchemilla-launcher-logic PUBLIC ${AURORA_SDL3_TARGET} PRI
 add_library(alchemilla-pages STATIC controls_page.cpp frost.cpp graphics_start.cpp importer.cpp pages.cpp rml.cpp)
 target_link_libraries(alchemilla-pages PUBLIC alchemilla-launcher-logic aurora::core PRIVATE dawn::webgpu_dawn)
 target_include_directories(alchemilla-pages PRIVATE "${CMAKE_SOURCE_DIR}/extern/aurora/lib")
+target_compile_definitions(alchemilla-pages PRIVATE ALCHEMILLA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 add_executable(alchemilla-launcher main.cpp)
 target_link_libraries(alchemilla-launcher PRIVATE alchemilla-pages aurora::core aurora::gx aurora::vi)

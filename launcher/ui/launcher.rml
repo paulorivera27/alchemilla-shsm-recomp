@@ -6,7 +6,9 @@
 </head>
 <body>
     <div id="side">
+        <img id="logo" src="logo.png"/>
         <div id="brand">Alchemilla</div>
+        <div id="subtitle">An SHSM recompilation</div>
         <div id="tabs"></div>
         <div id="spring"></div>
         <div class="item tab" id="leave" action="quit">Quit</div>

@@ -22,8 +22,8 @@ AuroraBackend graphics_choice(const char* name);
  * Starts Aurora with config and the wanted backend. Auto takes Vulkan, unless only OpenGL reaches a graphics card.
  * OpenGL draws in X11 windows only, so SDL and EGL are set to X11 for it, which on Wayland means Xwayland. A wanted
  * system that does not work is reported and the other one is taken. With RmlUi on, its context gets the input. A touch
- * also counts as the mouse, which RmlUi's context leaves out. Returns nothing, with Aurora not running, when none
- * works.
+ * also counts as the mouse, which RmlUi's context leaves out. The window gets its title and the logo as its icon.
+ * Returns nothing, with Aurora not running, when none works.
  */
 std::optional<AuroraInfo> start_graphics(AuroraConfig& config, AuroraBackend wanted);
 

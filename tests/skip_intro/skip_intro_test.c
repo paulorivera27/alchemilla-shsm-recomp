@@ -42,18 +42,24 @@ int main(void) {
     check(g_cpu.ram != NULL, "there is memory");
     if (!g_cpu.ram)
         return 1;
-    check(apply("# a list\n\n80000100 1 a\n80000104 00000002 0000000b # the second\n") && words_are(10u, 11u),
+    check(apply("# a list\n\ncheck 9c191307aacacbfc\n80000100 a\n80000104 0000000b # the second\n") &&
+              words_are(10u, 11u),
           "every word is changed");
-    check(refused("80000100 1 a\n80000104 3 b\n", "line 2 does not fit this game"), "all or nothing");
-    check(refused("80000100 1\n", "line 1 does not parse"), "a value is missing");
-    check(refused("80000100 1 a b\n", "line 1 does not parse"), "one value too many");
-    check(refused("80000102 0 a\n", "line 1 gives no valid address"), "an address between two words");
-    check(refused("81800000 0 a\n", "line 1 gives no valid address"), "an address past the memory");
-    check(refused("7ffffffc 0 a\n", "line 1 gives no valid address"), "an address before the memory");
+    check(refused("check 4d25757f9dce1242\n80000100 a\n80000104 b\n", "it does not fit this game"), "all or nothing");
+    check(refused("80000100\n", "line 1 does not parse"), "a value is missing");
+    check(refused("800001000\n", "line 1 does not parse"), "an address with a digit too many");
+    check(refused("80000100 a b\n", "line 1 does not parse"), "one value too many");
+    check(refused("80000102 a\n", "line 1 gives no valid address"), "an address between two words");
+    check(refused("81800000 a\n", "line 1 gives no valid address"), "an address past the memory");
+    check(refused("7ffffffc a\n", "line 1 gives no valid address"), "an address before the memory");
     check(refused("# nothing\n", "it lists nothing"), "an empty list");
+    check(refused("80000100 a\n", "it has no checksum"), "a list without its checksum");
+    check(refused("check 1\ncheck 1\n80000100 a\n", "line 2 is a second checksum"), "two checksums");
+    check(refused("check\n80000100 a\n", "line 1 does not parse"), "a checksum without digits");
+    check(apply("80000100 a\ncheck 4d25757f9dce1242\n") && words_are(10u, 2u), "the checksum may come last");
     char text[400];
     memset(text, ' ', sizeof(text));
-    memcpy(text, "80000100 1 a #", 14);
+    memcpy(text, "80000100 a #", 12);
     memcpy(text + sizeof(text) - 2, "\n", 2);
     check(refused(text, "line 1 is too long"), "a line that does not fit");
     check(!skip_intro_apply(&g_cpu, "/nonexistent/list", g_error, sizeof(g_error)) &&

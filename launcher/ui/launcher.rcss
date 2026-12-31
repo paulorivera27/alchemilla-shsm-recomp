@@ -81,11 +81,35 @@ div, p, h1, h3 {
     border-right: 1dp #ffffff12;
 }
 
+#logo {
+    display: block;
+    width: 72dp;
+    height: 72dp;
+    margin: 0 0 10dp 12dp;
+    flex-shrink: 0;
+}
+
 #brand {
     font-size: 25dp;
     letter-spacing: 1dp;
     color: #eef5f9;
-    padding: 0 14dp 28dp 14dp;
+    padding: 0 14dp 4dp 14dp;
+}
+
+#subtitle {
+    font-size: 13dp;
+    color: #8fa6b4;
+    padding: 0 0 24dp 14dp;
+}
+
+@media (max-height: 620dp) {
+    #logo, #subtitle {
+        display: none;
+    }
+
+    #brand {
+        padding-bottom: 28dp;
+    }
 }
 
 #spring {

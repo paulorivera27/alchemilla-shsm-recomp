@@ -409,7 +409,7 @@ static void test_root_settings(void) {
     setenv("ALCHEMILLA_NAND", host("plainfile"), 1);
     nand_setup("ZZZZ01", true);
     check(!nand_root_valid() && strcmp(nand_root_status(), "invalid (not a directory)") == 0,
-          "a ALCHEMILLA_NAND that is not a directory is invalid");
+          "an ALCHEMILLA_NAND that is not a directory is invalid");
     setenv("ALCHEMILLA_NAND", host("missing-dir"), 1);
     nand_setup("ZZZZ01", true);
     check(!nand_root_valid() && !exists(host("missing-dir")), "a missing ALCHEMILLA_NAND is invalid, not created");

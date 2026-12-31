@@ -92,8 +92,7 @@ const std::vector<Option>& options() {
          "ALCHEMILLA_ASPECT",
          Page::Display,
          "Aspect ratio",
-         "The shape of the picture. Automatic is 16:9, unless you brought over settings from your console that say "
-         "otherwise.",
+         "The shape of the picture. Automatic is 16:9.",
          "",
          {{"", "Automatic"}, {"16:9", "16:9"}, {"4:3", "4:3"}}},
         {"display.picture_width",
@@ -223,8 +222,7 @@ const std::vector<Option>& options() {
          "ALCHEMILLA_SOUND",
          Page::Audio,
          "Sound mode",
-         "The kind of speakers you have. Automatic is stereo, unless you brought over settings from your console that "
-         "say otherwise.",
+         "The kind of speakers you have. Automatic is stereo.",
          "",
          {{"", "Automatic"}, {"stereo", "Stereo"}, {"mono", "Mono"}, {"surround", "Surround"}}},
         {"audio.remote_speaker",
@@ -247,15 +245,14 @@ const std::vector<Option>& options() {
          Page::System,
          "Skip intro",
          "Skips the warnings, the legal notice and the publisher's film, so the title screen appears after about 11 "
-         "seconds. Needs an extra setup file for your game.",
+         "seconds.",
          "0",
          {{"0", "Off"}, {"1", "On"}}},
         {"system.language",
          "ALCHEMILLA_LANGUAGE",
          Page::System,
          "Language",
-         "The language of the game's text. Automatic is English, unless you brought over settings from your console "
-         "that say otherwise.",
+         "The language of the game's text. Automatic is English.",
          "",
          {{"", "Automatic"}, {"english", "English"}, {"french", "French"}, {"spanish", "Spanish"}}},
         {"saves.backup",

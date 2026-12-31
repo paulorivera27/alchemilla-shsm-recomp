@@ -5,8 +5,8 @@ report needs.
 
 ## Rules
 
-- **No game data.** No game code, disassembly, addresses, layouts, text, pictures or sound in files, commit messages,
-  reports or discussions. Such files stay in `private/`, which Git ignores.
+- **No game data.** No game code, disassembly, text, pictures or sound in files, commit messages, reports or
+  discussions. Such files stay in `private/`, which Git ignores. Addresses and layouts belong in `maps/` only.
 - **No copied code without its licence.** Name the source and the licence of code from elsewhere in
   [REUSE.md](REUSE.md). Code from a decompilation or from a console SDK cannot be accepted.
 - **Clean-room parts stay clean.** Do not change a library that [REUSE.md](REUSE.md) lists as clean-room if you have

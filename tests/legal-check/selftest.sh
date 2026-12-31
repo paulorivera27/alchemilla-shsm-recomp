@@ -84,6 +84,9 @@ printf 'common ke%s 0123456789abcdef0123456789abcdef\n' y >src/k2.txt; sha=$(sha
 rm -f .git/legal-approved.txt
 for i in 1 2 3 4 5 6 7 8; do echo "0X80${i}00000;"; done >src/upper.txt; add src/upper.txt; staged fail "uppercase 0X addresses"
 for i in 1 2 3 4 5 6 7 8 9; do echo "8010${i}000 00000124 SomeFunction"; done >src/map.txt; add src/map.txt; staged fail "symbol map lines"
+mkdir -p maps; echo 'offset = 4' >maps/a.layout; add maps/a.layout; staged fail "map file without an approval"
+sha=$(sha256sum maps/a.layout | cut -d' ' -f1); printf '%s  maps/a.layout  2026-01-01  t\n' "$sha" >.git/legal-approved.txt; add maps/a.layout; staged pass "map file with matching approval"
+rm -f .git/legal-approved.txt
 for i in 1 2 3 4 5 6 7 8 9; do echo "80001234  7c0802a6  mflr r0"; done >src/dis3.txt; add src/dis3.txt; staged fail "disassembly with instruction words"
 python3 -I -c "print('A' * 5000)" >src/long.txt; add src/long.txt; staged fail "very long line"
 python3 -I -c "print('ab' * 100)" >src/hex.txt; add src/hex.txt; staged fail "long hex string"

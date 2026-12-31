@@ -42,6 +42,7 @@ dolrecomp-output/
 *.raw
 *.bnr
 *.png
+!launcher/ui/logo.png
 *.jpg
 *.jpeg
 *.bmp

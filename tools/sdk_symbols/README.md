@@ -2,8 +2,8 @@
 # SDK symbol map builder
 
 Locates the Revolution SDK functions inside a stripped `main.dol` and writes a DolRecomp symbol map plus
-a coverage report. Both outputs are derived from the game binary, so they are written under `private/maps/`
-and are not committed unless approved after a legal review.
+a coverage report. Both are written under `private/maps/`. The runner reads `maps/`, so pass a new map to it with
+`--map`; a map goes into `maps/` only after a review.
 
 Pure Python standard library; no third-party packages.
 
@@ -24,11 +24,9 @@ SDK code region and each name maps to a single address.
 
 ### Confidence
 
-Measured by a holdout against the geometric (layout) names, before the last change of the methods:
-
-- **high** — layout, or order agreed by two or more decompilations: ~99% correct.
+- **high** — layout, or order agreed by two or more decompilations: the most reliable.
 - **medium** — order from one decompilation, adjacent to a known anchor.
-- **low** — order from one decompilation, no adjacent anchor: ~91% correct; verify before relying on it.
+- **low** — order from one decompilation, no adjacent anchor; verify before relying on it.
 
 ## Reference decompilations (not vendored)
 
@@ -56,7 +54,7 @@ python3 tools/sdk_symbols/build_map.py --id DISCID --dol /path/to/main.dol --dec
 
 Writes `private/maps/DISCID.map` and `private/maps/DISCID.coverage.md`. `--out` changes the directory.
 
-DolRecomp consumes the map with `--map private/maps/DISCID.map`, which exposes each function as
+DolRecomp consumes the map with `--map`, which exposes each function as
 `DOLRECOMP_SYMBOL_<name>` for the native runtime's hook table to key on.
 
 ## Files

@@ -12,7 +12,7 @@ flowchart TD
     c -->|clang| module["Game module (.so)"]
     launcher["Launcher"] -->|starts, passes settings| runner["Runner"]
     module -->|loaded at start| runner
-    maps["Private map files"] --> runner
+    maps["Map files"] --> runner
     files --> runner
     runner --> aurora["Aurora: Vulkan or OpenGL"]
     runner --> sdl["SDL3: window, sound, input"]
@@ -67,10 +67,10 @@ When the game waits in an idle loop, the runner moves the console's clock to the
 
 `hooks` holds a table from addresses to native functions. The source refers to a library function only by its name; the
 address comes from the map files at run time. When the game calls a replaced function, the native one runs with the same
-arguments and returns to the caller. A second, verified map lists the functions whose identity was checked by hand, and
+arguments and returns to the caller. A second, verified map lists the functions found by examining the game, and
 several libraries refuse to replace a function that is not on it.
 
-Structure offsets that a replacement needs come from layout files in the same private folder. This keeps addresses and
+Structure offsets that a replacement needs come from the layout files in the same folder. This keeps addresses and
 data layouts out of the source.
 
 ### Threads and time
@@ -137,13 +137,12 @@ original stays visible. [patches/README.md](../patches/README.md) describes them
 
 - **Unit tests** cover the native libraries and the launcher's logic with synthetic data. They need no game files.
 - **Shadow runs** compare the graphics replacements with the game's own code. They need your copy of the game.
-- **The commit guard** (`scripts/legal-check.sh`) checks every commit for game data, builds and restricted names. It is a safety net with
-  limits.
+- **The commit guard** (`scripts/legal-check.sh`) checks every commit for game data, builds and restricted names.
 
 ## Rules for changes
 
-- No game data, addresses, layouts or disassembly in the source, the documentation or the commit messages. They belong
-  in `private/`, which Git ignores. Refer to a function by a descriptive name; its address stays in the map files.
+- No game data or disassembly in the source, the documentation or the commit messages. They belong in `private/`, which
+  Git ignores. Refer to a function by a descriptive name; addresses and layouts stay in the files in `maps/`.
 - Replace a library function only after checking what the function is.
 - A clean-room library is changed only by someone who has not read the disassembly of the original.
 - Record the origin and licence of any code from elsewhere in [REUSE.md](../REUSE.md).

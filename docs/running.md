@@ -41,25 +41,27 @@ Without `ALCHEMILLA_INPUT` the bindings file is read from, and on the first star
 
 ## Files the runner reads
 
-Without options the runner takes these. `<disc ID>` is the game's disc ID.
+Without options the runner takes these. `<disc ID>` is the game's disc ID. The files in `maps/` are part of this
+repository and fit the USA release.
 
 | File | Default | Option | Notes |
 |---|---|---|---|
 | Game files | `private/extracted/` | `--game` | The extracted game |
 | Module | The one the build recorded (level 3, or level 0 with a note when no level 3 module was built) | `--module` | See [Building](building.md#game-modules) |
-| Symbol map | `private/maps/<disc ID>.map` | `--map` | `address size name` per line, built on your machine with `tools/sdk_symbols` |
-| Verified map | `private/maps/<disc ID>.verified.map` | `--verified-map` | Same format; overrides the symbol map |
-| Audio layout descriptor | `private/maps/<disc ID>.ax-layout` | `--ax-layout` | Required: when it is missing, a check of the native audio library fails or the native AI library cannot start, the runner stops with exit code 2 and the reason. Format: `native/rvlax_layout.h` |
-| Graphics layout descriptor | `private/maps/<disc ID>.gx-layout` | none | Required with `ALCHEMILLA_GX=shadow` and with `ALCHEMILLA_GX=aurora` (the native video library needs its three render mode keys, and the by-name mode more); the headless run does not read it. Format: `native/gx_layout.hpp`; the names of the required keys are in `native/gx_layout.cpp` |
-| Controller tuning layout | `private/maps/<disc ID>.kpad-layout` | `--kpad-layout` | Read when the controller library starts; format below |
-| Mesh layout | `private/maps/<disc ID>.mesh-layout` | `--mesh-layout` | Needed for native vertex skinning; without a valid one the game skins its meshes and the report says why; format below |
-| Skip intro list | `private/maps/<disc ID>.skip-intro` | none | Read with `ALCHEMILLA_SKIP_INTRO=1`; format below |
+| Symbol map | `maps/<disc ID>.map` | `--map` | `address size name` per line, made with `tools/sdk_symbols` |
+| Verified map | `maps/<disc ID>.verified.map` | `--verified-map` | Same format; overrides the symbol map |
+| Audio layout descriptor | `maps/<disc ID>.ax-layout` | `--ax-layout` | Required: when it is missing, a check of the native audio library fails or the native AI library cannot start, the runner stops with exit code 2 and the reason. Format: `native/rvlax_layout.h` |
+| Graphics layout descriptor | `maps/<disc ID>.gx-layout` | none | Required with `ALCHEMILLA_GX=shadow` and with `ALCHEMILLA_GX=aurora` (the native video library needs its three render mode keys, and the by-name mode more); the headless run does not read it. Format: `native/gx_layout.hpp`; the names of the required keys are in `native/gx_layout.cpp` |
+| Controller tuning layout | `maps/<disc ID>.kpad-layout` | `--kpad-layout` | Read when the controller library starts; format below |
+| Mesh layout | `maps/<disc ID>.mesh-layout` | `--mesh-layout` | Needed for native vertex skinning; without a valid one the game skins its meshes and the report says why; format below |
+| Skip intro list | `maps/<disc ID>.skip-intro` | none | Read with `ALCHEMILLA_SKIP_INTRO=1`; format below |
 
 ## Skip intro list
 
-`ALCHEMILLA_SKIP_INTRO` changes a few words of the loaded game before it starts. Each line is `address expected value`,
-in hexadecimal; `#` starts a comment. Every address must be a multiple of 4 in main memory (MEM1) and hold its expected
-word. On any fault nothing is changed, the intro stays, and stderr names the line.
+`ALCHEMILLA_SKIP_INTRO` changes a few words of the loaded game before it starts. Each line is `address value`, in
+hexadecimal; `#` starts a comment. Every address must be a multiple of 4 in main memory (MEM1). One line is
+`check checksum`: the 64-bit FNV-1a checksum, in hexadecimal, of the bytes at these addresses before the change, in the
+order of the lines. On any fault nothing is changed, the intro stays, and stderr gives the reason.
 
 ## Controller tuning layout
 

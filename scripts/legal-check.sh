@@ -13,8 +13,8 @@
 # files; restricted names in a path; disc, executable, archive, build-artifact and save extensions; ELF, RVZ, WIA,
 # WBFS, CISO, save state and Wii/GameCube disc magic; Git LFS pointers; PowerPC disassembly; key-looking strings.
 # Approvable: media extensions, binary content (a NUL byte or invalid UTF-8), large text, very long lines,
-# game-address dumps, symbol-map lines, byte dumps, long hex strings and restricted names in content. A file passes
-# these only when the local file $GIT_DIR/legal-approved.txt holds the line
+# every file under maps/, game-address dumps, symbol-map lines, byte dumps, long hex strings and restricted names in
+# content. A file passes these only when the local file $GIT_DIR/legal-approved.txt holds the line
 # "<sha256>  <path>  <date>  <reason>" for the file's exact content and path, so any later edit needs a new review.
 # .github/legal-approved.txt is the tracked copy of that list, for new clones and GitHub; docs/updating.md says how to add
 # to it.
@@ -97,6 +97,9 @@ check_content() {
 
     sha=$(sha256sum "$tmp" | cut -d' ' -f1)
     if ! approved "$f" "$sha"; then
+        case "$f" in
+            maps/*) fail "$f" "map file (approve in .git/legal-approved.txt after review)" ;;
+        esac
         if printf '%s' "$f" | grep -q -i -E "$MEDIA_EXT_RE"; then
             fail "$f" "image/audio/video file (approve in .git/legal-approved.txt after review)"
         elif [ "$nulfree" -ne "$size" ]; then
@@ -108,7 +111,7 @@ check_content() {
             awk -v n="$MAX_LINE_CHARS" 'length($0) > n { f = 1 } END { exit !f }' "$tmp" && fail "$f" "line over $MAX_LINE_CHARS characters: encoded blob or dump? (approve after review)"
             if ! printf '%s' "$f" | grep -q -E "$SELF_RE"; then
                 m=$(grep -o -i -E '0x[89][0-9a-f]{7}\b' "$tmp" | wc -l)
-                [ "$m" -gt 5 ] && fail "$f" "$m game-memory addresses (0x8xxxxxxx/0x9xxxxxxx): keep addresses in private config"
+                [ "$m" -gt 5 ] && fail "$f" "$m game-memory addresses (0x8xxxxxxx/0x9xxxxxxx): keep addresses in maps/"
                 m=$(grep -c -E '^[[:space:]]*(0x)?[89][0-9A-Fa-f]{7}[[:space:]]+(0x)?[0-9A-Fa-f]{1,8}[[:space:]]+[A-Za-z_]' "$tmp")
                 [ "$m" -ge 8 ] && fail "$f" "$m lines look like a symbol map"
                 m=$(grep -c -E '(0x[0-9A-Fa-f]{2}, ?){16,}|([0-9A-Fa-f]{2} ){24,}' "$tmp")

@@ -1,0 +1,10 @@
+# Controller tuning layout; the format is described in docs/running.md.
+F1 = kpad_remote_acc_vertical_rate, f32
+N1 = kpad_nunchuk_stick_min, s32
+N2 = kpad_nunchuk_stick_max, s32
+C1 = kpad_classic_stick_min, s32
+C2 = kpad_classic_stick_max, s32
+T1 = kpad_classic_trigger_min, s32
+T2 = kpad_classic_trigger_max, s32
+L1 = kpad_remote_acc_limit, f32
+L2 = kpad_nunchuk_acc_limit, f32

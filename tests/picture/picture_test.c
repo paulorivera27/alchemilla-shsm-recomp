@@ -15,7 +15,7 @@ static bool shape_is(bool wide, const char* value, int width, int height) {
     return a.height > 0 && a.width * height == a.height * width;
 }
 
-/** Returns the render scale for a ALCHEMILLA_RES value (NULL for unset). */
+/** Returns the render scale for an ALCHEMILLA_RES value (NULL for unset). */
 static float scale_of(const char* value) {
     if (value)
         setenv("ALCHEMILLA_RES", value, 1);

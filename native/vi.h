@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-/** Byte offsets of the fields read from the game's render mode object; every value comes from the private layout. */
+/** Byte offsets of the fields read from the game's render mode object; every value comes from the graphics layout. */
 typedef struct {
     u32 tv_mode;
     u32 fb_width;

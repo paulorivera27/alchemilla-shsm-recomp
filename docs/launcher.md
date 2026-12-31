@@ -29,15 +29,13 @@ another build of the runner.
   the region this computer has maps or a compiled game for, that 4.8 GB are free, and then copies the files with
   `scripts/extract-disc.sh`, which downloads `nodtool` the first time. A cancelled or failed copy is removed and leaves
   earlier files as they were. The script's output is in `$XDG_STATE_HOME/Alchemilla/disc.log`. The
-  revision of the disc is not checked, and on a computer without any maps or compiled game any disc is taken. A disc image alone is not
-  enough on another computer: the compiled game is built from it with `scripts/build-linux.sh`, and the maps in
-  `private/maps` are not part of the disc or of this repository.
-- **Letters and sound of your own game:** when `private/maps` has the files `<disc ID>.font-layout` and
-  `<disc ID>.sound-layout`, the pages show the letters of your extracted game, and the end of an import plays one of its
-  sounds while frost grows over the window and the texts change to those letters. Both are read into memory at each
-  start; nothing of them is written to disk or part of this repository. The two layout files are not part of it either;
-  without them the pages keep their usual font and stay silent. `launcher/disc_data.hpp`,
-  `launcher/disc_font.hpp` and `launcher/disc_sound.hpp` describe them.
+  revision of the disc is not checked, and without any maps or compiled game any disc is taken. The compiled game is
+  built from the files with `scripts/build-linux.sh`.
+- **Letters and sound of your own game:** with `<disc ID>.font-layout` and `<disc ID>.sound-layout` in `maps/`,
+  the pages show the letters of your extracted game, and the end of an import plays one of its sounds while frost grows
+  over the window and the texts change to those letters. Both are read into memory at each start; nothing of them is
+  written to disk or part of this repository. Without the two layout files the pages keep their usual font and stay
+  silent. `launcher/disc_data.hpp`, `launcher/disc_font.hpp` and `launcher/disc_sound.hpp` describe them.
 - **Menu in the game:** Escape or a gamepad's Guide button pauses the game and shows the same pages over it; Resume,
   Escape, Guide or the gamepad's right button go on with the game. Display mode, VSync, the FPS counter, render size,
   output scaling, field of view, shadow resolution, multisampling, anti-aliasing, sharpening, gamma, film grain, the

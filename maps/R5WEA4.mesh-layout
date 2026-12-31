@@ -1,0 +1,14 @@
+# Mesh layout; the format is described in docs/running.md.
+skin_weights = 36
+skin_indices = 40
+streams_out_positions = 0
+streams_out_normals = 4
+streams_in_positions = 8
+streams_in_normals = 12
+streams_position_size = 16
+streams_normal_size = 20
+streams_normal_gap = 24
+streams_count = 28
+gqr_weights = 0x07040000
+gqr_positions = 0
+gqr_normals = 0

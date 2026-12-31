@@ -34,21 +34,21 @@ void test_files(const Scratch& scratch) {
     check(find_game(paths).missing.size() == 2, "a module that is recorded but gone");
     put(paths.source / "build/module", "x");
     for (const char* kind : {"map", "verified.map", "ax-layout", "gx-layout", "kpad-layout"})
-        put(paths.source / "private/maps" / (std::string("AB1C23.") + kind), "x");
+        put(paths.source / "maps" / (std::string("AB1C23.") + kind), "x");
     check(find_game(paths).missing.empty(), "everything is there");
     fs::rename(game, scratch / "aside");
     check(find_game(paths).missing.size() == 1 && find_game(paths).needs_disc, "only the game's files");
-    fs::remove(paths.source / "private/maps/AB1C23.map");
+    fs::remove(paths.source / "maps/AB1C23.map");
     check(find_game(paths).missing.back().how.find("AB1C23.map.") != std::string::npos, "the one map that is gone");
-    put(paths.source / "private/maps/AB1C23.map", "x");
+    put(paths.source / "maps/AB1C23.map", "x");
     fs::rename(scratch / "aside", game);
     put(paths.source / "private/extracted/two/sys/main.dol", "x");
     check(find_game(paths).missing.size() == 1, "two games");
     fs::rename(paths.source / "private/extracted/two", paths.source / "private/extracted/.AB1C23.stage.1");
     check(find_game(paths).missing.empty(), "an unfinished copy is no game");
-    put(paths.source / "private/maps/README.md", "x");
+    put(paths.source / "maps/README.md", "x");
     check(known_discs(paths) == std::vector<std::string>{"AB1C23"}, "only maps count");
-    put(paths.source / "private/maps/ZZ1C23.map", "x");
+    put(paths.source / "maps/ZZ1C23.map", "x");
     fs::rename(game, paths.source / "private/extracted/other");
     fs::remove_all(paths.source / "private/extracted/other/files");
     check(!find_game(paths).needs_disc && find_game(paths).missing.size() == 1, "a folder with another name");

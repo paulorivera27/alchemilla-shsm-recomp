@@ -1,6 +1,6 @@
 <div align="center">
 
-# Alchemilla
+<h1><img src="docs/images/banner.svg" alt="Alchemilla" width="720"></h1>
 
 An unofficial SHSM (Wii) recompilation for Linux. Requires your own copy of the game.
 
@@ -25,11 +25,8 @@ Alchemilla is a **Linux-first project**: it is developed and tested on Linux, an
 today.
 
 > [!IMPORTANT]
-> **This repository contains no game files.** There is no game code, no recompiled output, no artwork, no sound and no
-> encryption key in it. You need a copy of the game that you dumped from a disc you own.
-
-> [!NOTE]
-> **A disc image alone is not enough to build it today.** See [What you need](#what-you-need).
+> **This repository contains no game files.** It has none of the game's code, recompiled output, artwork or sound, and
+> no encryption key. You need a copy of the game that you dumped from a disc you own.
 
 ## Contents
 
@@ -38,6 +35,7 @@ today.
 - [Features](#features)
 - [How it works](#how-it-works)
 - [What you need](#what-you-need)
+- [Dependencies](#dependencies)
 - [Quick start](#quick-start)
 - [Controls](#controls)
 - [Known limits](#known-limits)
@@ -64,7 +62,8 @@ Playable, in development.
 | ❌ Real Wii Remotes, motion sensors of a gamepad | Not supported |
 | ❌ Other releases of the game, other systems | Not supported |
 
-It is developed on this computer. These are not minimum requirements; other hardware has not been tried.
+The computer it is developed and tested on is listed here. These are not minimum requirements; other hardware has not
+been tried.
 
 | | |
 |---|---|
@@ -97,8 +96,8 @@ Other highlights:
   compares the graphics registers both produce, which shows differences that the eye would miss.
 - **Tuned to your computer.** The game is compiled for your processor and can be optimised with a profile of your own
   play. Graphics commands are decoded on a thread of their own.
-- **No game data in the source.** Addresses and data layouts are read at run time from files that stay on your
-  computer, and a guard checks every commit for game data.
+- **No game data in the source.** The lists in `maps/` say where things are in the game; its code, pictures, sound and
+  text are not in this repository, and a guard checks every commit for them.
 
 Some of the console remains: most of its operating system library is the game's own code, recompiled with the rest, and
 hardware behaviour is modelled where the game's code touches the hardware directly.
@@ -150,12 +149,6 @@ original. The Original preset goes back to 480 lines and the game's own filterin
 | Graphics | A graphics card with a Vulkan driver (preferred), or with OpenGL ES 3.1 and X11 or Xwayland |
 | Free space | 4.8 GB to import the disc image (the extracted game takes 3.7 GB), and about 2 GB for the source and the first build, 3 GB after the game module is rebuilt |
 | Tools and libraries | See [Dependencies](#dependencies), with a command for each Linux distribution |
-| Map files | Function names and data layouts of your copy of the game, in `private/maps/` |
-
-> [!WARNING]
-> **The map files are not included**, because they are derived from the game. `tools/sdk_symbols` produces a first symbol
-> map from your copy. The verified map and the layout files have to be made by hand.
-> [Running the game directly](docs/running.md#files-the-runner-reads) lists them and says where each format is described.
 
 ## Dependencies
 
@@ -204,8 +197,10 @@ sudo apt install cmake ninja-build clang libclang-rt-dev lld llvm pkg-config cur
 ```
 
 The commands for Arch Linux, Fedora 45, openSUSE Tumbleweed, Ubuntu 26.04 and 24.04 and Debian 13 were each tried on a
-clean system with a build and all tests. The others in the headings use the packages of Arch Linux or Ubuntu and were
-not tried. On another distribution, install the same things under the names used there.
+clean system with a build and all tests, before the last updates of Aurora. The others in the headings use the packages
+of Arch Linux or Ubuntu and were not tried. The checks on GitHub build the programs and run the tests on Ubuntu 26.04
+for every push to `main` and every pull request. On another distribution, install the same things under the names used
+there.
 
 ### What each one is for
 
@@ -223,7 +218,7 @@ not tried. On another distribution, install the same things under the names used
 | fmt 11 or newer | The build downloads it |
 | llvm | No [profile of your own play](docs/building.md#game-modules) |
 | The runtime library of clang (`compiler-rt`, `libclang-rt-dev`) | The [tests](docs/building.md#tests) and a profile cannot be built |
-| capstone and Pillow for Python | Some analysis scripts in `tools/` do not run |
+| capstone, Pillow and zstandard for Python (`tools/requirements.txt`) | Some analysis scripts in `tools/` do not run |
 
 The Vulkan driver for AMD and Intel cards is `mesa-vulkan-drivers` on Debian, Ubuntu, Mint and Fedora, `vulkan-radeon`
 or `vulkan-intel` on Arch Linux, and `libvulkan_radeon` or `libvulkan_intel` on openSUSE. NVIDIA's own driver contains
@@ -234,13 +229,13 @@ The first build also downloads Dawn, Dear ImGui, RmlUi and Tracy into `build/`, 
 ## Quick start
 
 ```sh
-git clone <repository> alchemilla
+git clone https://github.com/paulorivera27/alchemilla-shsm-recomp.git alchemilla
 cd alchemilla
 scripts/get-submodules.sh               # downloads the third-party code
-mkdir -p private/maps                   # put your disc image in private/
+mkdir -p private
+cp /path/to/your/image.rvz private/     # your own disc image
 scripts/extract-disc.sh                 # extracts the disc image
 scripts/build-linux.sh                  # translates and compiles the game, then builds the runner and the launcher
-                                        # before the first start: put the map files in private/maps/
 build/linux-x86_64/launcher/alchemilla-launcher
 ```
 
@@ -270,7 +265,8 @@ and the format of the bindings file, is in [Controls](docs/controls.md).
 
 ## Known limits
 
-- Only the USA release is supported, and only Linux on x86-64.
+- Only the USA release is supported, and only Linux on x86-64. If there is more than one revision of that disc, only one
+  has been tried, and the import does not check it.
 - Real Wii Remotes cannot be used yet, and the motion sensors of a gamepad are not read.
 - Moving into another area can cause a short hitch.
 - With VSync on, some graphics drivers stop the game while its window is hidden.
@@ -306,8 +302,8 @@ Only Linux on x86-64 is supported.
 
 **Does it run without Vulkan?**
 It should. Alchemilla looks for Vulkan and OpenGL at each start, takes Vulkan when it reaches your graphics card and
-OpenGL otherwise, and the Display page offers what it found. OpenGL is new and has been tried on one AMD card only; Vulkan is what is played and
-tested. OpenGL draws through X11, which on Wayland means Xwayland.
+OpenGL otherwise, and the Display page offers what it found. OpenGL is new and has been tried on one AMD card only;
+Vulkan is what is played and tested. OpenGL draws through X11, which on Wayland means Xwayland.
 
 **It does not start, or runs slowly. What now?**
 [Troubleshooting](docs/troubleshooting.md) lists common problems, where the logs are and what a report needs.
@@ -336,8 +332,9 @@ tested. OpenGL draws through X11, which on Wayland means Xwayland.
 | `extern/RecompCore` | Submodule with the processor runtime |
 | `extern/aurora` | Submodule with the graphics library |
 | `patches/` | Changes to third-party code, applied when building |
+| `maps/` | Names, addresses and layouts the runner needs to find its way in the game |
 | `cmake/` | Libraries downloaded when the system has none |
-| `tools/` | Disc and executable readers, symbol map builder, analysis scripts |
+| `tools/` | Disc and executable readers, symbol map builder, analysis scripts; see [the list](tools/README.md) |
 | `scripts/` | Build, tests, disc extraction and the commit guard |
 | `tests/` | Unit tests on synthetic data |
 | `docs/` | Documentation |
@@ -349,8 +346,8 @@ game may be part of them.
 
 ## Use of AI tools
 
-Alchemilla is developed with the help of AI tools. They were used for code, tests, analysis and documentation. The
-author directs the work, tests the game by playing it and decides what goes in. Automated tests, and for some parts
+Alchemilla is developed with the help of AI tools. They were used for code, tests, analysis, documentation and the logo.
+The author directs the work, tests the game by playing it and decides what goes in. Automated tests, and for some parts
 comparisons with the game's own code, are used to check the results. [Reuse and provenance](REUSE.md) says how the
 clean-room parts were written.
 
@@ -360,9 +357,9 @@ Alchemilla is **not affiliated with or endorsed by Konami, Climax Studios or Nin
 owners.
 
 - Use only a copy of the game that you own. This project does not provide game files, keys or links to them.
-- **Do not share builds.** The compiled game module is derived from the game's code, and save states contain the game's
-  memory.
-- `scripts/legal-check.sh` refuses commits that contain game data. It is a safety net with limits, not a guarantee.
+- **Do not share the compiled game module, your `build/` folder or save states.** The module, which is in `build/`, is
+  made from the game's code, and save states contain the game's memory. The launcher and the runner contain neither.
+- `scripts/legal-check.sh` refuses commits that contain game data.
 
 ## Credits
 

@@ -21,7 +21,6 @@ With `XDG_STATE_HOME`, `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, the files are i
 | `nodtool` cannot be downloaded | Install it yourself and name it in `NODTOOL` |
 | CMake does not find a library | Install the packages under [Dependencies](../README.md#dependencies) |
 | "is not downloaded yet", a folder in `extern/` is empty, or "tomlc17 submodule is missing" | `scripts/get-submodules.sh` |
-| `lib/ModernGekko` is left over after an update | Nothing uses it any more; the folders `lib/` and `.git/modules/lib/` can be deleted (building a version from before the update needs them again) |
 | The first build takes too long | `MODULES=0 scripts/build-linux.sh` makes a slower game module in less time |
 
 ## The game does not start
@@ -31,7 +30,7 @@ The launcher lists what is missing instead of the Play button.
 | Message | What to do |
 |---|---|
 | "Alchemilla is not completely set up", "The game has not been built for this computer yet" | Run `scripts/build-linux.sh` |
-| "Some setup files are missing" | Put the named files in `private/maps/`; they are [not part of the disc or of this repository](running.md#files-the-runner-reads) |
+| "Some setup files are missing" | Get the named files in `maps/` back with `git checkout -- maps`. For another release of the game there are none |
 | "The game's files are missing" or "incomplete" | Select your disc image on the Play page, or remove the folder the message names |
 | "There is more than one game" | Keep one of the folders it names |
 | "The game is already running" | Close the other game, or the program that has the save folder open |
@@ -68,5 +67,5 @@ Say what you did, what happened and what you expected, and add:
 - the settings that differ from the defaults
 - the message the launcher shows, and the lines of `game.log` that start with `error:` or `stop reason`
 
-**Never attach** the whole `game.log`, disc images, extracted files, map files, save states, game modules, pictures or
+**Never attach** the whole `game.log`, disc images, extracted files, save states, game modules, pictures or
 sound of the game. They contain the game's own data; the log holds addresses and text of the game.

@@ -535,8 +535,8 @@ index 0000000..f7ab1f4
 +// different TLUT decode to different pixels, so the palette address/format/
 +// entries are part of the key. 63/Mfin adds `content_hash` (xxh3 of the actual
 +// source texels + TLUT): the live game reuses one guest texture-buffer address
-+// for different images across screens (stadium select overwrites the captain
-+// art) and streams movie frames through a single buffer, so identity alone would
++// for different images across screens (one screen overwrites the picture of the
++// last) and streams movie frames through a single buffer, so identity alone would
 +// bind the stale decode. Hashing the content makes a content change under an
 +// unchanged identity a distinct entry (Dolphin/Aurora texel-hash model). Static
 +// replay fixtures never rewrite an address, so the no-reconvert property holds.
@@ -842,8 +842,8 @@ index 0000000..f7ab1f4
 +  // state GXSetCopyClear would have written: begin_frame's pass-0 EFB clear
 +  // reads g_gxState.clearColor/clearDepth, and in gxcore mode the live gx
 +  // layer that normally maintains them is bypassed. Without this every frame
-+  // cleared to the default alpha=1 and e.g. the Strikers shadow-grab alpha
-+  // background inverted (glxSwap display-copy clears to {0,0,0,0}).
++  // cleared to the default alpha=1 and inverted the alpha background of a
++  // shadow copy after a display copy that clears to {0,0,0,0}.
 +  gx::g_gxState.clearColor = {
 +      static_cast<float>(cmd.clear_r) / 255.f,
 +      static_cast<float>(cmd.clear_g) / 255.f,

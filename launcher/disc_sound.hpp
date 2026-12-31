@@ -25,7 +25,7 @@ struct DiscSound {
  */
 DiscSound read_disc_sound(const std::filesystem::path& game, const std::filesystem::path& layout);
 
-/** read_disc_sound() for the game that was found, with the layout from the folder of the private maps. */
+/** read_disc_sound() for the game that was found, with the layout from the folder of the maps. */
 DiscSound read_disc_sound(const GamePaths& paths, const GameFiles& game);
 
 } // namespace launcher

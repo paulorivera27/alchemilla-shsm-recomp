@@ -97,7 +97,7 @@ std::vector<std::byte> read_disc_font(const fs::path& game, const fs::path& layo
 std::vector<std::byte> read_disc_font(const GamePaths& paths, const GameFiles& game) {
     if (!is_disc_id(game.disc_id))
         return {};
-    return read_disc_font(game.folder, paths.source / "private/maps" / (game.disc_id + ".font-layout"));
+    return read_disc_font(game.folder, paths.source / "maps" / (game.disc_id + ".font-layout"));
 }
 
 } // namespace launcher

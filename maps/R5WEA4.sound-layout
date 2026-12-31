@@ -1,0 +1,10 @@
+# Places of the menu sound; the format is described in launcher/disc_sound.hpp.
+file = files/data.arc
+block = 53305344
+packed = 3721850
+unpacked = 6541312
+samples = 2511168
+samples_size = 48064
+coefficients = 1779318
+sample_count = 84084
+rate = 22050

@@ -31,7 +31,7 @@ namespace {
 constexpr std::size_t kLinesShown = 6;
 constexpr std::string_view kWindowLine = "window size at the end: ";
 
-/** The endings of the maps the runner reads from private/maps. */
+/** The endings of the maps the runner reads from maps/. */
 constexpr std::string_view kMapKinds[] = {"map", "verified.map", "ax-layout", "gx-layout", "kpad-layout"};
 
 /** The extracted games below the source tree: folders that hold sys/main.dol. The script's hidden ones do not count. */
@@ -71,12 +71,12 @@ void check_derived_files(const GamePaths& paths, const std::string& disc_id, Gam
     std::string names;
     for (const std::string_view kind : kMapKinds) {
         const std::string name = disc_id + "." + std::string(kind);
-        if (disc_id.empty() || !fs::is_regular_file(paths.source / "private/maps" / name, ignored))
+        if (disc_id.empty() || !fs::is_regular_file(paths.source / "maps" / name, ignored))
             names += (names.empty() ? "" : ", ") + (disc_id.empty() ? "*" + name : name);
     }
     if (!names.empty())
         files.missing.push_back(
-            {"Some setup files are missing.", "See \"What you need\" in the README. Missing: " + names + "."});
+            {"Some setup files are missing.", "They belong in the folder maps. Missing: " + names + "."});
 }
 
 /** True when test holds for the /proc folder of one of the running processes. */
@@ -113,7 +113,7 @@ std::vector<std::string> known_discs(const GamePaths& paths) {
                 found.insert(id);
         }
     };
-    look(paths.source / "private/maps", [](const fs::path& file) -> std::string {
+    look(paths.source / "maps", [](const fs::path& file) -> std::string {
         const std::string name = file.filename().string();
         const std::size_t dot = std::min(name.find('.'), name.size());
         const std::string_view kind = std::string_view(name).substr(std::min(dot + 1, name.size()));
