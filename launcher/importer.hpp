@@ -33,6 +33,9 @@ class Importer {
     /** Checks the image and copies its files. Does nothing while an import is running. */
     void start(const std::string& image) { m_import.start(image); }
 
+    /** Prepares the game whose files are already there. */
+    void prepare() { m_import.prepare(); }
+
     void cancel() { m_import.cancel(); }
 
     ImportState state() const { return m_import.state(); }

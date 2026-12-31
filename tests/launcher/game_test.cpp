@@ -20,7 +20,8 @@ fs::path script(const fs::path& path, const std::string& body) {
 
 /** Each missing thing is named, and nothing is missing once all are there. */
 void test_files(const Scratch& scratch) {
-    const GamePaths paths{scratch / "source", scratch / "build", scratch / "build/runner"};
+    const GamePaths paths{
+        scratch / "source", scratch / "source/private", scratch / "build", scratch / "build/runner", {}};
     check(find_game(paths).missing.size() == 4, "neither runner nor game, nor module, nor maps");
     script(paths.runner, "exit 0\n");
     const fs::path game = paths.source / "private/extracted/AB1C23";

@@ -84,8 +84,7 @@ void Importer::image_chosen(const SDL_Event& event) {
     if (event.user.code != 0) {
         std::fprintf(stderr, "the file window could not be opened: %s\n", text->c_str());
         m_pages.ask("The file window could not be opened",
-                    "Put your disc image in the folder " + (m_paths.source / "private").string() +
-                        ", then choose Check again.",
+                    "Put your disc image in the folder " + m_paths.data.string() + ", then choose Check again.",
                     {{"Close", {}}});
     } else if (!text->empty()) {
         m_host.import_disc(*text);

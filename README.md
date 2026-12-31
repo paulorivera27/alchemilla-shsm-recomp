@@ -19,7 +19,8 @@ An unofficial SHSM (Wii) recompilation for Linux. Requires your own copy of the 
 
 **Alchemilla runs *Silent Hill: Shattered Memories* (Wii) as a native Linux program.** It is a static recompilation: the
 game's PowerPC code is translated to C ahead of time, compiled for your processor, and linked with native replacements
-for the console's system libraries. You build it on your own computer from your own disc.
+for the console's system libraries. You download one file, select the image of your own disc, and the launcher makes the
+game from it on your computer.
 
 Alchemilla is a **Linux-first project**: it is developed and tested on Linux, and Linux is the only system it supports
 today.
@@ -37,6 +38,7 @@ today.
 - [What you need](#what-you-need)
 - [Dependencies](#dependencies)
 - [Quick start](#quick-start)
+- [Building from source](#building-from-source)
 - [Controls](#controls)
 - [Known limits](#known-limits)
 - [FAQ](#faq)
@@ -145,14 +147,19 @@ original. The Original preset goes back to 480 lines and the game's own filterin
 | | |
 |---|---|
 | Game | Your own dump of the USA release (`.rvz`, `.wia`, `.iso`, `.wbfs`, `.ciso`, `.gcz` or `.nfs`) |
-| System | Linux on x86-64 |
+| System | Linux on x86-64 with glibc 2.38 or newer: Ubuntu 24.04, Debian 13, Fedora 39, Linux Mint 22, or newer, or a current Arch Linux or openSUSE Tumbleweed |
+| Processor | One with SSE4.2 (x86-64-v2), which nearly every one since 2009 has |
 | Graphics | A graphics card with a Vulkan driver (preferred), or with OpenGL ES 3.1 and X11 or Xwayland |
-| Free space | 4.8 GB to import the disc image (the extracted game takes 3.7 GB), and about 2 GB for the source and the first build, 3 GB after the game module is rebuilt |
-| Tools and libraries | See [Dependencies](#dependencies), with a command for each Linux distribution |
+| For the first import | An internet connection, and `curl` or `wget`, which most systems have: the launcher downloads `nodtool`, which reads disc images |
+| Free space | 4.8 GB to import the disc image (the extracted game takes 3.7 GB) and 1 GB to prepare it |
+
+To build from source you also need the [dependencies](#dependencies) and about 2 GB more, 3 GB after the game module is
+rebuilt.
 
 ## Dependencies
 
-Install what the build needs with the command for your distribution:
+Only for [building from source](#building-from-source); the download brings its compiler and libraries with it. Install what the build
+needs with the command for your distribution:
 
 **Arch Linux, Manjaro, EndeavourOS**
 
@@ -228,6 +235,20 @@ The first build also downloads Dawn, Dear ImGui, RmlUi and Tracy into `build/`, 
 
 ## Quick start
 
+1. Download `Alchemilla-x86_64.AppImage` from the
+   [releases](https://github.com/paulorivera27/alchemilla-shsm-recomp/releases).
+2. Make it executable: in the file's properties, or with `chmod +x Alchemilla-x86_64.AppImage`.
+3. Open it and select your disc image. The first time, the launcher downloads `nodtool`, which reads disc images.
+4. Wait while the launcher copies the game's files and prepares the game for your computer. This happens once, and
+   again after an update that changes how the game is made. It takes about 9 minutes on a fast processor with
+   16 threads, and longer on others.
+5. Press Play.
+
+The game's files and the prepared game are kept in `~/.local/share/Alchemilla/game`. Your disc image is only read; you
+can move it away afterwards.
+
+## Building from source
+
 ```sh
 git clone https://github.com/paulorivera27/alchemilla-shsm-recomp.git alchemilla
 cd alchemilla
@@ -285,14 +306,15 @@ No. The game's source code is not reconstructed. The translated code is made for
 **Where do I get the game?**
 From a disc you own. This project does not provide the game or links to it.
 
-**Why do I have to build it myself?**
-The compiled game module contains the game's code, so it cannot be shared. Your computer makes it from your disc.
+**Why does the first start take so long?**
+The compiled game contains the game's code, so it cannot be shared. The download contains a compiler, and your computer
+makes the game from your disc with it, once.
 
 **Which release of the game works?**
 Only the USA release.
 
 **Where are my saves and settings?**
-Saves are in `~/.local/share/Alchemilla` and settings in `~/.config/Alchemilla`. A new build leaves both alone.
+Saves are in `~/.local/share/Alchemilla` and settings in `~/.config/Alchemilla`. A new version leaves both alone.
 
 **Can I use texture packs?**
 Yes, PNG and DDS packs with the file names Dolphin uses. [Launcher](docs/launcher.md) says where they go.
@@ -334,6 +356,8 @@ Vulkan is what is played and tested. OpenGL draws through X11, which on Wayland 
 | `patches/` | Changes to third-party code, applied when building |
 | `maps/` | Names, addresses and layouts the runner needs to find its way in the game |
 | `cmake/` | Libraries downloaded when the system has none |
+| `module/` | C headers for preparing the game without a system compiler |
+| `licences/` | Licence texts of downloaded parts that the release contains |
 | `tools/` | Disc and executable readers, symbol map builder, analysis scripts; see [the list](tools/README.md) |
 | `scripts/` | Build, tests, disc extraction and the commit guard |
 | `tests/` | Unit tests on synthetic data |

@@ -5,12 +5,22 @@
 | File | Contents |
 |---|---|
 | `~/.local/state/Alchemilla/game.log` | Output of the last game started from the launcher; `game.log.previous` is the one before |
-| `~/.local/state/Alchemilla/disc.log` | Output of the last disc import |
+| `~/.local/state/Alchemilla/disc.log` | Output of the last disc import or preparation of the game |
 | `~/.config/Alchemilla/settings.ini` | The settings of the menu |
 | `~/.config/Alchemilla/input.ini` | The controls |
 | `~/.local/share/Alchemilla/` | Save storage (`nand`), save states (`states`), copies of the save (`backups`) and texture packs (`textures`) |
 
 With `XDG_STATE_HOME`, `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, the files are in the folder `Alchemilla` there.
+
+## The download
+
+| Problem | What to do |
+|---|---|
+| The file does not open, or a message names FUSE | Start it with `./Alchemilla-x86_64.AppImage --appimage-extract-and-run` |
+| "version `GLIBC_2.38' not found" | The system is too old for the download; see [What you need](../README.md#what-you-need) |
+| "The tool that reads disc images is not available" | Connect to the internet for the first import; `curl` or `wget` must be installed |
+| "The game could not be prepared for this computer" | The Play page and `disc.log` show the reason. Close other programs when memory ran out, then choose "Prepare the game" |
+| "The game has not been prepared for this computer yet", although it was | The processor or the version changed; choose "Prepare the game" |
 
 ## The build
 

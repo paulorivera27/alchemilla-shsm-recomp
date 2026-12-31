@@ -23,6 +23,7 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 OUT=build/linux-$(uname -m)
+unset ALCHEMILLA_DATA
 MARCH=${MARCH:-native}
 TOOLCHAIN=${TOOLCHAIN:-clang}
 export CC=${CC:-clang} CXX=${CXX:-clang++}

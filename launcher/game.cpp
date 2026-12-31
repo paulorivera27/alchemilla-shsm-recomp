@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game.hpp"
 
+#include "app_paths.h"
 extern "C" {
 #include "module_path.h"
 }
@@ -17,6 +18,7 @@ extern "C" {
 #include <iterator>
 #include <set>
 #include <spawn.h>
+#include <sstream>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <system_error>
@@ -28,18 +30,22 @@ namespace launcher {
 
 namespace {
 
+/** How the kernel's names of instruction sets begin. */
+constexpr std::string_view kInstructionSets[] = {"sse", "ssse",  "avx", "fma",    "f16c",   "bmi",
+                                                 "abm", "movbe", "aes", "vaes",   "pclmul", "vpclmul",
+                                                 "sha", "gfni",  "adx", "popcnt", "xop",    "tbm"};
+
 constexpr std::size_t kLinesShown = 6;
 constexpr std::string_view kWindowLine = "window size at the end: ";
 
 /** The endings of the maps the runner reads from maps/. */
 constexpr std::string_view kMapKinds[] = {"map", "verified.map", "ax-layout", "gx-layout", "kpad-layout"};
 
-/** The extracted games below the source tree: folders that hold sys/main.dol. The script's hidden ones do not count. */
-std::vector<fs::path> extracted_games(const fs::path& source) {
+/** The extracted games below the data folder: folders that hold sys/main.dol. The script's hidden ones do not count. */
+std::vector<fs::path> extracted_games(const fs::path& data) {
     std::vector<fs::path> games;
     std::error_code error;
-    for (fs::directory_iterator at(source / "private/extracted", error), end; !error && at != end;
-         at.increment(error)) {
+    for (fs::directory_iterator at(data / "extracted", error), end; !error && at != end; at.increment(error)) {
         std::error_code ignored;
         if (!at->path().filename().string().starts_with('.') &&
             fs::is_regular_file(at->path() / "sys/main.dol", ignored))
@@ -65,9 +71,12 @@ void check_derived_files(const GamePaths& paths, const std::string& disc_id, Gam
     if (disc_id.empty() ||
         module_default_path(paths.build.c_str(), paths.source.c_str(), disc_id.c_str(), module, sizeof(module)) ==
             MODULE_NONE ||
-        !fs::is_regular_file(module, ignored))
-        files.missing.push_back(
-            {"The game has not been built for this computer yet.", "Follow \"Quick start\" in the README."});
+        !fs::is_regular_file(module, ignored) || !is_current_module(paths, files.folder, module)) {
+        files.needs_preparing = !paths.tools.empty();
+        files.missing.push_back({"The game has not been prepared for this computer yet.",
+                                 files.needs_preparing ? "This is done once and takes several minutes."
+                                                       : "Follow \"Building from source\" in the README."});
+    }
     std::string names;
     for (const std::string_view kind : kMapKinds) {
         const std::string name = disc_id + "." + std::string(kind);
@@ -96,7 +105,68 @@ bool is_progress(const std::string& line) {
            line.starts_with("[aurora] aurora::gfx: packet peak: ");
 }
 
+/** The value of the line key=value in a file; empty when there is none. */
+std::string value_in(const fs::path& file, std::string_view key) {
+    std::ifstream in(file);
+    for (std::string line; std::getline(in, line);)
+        if (line.size() > key.size() && line.starts_with(key) && line[key.size()] == '=')
+            return line.substr(key.size() + 1);
+    return {};
+}
+
+/** What the kernel says of the first processor under key; empty when it says nothing. */
+std::string processor(std::string_view key) {
+    std::ifstream in("/proc/cpuinfo");
+    for (std::string line; std::getline(in, line);) {
+        const std::size_t colon = line.find(':');
+        if (line.starts_with(key) && colon != std::string::npos)
+            return line.substr(std::min(line.find_first_not_of(' ', colon + 1), line.size()));
+    }
+    return {};
+}
+
+/** The instruction sets of the processor that a compiler can use; scripts/prepare-game.sh picks the same. */
+std::string instruction_sets() {
+    std::istringstream names(processor("flags"));
+    std::string sets;
+    for (std::string name; names >> name;)
+        if (std::any_of(std::begin(kInstructionSets), std::end(kInstructionSets),
+                        [&name](std::string_view start) { return name.starts_with(start); }))
+            sets += name + " ";
+    return sets;
+}
+
+/** True when both files can be read and have the same content. */
+bool same_content(const fs::path& one, const fs::path& other) {
+    std::error_code error;
+    if (fs::file_size(one, error) != fs::file_size(other, error) || error)
+        return false;
+    std::ifstream a(one, std::ios::binary);
+    std::ifstream b(other, std::ios::binary);
+    return a && b && std::equal(std::istreambuf_iterator<char>(a), {}, std::istreambuf_iterator<char>(b), {});
+}
+
 } // namespace
+
+GamePaths own_paths() {
+    const AppPaths& own = *app_paths();
+    const fs::path programs = own.programs;
+    return {own.resources, own.data, own.build,
+            own.packaged ? programs / "alchemilla-native" : fs::path(own.build) / "native/alchemilla-native",
+            own.packaged ? programs : fs::path()};
+}
+
+bool is_current_module(const GamePaths& paths, const fs::path& game, const fs::path& module) {
+    if (paths.tools.empty())
+        return true;
+    std::string version;
+    std::ifstream in(paths.source / "packaged");
+    std::getline(in, version);
+    const fs::path manifest = module.parent_path() / "manifest.txt";
+    return value_in(manifest, "version") == version && value_in(manifest, "cpu") == processor("model name") &&
+           value_in(manifest, "features") == instruction_sets() &&
+           (game.empty() || same_content(game / "sys/main.dol", module.parent_path() / "main.dol"));
+}
 
 bool is_disc_id(std::string_view text) {
     return text.size() == 6 && std::all_of(text.begin(), text.end(),
@@ -131,8 +201,10 @@ std::vector<std::string> known_discs(const GamePaths& paths) {
 GameFiles find_game(const GamePaths& paths) {
     GameFiles files;
     if (access(paths.runner.c_str(), X_OK) != 0)
-        files.missing.push_back({"Alchemilla is not completely set up.", "Follow \"Quick start\" in the README."});
-    const std::vector<fs::path> games = extracted_games(paths.source);
+        files.missing.push_back(
+            {"Alchemilla is not completely set up.",
+             paths.tools.empty() ? "Follow \"Building from source\" in the README." : "Download it again."});
+    const std::vector<fs::path> games = extracted_games(paths.data);
     if (games.empty()) {
         files.needs_disc = true;
         files.missing.push_back({"The game's files are missing.", "Select the image of your own disc."});
@@ -141,7 +213,8 @@ GameFiles find_game(const GamePaths& paths) {
         for (const fs::path& game : games)
             names += (names.empty() ? "" : ", ") + game.filename().string();
         files.missing.push_back(
-            {"There is more than one game.", "Keep only one of these folders in private/extracted: " + names + "."});
+            {"There is more than one game.",
+             "Keep only one of these folders in " + (paths.data / "extracted").string() + ": " + names + "."});
     } else {
         files.folder = games.front();
         files.disc_id = read_disc_id(files.folder);
@@ -152,11 +225,12 @@ GameFiles find_game(const GamePaths& paths) {
         if (files.needs_disc)
             files.missing.push_back({"The game's files are incomplete.", "Select the image of your own disc again."});
         else if (!complete)
-            files.missing.push_back({"The game's files are incomplete.", "Delete the folder private/extracted/" + name +
+            files.missing.push_back({"The game's files are incomplete.", "Delete the folder " + games.front().string() +
                                                                              ", then select your disc image again."});
     }
     if (!files.disc_id.empty()) {
         check_derived_files(paths, files.disc_id, files);
+        files.needs_preparing = files.needs_preparing && !files.needs_disc;
         return files;
     }
     const std::vector<std::string> known = known_discs(paths);
@@ -167,6 +241,7 @@ GameFiles find_game(const GamePaths& paths) {
     });
     if (!one_is_complete)
         check_derived_files(paths, known.size() == 1 ? known.front() : std::string{}, files);
+    files.needs_preparing = false;
     return files;
 }
 

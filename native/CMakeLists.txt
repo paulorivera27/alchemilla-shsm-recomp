@@ -13,6 +13,7 @@ set_property(SOURCE ${ALCHEMILLA_OWN_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -W
 
 add_executable(alchemilla-native
   ai.c
+  app_paths.c
   audio.c
   audio_sink.c
   boot.c
@@ -174,6 +175,10 @@ alchemilla_add_test(rvlax-glue CORE rvlax/glue_test.c rvlax.c rvlax_dsp.c rvlax_
 alchemilla_add_test(sink audio/sink_test.c audio_sink.c)
 alchemilla_add_test(fanout CORE audio/fanout_test.c)
 alchemilla_add_test(module-path module_path/module_path_test.c module_path.c)
+alchemilla_add_test(app-paths app_paths/app_paths_test.c app_paths.c)
+target_compile_definitions(alchemilla-app-paths-test PRIVATE
+  ALCHEMILLA_SOURCE_DIR="/source"
+  ALCHEMILLA_BUILD_DIR="/build")
 alchemilla_add_test(pace pace/pace_test.c pace.c)
 alchemilla_add_test(picture picture/picture_test.c picture.c)
 alchemilla_add_test(player-options player_options/player_options_test.c player_options.c)

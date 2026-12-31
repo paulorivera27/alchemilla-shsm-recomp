@@ -18,7 +18,7 @@ namespace launcher {
 /** The endings of the disc images that can be read, without the dot. */
 inline constexpr std::string_view kImageKinds[] = {"rvz", "wia", "iso", "wbfs", "ciso", "gcz", "nfs"};
 
-/** The first disc image in the private folder of the source tree, in the order of kImageKinds; empty when none. */
+/** The first disc image in the data folder, in the order of kImageKinds; empty when none. */
 std::filesystem::path find_image(const GamePaths& paths);
 
 /** Why the disc with this ID is not the one this computer has a compiled game or maps for; empty when it is. */
@@ -27,9 +27,12 @@ std::string disc_problem(const std::string& disc_id, const std::vector<std::stri
 /** The bytes of all files named by a disc's file table (sys/fst.bin); 0 when it cannot be read. */
 std::uintmax_t listed_bytes(const std::filesystem::path& table);
 
-enum class ImportStep { Idle, Checking, Copying, Done, Cancelled, Failed };
+enum class ImportStep { Idle, Checking, Copying, Preparing, Done, Cancelled, Failed };
 
-/** How far an import is. message and log_lines say why it failed. total is 0 until it is known. */
+/**
+ * How far an import is. message and log_lines say why it failed. copied and total are bytes while copying and files
+ * while preparing; total is 0 until it is known.
+ */
 struct ImportState {
     ImportStep step = ImportStep::Idle;
     std::string message;
@@ -37,10 +40,15 @@ struct ImportState {
     std::uintmax_t copied = 0;
     std::uintmax_t total = 0;
 
-    bool running() const { return step == ImportStep::Checking || step == ImportStep::Copying; }
+    bool running() const {
+        return step == ImportStep::Checking || step == ImportStep::Copying || step == ImportStep::Preparing;
+    }
 };
 
-/** Copies the game's files out of a disc image with scripts/extract-disc.sh, on a thread of its own. */
+/**
+ * Copies the game's files out of a disc image with scripts/extract-disc.sh and, in a package, prepares the game from
+ * them with scripts/prepare-game.sh, on a thread of its own.
+ */
 class DiscImport {
   public:
     /** log receives the script's output; changed is called from the import's thread after each step and progress. */
@@ -53,6 +61,9 @@ class DiscImport {
     /** Checks the image and copies its files. Does nothing while an import is running. */
     void start(const std::filesystem::path& image);
 
+    /** Prepares the game whose files are already there. Does nothing while an import is running. */
+    void prepare();
+
     /** Stops the running import; the script removes what it had copied. */
     void cancel() { m_cancelled = true; }
 
@@ -61,11 +72,15 @@ class DiscImport {
     const std::filesystem::path& log() const { return m_log; }
 
   private:
+    void begin(std::function<void()> work);
+    bool copy(const std::filesystem::path& image);
     void run(const std::filesystem::path& image);
+    void run_preparing();
     void set(ImportState state);
     void fail(std::string message, bool with_log);
-    int run_script(const std::vector<std::string>& arguments, const std::function<bool(int)>& poll);
+    int run_script(const char* script, const std::vector<std::string>& arguments, const std::function<bool(int)>& poll);
     void measure(const std::filesystem::path& stage);
+    void count(const std::filesystem::path& work);
 
     GamePaths m_paths;
     std::filesystem::path m_log;

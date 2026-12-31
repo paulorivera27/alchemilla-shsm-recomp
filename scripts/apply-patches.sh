@@ -5,10 +5,12 @@
 # Safe to re-run: the files a series touches are compared with HEAD plus each leading part of the series (built in a
 # scratch index), and only the patches after the longest matching part are applied. Files that match no part of the
 # series stop the build with their names.
+# The source archive of a release, which has the file version, contains the patched code already.
 # Nothing here is committed to the submodules; .gitmodules sets ignore = dirty so git status stays clean.
 # Drop a patch once the fix is merged upstream and the submodule is bumped past it.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+[ ! -f "$ROOT/version" ] || exit 0
 
 # series_matches repo count files patch...: true when the files equal HEAD with the first count patches applied.
 series_matches() {

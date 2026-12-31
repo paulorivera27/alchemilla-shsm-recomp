@@ -26,7 +26,9 @@ Three parts work together at run time:
 | Runner | `native/` | Provides the console's memory, time and system libraries, and runs the module |
 | Launcher | `launcher/` | Settings, disc import and save states; starts the runner |
 
-The game module is derived from the game. Nothing in `build/` is part of the repository.
+The game module is derived from the game. Nothing in `build/` is part of the repository, and the
+[download](building.md#the-download) contains no module: its launcher makes one from the player's disc.
+`native/app_paths.c` decides whether the programs use a package or the source tree.
 
 ## The game module
 

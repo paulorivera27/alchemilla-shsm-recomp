@@ -336,18 +336,25 @@ std::string Pages::missing_page(const GameFiles& files) {
             text += button("import", "Use " + image.substr(image.rfind('/') + 1), "", image);
         text += button("select-disc", "Select disc image");
     }
+    if (files.needs_preparing)
+        text += button("prepare", "Prepare the game");
     return text + button("check", "Check again");
 }
 
-/** The page shown while the game's files are copied from the disc image. */
+/** The page shown while the game's files are copied from the disc image and the game is prepared. */
 std::string Pages::import_page() const {
-    const bool copying = m_import.step == ImportStep::Copying;
-    return std::string("<div class=\"card\"><h3>") +
-           (copying ? "Copying the game's files" : "Checking the disc image") + "</h3>" +
-           (copying ? "<div class=\"bar wide\"><div class=\"fill\" id=\"import-fill\"></div></div>"
-                      "<p class=\"soft\" id=\"import-text\"></p>"
-                    : "<p class=\"soft\">The first time, a small tool that reads disc images is downloaded.</p>") +
-           "</div>" + button("cancel-import", "Cancel");
+    const std::string bar = "<div class=\"bar wide\"><div class=\"fill\" id=\"import-fill\"></div></div>"
+                            "<p class=\"soft\" id=\"import-text\"></p>";
+    std::string text = "<div class=\"card\"><h3>";
+    if (m_import.step == ImportStep::Copying)
+        text += "Copying the game's files</h3>" + bar;
+    else if (m_import.step == ImportStep::Preparing)
+        text += "Preparing the game for your computer</h3>" + bar +
+                "<p class=\"soft\">This is done once and takes several minutes. Your computer is busy until then.</p>";
+    else
+        text += "Checking the disc image</h3><p class=\"soft\">The first time, a small tool that reads disc images is "
+                "downloaded.</p>";
+    return text + "</div>" + button("cancel-import", "Cancel");
 }
 
 void Pages::update_import() {
@@ -358,8 +365,12 @@ void Pages::update_import() {
     const double part =
         m_import.total == 0 ? 0.0 : static_cast<double>(m_import.copied) / static_cast<double>(m_import.total);
     fill->SetProperty("width", std::to_string(part * 100.0) + "%");
-    text->SetInnerRML(m_import.total == 0 ? std::string("Starting")
-                                          : size_text(m_import.copied) + " of " + size_text(m_import.total));
+    if (m_import.total == 0)
+        text->SetInnerRML("Starting");
+    else if (m_import.step == ImportStep::Preparing)
+        text->SetInnerRML(std::to_string(static_cast<int>(part * 100.0)) + "%");
+    else
+        text->SetInnerRML(size_text(m_import.copied) + " of " + size_text(m_import.total));
 }
 
 void Pages::show_import() {
@@ -374,9 +385,9 @@ void Pages::show_import() {
                 focus(items(kTabs)[m_page]);
         }
         if (m_import.step == ImportStep::Done)
-            notify("The game's files were copied.");
+            notify(m_host.game_files().missing.empty() ? "The game is ready." : "The game's files were copied.");
         else if (m_import.step == ImportStep::Cancelled)
-            notify("Nothing was copied.");
+            notify("Cancelled.");
     } else if (m_page == kPlayPage) {
         update_import();
     }
@@ -573,6 +584,8 @@ void Pages::activate(Rml::Element* item) {
         m_host.select_disc();
     } else if (action == "import") {
         m_host.import_disc(argument);
+    } else if (action == "prepare") {
+        m_host.prepare_game();
     } else if (action == "cancel-import") {
         m_host.cancel_import();
     } else if (action == "open-textures") {

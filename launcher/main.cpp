@@ -89,6 +89,10 @@ class Launcher : public PageHost {
     std::string found_image() override { return find_image(m_paths).string(); }
     void select_disc() override { m_importer.select_disc(m_window); }
     void import_disc(const std::string& image) override;
+    void prepare_game() override {
+        if (!refuse_while_running())
+            m_importer.prepare();
+    }
     void cancel_import() override { m_importer.cancel(); }
     ImportState import_state() override { return m_importer.state(); }
     void quit() override { m_quit = true; }
@@ -398,7 +402,8 @@ int Launcher::run(const std::filesystem::path& cache) {
     config.appName = "Alchemilla";
     config.userPath = cache_text.c_str();
     config.cachePath = cache_text.c_str();
-    config.resourcesPath = ALCHEMILLA_SOURCE_DIR "/launcher/ui/";
+    const std::string pages = (m_paths.source / "launcher/ui/").string();
+    config.resourcesPath = pages.c_str();
     config.allowCpuAdapter = true;
     config.enableRmlUi = true;
     config.windowPosX = -1;
@@ -459,7 +464,7 @@ bool take_lock(const std::filesystem::path& file) {
  * when the player chose it on the Saves page.
  */
 int main(int argc, char** argv) {
-    GamePaths paths{ALCHEMILLA_SOURCE_DIR, ALCHEMILLA_BUILD_DIR, ALCHEMILLA_BUILD_DIR "/native/alchemilla-native"};
+    GamePaths paths = own_paths();
     bool window = false;
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--window") == 0) {

@@ -54,6 +54,8 @@ class PageHost {
     /** Lets the player choose a disc image and imports it. */
     virtual void select_disc() = 0;
     virtual void import_disc(const std::string& image) = 0;
+    /** Makes the compiled game from files that are already there. */
+    virtual void prepare_game() = 0;
     virtual void cancel_import() = 0;
     virtual ImportState import_state() = 0;
     virtual void quit() = 0;

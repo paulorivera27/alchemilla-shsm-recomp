@@ -29,8 +29,13 @@ another build of the runner.
   the region this computer has maps or a compiled game for, that 4.8 GB are free, and then copies the files with
   `scripts/extract-disc.sh`, which downloads `nodtool` the first time. A cancelled or failed copy is removed and leaves
   earlier files as they were. The script's output is in `$XDG_STATE_HOME/Alchemilla/disc.log`. The
-  revision of the disc is not checked, and without any maps or compiled game any disc is taken. The compiled game is
-  built from the files with `scripts/build-linux.sh`.
+  revision of the disc is not checked, and without any maps or compiled game any disc is taken. In a source tree the
+  compiled game is built from the files with `scripts/build-linux.sh`.
+- **Preparing the game:** the download goes on after the copy and makes the game module with the compiler it contains
+  (`scripts/prepare-game.sh`), with one compiler for each processor thread and 700 MB of free memory. When this was
+  cancelled or failed, or after a change of the processor or of the parts that make the module, the Play page offers
+  "Prepare the game". The download keeps the game's files, the module and the first disc image it offers in
+  `$XDG_DATA_HOME/Alchemilla/game` in place of `private/` and `build/`.
 - **Letters and sound of your own game:** with `<disc ID>.font-layout` and `<disc ID>.sound-layout` in `maps/`,
   the pages show the letters of your extracted game, and the end of an import plays one of its sounds while frost grows
   over the window and the texts change to those letters. Both are read into memory at each start; nothing of them is

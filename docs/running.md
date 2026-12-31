@@ -42,7 +42,8 @@ Without `ALCHEMILLA_INPUT` the bindings file is read from, and on the first star
 ## Files the runner reads
 
 Without options the runner takes these. `<disc ID>` is the game's disc ID. The files in `maps/` are part of this
-repository and fit the USA release.
+repository and fit the USA release. In the download, `private/` and `build/` stand for `~/.local/share/Alchemilla/game`
+and `build` in it.
 
 | File | Default | Option | Notes |
 |---|---|---|---|

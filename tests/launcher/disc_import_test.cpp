@@ -43,7 +43,7 @@ void test_problem() {
 
 /** Images are found by their ending, in the order of the kinds. */
 void test_find(const Scratch& scratch) {
-    const GamePaths paths{scratch / "images", {}, {}};
+    const GamePaths paths{scratch / "images", scratch / "images/private", {}, {}, {}};
     check(find_image(paths).empty(), "no folder");
     put(paths.source / "private/notes.txt", "x");
     check(find_image(paths).empty(), "no image");
@@ -54,7 +54,7 @@ void test_find(const Scratch& scratch) {
 
 /** A source tree with the real script and a stand-in for nodtool that knows the images good, bad, slow and far. */
 GamePaths tree(const Scratch& scratch) {
-    const GamePaths paths{scratch / "tree", scratch / "tree/build", {}};
+    const GamePaths paths{scratch / "tree", scratch / "tree/private", scratch / "tree/build", {}, {}};
     fs::create_directories(paths.source / "scripts");
     fs::copy_file(ALCHEMILLA_SOURCE_DIR "/scripts/extract-disc.sh", paths.source / "scripts/extract-disc.sh");
     put(paths.source / "maps/AB1E23.map", "x");
@@ -68,7 +68,7 @@ GamePaths tree(const Scratch& scratch) {
                              "info*) echo 'Game ID: AB1E23' ;;\n"
                              "extract*bad*) mkdir -p \"$4/files\"; echo 'error: broken block' >&2; exit 1 ;;\n"
                              "extract*) mkdir -p \"$4/sys\" \"$4/files\"; cp \"$TABLE\" \"$4/sys/fst.bin\"\n"
-                             "  echo hello >\"$4/files/one\"\n"
+                             "  printf AB1E23 >\"$4/sys/boot.bin\"; echo hello >\"$4/files/one\"\n"
                              "  case \"$3\" in *slow*) sleep 30 ;; *) sleep 1 ;; esac\n"
                              "  echo x >\"$4/sys/main.dol\" ;;\n"
                              "esac\n");
@@ -99,6 +99,61 @@ bool only(const fs::path& game) {
     for (const fs::directory_entry& entry : fs::directory_iterator(game.parent_path()))
         count += entry.path().filename().string().find(".AB1E23.") == 0 ? 1 : 0;
     return count == 0;
+}
+
+/** In a package an import goes on until the game is prepared; preparing can fail, be cancelled and be started again. */
+void test_preparing(const Scratch& scratch) {
+    GamePaths paths = tree(scratch);
+    paths.tools = scratch / "tree/bin";
+    fs::create_directories(paths.tools);
+    fs::copy_file(scratch / "nodtool", paths.tools / "nodtool");
+    for (const char* kind : {"verified.map", "ax-layout", "gx-layout", "kpad-layout"})
+        put(paths.source / "maps" / (std::string("AB1E23.") + kind), "x");
+    put(paths.source / "packaged", "one\n");
+    const fs::path script = paths.source / "scripts/prepare-game.sh";
+    put(script, "#!/bin/sh\n"
+                "W=$2/modules-o3/AB1E23/.prepare.$$; mkdir -p \"$W/objects\"; echo 4 >\"$W/total\"; echo x "
+                ">\"$W/objects/a.o\"\n"
+                "case $(cat \"$2/mode\") in slow) sleep 30 ;; bad) echo 'error: no compiler' >&2; exit 1 ;; esac\n"
+                "M=$2/modules-o3/AB1E23/key; mkdir -p \"$M\"; echo x >\"$M/m.so\"\n"
+                "{ echo \"version=$(cat \"${0%/*}/../packaged\")\"\n"
+                "  echo \"cpu=$(sed -n 's/^model name[^:]*: *//p' /proc/cpuinfo | head -n 1)\"\n"
+                "  eval \"$(grep -E '^(SETS|FEATURES)=' " ALCHEMILLA_SOURCE_DIR "/scripts/prepare-game.sh)\"\n"
+                "  echo \"features=$FEATURES\"; } >\"$M/manifest.txt\"\n"
+                "cp \"$1/sys/main.dol\" \"$M/main.dol\"\n"
+                "echo \"$M/m.so\" >\"$2/modules-o3/AB1E23/active-module.txt\"\n");
+    fs::permissions(script, fs::perms::owner_all);
+    put(paths.runner = paths.tools / "runner", "x");
+    fs::permissions(paths.runner, fs::perms::owner_all);
+    const auto mode = [&](const char* name) { put(paths.build / "mode", name); };
+
+    DiscImport import(paths, scratch / "state/disc.log", [] {});
+    mode("bad");
+    import.start(scratch / "in put/good.iso");
+    check(wait_for(import, ended) && import.state().step == ImportStep::Failed, "preparing fails");
+    check(import.state().log_lines == std::vector<std::string>{"error: no compiler"}, "with the reason");
+    check(find_game(paths).needs_preparing && !find_game(paths).needs_disc, "the copied files stay");
+    mode("slow");
+    import.prepare();
+    check(wait_for(import, [](const ImportState& state) { return state.copied == 1 && state.total == 4; }),
+          "files done");
+    import.cancel();
+    check(wait_for(import, ended) && import.state().step == ImportStep::Cancelled, "cancelled");
+    mode("good");
+    import.prepare();
+    check(wait_for(import, ended) && import.state().step == ImportStep::Done, "prepared");
+    check(find_game(paths).missing.empty(), "nothing is missing");
+    import.prepare();
+    check(wait_for(import, ended) && import.state().step == ImportStep::Done, "nothing to do");
+    const fs::path program = find_game(paths).folder / "sys/main.dol";
+    const std::string bytes = get(program);
+    put(program, bytes + "2");
+    check(find_game(paths).needs_preparing, "another edition of the game is prepared again");
+    put(program, bytes);
+    put(paths.source / "packaged", "two\n");
+    check(find_game(paths).needs_preparing, "another version prepares the game again");
+    paths.tools.clear();
+    check(find_game(paths).missing.empty(), "a source tree takes any module");
 }
 
 /** Good, wrong, broken and cancelled imports, and what each leaves on the disk. */
@@ -163,5 +218,6 @@ int main() {
     test_problem();
     test_find(scratch);
     test_import(scratch);
+    test_preparing(Scratch());
     return test_finish("launcher disc import: ok");
 }

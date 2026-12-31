@@ -30,6 +30,8 @@ constexpr int kNoTool = 3;
 constexpr std::size_t kLinesShown = 4;
 /** More than the largest disc of one layer holds. */
 constexpr std::uintmax_t kRoomNeeded = 4'800'000'000u;
+/** The room for the translated and the compiled game together. */
+constexpr std::uintmax_t kPreparingRoom = 1'000'000'000u;
 constexpr std::size_t kTableEntry = 12;
 
 /** The region a disc ID names with its fourth character; empty for one that is not known. */
@@ -103,7 +105,7 @@ std::string last_line(const fs::path& file) {
 fs::path find_image(const GamePaths& paths) {
     std::vector<fs::path> images;
     std::error_code error;
-    for (fs::directory_iterator at(paths.source / "private", error), end; !error && at != end; at.increment(error)) {
+    for (fs::directory_iterator at(paths.data, error), end; !error && at != end; at.increment(error)) {
         std::error_code ignored;
         if (at->is_regular_file(ignored))
             images.push_back(at->path());
@@ -180,14 +182,25 @@ void DiscImport::fail(std::string message, bool with_log) {
         set({ImportStep::Failed, std::move(message), with_log ? reasons(m_log) : std::vector<std::string>{}});
 }
 
-void DiscImport::start(const fs::path& image) {
-    if (state().running())
-        return;
+void DiscImport::begin(std::function<void()> work) {
     if (m_thread.joinable())
         m_thread.join();
     m_cancelled = false;
+    m_thread = std::thread(std::move(work));
+}
+
+void DiscImport::start(const fs::path& image) {
+    if (state().running())
+        return;
     set({ImportStep::Checking, {}, {}});
-    m_thread = std::thread([this, image] { run(image); });
+    begin([this, image] { run(image); });
+}
+
+void DiscImport::prepare() {
+    if (state().running())
+        return;
+    set({ImportStep::Preparing, {}, {}});
+    begin([this] { run_preparing(); });
 }
 
 /**
@@ -195,15 +208,24 @@ void DiscImport::start(const fs::path& image) {
  * it runs. A cancelled script that does not end in time is killed while poll returns true, which it does until the
  * finished copy is in its place. Returns the exit code, or -1 when it did not start or did not end by itself.
  */
-int DiscImport::run_script(const std::vector<std::string>& arguments, const std::function<bool(int)>& poll) {
+int DiscImport::run_script(const char* script, const std::vector<std::string>& arguments,
+                           const std::function<bool(int)>& poll) {
     std::error_code ignored;
     fs::create_directories(m_log.parent_path(), ignored);
-    std::vector<std::string> text = {(m_paths.source / "scripts/extract-disc.sh").string()};
+    std::vector<std::string> text = {(m_paths.source / "scripts" / script).string()};
     text.insert(text.end(), arguments.begin(), arguments.end());
     std::vector<char*> pointers;
     for (std::string& argument : text)
         pointers.push_back(argument.data());
     pointers.push_back(nullptr);
+
+    std::string data = "ALCHEMILLA_DATA=" + (m_paths.tools.empty() ? std::string{} : m_paths.data.string());
+    std::vector<char*> environment;
+    for (char** entry = environ; *entry; entry++)
+        if (!std::string_view(*entry).starts_with("ALCHEMILLA_DATA="))
+            environment.push_back(*entry);
+    environment.push_back(data.data());
+    environment.push_back(nullptr);
 
     posix_spawn_file_actions_t files;
     posix_spawn_file_actions_init(&files);
@@ -216,7 +238,7 @@ int DiscImport::run_script(const std::vector<std::string>& arguments, const std:
     posix_spawnattr_setflags(&group, POSIX_SPAWN_SETPGROUP);
     posix_spawnattr_setpgroup(&group, 0);
     pid_t process = -1;
-    const int error = posix_spawn(&process, pointers[0], &files, &group, pointers.data(), environ);
+    const int error = posix_spawn(&process, pointers[0], &files, &group, pointers.data(), environment.data());
     posix_spawnattr_destroy(&group);
     posix_spawn_file_actions_destroy(&files);
     if (error != 0) {
@@ -254,18 +276,66 @@ void DiscImport::measure(const fs::path& stage) {
     set(std::move(now));
 }
 
+/** Reports how many files of the game are compiled in the script's working folder. */
+void DiscImport::count(const fs::path& work) {
+    ImportState now = state();
+    if (now.total == 0)
+        std::ifstream(work / "total") >> now.total;
+    std::error_code error;
+    now.copied = 0;
+    for (fs::directory_iterator at(work / "objects", error), end; !error && at != end; at.increment(error))
+        now.copied++;
+    set(std::move(now));
+}
+
 void DiscImport::run(const fs::path& image) {
-    const int checked = run_script({"--id", image.string()}, [](int) { return true; });
+    if (!copy(image))
+        return;
+    if (find_game(m_paths).needs_preparing)
+        return run_preparing();
+    set({ImportStep::Done, {}, {}});
+}
+
+void DiscImport::run_preparing() {
+    const GameFiles game = find_game(m_paths);
+    if (game.missing.empty())
+        return set({ImportStep::Done, {}, {}});
+    if (!game.needs_preparing)
+        return fail("The game's files are missing.", false);
+    std::error_code unknown;
+    const fs::space_info room = fs::space(m_paths.data, unknown);
+    if (!unknown && room.available < kPreparingRoom)
+        return fail("There is not enough room to prepare the game: 1 GB is needed.", false);
+    set({ImportStep::Preparing, {}, {}});
+    const fs::path modules = m_paths.build / "modules-o3" / game.disc_id;
+    const auto poll = [&](int process) {
+        count(modules / (".prepare." + std::to_string(process)));
+        return true;
+    };
+    if (run_script("prepare-game.sh", {game.folder.string(), m_paths.build.string(), m_paths.tools.string()}, poll) !=
+        0)
+        return fail("The game could not be prepared for this computer.", true);
+    set({ImportStep::Done, {}, {}});
+}
+
+/** Checks the image and copies its files; false, with the state set, when that failed or was cancelled. */
+bool DiscImport::copy(const fs::path& image) {
+    const auto stop = [this](std::string message, bool with_log) {
+        fail(std::move(message), with_log);
+        return false;
+    };
+    const int checked = run_script("extract-disc.sh", {"--id", image.string()}, [](int) { return true; });
     if (checked != 0)
-        return fail(checked == kNoTool ? "The tool that reads disc images is not available."
+        return stop(checked == kNoTool ? "The tool that reads disc images is not available."
                                        : "The disc image could not be read.",
                     true);
     const std::string disc_id = last_line(m_log);
     const std::string problem = disc_problem(disc_id, known_discs(m_paths));
     if (!problem.empty())
-        return fail(problem, false);
+        return stop(problem, false);
     std::error_code unknown;
-    const fs::path extracted = m_paths.source / "private/extracted";
+    const fs::path extracted = m_paths.data / "extracted";
+    fs::create_directories(m_paths.data, unknown);
     const fs::space_info room =
         fs::space(fs::exists(extracted, unknown) ? extracted : extracted.parent_path(), unknown);
     if (!unknown && room.available < kRoomNeeded) {
@@ -273,10 +343,10 @@ void DiscImport::run(const fs::path& image) {
         std::snprintf(text, sizeof(text),
                       "There is not enough room for the game's files: %.1f GB are free, %.1f are needed.",
                       static_cast<double>(room.available) / 1e9, static_cast<double>(kRoomNeeded) / 1e9);
-        return fail(text, false);
+        return stop(text, false);
     }
     if (m_cancelled)
-        return fail({}, false);
+        return stop({}, false);
     set({ImportStep::Copying, {}, {}});
     bool begun = false;
     const auto poll = [&](int process) {
@@ -288,9 +358,9 @@ void DiscImport::run(const fs::path& image) {
             measure(stage);
         return there || !begun;
     };
-    if (run_script({image.string()}, poll) != 0)
-        return fail("The game's files could not be copied from the disc image.", true);
-    set({ImportStep::Done, {}, {}});
+    if (run_script("extract-disc.sh", {image.string()}, poll) != 0)
+        return stop("The game's files could not be copied from the disc image.", true);
+    return true;
 }
 
 } // namespace launcher

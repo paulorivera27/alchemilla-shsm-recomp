@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "graphics_start.hpp"
 
+#include "app_paths.h"
+
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_surface.h>
@@ -156,7 +158,7 @@ void send_input_to_pages() {
 /** Gives the window its title and the logo. Without the file or the system's support it keeps the default icon. */
 void set_title_and_icon(SDL_Window* window) {
     SDL_SetWindowTitle(window, "Alchemilla: an SHSM recompilation");
-    SDL_Surface* icon = SDL_LoadPNG(ALCHEMILLA_SOURCE_DIR "/launcher/ui/logo.png");
+    SDL_Surface* icon = SDL_LoadPNG((std::string(app_paths()->resources) + "/launcher/ui/logo.png").c_str());
     if (!icon)
         return;
     SDL_SetWindowIcon(window, icon);

@@ -5,6 +5,7 @@
 #include "StaticRecompABI.h"
 
 #include "ai.h"
+#include "app_paths.h"
 #include "audio.h"
 #include "boot.h"
 #include "camera.h"
@@ -39,9 +40,9 @@
 #include "wpad.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
-#include <glob.h>
 #include <inttypes.h>
 #include <signal.h>
 #include <stdio.h>
@@ -554,20 +555,22 @@ static void peek(CPUState* cpu, const char* list) {
     }
 }
 
-/** Finds the single extracted game under the source tree's private/extracted. Returns false when there is none. */
+/** Finds the single extracted game in the folder of the extracted games. Returns false when there is none. */
 static bool default_game(char* out, size_t size) {
-    glob_t found;
-    bool ok = false;
-    if (glob(ALCHEMILLA_SOURCE_DIR "/private/extracted/*/sys/main.dol", 0, NULL, &found) == 0 && found.gl_pathc == 1) {
-        const size_t length = strlen(found.gl_pathv[0]) - strlen("/sys/main.dol");
-        if (length < size) {
-            memcpy(out, found.gl_pathv[0], length);
-            out[length] = 0;
-            ok = true;
-        }
+    char games[PATH_SIZE];
+    snprintf(games, sizeof(games), "%s/extracted", app_paths()->data);
+    DIR* folder = opendir(games);
+    if (!folder)
+        return false;
+    int count = 0;
+    for (const struct dirent* entry = readdir(folder); entry; entry = readdir(folder)) {
+        char file[2 * PATH_SIZE];
+        snprintf(file, sizeof(file), "%s/%s/sys/main.dol", games, entry->d_name);
+        if (entry->d_name[0] != '.' && access(file, F_OK) == 0 && ++count == 1)
+            snprintf(out, size, "%s/%s", games, entry->d_name);
     }
-    globfree(&found);
-    return ok;
+    closedir(folder);
+    return count == 1;
 }
 
 /**
@@ -593,7 +596,7 @@ static void map_file(char out[PATH_SIZE], const char* given, const char* disc_id
     if (given)
         snprintf(out, PATH_SIZE, "%s", given);
     else
-        snprintf(out, PATH_SIZE, ALCHEMILLA_SOURCE_DIR "/maps/%s.%s", disc_id, kind);
+        snprintf(out, PATH_SIZE, "%s/maps/%s.%s", app_paths()->resources, disc_id, kind);
 }
 
 /** Fills files for the game disc_id. */
@@ -745,7 +748,7 @@ static int load_game_module(const char* given, const char* disc_id, void** handl
         snprintf(module_path, sizeof(module_path), "%s", given);
     } else {
         const ModuleChoice choice =
-            module_default_path(ALCHEMILLA_BUILD_DIR, ALCHEMILLA_SOURCE_DIR, disc_id, module_path, sizeof(module_path));
+            module_default_path(app_paths()->build, app_paths()->resources, disc_id, module_path, sizeof(module_path));
         if (choice == MODULE_NONE) {
             fprintf(stderr, "error: no built module for %s; run scripts/build-linux.sh or pass --module\n", disc_id);
             return 2;
@@ -790,7 +793,7 @@ static bool start_libraries(CPUState* cpu, const RunFiles* files, const char* di
     }
     const char* capture = getenv("ALCHEMILLA_AUDIO_SINK_FILE");
     if (capture)
-        audio_sink_to_wav(ALCHEMILLA_SOURCE_DIR "/private", capture);
+        audio_sink_to_wav(app_paths()->data, capture);
     nand_setup(disc_id, play_session);
     if (gx_stand_ins)
         gx_hooks_init(&g_rt.map);
@@ -833,8 +836,10 @@ static bool start_graphics(CPUState* cpu, const RunFiles* files, GraphicsMode mo
     if (!start_native_vi(cpu, files->gx_layout, files->verified_map))
         return false;
     camera_hooks_init(&g_rt.map, files->verified_map);
+    char shots[PATH_SIZE];
+    snprintf(shots, sizeof(shots), "%s/shots", app_paths()->data);
     if ((byname && !gx_byname_init(cpu, &g_rt.map, files->verified_map, files->gx_layout)) ||
-        !gx_aurora_init(cpu, &g_rt.map, ALCHEMILLA_SOURCE_DIR "/private/shots", is_interrupted))
+        !gx_aurora_init(cpu, &g_rt.map, shots, is_interrupted))
         return false;
     realtime_start();
     host_sdl_start();

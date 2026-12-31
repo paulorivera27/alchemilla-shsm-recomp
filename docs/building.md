@@ -83,7 +83,10 @@ Everything the build makes is in `build/`; without that folder the next build st
 
 | Command | Purpose |
 |---|---|
-| `scripts/extract-disc.sh [--id] [IMAGE]` | Extracts a disc image to `private/extracted/<disc ID>`; `--id` only prints the ID. Without `IMAGE` it takes the first image in `private/` (`.rvz`, `.wia`, `.iso`, `.wbfs`, `.ciso`, `.gcz`, `.nfs`). `NODTOOL` names the `nodtool` to use; without it the one on the `PATH` is used, or one is downloaded and checked. Exit status 1: a problem with the image or the copy; 3: no `nodtool` |
+| `scripts/extract-disc.sh [--id] [IMAGE]` | Extracts a disc image to `private/extracted/<disc ID>`; `--id` only prints the ID. `ALCHEMILLA_DATA` names another folder than `private/`. Without `IMAGE` it takes the first image in `private/` (`.rvz`, `.wia`, `.iso`, `.wbfs`, `.ciso`, `.gcz`, `.nfs`). `NODTOOL` names the `nodtool` to use; without it the one on the `PATH` is used, or one is downloaded and checked. Exit status 1: a problem with the image or the copy; 3: no `nodtool` |
+| `scripts/release-linux.sh OUTPUT` | Builds the programs for every x86-64 computer in an Ubuntu 24.04 container and makes the [download](#the-download). `CONTAINER` names the container program, by default `podman` |
+| `scripts/package-linux.sh OUTPUT` | Puts the built programs and all they need into one folder; part of `release-linux.sh` |
+| `scripts/appimage.sh PACKAGE OUTPUT` | Packs such a folder into one file; part of `release-linux.sh` |
 | `scripts/module-profile.sh make` | Records a profile of the game for the next build. Variables: `MARCH`, `TRAIN` (the training script, by default `private/pgo/train.sh`) and `OUT` (the build directory) |
 | `scripts/module-profile.sh flags` | Prints the compiler flags of the recorded profile, or why there is none that matches |
 | `scripts/run-tests.sh` | Builds and runs all tests; `BUILD` names another build directory |
@@ -94,7 +97,21 @@ Everything the build makes is in `build/`; without that folder the next build st
 | `scripts/install-hooks.sh` | Installs the commit guard; part of every build |
 | `scripts/legal-check.sh [--staged \| --all \| --history \| --message FILE]` | Runs the commit guard on the staged files (default), the tracked files, the whole history or a commit message |
 
-`scripts/module-build.sh` is a helper of the build and profile scripts and is not meant to be called by hand.
+`scripts/module-build.sh` is a helper of the build and profile scripts, and `scripts/prepare-game.sh` one of the
+download. Neither is meant to be called by hand.
+
+### The download
+
+`scripts/release-linux.sh OUTPUT` needs podman or docker, a network connection and none of the game's files. It builds
+from the files Git knows and refuses a tree with changes; `DIRTY=1` allows them for a test. The result holds the
+launcher, the runner, the recompiler, clang, lld, the libraries they need, the maps and the licence texts, but no game
+module: the launcher makes that on the player's computer. `nodtool` is downloaded there too. Publish the AppImage
+together with the three source archives and `SHA256SUMS`.
+
+The programs look for `share/alchemilla/packaged` beside their folder; when it is there, they use the files of the
+package and the player's data folder in place of the source tree. Its content identifies the parts that make a game
+module: when one of them changes, the module is made again. The flags are those of a normal build, except that a package
+compiles without link-time optimization; in one headless run its module needed about 5 % more processor time.
 
 ### Symbol map builder
 

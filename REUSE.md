@@ -12,6 +12,8 @@ project licence or that of the code they patch. This file records only licence a
 | `extern/DolRecomp` (submodule, pinned by the superproject commit) | DolRecomp | GPL-3.0-or-later |
 | `extern/DolRecomp/extern/tomlc17` (submodule of DolRecomp, pinned by its commit) | tomlc17, a TOML reader, Copyright CK Tan; linked into the recompiler only | MIT |
 | `scripts/module-build.sh` | Its steps, compiler flags and output layout follow the port tool of ModernGekko (`tools/moderngekko_port.cpp` at [`edd460a`](https://github.com/ExpansionPak/ModernGekko/commit/edd460adad0e82b56909af1d793642c83b6d31c8)), which it replaces; written anew as a shell script, as the file header states | GPL-3.0-or-later |
+| `tools/module_tables/module_tables.cpp` | Writes the same tables as `gen_module_tables.py` of RecompCore's module template, whose behaviour it follows; written in C++ for this project, as the file header states | GPL-3.0-or-later |
+| `licences/` | Licence texts of Dawn, of the starter of AppImage files and of what each of them contains, joined to one file each | As each text says |
 | `extern/aurora` (submodule, pinned by the superproject commit) | Aurora, Copyright Luke Street | MIT |
 | `patches/aurora/0000-recompcore-fork.patch` | The changes RecompCore made to its copy of Aurora (`GXRuntime/graphics/aurora` at `10f7ac4`), since adapted to newer versions of Aurora, with two comments that named another game reworded; its `UPSTREAM.md` describes most of them. RecompCore states the MIT licence for the directory; some comments name Dolphin (GPL-2.0-or-later) as the model, which was not checked further | MIT as RecompCore states it (`patches/aurora/LICENSE`); parts modelled on Dolphin may be GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
 | `native/ios_info.[ch]` | Table of IOS versions derived from Dolphin's IOS version-info source; the file header keeps the Dolphin copyright and states the derivation | GPL-2.0-or-later (compatible with GPL-3.0-or-later) |
@@ -64,6 +66,8 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
   adapter to zlib-ng), and the timer part of `native/timers.[ch]`. The functions, and those replaced in
   `native/dvd.c`, were identified by reading their disassembly; no code was transcribed from it, but this was not a
   clean-room process.
+- The small C headers in `module/include/` declare the few standard functions the game module uses; written for this
+  project from the C standard.
 - The launcher (`launcher/`) is original code. The readers of the disc's letters and sound (`launcher/disc_*.[ch]pp`)
   were written from the look of the data and the public description of the console's ADPCM format.
 - The files in `maps/`: names, addresses, sizes and offsets, a few flag, count and format values measured in the game,
@@ -74,15 +78,16 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
 - New host-side code that replaces no library function: `native/gx_aurora.{cpp,h}`, `native/gx_layout.[ch]pp`,
   `native/gx_copies.[ch]pp`, `native/audio.[ch]`, `native/audio_sink.[ch]`, `native/host_file.[ch]`,
   `native/host_sdl.[ch]`, `native/pace.[ch]`, `native/realtime.[ch]`, `native/picture.[ch]`,
-  `native/player_options.[ch]`, `native/pad_script.[ch]`, `native/speaker.[ch]`, `native/module_path.[ch]`,
-  `native/game_menu.[ch]pp`, `native/menu_keys.[ch]pp`, `native/state.[ch]`, `native/state_file.[ch]`,
-  `native/state_io.[ch]`, `native/camera.[ch]`, `native/skip_intro.[ch]` and `native/texture_pack.[ch]pp`. The
+  `native/player_options.[ch]`, `native/app_paths.[ch]`, `native/pad_script.[ch]`, `native/speaker.[ch]`,
+  `native/module_path.[ch]`, `native/game_menu.[ch]pp`, `native/menu_keys.[ch]pp`, `native/state.[ch]`,
+  `native/state_file.[ch]`, `native/state_io.[ch]`, `native/camera.[ch]`, `native/skip_intro.[ch]` and `native/texture_pack.[ch]pp`. The
   analysis settings in `.clang-tidy` were written for this project.
 
 ## External tools and references
 
 - `scripts/extract-disc.sh` downloads a pinned release of the third-party tool nodtool to `build/`; it is not part
-  of the tree and not redistributed. Its licence is MIT OR Apache-2.0 (`license` field of its `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release).
+  of the tree and not redistributed. Its licence is MIT OR Apache-2.0 (`license` field of its
+  `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release).
 - The runner links Aurora, the submodule `extern/aurora`, under its own MIT licence
   (`LICENSE` there, Luke Street). Its configure step downloads four pinned packages to
   `build/`, not tracked and not redistributed: the prebuilt Dawn package at tag v20260807.225922 (BSD-3-Clause
@@ -101,5 +106,12 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
 - Where the system has no SDL3 3.4 or no zlib-ng 2.1, the configure step downloads a pinned release of it to `build/`
   (`cmake/sdl3.cmake`, `cmake/zlib-ng.cmake`: SDL 3.4.10 and zlib-ng 2.3.3, both under the Zlib licence, hashes pinned)
   and links it statically; neither is tracked nor redistributed.
+- The download made by `scripts/release-linux.sh` redistributes in built form: this project's programs with the parts
+  named above linked in, clang, lld and LLVM (Apache-2.0 with LLVM exceptions) with the headers of clang, and the Ubuntu
+  24.04 libraries all of these need. The licence texts are in `share/alchemilla/licences/` of the download;
+  `scripts/package-linux.sh` stops when one is missing. The starter of the AppImage file is a pinned release of
+  [type2-runtime](https://github.com/AppImage/type2-runtime) (MIT) with libfuse (LGPL-2.1), squashfuse (BSD-2-Clause),
+  zstd (BSD-3-Clause), zlib (Zlib), mimalloc (MIT) and musl (MIT) linked in. The sources of the programs and of the
+  starter are published beside it. Below and above, "not redistributed" is said of this repository.
 - `tools/sdk_symbols` reads symbol maps from public decompilation projects checked out by the user, outside the
   repository, as references for names and layout. No code or data from them is copied into the tree.

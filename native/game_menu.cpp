@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game_menu.hpp"
 
+#include "app_paths.h"
 #include "disc_font.hpp"
 #include "graphics_start.hpp"
 #include "importer.hpp"
@@ -31,7 +32,9 @@ static_assert(kStateSlots == STATE_SLOTS);
 
 /** Where the runner finds the game when no other folder is given; the runner itself is this program. */
 GamePaths game_paths() {
-    return {ALCHEMILLA_SOURCE_DIR, ALCHEMILLA_BUILD_DIR, "/proc/self/exe"};
+    GamePaths paths = own_paths();
+    paths.runner = "/proc/self/exe";
+    return paths;
 }
 
 /** The pages over the game, and what they ask for. */
@@ -84,6 +87,10 @@ class GameMenu : private PageHost {
     std::string found_image() override { return find_image(game_paths()).string(); }
     void select_disc() override;
     void import_disc(const std::string& image) override;
+    void prepare_game() override {
+        if (m_importer)
+            m_importer->prepare();
+    }
     void cancel_import() override;
     ImportState import_state() override { return m_importer ? m_importer->state() : ImportState{}; }
     std::vector<SaveCopy> save_copies() override { return m_copies.list(); }
@@ -291,7 +298,8 @@ void GameMenu::settings_changed() {
 } // namespace
 
 const char* game_menu_resources() {
-    return ALCHEMILLA_SOURCE_DIR "/launcher/ui/";
+    static const std::string folder = std::string(app_paths()->resources) + "/launcher/ui/";
+    return folder.c_str();
 }
 
 bool game_menu_only_disc_missing() {

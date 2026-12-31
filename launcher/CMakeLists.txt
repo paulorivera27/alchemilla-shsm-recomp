@@ -17,21 +17,21 @@ add_library(alchemilla-launcher-logic STATIC
   request.cpp
   settings.cpp
   states.cpp
+  "${CMAKE_SOURCE_DIR}/native/app_paths.c"
   "${CMAKE_SOURCE_DIR}/native/host_input.c"
   "${CMAKE_SOURCE_DIR}/native/module_path.c"
   "${CMAKE_SOURCE_DIR}/native/pad_script.c")
+target_compile_definitions(alchemilla-launcher-logic PRIVATE
+  ALCHEMILLA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  ALCHEMILLA_BUILD_DIR="${CMAKE_BINARY_DIR}")
 target_link_libraries(alchemilla-launcher-logic PUBLIC ${AURORA_SDL3_TARGET} PRIVATE zlib-ng::zlib)
 
 add_library(alchemilla-pages STATIC controls_page.cpp frost.cpp graphics_start.cpp importer.cpp pages.cpp rml.cpp)
 target_link_libraries(alchemilla-pages PUBLIC alchemilla-launcher-logic aurora::core PRIVATE dawn::webgpu_dawn)
 target_include_directories(alchemilla-pages PRIVATE "${CMAKE_SOURCE_DIR}/extern/aurora/lib")
-target_compile_definitions(alchemilla-pages PRIVATE ALCHEMILLA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 add_executable(alchemilla-launcher main.cpp)
 target_link_libraries(alchemilla-launcher PRIVATE alchemilla-pages aurora::core aurora::gx aurora::vi)
-target_compile_definitions(alchemilla-launcher PRIVATE
-  ALCHEMILLA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-  ALCHEMILLA_BUILD_DIR="${CMAKE_BINARY_DIR}")
 
 foreach(target alchemilla-launcher-logic alchemilla-pages alchemilla-launcher)
   target_compile_features(${target} PUBLIC cxx_std_20)
