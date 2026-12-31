@@ -8,7 +8,8 @@
 # nodtool comes from $NODTOOL, else the PATH, else build/tools/, where it is downloaded from the
 # nod release on first use and checked against its pinned SHA-256. The disc ID is read from the image and
 # main.dol must exist before the extraction replaces the previous one. The working folders
-# beside it, .<ID>.stage.<process> and .<ID>.old.<process>, are cleared by the next run when a run was killed.
+# beside it, .<ID>.stage.<process> and .<ID>.old.<process>, are cleared by the next run when a run was killed; a
+# previous copy comes back when there is no other.
 # Exit codes: 1 for a problem with the image or the copy, 3 when nodtool is not available.
 set -e
 NOD_VERSION=v2.0.0-alpha.10
@@ -135,8 +136,6 @@ case "$(realpath "$image")" in
     ;;
 esac
 
-# Clears what killed runs left: an unfinished copy goes, a previous copy that was set aside comes back when none is
-# there.
 for left in "$DATA"/extracted/."$id".stage.* "$DATA"/extracted/."$id".old.*; do
   if [ -e "$left" ] && ! kill -0 "${left##*.}" 2>/dev/null; then
     case "$left" in

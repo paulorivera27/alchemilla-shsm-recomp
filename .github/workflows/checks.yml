@@ -23,7 +23,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # A pull request is judged by the guard and the approvals of the branch it goes into, not by its own.
       - name: Check every file and commit message in the history
         env:
           TRUSTED: ${{ github.event.pull_request.base.sha || github.sha }}

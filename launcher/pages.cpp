@@ -649,7 +649,7 @@ void Pages::open_textures() {
         notify("The texture folder could not be opened. You can find it here: " + folder.string());
 }
 
-/** Makes a copy the save, after a question. */
+/** Restores a copy of the save, after a question. */
 void Pages::ask_restore(const std::string& name) {
     const std::vector<SaveCopy> copies = m_host.save_copies();
     const auto chosen =

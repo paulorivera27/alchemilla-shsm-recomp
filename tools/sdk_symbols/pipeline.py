@@ -10,7 +10,6 @@ import refmap
 PROJECTS = [
     ('ss', 'ss/config/SOUE01'),
     ('ogws', 'ogws/config/RSPE01_01'),
-    ('xenoblade', 'xenoblade/config/jp'),
     ('petari', 'Petari/config/RMGE01'),
     ('mkw', 'mkw/config/RMCP01'),
     ('wii-news-channel', 'wii-news-channel/config/HAGE'),

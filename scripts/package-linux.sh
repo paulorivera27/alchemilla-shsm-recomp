@@ -8,8 +8,8 @@
 #   CLANG=clang, LLD=ld.lld   the compiler and linker to include
 # The libraries the programs need are copied to lib/ and those of the compiler to lib/compiler/, except those of the
 # system itself: the C and C++ libraries, zlib and what belongs to the graphics driver and the desktop. The licence
-# texts of everything in the package go to share/alchemilla/licences/. Needs patchelf, and a Debian or Ubuntu system for
-# the licence texts of its libraries.
+# texts of everything in the package, and the common licences they refer to, go to share/alchemilla/licences/. Needs
+# patchelf, and a Debian or Ubuntu system for the licence texts of its libraries.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 [ $# -eq 1 ] || { echo "usage: $0 OUTPUT" >&2; exit 2; }
@@ -117,7 +117,6 @@ add_libraries() {
 add_libraries lib alchemilla-launcher alchemilla-native
 add_libraries lib/compiler alchemilla-module-tables dolrecomp clang ld.lld
 
-# The texts of the system's packages name common licences by their file on the system.
 grep -oh '/usr/share/common-licenses/[A-Za-z0-9.-]*[A-Za-z0-9]' "$LICENCES"/*.txt | sort -u | while read -r text; do
   add_licence "common-$(basename "$text")" "$text"
 done

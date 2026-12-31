@@ -287,9 +287,10 @@ void DiscImport::count(const fs::path& work) {
     if (now.total == 0)
         std::ifstream(work / "total") >> now.total;
     std::error_code error;
-    now.copied = 0;
+    std::uintmax_t done = 0;
     for (fs::directory_iterator at(work / "objects", error), end; !error && at != end; at.increment(error))
-        now.copied++;
+        done++;
+    now.copied = std::max(now.copied, done);
     set(std::move(now));
 }
 

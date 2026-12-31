@@ -112,23 +112,10 @@ The programs look for `share/alchemilla/packaged` beside their folder; when it i
 package and the player's data folder in place of the source tree. Its content identifies the parts that make a game
 module: when one of them changes, the module is made again.
 
-The flags are those of a normal build, except that a package compiles without link-time optimization. In a recorded play
-its 21 compared pictures were identical to those of a normal build.
-
-Smaller functions (`DOLRECOMP_C_CHUNK_INSTRUCTIONS`) compile faster, because the time and the memory a compiler needs
-grow faster than the size of a function: with 1024 instructions the largest compiler process in a sample took 188 MB in
-place of 775 MB. They are not used, because the game then no longer runs exactly in step with a normal build.
-
-| Functions of | Processor time to compile the same code | Processor time of the game, compared with a normal build |
-|---|---|---|
-| 4096 instructions (used) | 100 % | +2 % in recorded play, +4 % in menus and films |
-| 1024 instructions | 33 % | +3 % and +5 % |
-| 512 instructions | 26 % | +5 % and +4 % |
-
-Measured on one computer without a window. With 1024 none of the 21 compared pictures was identical: in one scene they
-were one picture late and otherwise practically the same, in later scenes the film grain, which is random, and the
-position of a moving camera differed slightly. No drawing fault was seen. One track of the compared sound began one step
-of the game (15 ms) later. `-O2` and `-mllvm -disable-licm-promotion` saved no compiling time.
+The flags are those of a normal build, except that a package compiles without link-time optimization and without line
+tables, and with `-fno-stack-protector`. Its module needed about 2 % more processor time in a recorded play and 4 % more
+in menus and films, and the 21 pictures compared were identical. Functions keep the normal 4096 instructions: smaller
+ones compile faster, but no longer run exactly in step with a normal build.
 
 ### Symbol map builder
 

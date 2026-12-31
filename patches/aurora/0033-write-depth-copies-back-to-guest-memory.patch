@@ -19,7 +19,7 @@ index c51e8d3..5813b2f 100644
  void aurora_pump_framebuffer_readback();
  
 +/*
-+ * Depth copy read-back (GXRuntime recomp patch): a texture copy in a depth format is also read back into the
++ * Depth copy read-back: a texture copy in a depth format is also read back into the
 + * hardware's tiled layout, for the host to write to the guest memory dest. Each read-back is numbered in request order;
 + * requested returns the last number. pending is true while one numbered up to upTo is not done (drive it with
 + * aurora_pump_framebuffer_readback); take hands every ready one numbered up to upTo to fn, in number order: rows tile

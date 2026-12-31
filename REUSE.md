@@ -60,8 +60,8 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
   palette records in `native/gx_hooks.cpp`. A specification author described the behaviour; a separate implementer
   wrote the code from that description, public documentation, this repository's code, the sources of Aurora and
   GXRuntime and run-time measurements, without disassembly or decompiled code. Both roles were carried out by separate
-  AI sessions directed by the author. The later diagnostics and the change
-  map of the audio library came from the specification side.
+  AI sessions directed by the author. The later diagnostics and the change map of the audio library came from the
+  specification side.
 - New code written to the behaviour of the functions it replaces: `native/gx.c`, `native/gx_sync.[ch]`,
   `native/ai.[ch]`, `native/os.[ch]`, the report formatter of `native/system.c`, `native/inflate_hooks.[ch]` (an
   adapter to zlib-ng), and the timer part of `native/timers.[ch]`. The functions, and those replaced in
@@ -81,16 +81,16 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
   `native/host_sdl.[ch]`, `native/pace.[ch]`, `native/realtime.[ch]`, `native/picture.[ch]`,
   `native/player_options.[ch]`, `native/app_paths.[ch]`, `native/pad_script.[ch]`, `native/speaker.[ch]`,
   `native/module_path.[ch]`, `native/game_menu.[ch]pp`, `native/menu_keys.[ch]pp`, `native/state.[ch]`,
-  `native/state_file.[ch]`, `native/state_io.[ch]`, `native/camera.[ch]`, `native/skip_intro.[ch]` and `native/texture_pack.[ch]pp`. The
-  analysis settings in `.clang-tidy` were written for this project.
+  `native/state_file.[ch]`, `native/state_io.[ch]`, `native/camera.[ch]`, `native/skip_intro.[ch]`
+  and `native/texture_pack.[ch]pp`. The analysis settings in `.clang-tidy` were written for this project.
 
 ## External tools and references
 
-- `scripts/extract-disc.sh` downloads a pinned release of the third-party tool nodtool to `build/`; it is not part
-  of the tree and not redistributed. Its licence is MIT OR Apache-2.0 (`license` field of its
-  `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release).
+- `scripts/extract-disc.sh` downloads a pinned release of the third-party tool nodtool to `build/`, or in the
+  download to the player's data folder; it is not part of the tree and not redistributed. Its licence is MIT OR
+  Apache-2.0 (`license` field of its `Cargo.toml` at tag v2.0.0-alpha.10, the pinned release).
 - The runner links Aurora, the submodule `extern/aurora`, under its own MIT licence
-  (`LICENSE` there, Luke Street). Its configure step downloads four pinned packages to
+  (`LICENSE` there, Luke Street). Aurora also contains magic_enum (MIT). Its configure step downloads four pinned packages to
   `build/`, not tracked and not redistributed: the prebuilt Dawn package at tag v20260807.225922 (BSD-3-Clause
   upstream; the package ships no licence file; Aurora pins no hash, so `patches/aurora/` pins the x86-64 Linux one),
   imgui v1.91.9b-docking (MIT, hash pinned), RmlUi from the fork of Aurora's author at commit f00a0fe (MIT, as are the

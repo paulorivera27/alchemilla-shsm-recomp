@@ -41,7 +41,6 @@ somewhere outside the repo and point `--decomps` at the parent directory:
 | `Petari/config/RMGE01` | [SMGCommunity/Petari](https://github.com/SMGCommunity/Petari) |
 | `mkw/config/RMCP01` | [doldecomp/mkw](https://github.com/doldecomp/mkw) |
 | `wii-news-channel/config/HAGE` | [hotlandsoftware/wii-news-channel](https://github.com/hotlandsoftware/wii-news-channel) |
-| `xenoblade/config/jp` | a Xenoblade Chronicles decompilation |
 
 Any subset works; more projects give better `order` corroboration.
 
@@ -67,6 +66,6 @@ DolRecomp consumes the map with `--map`, which exposes each function as
 | `libalign.py` | per-library LCS alignment with cross-decomp voting |
 | `slotfill.py` | names a function when a decomp brackets it uniquely by size |
 | `declutter.py` | drops mislocated libraries and duplicate names |
-| `table.py` | the "Layer to cut" functions the coverage report tracks |
+| `table.py` | the SDK functions the runner replaces, which the coverage report tracks |
 | `pipeline.py` | runs the stages in order |
 | `build_map.py` | CLI entry point; writes the map and coverage report |

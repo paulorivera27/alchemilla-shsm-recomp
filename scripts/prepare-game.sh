@@ -7,8 +7,9 @@
 #   PROGRAMS  folder with dolrecomp, alchemilla-module-tables, clang and ld.lld
 # While it runs, BUILD/modules-o3/<disc ID>/.prepare.<process ID>/ holds the number of files to compile in total and
 # the finished ones in objects/. The module that was active before is removed at the end. A second run at the same time
-# is refused.
-#   JOBS=N    compilers run side by side (default: one for each processor and 700 MB of free memory)
+# is refused. The manifest beside the module lists the instruction sets of this computer, by the names of the kernel and
+# with the choice of launcher/game.cpp. An object gets its final name when it is complete.
+#   JOBS=N    compilers run side by side (default: one for each processor and 900 MB of free memory)
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -39,7 +40,6 @@ ID=$(head -c 6 "$GAME/sys/boot.bin")
 printf '%s\n' "$ID" | grep -Eqx '[A-Z0-9]{6}' || fail "the disc header in $GAME has no disc ID"
 VERSION=$(cat "$ROOT/packaged")
 CPU=$(sed -n 's/^model name[^:]*: *//p' /proc/cpuinfo | head -n 1)
-# The kernel's names of the instruction sets a compiler can use; launcher/game.cpp picks the same.
 SETS='s?sse|avx|fma|f16c|bmi|abm|movbe|v?aes|v?pclmul|sha|gfni|adx|popcnt|xop|tbm'
 FEATURES=$(sed -n 's/^flags[^:]*: *//p' /proc/cpuinfo | head -n 1 | tr ' ' '\n' | grep -E "^($SETS)" | tr '\n' ' ')
 
@@ -61,7 +61,7 @@ mkdir -p "$WORK/objects"
 if [ -z "${JOBS:-}" ]; then
   JOBS=$(getconf _NPROCESSORS_ONLN)
   MEMORY=$(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo)
-  FIT=$((${MEMORY:-700000} / 700000))
+  FIT=$((${MEMORY:-900000} / 900000))
   [ "$FIT" -ge "$JOBS" ] || JOBS=$FIT
   [ "$JOBS" -ge 1 ] || JOBS=1
 fi
@@ -87,7 +87,6 @@ MODULE=$ROOT/module
 CORE=$MODULE/runtime/src/core
 CLANG=$PROGRAMS/clang
 export WORK CLANG MODULE CODE ID
-# Compiles the file $1; its object gets its final name when it is complete.
 # shellcheck disable=SC2016
 COMPILE='name=$(basename "$1" .c)
 "$CLANG" -nostdinc -isystem "$MODULE/compiler/include" -isystem "$MODULE/include" -march=native -std=gnu11 -O3 \

@@ -83,6 +83,3 @@ are, the easier every update gets: a correction that is useful to others belongs
   new approval, copy its line into that local list too; only a new clone gets the list by itself.
 - The guard looks at every branch, so a bad file in one branch fails the check of all pull requests.
 - The check runs after a push, so it cannot keep game data off GitHub. The commit guard on your computer does that.
-
-For the checks to count, the settings of the repository need a rule for `main` that requires a pull request and both
-checks to pass.

@@ -7,7 +7,7 @@ from refmap import is_auto_name
 
 
 class Placement:
-    """A reference object matched at a base address in our DOL, with per-function results."""
+    """A reference object matched at a base address in the DOL, with per-function results."""
 
     def __init__(self, obj, base, votes):
         self.obj = obj
@@ -57,7 +57,7 @@ class Namer:
 def place_objects(analysis, objects, min_votes=2, rare_limit=64):
     """Finds base addresses for each reference object by voting on (offset, size) agreements.
 
-    Each function of size S at offset O votes for base = F - O for every function F in our DOL of
+    Each function of size S at offset O votes for base = F - O for every function F in the DOL of
     size S. Sizes shared by more than rare_limit functions don't vote. The winning base must collect
     at least min_votes votes and more than half of the object's functions that could vote.
     Objects that drifted between SDK builds are placed piecewise: the remaining functions vote again.

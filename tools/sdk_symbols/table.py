@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The "Layer to cut" subsystems: the SDK functions that must be located."""
+"""The SDK functions the runner replaces, by subsystem."""
 
 TABLE = {
     'Disc': [
