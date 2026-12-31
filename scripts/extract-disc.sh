@@ -27,9 +27,9 @@ sha256() {
 # download ADDRESS FILE
 download() {
   if command -v curl >/dev/null; then
-    curl -fL --progress-bar -o "$2" "$1"
+    curl -fL --progress-bar --connect-timeout 30 --speed-limit 1000 --speed-time 30 -o "$2" "$1"
   else
-    wget -O "$2" "$1"
+    wget --timeout=30 --tries=2 -O "$2" "$1"
   fi
 }
 
@@ -127,6 +127,13 @@ fi
 OUT=$DATA/extracted/$id
 STAGE=$DATA/extracted/.$id.stage.$$
 OLD=$DATA/extracted/.$id.old.$$
+case "$(realpath "$image")" in
+  "$(realpath -m "$DATA/extracted")"/*)
+    echo "error: $image is in the folder of the extracted games, which this import replaces." >&2
+    echo "error: Move it to another folder first." >&2
+    exit 1
+    ;;
+esac
 
 # Clears what killed runs left: an unfinished copy goes, a previous copy that was set aside comes back when none is
 # there.

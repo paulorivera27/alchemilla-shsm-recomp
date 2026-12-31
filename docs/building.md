@@ -110,8 +110,21 @@ together with the three source archives and `SHA256SUMS`.
 
 The programs look for `share/alchemilla/packaged` beside their folder; when it is there, they use the files of the
 package and the player's data folder in place of the source tree. Its content identifies the parts that make a game
-module: when one of them changes, the module is made again. The flags are those of a normal build, except that a package
-compiles without link-time optimization; in one headless run its module needed about 5 % more processor time.
+module: when one of them changes, the module is made again.
+
+The flags are those of a normal build, with two differences that save time: no link-time optimization, and functions of
+at most 1024 translated instructions in place of 4096. The time and the memory a compiler needs grow faster than the
+size of a function: the largest compiler process in a sample took 775 MB before and 188 MB after.
+
+| Functions of | Processor time to compile the same code | Processor time of the game, compared with a normal build |
+|---|---|---|
+| 4096 instructions | 100 % | +2 % in recorded play, +4 % in menus and films |
+| 1024 instructions (used) | 33 % | +3 % and +5 % |
+| 512 instructions | 26 % | +5 % and +4 % |
+
+Measured on one computer without a window. With 1024 the game's clock differed by less than 5 microseconds after 25000
+screen refreshes, and no compared graphics register differed; in the compared sound one track began one step of the game
+(15 ms) later. `-O2` and `-mllvm -disable-licm-promotion` saved no compiling time.
 
 ### Symbol map builder
 

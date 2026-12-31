@@ -814,7 +814,7 @@ void stop_run() {
 void follow_window(const AuroraEvent& event) {
     if (event.type == AURORA_WINDOW_RESIZED && !VIGetWindowFullscreen())
         g_window_size = {event.windowSize.width, event.windowSize.height};
-    if (event.type == AURORA_EXIT && !g_closed) {
+    if (event.type == AURORA_EXIT && !g_closed && !game_menu_ask_to_quit()) {
         std::printf("[gx] window closed; stopping\n");
         stop_run();
     }

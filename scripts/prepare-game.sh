@@ -8,13 +8,24 @@
 # While it runs, BUILD/modules-o3/<disc ID>/.prepare.<process ID>/ holds the number of files to compile in total and
 # the finished ones in objects/. The module that was active before is removed at the end. A second run at the same time
 # is refused.
-#   JOBS=N    compilers run side by side (default: one for each processor and 700 MB of free memory)
+#   JOBS=N    compilers run side by side (default: one for each processor and 300 MB of free memory)
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 fail() {
   echo "error: $*" >&2
   exit 1
+}
+
+# explain FILE: gives the last lines of FILE as the reason of a failure, or the full disk when that is one; the unfinished
+# files then make room for the message.
+explain() {
+  if [ "$(df -Pk "$OUT" | awk 'NR == 2 { print $4 }')" -lt 20000 ]; then
+    rm -rf "${WORK:?}/objects" "${WORK:?}/code"
+    echo "error: the disk is full: preparing the game needs 1 GB" >&2
+  else
+    tail -n 3 "$1" | sed "s/^/error: /" >&2
+  fi
 }
 
 [ $# -eq 3 ] || { echo "usage: $0 GAME BUILD PROGRAMS" >&2; exit 2; }
@@ -50,16 +61,16 @@ mkdir -p "$WORK/objects"
 if [ -z "${JOBS:-}" ]; then
   JOBS=$(getconf _NPROCESSORS_ONLN)
   MEMORY=$(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo)
-  FIT=$((${MEMORY:-700000} / 700000))
+  FIT=$((${MEMORY:-300000} / 300000))
   [ "$FIT" -ge "$JOBS" ] || JOBS=$FIT
   [ "$JOBS" -ge 1 ] || JOBS=1
 fi
 
 echo "Translating the game's program"
-env -u DOLRECOMP_C_CHUNK_INSTRUCTIONS -u DOLRECOMP_DISPATCH_LOOKUP \
+env -u DOLRECOMP_DISPATCH_LOOKUP DOLRECOMP_C_CHUNK_INSTRUCTIONS=1024 \
   DOLRECOMP_CALLSITE_HOOKS=1 DOLRECOMP_UNSAFE_DIRECT_CALLS=1 \
   "$PROGRAMS/dolrecomp" "-j$JOBS" --backend=c --cpu broadway "$DOL" "$ID" "$WORK/code" >"$WORK/dolrecomp.log" 2>&1 ||
-  { tail -n 3 "$WORK/dolrecomp.log" | sed "s/^/error: /" >&2; fail "the game's program could not be translated"; }
+  { explain "$WORK/dolrecomp.log"; fail "the game's program could not be translated"; }
 CODE=$WORK/code/${ID}_generated
 STEM=$ID
 if [ ! -f "$CODE/$STEM.h" ]; then
@@ -98,12 +109,12 @@ exit 255'
 wc -l <"$WORK/files" >"$WORK/total.new"
 mv "$WORK/total.new" "$WORK/total"
 tr '\n' '\0' <"$WORK/files" | xargs -0 -n 1 -P "$JOBS" nice sh -c "$COMPILE" compile ||
-  fail "the game could not be compiled"
+  { explain /dev/null; fail "the game could not be compiled"; }
 
 NAME=g${ID}_recomp.so
 "$PROGRAMS/ld.lld" -shared "--version-script=$MODULE/template/module.exports" -o "$WORK/$NAME" \
   "$WORK"/objects/*.o 2>"$WORK/link.log" ||
-  { tail -n 3 "$WORK/link.log" | sed "s/^/error: /" >&2; fail "the game could not be linked"; }
+  { explain "$WORK/link.log"; fail "the game could not be linked"; }
 trap '' HUP INT TERM
 KEY=$({ printf '%s\n%s\n%s\n' "$VERSION" "$CPU" "$$"; date +%s; } | sha256sum | cut -c1-16)
 mkdir "$OUT/$KEY"
@@ -111,7 +122,7 @@ mv "$WORK/$NAME" "$OUT/$KEY/$NAME"
 cp "$DOL" "$OUT/$KEY/main.dol"
 printf 'disc_id=%s\nflags=compile:-O3\nversion=%s\ncpu=%s\nfeatures=%s\n' "$ID" "$VERSION" "$CPU" "$FEATURES" \
   >"$OUT/$KEY/manifest.txt"
-echo "$OUT/$KEY/$NAME" >"$OUT/active-module.new"
+printf '%s\n' "$OUT/$KEY/$NAME" >"$OUT/active-module.new"
 mv "$OUT/active-module.new" "$OUT/active-module.txt"
 BEFORE=$OUT/$(basename "$(dirname "${ACTIVE:-/}")")
 if [ -n "$ACTIVE" ] && [ "$BEFORE/$NAME" = "$ACTIVE" ] && [ -d "$BEFORE" ]; then

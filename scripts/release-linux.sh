@@ -79,7 +79,7 @@ cmake -S . -B build/linux-x86_64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TES
 cmake --build build/linux-x86_64 --target dolrecomp alchemilla-native alchemilla-launcher alchemilla-module-tables \
   >/output/logs/build.log 2>&1 || { grep error /output/logs/build.log | head -n 20; exit 1; }
 scripts/package-linux.sh /output/Alchemilla
-(cd build/linux-x86_64/_deps && tar c --exclude=dawn_prebuilt-src -- *-src) | gzip >/output/Libraries-source.tar.gz
+(cd build/linux-x86_64/_deps && tar c --exclude=dawn_prebuilt-src --exclude=CLAUDE.md --exclude=AGENTS.md -- *-src) | gzip >/output/Libraries-source.tar.gz
 scripts/appimage.sh /output/Alchemilla /output/Alchemilla-x86_64.AppImage
 scripts/appimage.sh --source /output/AppImage-starter-source.tar
 cd /output

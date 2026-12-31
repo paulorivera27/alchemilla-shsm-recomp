@@ -240,12 +240,16 @@ The first build also downloads Dawn, Dear ImGui, RmlUi and Tracy into `build/`, 
 2. Make it executable: in the file's properties, or with `chmod +x Alchemilla-x86_64.AppImage`.
 3. Open it and select your disc image. The first time, the launcher downloads `nodtool`, which reads disc images.
 4. Wait while the launcher copies the game's files and prepares the game for your computer. This happens once, and
-   again after an update that changes how the game is made. It takes about 9 minutes on a fast processor with
+   again after an update that changes how the game is made. It takes about 5 minutes on a fast processor with
    16 threads, and longer on others.
 5. Press Play.
 
 The game's files and the prepared game are kept in `~/.local/share/Alchemilla/game`. Your disc image is only read; you
 can move it away afterwards.
+
+To remove everything, delete the AppImage and the folders `~/.local/share/Alchemilla`, `~/.config/Alchemilla`,
+`~/.local/state/Alchemilla` and `~/.cache/Alchemilla`. Your saves are in `~/.local/share/Alchemilla`, too: delete only
+`game` in it to keep them. If you put your disc image in one of these folders, move it out first.
 
 ## Building from source
 

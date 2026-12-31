@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <spawn.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <system_error>
 #include <unistd.h>
@@ -178,6 +179,8 @@ void DiscImport::set(ImportState state) {
 void DiscImport::fail(std::string message, bool with_log) {
     if (m_cancelled)
         set({ImportStep::Cancelled, {}, {}});
+    else if (with_log && !m_start_error.empty())
+        set({ImportStep::Failed, std::move(message), {m_start_error}});
     else
         set({ImportStep::Failed, std::move(message), with_log ? reasons(m_log) : std::vector<std::string>{}});
 }
@@ -241,8 +244,10 @@ int DiscImport::run_script(const char* script, const std::vector<std::string>& a
     const int error = posix_spawn(&process, pointers[0], &files, &group, pointers.data(), environment.data());
     posix_spawnattr_destroy(&group);
     posix_spawn_file_actions_destroy(&files);
+    m_start_error.clear();
     if (error != 0) {
-        std::ofstream(m_log) << "error: " << text[0] << " does not start: " << std::strerror(error) << '\n';
+        m_start_error = "error: " + text[0] + " does not start, or " + m_log.string() +
+                        " cannot be written: " + std::strerror(error);
         return -1;
     }
     std::chrono::steady_clock::time_point stopped{};
@@ -296,16 +301,35 @@ void DiscImport::run(const fs::path& image) {
     set({ImportStep::Done, {}, {}});
 }
 
+/** Why the data folder cannot take this many bytes or, in a package, run programs; empty when it can. */
+std::string DiscImport::folder_problem(std::uintmax_t bytes, const char* what) const {
+    std::error_code error;
+    fs::create_directories(m_paths.data, error);
+    if (error)
+        return "The folder " + m_paths.data.string() + " cannot be made: " + error.message() + ".";
+    struct statvfs drive{};
+    if (!m_paths.tools.empty() && statvfs(m_paths.data.c_str(), &drive) == 0 && (drive.f_flag & ST_NOEXEC) != 0)
+        return "The game cannot run from the folder " + m_paths.data.string() +
+               ", because its drive does not allow programs.";
+    const fs::path extracted = m_paths.data / "extracted";
+    const fs::space_info room = fs::space(fs::exists(extracted, error) ? extracted : m_paths.data, error);
+    if (error || room.available >= bytes)
+        return {};
+    char text[160];
+    std::snprintf(text, sizeof(text), "There is not enough room %s: %.1f GB are free, %.1f are needed.", what,
+                  static_cast<double>(room.available) / 1e9, static_cast<double>(bytes) / 1e9);
+    return text;
+}
+
 void DiscImport::run_preparing() {
     const GameFiles game = find_game(m_paths);
     if (game.missing.empty())
         return set({ImportStep::Done, {}, {}});
     if (!game.needs_preparing)
         return fail("The game's files are missing.", false);
-    std::error_code unknown;
-    const fs::space_info room = fs::space(m_paths.data, unknown);
-    if (!unknown && room.available < kPreparingRoom)
-        return fail("There is not enough room to prepare the game: 1 GB is needed.", false);
+    const std::string obstacle = folder_problem(kPreparingRoom, "to prepare the game");
+    if (!obstacle.empty())
+        return fail(obstacle, false);
     set({ImportStep::Preparing, {}, {}});
     const fs::path modules = m_paths.build / "modules-o3" / game.disc_id;
     const auto poll = [&](int process) {
@@ -324,6 +348,9 @@ bool DiscImport::copy(const fs::path& image) {
         fail(std::move(message), with_log);
         return false;
     };
+    const std::string obstacle = folder_problem(kRoomNeeded, "for the game's files");
+    if (!obstacle.empty())
+        return stop(obstacle, false);
     const int checked = run_script("extract-disc.sh", {"--id", image.string()}, [](int) { return true; });
     if (checked != 0)
         return stop(checked == kNoTool ? "The tool that reads disc images is not available."
@@ -333,18 +360,7 @@ bool DiscImport::copy(const fs::path& image) {
     const std::string problem = disc_problem(disc_id, known_discs(m_paths));
     if (!problem.empty())
         return stop(problem, false);
-    std::error_code unknown;
     const fs::path extracted = m_paths.data / "extracted";
-    fs::create_directories(m_paths.data, unknown);
-    const fs::space_info room =
-        fs::space(fs::exists(extracted, unknown) ? extracted : extracted.parent_path(), unknown);
-    if (!unknown && room.available < kRoomNeeded) {
-        char text[128];
-        std::snprintf(text, sizeof(text),
-                      "There is not enough room for the game's files: %.1f GB are free, %.1f are needed.",
-                      static_cast<double>(room.available) / 1e9, static_cast<double>(kRoomNeeded) / 1e9);
-        return stop(text, false);
-    }
     if (m_cancelled)
         return stop({}, false);
     set({ImportStep::Copying, {}, {}});

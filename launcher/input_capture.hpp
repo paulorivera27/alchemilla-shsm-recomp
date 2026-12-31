@@ -33,6 +33,9 @@ class InputCapture {
     /** The state at a time in nanoseconds (SDL_GetTicksNS); after an end the next call gives Idle. */
     CaptureState poll(std::uint64_t now);
 
+    /** Ends a wait without an input; the next poll() gives Cancelled. */
+    void cancel() { end(CaptureState::Cancelled); }
+
     bool active() const { return m_active; }
     /** The input after Taken, or the one that cannot be used after Refused. */
     const Input& input() const { return m_input; }

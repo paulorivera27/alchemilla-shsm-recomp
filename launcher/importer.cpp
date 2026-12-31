@@ -78,10 +78,16 @@ bool Importer::event(const SDL_Event& event) {
     return true;
 }
 
+bool Importer::ask_to_quit(std::function<void()> quit) {
+    return state().running() && m_pages.ask_to_quit(std::move(quit));
+}
+
 void Importer::image_chosen(const SDL_Event& event) {
     const std::unique_ptr<std::string> text(static_cast<std::string*>(event.user.data1));
     m_choosing = false;
     if (event.user.code != 0) {
+        std::error_code ignored;
+        std::filesystem::create_directories(m_paths.data, ignored);
         std::fprintf(stderr, "the file window could not be opened: %s\n", text->c_str());
         m_pages.ask("The file window could not be opened",
                     "Put your disc image in the folder " + m_paths.data.string() + ", then choose Check again.",

@@ -76,6 +76,7 @@ class DiscImport {
     bool copy(const std::filesystem::path& image);
     void run(const std::filesystem::path& image);
     void run_preparing();
+    std::string folder_problem(std::uintmax_t bytes, const char* what) const;
     void set(ImportState state);
     void fail(std::string message, bool with_log);
     int run_script(const char* script, const std::vector<std::string>& arguments, const std::function<bool(int)>& poll);
@@ -87,6 +88,8 @@ class DiscImport {
     std::function<void()> m_changed;
     mutable std::mutex m_mutex;
     ImportState m_state;
+    /** Why the last script did not start; empty when it did. */
+    std::string m_start_error;
     std::atomic<bool> m_cancelled{false};
     std::thread m_thread;
 };

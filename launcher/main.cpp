@@ -27,12 +27,14 @@
 #include <SDL3/SDL_video.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <sys/file.h>
 #include <system_error>
@@ -95,7 +97,10 @@ class Launcher : public PageHost {
     }
     void cancel_import() override { m_importer.cancel(); }
     ImportState import_state() override { return m_importer.state(); }
-    void quit() override { m_quit = true; }
+    void quit() override {
+        if (!m_importer.ask_to_quit([this] { m_quit = true; }))
+            m_quit = true;
+    }
     void settings_changed() override;
     std::vector<SaveCopy> save_copies() override;
     std::string copies_folder() override { return copies().folder().string(); }
@@ -376,9 +381,11 @@ void Launcher::game_ended() {
 
 void Launcher::handle(const AuroraEvent& event) {
     if (event.type == AURORA_EXIT) {
-        m_quit = true;
+        quit();
     } else if (event.type == AURORA_SDL_EVENT) {
-        if (event.sdl.type == m_end_event)
+        if (event.sdl.type == SDL_EVENT_QUIT)
+            m_quit = true;
+        else if (event.sdl.type == m_end_event)
             game_ended();
         else if (m_importer.event(event.sdl))
             return;
@@ -451,10 +458,21 @@ int Launcher::run(const std::filesystem::path& cache) {
     return 0;
 }
 
-/** Takes the lock that keeps a second launcher from starting; false when another one holds it. */
-bool take_lock(const std::filesystem::path& file) {
+/** Takes the lock that keeps a second launcher from starting; returns why that failed, else an empty text. */
+std::string take_lock(const std::filesystem::path& file) {
     const int fd = open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    return fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0;
+    if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0)
+        return {};
+    if (fd >= 0 && errno == EWOULDBLOCK)
+        return "Alchemilla is already open.";
+    return "The file " + file.string() + " cannot be used: " + std::strerror(errno) + ".";
+}
+
+/** Reports in the terminal and in a window why the launcher cannot start; returns the exit code. */
+int refuse(const std::string& reason) {
+    std::fprintf(stderr, "error: %s\n", reason.c_str());
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Alchemilla", reason.c_str(), nullptr);
+    return 1;
 }
 
 } // namespace
@@ -480,14 +498,13 @@ int main(int argc, char** argv) {
     const std::filesystem::path cache = user_folder("XDG_CACHE_HOME", ".cache") / "launcher";
     std::error_code error;
     std::filesystem::create_directories(cache, error);
-    if (!cache.is_absolute() || error) {
-        std::fprintf(stderr, "error: no folder for the launcher's own files (%s)\n", cache.c_str());
-        return 1;
-    }
-    if (!take_lock(cache / "lock")) {
-        std::fprintf(stderr, "error: the launcher is already open\n");
-        return 1;
-    }
+    if (!cache.is_absolute())
+        return refuse("There is no home folder for Alchemilla's files.");
+    if (error)
+        return refuse("The folder " + cache.string() + " cannot be made: " + error.message() + ".");
+    const std::string held = take_lock(cache / "lock");
+    if (!held.empty())
+        return refuse(held);
     int code = 0;
     {
         Launcher launcher(std::move(paths));

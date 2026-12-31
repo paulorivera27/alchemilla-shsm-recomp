@@ -71,6 +71,7 @@ class GameMenu : private PageHost {
     void set_mode(bool fullscreen);
     bool is_open() const { return m_open; }
     bool waiting() const override { return m_waiting && !m_importing; }
+    bool ask_to_quit() { return m_importer && m_importer->ask_to_quit(m_actions.quit); }
     bool importing() const;
     void end_import();
 
@@ -264,7 +265,8 @@ void GameMenu::play() {
 
 void GameMenu::quit() {
     if (m_waiting) {
-        m_actions.quit();
+        if (!ask_to_quit())
+            m_actions.quit();
         return;
     }
     m_pages.ask("Quit the game?", "Everything since your last save in the game will be lost.",
@@ -316,6 +318,10 @@ bool game_menu_load(Rml::Context* context, SDL_Window* window, GameMenuActions a
     }
     std::fprintf(stderr, "[menu] the pages in %s could not be loaded; no menu\n", game_menu_resources());
     return false;
+}
+
+bool game_menu_ask_to_quit() {
+    return g_menu && g_menu->ask_to_quit();
 }
 
 bool game_menu_importing() {

@@ -325,6 +325,13 @@ bool ControlsPage::event(const SDL_Event& event) {
     return m_capture.event(event);
 }
 
+void ControlsPage::cancel() {
+    if (!capturing())
+        return;
+    m_capture.cancel();
+    tick();
+}
+
 void ControlsPage::tick() {
     const CaptureState state = m_capture.poll(SDL_GetTicksNS());
     if (state == CaptureState::Idle || state == CaptureState::Waiting)

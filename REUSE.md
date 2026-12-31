@@ -2,7 +2,8 @@
 
 Licence facts for code that is not original to this repository. The project is GPL-3.0-or-later; every C source and
 header, script, hook and tool carries an SPDX line. Build files, patches and dot-files carry none; they follow the
-project licence or that of the code they patch. This file records only licence and derivation, no game data.
+project licence or that of the code they patch. This file records only licence and derivation, no game data. "Not
+redistributed" is said of this repository; what the download contains is listed under the parts that are not in it.
 
 ## Third-party code in the tree
 
@@ -112,6 +113,6 @@ These files started from an earlier project of the same author (GPL-3.0-or-later
   `scripts/package-linux.sh` stops when one is missing. The starter of the AppImage file is a pinned release of
   [type2-runtime](https://github.com/AppImage/type2-runtime) (MIT) with libfuse (LGPL-2.1), squashfuse (BSD-2-Clause),
   zstd (BSD-3-Clause), zlib (Zlib), mimalloc (MIT) and musl (MIT) linked in. The sources of the programs and of the
-  starter are published beside it. Below and above, "not redistributed" is said of this repository.
+  starter are published beside it.
 - `tools/sdk_symbols` reads symbol maps from public decompilation projects checked out by the user, outside the
   repository, as references for names and layout. No code or data from them is copied into the tree.

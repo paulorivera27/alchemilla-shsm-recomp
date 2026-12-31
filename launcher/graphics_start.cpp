@@ -213,6 +213,7 @@ std::optional<AuroraInfo> start_graphics(AuroraConfig& config, AuroraBackend wan
     const AuroraInfo info = aurora_initialize(1, arguments, &config);
     if (info.window && (wanted == BACKEND_NULL || shows_pictures(info.backend))) {
         SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+        SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
         set_title_and_icon(info.window);
         if (config.enableRmlUi)
             send_input_to_pages();

@@ -21,6 +21,8 @@ With `XDG_STATE_HOME`, `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, the files are i
 | "The tool that reads disc images is not available" | Connect to the internet for the first import; `curl` or `wget` must be installed |
 | "The game could not be prepared for this computer" | The Play page and `disc.log` show the reason. Close other programs when memory ran out, then choose "Prepare the game" |
 | "The game has not been prepared for this computer yet", although it was | The processor or the version changed; choose "Prepare the game" |
+| "its drive does not allow programs" | The drive is mounted with `noexec`. Start the file with `XDG_DATA_HOME=/folder/on/another/drive ./Alchemilla-x86_64.AppImage`, every time; the saves are then there, too |
+| "is in the folder of the extracted games" | Move the disc image out of `~/.local/share/Alchemilla/game/extracted` |
 
 ## The build
 
@@ -39,8 +41,9 @@ The launcher lists what is missing instead of the Play button.
 
 | Message | What to do |
 |---|---|
-| "Alchemilla is not completely set up", "The game has not been built for this computer yet" | Run `scripts/build-linux.sh` |
-| "Some setup files are missing" | Get the named files in `maps/` back with `git checkout -- maps`. For another release of the game there are none |
+| "Alchemilla is not completely set up" | Download the file again; in a source tree, run `scripts/build-linux.sh` |
+| "The game has not been prepared for this computer yet" | Choose "Prepare the game"; in a source tree, run `scripts/build-linux.sh` |
+| "Some setup files are missing" | Download the file again; in a source tree, get the named files back with `git checkout -- maps`. For another release of the game there are none |
 | "The game's files are missing" or "incomplete" | Select your disc image on the Play page, or remove the folder the message names |
 | "There is more than one game" | Keep one of the folders it names |
 | "The game is already running" | Close the other game, or the program that has the save folder open |
@@ -73,7 +76,7 @@ page brings a copy back and keeps a copy of the present save first.
 
 Say what you did, what happened and what you expected, and add:
 
-- the commit you built (`git rev-parse --short HEAD`), your distribution, graphics card and driver version
+- the version on the System page of the download, or the commit you built (`git rev-parse --short HEAD`), your distribution, graphics card and driver version
 - the settings that differ from the defaults
 - the message the launcher shows, and the lines of `game.log` that start with `error:` or `stop reason`
 

@@ -57,6 +57,8 @@ add_system_licence() {
   package=$(dpkg -S "$real" 2>/dev/null || dpkg -S "${real#/usr}" 2>/dev/null || true)
   package=${package%%:*}
   add_licence "${package:-$(basename "$real")}" "/usr/share/doc/${package:-unknown}/copyright"
+  # shellcheck disable=SC2016
+  dpkg-query -W -f '${source:Package} ${source:Version}\n' "$package" | head -n 1 >>"$SHARE/ubuntu-sources.new"
 }
 
 add_licence aurora extern/aurora/LICENSE
@@ -112,6 +114,9 @@ grep -oh '/usr/share/common-licenses/[A-Za-z0-9.-]*[A-Za-z0-9]' "$LICENCES"/*.tx
   add_licence "common-$(basename "$text")" "$text"
 done
 
+sort -u "$SHARE/ubuntu-sources.new" >"$SHARE/ubuntu-sources.txt"
+rm "$SHARE/ubuntu-sources.new"
+
 if [ -f version ]; then
   VERSION=$(cat version)
 else
@@ -131,7 +136,8 @@ Alchemilla-source.tar.xz (the programs), Libraries-source.tar.gz (the libraries 
 AppImage-starter-source.tar (the starter of the AppImage file).
 Dawn is linked in as the finished library that Aurora names; its source is at
 https://github.com/encounter/dawn/tree/$DAWN
-The files in lib/, clang and lld are those of Ubuntu 24.04; their source is at https://launchpad.net/ubuntu/noble
+The files in lib/, clang and lld are those of Ubuntu 24.04. The file ubuntu-sources.txt names their source packages; the
+source of each is at https://launchpad.net/ubuntu/+source/NAME/VERSION
 The licences of the other parts are in the folder licences.
 END
 echo "packaged $VERSION in $OUT"

@@ -129,6 +129,9 @@ void test_ends() {
     InputCapture patient = started(Device::Gamepad);
     check(patient.poll(later() + 5'000'000'000) == CaptureState::Waiting, "it waits");
     check(patient.poll(later() + 7'000'000'000) == CaptureState::Cancelled, "not for ever");
+    InputCapture stopped = started(Device::Keyboard);
+    stopped.cancel();
+    check(state(stopped) == CaptureState::Cancelled && !stopped.active(), "it can be ended");
 }
 
 } // namespace

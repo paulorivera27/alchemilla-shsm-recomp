@@ -32,7 +32,7 @@ another build of the runner.
   revision of the disc is not checked, and without any maps or compiled game any disc is taken. In a source tree the
   compiled game is built from the files with `scripts/build-linux.sh`.
 - **Preparing the game:** the download goes on after the copy and makes the game module with the compiler it contains
-  (`scripts/prepare-game.sh`), with one compiler for each processor thread and 700 MB of free memory. When this was
+  (`scripts/prepare-game.sh`), with one compiler for each processor thread and 300 MB of free memory. When this was
   cancelled or failed, or after a change of the processor or of the parts that make the module, the Play page offers
   "Prepare the game". The download keeps the game's files, the module and the first disc image it offers in
   `$XDG_DATA_HOME/Alchemilla/game` in place of `private/` and `build/`.

@@ -149,6 +149,12 @@ class Pages : private Rml::EventListener, private ControlsHost {
     void ask(const std::string& title, const std::string& text, std::vector<Answer> answers,
              bool first = false) override;
 
+    /**
+     * Asks before quit ends an import. The question goes away when the import ends. Returns false when it is open
+     * already.
+     */
+    bool ask_to_quit(std::function<void()> quit);
+
   private:
     void ProcessEvent(Rml::Event& event) override;
 
@@ -183,6 +189,7 @@ class Pages : private Rml::EventListener, private ControlsHost {
     std::string option_note(const Option& option) const;
     std::string missing_page(const GameFiles& files);
     std::string import_page() const;
+    std::string version_line() const;
     void update_import();
     std::string options_page(Page page);
     std::string saves_page();
@@ -209,6 +216,8 @@ class Pages : private Rml::EventListener, private ControlsHost {
     SessionEnd m_end;
     std::string m_log;
     std::vector<Answer> m_answers;
+    /** True while the question of ask_to_quit() is open. */
+    bool m_quitting = false;
     /** The item of the page that had the focus before a question or a prompt, counted from 0; -1 for the page's tab. */
     std::ptrdiff_t m_before_question = -1;
 };

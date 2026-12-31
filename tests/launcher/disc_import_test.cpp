@@ -156,6 +156,23 @@ void test_preparing(const Scratch& scratch) {
     check(find_game(paths).missing.empty(), "a source tree takes any module");
 }
 
+/** What a player reads when the script cannot write its log or the data folder cannot be made. */
+void test_obstacles(const Scratch& scratch) {
+    GamePaths paths = tree(scratch);
+    put(scratch / "file", "x");
+    DiscImport no_log(paths, scratch / "file/disc.log", [] {});
+    no_log.start(scratch / "in put/good.iso");
+    check(wait_for(no_log, ended) && no_log.state().step == ImportStep::Failed, "no log, no import");
+    check(no_log.state().log_lines.size() == 1 &&
+              no_log.state().log_lines[0].find("Not a directory") != std::string::npos,
+          "the reason is shown");
+    paths.data = scratch / "file/data";
+    DiscImport no_folder(paths, scratch / "state/disc.log", [] {});
+    no_folder.start(scratch / "in put/good.iso");
+    check(wait_for(no_folder, ended) && no_folder.state().message.find("cannot be made") != std::string::npos,
+          "no data folder");
+}
+
 /** Good, wrong, broken and cancelled imports, and what each leaves on the disk. */
 void test_import(const Scratch& scratch) {
     const GamePaths paths = tree(scratch);
@@ -170,6 +187,15 @@ void test_import(const Scratch& scratch) {
     check(!import.state().log_lines.empty(), "with the script's reason");
     check(run("far.iso") && import.state().message.find("another region") != std::string::npos, "another region");
     check(!fs::exists(paths.source / "private/extracted"), "nothing is written for a wrong disc");
+    const fs::path inside = game / "mine.iso";
+    put(inside, "x");
+    fs::create_symlink(inside, scratch / "in put/link.iso");
+    for (const fs::path& image : {inside, scratch / "in put/link.iso"}) {
+        import.start(image);
+        check(wait_for(import, ended) && import.state().step == ImportStep::Failed, "an image in the game's folder");
+        check(import.state().log_lines.size() == 2 && fs::exists(inside) && only(game), "is refused and stays");
+    }
+    fs::remove_all(paths.source / "private/extracted");
     check(run("bad.iso") && import.state().step == ImportStep::Failed, "a broken image");
     check(import.state().log_lines == std::vector<std::string>{"error: broken block"}, "the error line");
     check(only(game) && !fs::exists(game), "a failed copy is removed");
@@ -219,5 +245,6 @@ int main() {
     test_find(scratch);
     test_import(scratch);
     test_preparing(Scratch());
+    test_obstacles(Scratch());
     return test_finish("launcher disc import: ok");
 }

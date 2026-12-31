@@ -58,6 +58,9 @@ enum class GameMenuStart {
  */
 bool game_menu_load(Rml::Context* context, SDL_Window* window, GameMenuActions actions, GameMenuStart start);
 
+/** Asks before the window closes while the game's files are imported; returns whether it asked. */
+bool game_menu_ask_to_quit();
+
 /** Returns whether a menu that began with Import still needs the player, or still shows the end of the import. */
 bool game_menu_importing();
 

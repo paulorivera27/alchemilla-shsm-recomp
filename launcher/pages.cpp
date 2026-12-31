@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pages.hpp"
 
+#include "app_paths.h"
 #include "frost.hpp"
 #include "paths.hpp"
 #include "rml.hpp"
@@ -17,6 +18,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <system_error>
 
 namespace launcher {
@@ -310,10 +312,18 @@ std::string Pages::page_content(std::size_t index) {
     case kControlsPage:
         return m_controls.content();
     case kSystemPage:
-        return options_page(Page::System);
+        return options_page(Page::System) + version_line();
     default:
         return saves_page();
     }
+}
+
+/** The version of a package; empty in a source tree. */
+std::string Pages::version_line() const {
+    std::string version;
+    std::ifstream in(std::string(app_paths()->resources) + "/version");
+    std::getline(in, version);
+    return version.empty() ? version : "<p class=\"soft\">Alchemilla " + safe(version) + "</p>";
 }
 
 /** The page shown while something the game needs is missing. */
@@ -377,6 +387,8 @@ void Pages::show_import() {
     const bool was_running = m_import.running();
     const ImportStep before = m_import.step;
     m_import = m_host.import_state();
+    if (m_quitting && !m_import.running())
+        answer(m_answers.size() - 1);
     if (m_import.step != before) {
         if (m_page == kPlayPage) {
             const bool inside = in_group(kContent);
@@ -698,12 +710,23 @@ void Pages::ask(const std::string& title, const std::string& text, std::vector<A
     if (m_answers.empty())
         keep_focus();
     m_answers = std::move(answers);
+    m_quitting = false;
     std::string content = "<h3>" + safe(title) + "</h3><p>" + safe(text) + "</p><div class=\"answers\">";
     for (std::size_t i = 0; i < m_answers.size(); i++)
         content += button("answer", m_answers[i].label, "small", std::to_string(i));
     m_document->GetElementById("question")->SetInnerRML(content + "</div>");
     m_document->GetElementById("shade")->SetClass("shown", true);
     focus(first ? items(kQuestion).front() : items(kQuestion).back());
+}
+
+bool Pages::ask_to_quit(std::function<void()> quit) {
+    if (m_quitting)
+        return false;
+    m_controls.cancel();
+    ask("Quit now?", "The game is not ready yet. If you quit, the step in progress starts again next time.",
+        {{"Quit", std::move(quit)}, {"Cancel", {}}});
+    m_quitting = true;
+    return true;
 }
 
 /** Notes which item of the page has the focus, before something is shown over the page. */
@@ -757,6 +780,7 @@ void Pages::answer(std::size_t index) {
         return;
     const std::function<void()> action = std::move(m_answers[index].action);
     m_answers.clear();
+    m_quitting = false;
     m_document->GetElementById("shade")->SetClass("shown", false);
     m_document->GetElementById("question")->SetInnerRML("");
     restore_focus();

@@ -68,6 +68,8 @@ class ControlsPage {
     /** Ends the wait when an input was taken or time is up; call it for every picture. */
     void tick();
     bool capturing() const { return m_capture.active(); }
+    /** Ends the wait for an input, if there is one. */
+    void cancel();
 
   private:
     enum class View { Main, Gamepad, Keyboard };

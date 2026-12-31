@@ -13,6 +13,7 @@
 #include <SDL3/SDL_video.h>
 
 #include <filesystem>
+#include <functional>
 #include <string>
 
 namespace launcher {
@@ -37,6 +38,9 @@ class Importer {
     void prepare() { m_import.prepare(); }
 
     void cancel() { m_import.cancel(); }
+
+    /** Asks before quit ends a running import. Returns false when none runs or it has asked already. */
+    bool ask_to_quit(std::function<void()> quit);
 
     ImportState state() const { return m_import.state(); }
 
