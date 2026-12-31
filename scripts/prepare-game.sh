@@ -8,7 +8,7 @@
 # While it runs, BUILD/modules-o3/<disc ID>/.prepare.<process ID>/ holds the number of files to compile in total and
 # the finished ones in objects/. The module that was active before is removed at the end. A second run at the same time
 # is refused.
-#   JOBS=N    compilers run side by side (default: one for each processor and 300 MB of free memory)
+#   JOBS=N    compilers run side by side (default: one for each processor and 700 MB of free memory)
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -61,13 +61,13 @@ mkdir -p "$WORK/objects"
 if [ -z "${JOBS:-}" ]; then
   JOBS=$(getconf _NPROCESSORS_ONLN)
   MEMORY=$(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo)
-  FIT=$((${MEMORY:-300000} / 300000))
+  FIT=$((${MEMORY:-700000} / 700000))
   [ "$FIT" -ge "$JOBS" ] || JOBS=$FIT
   [ "$JOBS" -ge 1 ] || JOBS=1
 fi
 
 echo "Translating the game's program"
-env -u DOLRECOMP_DISPATCH_LOOKUP DOLRECOMP_C_CHUNK_INSTRUCTIONS=1024 \
+env -u DOLRECOMP_C_CHUNK_INSTRUCTIONS -u DOLRECOMP_DISPATCH_LOOKUP \
   DOLRECOMP_CALLSITE_HOOKS=1 DOLRECOMP_UNSAFE_DIRECT_CALLS=1 \
   "$PROGRAMS/dolrecomp" "-j$JOBS" --backend=c --cpu broadway "$DOL" "$ID" "$WORK/code" >"$WORK/dolrecomp.log" 2>&1 ||
   { explain "$WORK/dolrecomp.log"; fail "the game's program could not be translated"; }

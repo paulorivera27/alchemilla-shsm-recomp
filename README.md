@@ -240,7 +240,7 @@ The first build also downloads Dawn, Dear ImGui, RmlUi and Tracy into `build/`, 
 2. Make it executable: in the file's properties, or with `chmod +x Alchemilla-x86_64.AppImage`.
 3. Open it and select your disc image. The first time, the launcher downloads `nodtool`, which reads disc images.
 4. Wait while the launcher copies the game's files and prepares the game for your computer. This happens once, and
-   again after an update that changes how the game is made. It takes about 5 minutes on a fast processor with
+   again after an update that changes how the game is made. It takes about 9 minutes on a fast processor with
    16 threads, and longer on others.
 5. Press Play.
 

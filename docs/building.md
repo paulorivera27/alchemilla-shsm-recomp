@@ -112,22 +112,23 @@ The programs look for `share/alchemilla/packaged` beside their folder; when it i
 package and the player's data folder in place of the source tree. Its content identifies the parts that make a game
 module: when one of them changes, the module is made again.
 
-The flags are those of a normal build, with two differences that save time: no link-time optimization, and functions of
-at most 1024 translated instructions in place of 4096. The time and the memory a compiler needs grow faster than the
-size of a function: the largest compiler process in a sample took 775 MB before and 188 MB after.
+The flags are those of a normal build, except that a package compiles without link-time optimization. In a recorded play
+its 21 compared pictures were identical to those of a normal build.
+
+Smaller functions (`DOLRECOMP_C_CHUNK_INSTRUCTIONS`) compile faster, because the time and the memory a compiler needs
+grow faster than the size of a function: with 1024 instructions the largest compiler process in a sample took 188 MB in
+place of 775 MB. They are not used, because the game then no longer runs exactly in step with a normal build.
 
 | Functions of | Processor time to compile the same code | Processor time of the game, compared with a normal build |
 |---|---|---|
-| 4096 instructions | 100 % | +2 % in recorded play, +4 % in menus and films |
-| 1024 instructions (used) | 33 % | +3 % and +5 % |
+| 4096 instructions (used) | 100 % | +2 % in recorded play, +4 % in menus and films |
+| 1024 instructions | 33 % | +3 % and +5 % |
 | 512 instructions | 26 % | +5 % and +4 % |
 
-Measured on one computer without a window. With 1024 the game's clock differed by less than 5 microseconds after 25000
-screen refreshes, and no compared graphics register differed; in the compared sound one track began one step of the game
-(15 ms) later. In a recorded play none of the 21 compared pictures was identical to that of a normal build: in one scene
-they were one picture late and otherwise practically the same, in later scenes the film grain, which is random, and the
-position of a moving camera differed slightly. No drawing fault was seen. `-O2` and `-mllvm -disable-licm-promotion`
-saved no compiling time.
+Measured on one computer without a window. With 1024 none of the 21 compared pictures was identical: in one scene they
+were one picture late and otherwise practically the same, in later scenes the film grain, which is random, and the
+position of a moving camera differed slightly. No drawing fault was seen. One track of the compared sound began one step
+of the game (15 ms) later. `-O2` and `-mllvm -disable-licm-promotion` saved no compiling time.
 
 ### Symbol map builder
 
